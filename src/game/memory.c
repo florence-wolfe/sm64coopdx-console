@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "memory.h"
+#include "game_init.h" // gMarioAnims
 #include "print.h"
 #include "pc/debuglog.h"
 

@@ -88,6 +88,10 @@ static void player_palettes_sort_characters(void) {
 }
 
 void player_palettes_read(const char* palettesPath, bool appendPalettes) {
+#ifdef TARGET_N64
+    // the console has no palette files: the presets are the built-in ones
+    return;
+#else
     // construct palette path
     char ppath[SYS_MAX_PATH] = "";
     if (appendPalettes) {
@@ -152,6 +156,7 @@ void player_palettes_read(const char* palettesPath, bool appendPalettes) {
     if (appendPalettes) {
         player_palettes_sort_characters();
     }
+#endif
 }
 
 void player_palette_export(char* name) {

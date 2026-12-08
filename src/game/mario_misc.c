@@ -829,6 +829,23 @@ void get_player_color(u8 index, u8 part, f32 *out) {
 }
 
 static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
+#ifdef TARGET_N64
+    /* The console's Fast3D has no light slots past the second and no command to copy lights, so the
+     * player's part lights go in a table that segment N64_PLAYER_LIGHTS_SEGMENT points to while this
+     * player is drawn; the models' gsSPCopyLightsPlayerPart loads from it (n64/port.h). */
+    Gfx *gfx = alloc_display_list((2 + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL)) * sizeof(Gfx));
+    Lights1 *lights = alloc_display_list(PLAYER_PART_MAX * sizeof(Lights1));
+    if (gfx == NULL || lights == NULL) { return NULL; }
+    Gfx *gfxp = gfx;
+    for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
+        lights[part] = gNetworkPlayerColors[index].parts[part];
+    }
+    gSPSegment(gfxp++, N64_PLAYER_LIGHTS_SEGMENT, VIRTUAL_TO_PHYSICAL(lights));
+    if (capEnemyGfx) { gSPDisplayList(gfxp++, capEnemyGfx); }
+    if (capEnemyDecalGfx) { gSPDisplayList(gfxp++, capEnemyDecalGfx); }
+    gSPEndDisplayList(gfxp);
+    return gfx;
+#else
     s32 size = ((PLAYER_PART_MAX * 2) + 1) + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL);
     Gfx *gfx = alloc_display_list(size * sizeof(Gfx));
     if (gfx) {
@@ -845,6 +862,7 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
         gSPEndDisplayList(gfxp);
     }
     return gfx;
+#endif
 }
 
 /**
