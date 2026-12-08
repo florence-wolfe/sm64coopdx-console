@@ -43,19 +43,11 @@ s32 _Printf(char *(*prout)(char *, const char *, size_t), char *dst, const char 
     sp78.size = 0;
     while (TRUE) {
         fmt_ptr = (fmt_type *) fmt;
-#if defined(VERSION_SH) || defined(VERSION_CN)
-        // new version: don't point fmt_ptr beyond NUL character
+        // The SH version's on the console: the US version's points fmt_ptr past the NUL character and
+        // writes it, so the count includes it; coopdx's code (and C's printf family) counts without it.
         while ((c = *fmt_ptr) != 0 && c != '%') {
             fmt_ptr++;
         }
-#else
-        while ((c = *fmt_ptr++) > 0) {
-            if (c == '%') {
-                fmt_ptr--;
-                break;
-            }
-        }
-#endif
         _PROUT(dst, fmt, fmt_ptr - (fmt_type *) fmt);
         if (c == 0) {
             return sp78.size;

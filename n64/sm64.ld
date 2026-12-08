@@ -79,6 +79,7 @@ SECTIONS
     {
         BUILD_DIR/n64/asm/entry.o(.text);
         EXCLUDE_FILE(NOT_MAIN) *(.text*);
+        __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
         EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
         EXCLUDE_FILE(NOT_MAIN) *(.sdata*);

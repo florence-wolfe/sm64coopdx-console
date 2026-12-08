@@ -18,27 +18,80 @@ OSPfs gRumblePakPfs;
 extern s16 gCurrSaveFileNum;
 
 /* A thread that handles the threads libultra stops when they fault: an FPU operation the VR4300 leaves
- * to software (n64/src/fpu.c) it does, and resumes the thread; anything else it logs, for the
- * IS-Viewer (Ares shows it), and leaves the thread stopped. */
+ * to software (n64/src/fpu.c) it does, and resumes the thread; anything else it reports (on the screen
+ * and in the log, n64/src/report.c) and leaves the thread stopped. It's also a watchdog: woken every
+ * second, if the game hasn't begun a frame for three, it reports where every thread is and what the RSP
+ * and RDP are doing, once. */
 /* libultra's list of threads: its head is a field of the list's tail (n64/lib/src/libultra_internal.h,
  * AVOID_UB), whose priority is -1. */
 extern struct { OSThread *next; OSPri priority; OSThread *queue; OSThread *tlnext; } __osThreadTail_fix;
 #define __osActiveQueue __osThreadTail_fix.tlnext
 static OSThread sFaultThread;
-static u64 sFaultStack[0x400 / sizeof(u64)];
+static u64 sFaultStack[0x800 / sizeof(u64)];
 static OSMesgQueue sFaultQueue;
-static OSMesg sFaultMesg;
+static OSMesg sFaultMesgs[4];
+static OSTimer sWatchdogTimer;
 
 #define OS_FLAG_CPU_BREAK 1
 #define OS_FLAG_FAULT 2
 #define EXC_FPE 15
+#define MESG_WATCHDOG 3
+#define COUNTS_PER_SECOND 46875000 /* the CPU's counter, at half its clock */
+/* The RSP's and RDP's status registers (libultra's rcp.h, which coopdx's headers lack). */
+#define RCP_REG(addr) (*(volatile u32 *) (0xA0000000 | (addr)))
+#define SP_STATUS 0x04040010
+#define SP_PC 0x04080000
+#define DPC_START 0x04100000
+#define DPC_END 0x04100004
+#define DPC_CURRENT 0x04100008
+#define DPC_STATUS 0x0410000C
 int n64_fpu_emulate(OSThread *t); /* n64/src/fpu.c */
+
+void n64_report_begin(void); /* n64/src/report.c */
+void n64_report(const char *fmt, ...);
+void n64_report_callers(u32 sp);
+extern u32 gGlobalTimer;
+extern s16 gCurrLevelNum, gCurrAreaIndex;
+
+static void report_hang(void) {
+    n64_report_begin();
+    n64_report("HANG: no frame for 3 seconds; frame %u, level %d area %d", gGlobalTimer, gCurrLevelNum,
+               gCurrAreaIndex);
+    n64_report("RSP status %08x pc %03x", RCP_REG(SP_STATUS), RCP_REG(SP_PC));
+    n64_report("RDP status %08x start %08x current %08x end %08x", RCP_REG(DPC_STATUS), RCP_REG(DPC_START),
+               RCP_REG(DPC_CURRENT), RCP_REG(DPC_END));
+    for (s32 game = 1; game >= 0; game--) { /* the game's thread (5) first */
+        for (OSThread *t = __osActiveQueue; t != NULL && t->priority != -1; t = t->tlnext) {
+            if (t == &sFaultThread || (t->id == 5) != game) { continue; }
+            n64_report("thread %d priority %d state %d pc %08x ra %08x sp %08x", (int) t->id, (int) t->priority,
+                       (int) t->state, t->context.pc, (u32) t->context.ra, (u32) t->context.sp);
+            n64_report_callers((u32) t->context.sp);
+        }
+    }
+}
+
+static void watchdog(void) {
+    extern u32 gN64Frame; /* n64/src/frame.c */
+    static u32 sLastFrame, sStillSeconds;
+    if (gN64Frame != sLastFrame) {
+        sLastFrame = gN64Frame;
+        sStillSeconds = 0;
+    } else if (++sStillSeconds == 3) {
+        report_hang();
+    }
+}
 
 static void fault_thread(UNUSED void *arg) {
     osSetEventMesg(OS_EVENT_CPU_BREAK, &sFaultQueue, (OSMesg) 1);
     osSetEventMesg(OS_EVENT_FAULT, &sFaultQueue, (OSMesg) 2);
+    osSetTimer(&sWatchdogTimer, COUNTS_PER_SECOND, COUNTS_PER_SECOND, &sFaultQueue, (OSMesg) MESG_WATCHDOG);
     while (TRUE) {
-        osRecvMesg(&sFaultQueue, NULL, OS_MESG_BLOCK);
+        OSMesg mesg;
+        osRecvMesg(&sFaultQueue, &mesg, OS_MESG_BLOCK);
+        if ((u32) mesg == MESG_WATCHDOG) {
+            watchdog();
+            continue;
+        }
         for (OSThread *t = __osActiveQueue; t != NULL && t->priority != -1; t = t->tlnext) {
             if (!(t->flags & (OS_FLAG_FAULT | OS_FLAG_CPU_BREAK))) { continue; }
             if (((t->context.cause >> 2) & 31) == EXC_FPE && n64_fpu_emulate(t)) {
@@ -46,11 +99,13 @@ static void fault_thread(UNUSED void *arg) {
                 osStartThread(t);
                 continue;
             }
-            extern u32 gGlobalTimer;
-            printf("FAULT: thread %d pc %08x cause %08x badvaddr %08x fpcsr %08x ra %08x sp %08x frame %u\n",
-                   (int) t->id, t->context.pc, t->context.cause, t->context.badvaddr, t->context.fpcsr,
-                   (u32) t->context.ra, (u32) t->context.sp, gGlobalTimer);
-            t->flags &= ~(OS_FLAG_FAULT | OS_FLAG_CPU_BREAK); /* logged once */
+            n64_report_begin();
+            n64_report("FAULT: thread %d pc %08x cause %08x address %08x", (int) t->id, t->context.pc,
+                       t->context.cause, t->context.badvaddr);
+            n64_report("frame %u, level %d area %d; fpcsr %08x ra %08x sp %08x", gGlobalTimer, gCurrLevelNum,
+                       gCurrAreaIndex, t->context.fpcsr, (u32) t->context.ra, (u32) t->context.sp);
+            n64_report_callers((u32) t->context.sp);
+            t->flags &= ~(OS_FLAG_FAULT | OS_FLAG_CPU_BREAK); /* reported once */
         }
     }
 }
@@ -69,7 +124,7 @@ static void run_constructors(void) {
 /* At the start of the game thread (thread5_game_loop). */
 void n64_crash_init(void) {
     run_constructors();
-    osCreateMesgQueue(&sFaultQueue, &sFaultMesg, 1);
+    osCreateMesgQueue(&sFaultQueue, sFaultMesgs, ARRAY_COUNT(sFaultMesgs));
     osCreateThread(&sFaultThread, 2, fault_thread, NULL, sFaultStack + ARRAY_COUNT(sFaultStack), 127);
     osStartThread(&sFaultThread);
 }

@@ -24,7 +24,7 @@ struct Block {
     u32 size;     /* the whole block's, header included: a multiple of 16 */
     u32 prevSize; /* the block before's, 0 for the first */
     u32 used;
-    u32 unused;
+    u32 caller; /* where it was allocated from, for heap_report */
 };
 struct FreeBlock {
     struct Block header;
@@ -65,7 +65,7 @@ static void heap_init(void) {
     list_add(f);
 }
 
-void *malloc(size_t size) {
+static void *heap_alloc(size_t size, void *caller) {
     OSIntMask mask = __osDisableInt();
     if (sHeapEnd == NULL) { heap_init(); }
     u32 need = ALIGN16(size) + HEADER;
@@ -91,9 +91,14 @@ void *malloc(size_t size) {
         list_add(rest);
     }
     b->used = TRUE;
+    b->caller = (u32) caller;
     gHeapUsed += b->size;
     __osRestoreInt(mask);
     return (u8 *) b + HEADER;
+}
+
+void *malloc(size_t size) {
+    return heap_alloc(size, __builtin_return_address(0));
 }
 
 void free(void *p) {
@@ -124,18 +129,55 @@ void free(void *p) {
     __osRestoreInt(mask);
 }
 
+void n64_report_begin(void); /* n64/src/report.c */
+void n64_report(const char *fmt, ...);
+void n64_report_callers(u32 sp);
+
+/* The heap's state, for failures: what's used and free, the largest free block, a map of it, a
+ * character for each 16 KB ('#' all used, '.' all free, '+' some of each), and the used blocks of 8 KB
+ * or more, with where they were allocated from. */
+static void heap_report(void) {
+    u32 freeBytes = 0, freeBlocks = 0, largest = 0;
+    char map[96];
+    u32 cells = 0;
+    u8 *start = (u8 *) ALIGN16((uintptr_t) _heapStart);
+    for (u8 *cell = start; cell < sHeapEnd && cells < sizeof(map) - 1; cell += 0x4000) {
+        map[cells++] = '?';
+    }
+    map[cells] = '\0';
+    for (struct Block *b = (struct Block *) start; b != NULL; b = next_block(b)) {
+        if (!b->used) {
+            freeBytes += b->size;
+            freeBlocks++;
+            if (b->size > largest) { largest = b->size; }
+        }
+        u32 first = ((u8 *) b - start) / 0x4000, last = ((u8 *) b + b->size - 1 - start) / 0x4000;
+        for (u32 c = first; c <= last && c < cells; c++) {
+            char mark = b->used ? '#' : '.';
+            map[c] = map[c] == '?' || map[c] == mark ? mark : '+';
+        }
+    }
+    n64_report("heap: %u used, %u free in %u blocks, the largest %u", gHeapUsed, freeBytes, freeBlocks, largest);
+    n64_report("heap: %s", map);
+    for (struct Block *b = (struct Block *) start; b != NULL; b = next_block(b)) {
+        if (b->used && b->size >= 0x2000) {
+            n64_report("heap: %08x %6u from %08x", (u32) b, b->size, b->caller);
+        }
+    }
+}
+
 void *calloc(size_t n, size_t size) {
-    void *p = malloc(n * size);
+    void *p = heap_alloc(n * size, __builtin_return_address(0));
     if (p) { memset(p, 0, n * size); }
     return p;
 }
 
 void *realloc(void *p, size_t size) {
-    if (p == NULL) { return malloc(size); }
+    if (p == NULL) { return heap_alloc(size, __builtin_return_address(0)); }
     if (size == 0) { free(p); return NULL; }
     struct Block *b = (struct Block *) ((u8 *) p - HEADER);
     if (b->size - HEADER >= size) { return p; }
-    void *q = malloc(size);
+    void *q = heap_alloc(size, __builtin_return_address(0));
     if (q) {
         memcpy(q, p, b->size - HEADER);
         free(p);
@@ -306,7 +348,13 @@ int fprintf(FILE *file, const char *fmt, ...) {
 
 /* What went wrong, in the log, then stop. */
 void n64_fatal(const char *message, u32 a, u32 b) {
-    printf("FATAL: %s (0x%x, 0x%x)\n", message, a, b);
+    extern u32 gGlobalTimer;
+    extern s16 gCurrLevelNum, gCurrAreaIndex;
+    n64_report_begin();
+    n64_report("FATAL: %s (0x%x, 0x%x)", message, a, b);
+    n64_report("frame %u, level %d area %d", gGlobalTimer, gCurrLevelNum, gCurrAreaIndex);
+    n64_report_callers((u32) __builtin_frame_address(0));
+    if (sHeapEnd != NULL) { heap_report(); }
     __osDisableInt();
     while (TRUE) {}
 }
