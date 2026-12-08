@@ -317,7 +317,13 @@ void load_level_init_text(u32 arg) {
     }
 
     if (!gotAchievement) {
+#ifdef TARGET_N64
+        // the console's player is alone: vanilla's, the level stopped (PLAY_MODE_CHANGE_AREA) until the dialog
+        // closes (reset_dialog_render_state); Mario's freeze alone leaves him flying on in the wing cap's tower
+        level_set_transition(-1, NULL);
+#else
         //level_set_transition(-1, NULL);
+#endif
         create_dialog_box(dialogID);
         // since coop doesn't use timefreeze, freeze mario to preserve no input when there
         // is a dialog on screen when loading a new level
