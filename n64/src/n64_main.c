@@ -53,6 +53,22 @@ void n64_report_callers(u32 sp);
 extern u32 gGlobalTimer;
 extern s16 gCurrLevelNum, gCurrAreaIndex;
 
+/* A stopped thread's registers (their low words), at to ra, as libultra saved them. */
+static void report_registers(OSThread *t) {
+    static const char sNames[29][3] = { "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "t4", "t5",
+                                        "t6", "t7", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "t8", "t9", "gp",
+                                        "sp", "s8", "ra" };
+    u64 *regs = &t->context.at;
+    for (s32 i = 0; i < 29; i += 4) {
+        char line[64];
+        s32 length = 0;
+        for (s32 j = i; j < i + 4 && j < 29; j++) {
+            length += snprintf(line + length, sizeof(line) - length, "%s %08x  ", sNames[j], (u32) regs[j]);
+        }
+        n64_report("%s", line);
+    }
+}
+
 static void report_hang(void) {
     n64_report_begin();
     n64_report("HANG: no frame for 3 seconds; frame %u, level %d area %d", gGlobalTimer, gCurrLevelNum,
@@ -105,6 +121,7 @@ static void fault_thread(UNUSED void *arg) {
             n64_report("frame %u, level %d area %d; fpcsr %08x ra %08x sp %08x", gGlobalTimer, gCurrLevelNum,
                        gCurrAreaIndex, t->context.fpcsr, (u32) t->context.ra, (u32) t->context.sp);
             n64_report_callers((u32) t->context.sp);
+            report_registers(t);
             t->flags &= ~(OS_FLAG_FAULT | OS_FLAG_CPU_BREAK); /* reported once */
         }
     }
