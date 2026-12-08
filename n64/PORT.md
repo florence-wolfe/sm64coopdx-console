@@ -63,11 +63,13 @@ docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
 makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak), with sound. Options:
 `N64_AUDIO=0` for none, `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
 the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
-dialog of a locked one, or not reached; two aren't), each course (and PSS, twice) for 600 frames as its
-painting leads there, Mario running in circles and the camera turned all around, each logging the most
+dialog of a locked one, or not reached; two aren't), each course, then Bowser's courses and fights, the cap
+levels, WMotR, the aquarium and PSS (twice), for 600 frames each as its painting or entrance leads there, Mario running in circles and the camera turned all around, each logging the most
 of the frame's gfx pool and of the heap it used and its Mario objects, then out of the front door and
 back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
-MIO0 decoder.
+MIO0 decoder. That takes about 20 minutes in Ares; for a test of a few levels, `N64_AUTOPLAY_LEVELS="17 30"`
+visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star_exit`) does that 300 frames
+into each.
 
 In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went (the game's logic,
 drawing, the wait for the screen, the RSP and RDP's time with a frame and the RSP's part of it, and the
@@ -129,7 +131,10 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
   single player does (`n64/src/n64_main.c`), and does what coopdx's network update does for a player
   alone: an area is synced 10 frames after it loads, and the area timer counts frames but in a pause.
   Without that, objects on coopdx's area timer never moved (WF's bomps, rotating and tower platforms,
-  exclamation boxes, Koopa the Quick).
+  exclamation boxes, Koopa the Quick). Objects get sync IDs as on PC (coopdx's debug contexts are counted,
+  `n64/src/frame.c`): many behaviors take an ID of 0 for a sync event (Bowser's bombs exploded at once),
+  and a sync object's packet is 8 bytes, not 3000, since the console sends none. A level's entry dialog
+  stops the level as vanilla's does (`src/game/level_update.c`), where coopdx only takes Mario's input.
 - Changes to coopdx's own files are `TARGET_N64` blocks.
 
 ## Milestone 1: where it is
