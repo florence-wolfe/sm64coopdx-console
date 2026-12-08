@@ -9,7 +9,9 @@
 #define MEMORY_POOL_RIGHT 1
 
 #ifdef TARGET_N64
-#define GFX_POOL_SIZE        0x3000 // commands: 96kB (Vanilla: 6400, 50kB)
+// commands: 192kB (Vanilla: 6400, 50kB). The most a course's frame used in n64/src/autoplay.c's tour was
+// 97kB (DDD; BOB, WF 95kB): coopdx draws more, and each matrix is a float and a fixed-point copy.
+#define GFX_POOL_SIZE        0x6000
 #else
 #define GFX_POOL_SIZE      0x400000 //  4MB (Vanilla: 512kB)
 #endif

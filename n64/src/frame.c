@@ -12,6 +12,7 @@
 #include "game/save_file.h"
 #include "pc/utils/misc.h"
 #include "pc/debug_context.h"
+#include "game/game_init.h"
 
 u8 gRenderingInterpolated = 0;
 f32 gRenderingDelta = 1.0f;
@@ -41,6 +42,8 @@ void patch_scroll_targets_interpolated(f32 delta);
 static u32 sFrameStart;
 static u32 sFrameCycles, sPatchCycles, sFrames;
 static u32 sContextStart[CTX_MAX], sContextCycles[CTX_MAX];
+static u32 sGfxPeak; /* the most of the frame's gfx pool a frame used, display list and allocations */
+u32 gN64GfxPeak;     /* the same since n64/src/autoplay.c last cleared it */
 u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
 
 void debug_context_begin(enum DebugContext ctx) { sContextStart[ctx] = osGetCount(); }
@@ -48,17 +51,18 @@ void debug_context_end(enum DebugContext ctx) { sContextCycles[ctx] += osGetCoun
 bool debug_context_within(UNUSED enum DebugContext ctx) { return false; }
 
 static void frame_stats(void) {
-    extern u32 gMtxFixedCalls, gMtxFixedCycles, gFpuEmulated, gHeapUsed;
+    extern u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles, gFpuEmulated, gHeapUsed;
     u32 now = osGetCount();
     if (sFrameStart != 0) { sFrameCycles += now - sFrameStart; }
     sFrameStart = now;
     if (++sFrames == 60) {
         u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
-        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls %u us); fpu %u, heap %u\n",
+        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us); fpu %u, "
+               "heap %u, gfx %u\n",
                sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
                sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
-               gMtxFixedCycles / 60 / 47, gFpuEmulated, gHeapUsed);
-        sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedCycles = 0;
+               gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak);
+        sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = gMtxFixedCycles = sGfxPeak = 0;
         gN64ScriptCycles = gN64DisplayCycles = sContextCycles[CTX_LEVEL_SCRIPT] = 0;
     }
 }
@@ -96,6 +100,16 @@ void n64_frame_end(void) {
     patch_scroll_targets_interpolated(1.0f);
     gRenderingInterpolated = FALSE;
     sPatchCycles += osGetCount() - start;
+
+    u8 *poolEnd = (u8 *) (gGfxPool->buffer + GFX_POOL_SIZE);
+    if ((u8 *) gDisplayListHead > gGfxPoolEnd) { /* commands written over the frame's allocations */
+        void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
+        n64_fatal("the display list ran into the frame's allocations (list, allocations)",
+                  (u8 *) gDisplayListHead - (u8 *) gGfxPool->buffer, poolEnd - gGfxPoolEnd);
+    }
+    u32 used = (u8 *) gDisplayListHead - (u8 *) gGfxPool->buffer + (poolEnd - gGfxPoolEnd);
+    if (used > sGfxPeak) { sGfxPeak = used; }
+    if (used > gN64GfxPeak) { gN64GfxPeak = used; }
 }
 
 /* ---- coopdx's (src/pc/utils/misc.c, which is otherwise the PC's) ---- */

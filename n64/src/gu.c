@@ -26,15 +26,32 @@ void guMtxIdent(Mtx *m) {
 }
 
 /* A fixed-point copy of the float matrix at mtx (physical or virtual), in the frame's display list
- * memory: the decomp's guMtxF2L. Returns its physical address, for the RSP. */
-u32 gMtxFixedCalls, gMtxFixedCycles;
+ * memory: the decomp's guMtxF2L. Returns its physical address, for the RSP. A matrix loaded again in the
+ * same frame (each display list of an object part loads its part's) gets the copy it got the first time:
+ * remembered by its address and a checksum of its floats, so one changed in place is copied again. */
+u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles;
+
+#define MEMO_SIZE 1024 /* a power of 2 */
+static struct { u32 src, frame, sum, dst; } sMemo[MEMO_SIZE];
 
 uintptr_t n64_mtx_fixed(uintptr_t mtx) {
+    extern u32 gN64Frame; /* n64/src/frame.c */
     u32 start = osGetCount();
     gMtxFixedCalls++;
     Mtx *src = (Mtx *) (mtx | 0x80000000);
+    u32 sum = 0;
+    for (u32 *w = (u32 *) src->m; w < (u32 *) src->m + 16; w++) { sum = (sum << 1 | sum >> 31) ^ *w; }
+    u32 slot = ((u32) src >> 3) & (MEMO_SIZE - 1);
+    for (s32 probe = 0; probe < 8; probe++, slot = (slot + 1) & (MEMO_SIZE - 1)) {
+        if (sMemo[slot].frame != gN64Frame) { break; } /* free this frame */
+        if (sMemo[slot].src == (u32) src && sMemo[slot].sum == sum) {
+            gMtxFixedCycles += osGetCount() - start;
+            return sMemo[slot].dst;
+        }
+    }
     Mtx_Fixed *dst = alloc_display_list(sizeof(Mtx_Fixed));
     if (dst == NULL) { return mtx; }
+    gMtxFixedConverted++;
     s32 *ints = &dst->m[0][0];
     s32 *fracs = &dst->m[2][0];
     for (s32 r = 0; r < 4; r++) {
@@ -44,6 +61,12 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
             *ints++ = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
             *fracs++ = ((a << 16) & 0xFFFF0000) | (b & 0xFFFF);
         }
+    }
+    if (sMemo[slot].frame != gN64Frame) { /* remembered if the probe ended at a free slot */
+        sMemo[slot].src = (u32) src;
+        sMemo[slot].frame = gN64Frame;
+        sMemo[slot].sum = sum;
+        sMemo[slot].dst = VIRTUAL_TO_PHYSICAL(dst);
     }
     gMtxFixedCycles += osGetCount() - start;
     return VIRTUAL_TO_PHYSICAL(dst);
