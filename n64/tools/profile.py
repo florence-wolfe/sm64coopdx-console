@@ -7,8 +7,9 @@ at each log line matching it and each is counted on its own (say "autoplay: to c
 the test build's tour); samples are logged 1024 at a time, so a section's edges are a second off. Under
 each function, the functions its samples' return addresses are in, other than itself: for one that calls
 none (memcpy, memset), its callers. With FUNCTION, its most sampled addresses too, for
-`mips-linux-gnu-addr2line -e ELF`."""
+`mips-linux-gnu-addr2line -e ELF`. PROFILE_TAG=d counts only the game thread's samples while it draws, g its others."""
 import bisect
+import os
 import re
 import sys
 
@@ -37,6 +38,9 @@ for line in open(sys.argv[2], errors="replace"):
         counts, callers, pcs = sections[-1][1], sections[-1][2], sections[-1][3]
         for word in line.split()[1:]:
             pc, _, ra = word.partition(":")
+            ra, _, tag = ra.partition(":")
+            if os.environ.get("PROFILE_TAG") and tag != os.environ["PROFILE_TAG"]:
+                continue
             n = name(int(pc, 16))
             counts[n] = counts.get(n, 0) + 1
             if n == within:

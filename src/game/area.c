@@ -447,6 +447,10 @@ void play_transition_after_delay(s16 transType, s16 time, u8 red, u8 green, u8 b
 }
 
 void render_game(void) {
+#ifdef N64_PROFILE
+    extern u8 gN64ProfileDrawing; // n64/src/profile.c
+    gN64ProfileDrawing = TRUE;
+#endif
     dynos_update_gfx();
     if (gCurrentArea != NULL && !gWarpTransition.pauseRendering) {
         geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor);
@@ -517,6 +521,9 @@ void render_game(void) {
 
     gViewportOverride = NULL;
     gViewportClip = NULL;
+#ifdef N64_PROFILE
+    gN64ProfileDrawing = FALSE;
+#endif
 }
 
 void get_area_minimum_y(u8* hasMinY, f32* minY) {

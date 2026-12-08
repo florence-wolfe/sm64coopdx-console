@@ -70,10 +70,12 @@ back every 300 frames, with the heap logged. It also logs a checksum of each seg
 MIO0 decoder.
 
 In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went (the game's logic,
-drawing, the wait for the screen, and the RSP and RDP's time with a frame). `N64_PROFILE=1` adds a
-sampling profiler (`n64/src/profile.c`): `python3 n64/tools/profile.py SYMBOLS LOG "autoplay: to course"`
-lists the functions taking the CPU's time in each part of the test build's tour, with their callers and,
-for one function, its hottest addresses (its build has line numbers for `mips-linux-gnu-addr2line`). When the game stops,
+drawing, the wait for the screen, the RSP and RDP's time with a frame and the RSP's part of it, and the
+audio tasks'). `N64_PROFILE=1` adds a sampling profiler (`n64/src/profile.c`): `python3
+n64/tools/profile.py SYMBOLS LOG "autoplay: to course"` lists the functions taking the CPU's time in each
+part of the test build's tour, with their callers and, for one function, its hottest addresses (its
+build has line numbers for `mips-linux-gnu-addr2line`); `PROFILE_TAG=d` counts only the game's drawing,
+`PROFILE_TAG=g` the rest of its thread (the logic). When the game stops,
 it says why on the screen as well as in the log (`n64/src/report.c`), so a photo of a freeze is enough to
 find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds: the
 RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, with the heap's map and
@@ -130,18 +132,27 @@ the `.eeprom` Ares keeps next to its ROM for a fresh save). Ares's timing is onl
 Not yet tried on a console.
 
 Open:
-- **The RSP and RDP** take longer than a frame where a course draws the most (in Ares, BOB 40-57 ms,
-  DDD 54, TTM 43; the castle 11-14), as the CPU's drawing does there: both scale with what's drawn.
-  Ares's RDP timing is approximate, so this wants measuring on a console before changing what's sent.
-- **The courses' frame rate.** In the tour, in Ares, with sound: the castle 29 fps on average; BOB 20,
-  WF, CCM, DDD, SL and TTM 22-23, JRB, LLL, THI and RR 24-25 (their worst seconds 55-70 ms a frame);
-  the rest 26-30. Sound costs the heavy courses 3-4 fps (the audio thread's 3.5 ms a frame and the
-  RSP's audio task). Done so far, each
-  measured with the profiler: vanilla's level bounds (coopdx's 64x64 collision cells, cleared every
-  frame, took 10-17% of the CPU), each node's matrix made fixed point once from the matrix stack
-  instead of a float copy converted at each load, vanilla's affine `mtxf_mul`, no copying or scaling by
-  1 in `mtxf_scale_vec3f`. What's left is spread out: the scene graph (objects, coopdx's bones, the
-  master list), collision (`find_floor`, coopdx's in floats), object updates. A frame's gfx pool is
+- **Sound hangs Ares now and then.** About once in two to four full tours of the test build (more
+  often with the profiler), the RSP stops finishing its tasks while the graphics task yields to an
+  audio one: the audio task runs wild (its microcode walks past its command list) or the graphics task
+  stays mid-yield. Never without sound, which never yields. Ruled out: the scheduler (every audio task
+  starts one vblank after it's sent, none on a running RSP or a list being written), the microcode
+  images, the command lists' ranges, the cache writebacks, the boot. The graphics task takes 20-40 ms
+  here, so it yields at nearly every vblank, where vanilla's rarely do; whether a console does this
+  too isn't known. Not yielding (audio after graphics) would avoid it, at the risk of late audio in
+  the heaviest views.
+- **The courses' frame rate.** In the tour, in Ares, with sound: the castle 29 fps on average; BOB,
+  WF, CCM, DDD and TTM 24, JRB, LLL, WDW, THI and RR 25-26, the rest 28-30. The heavy views are each
+  course's first seconds, the whole course in sight (230-440 objects' and parts' matrices, 50 ms a
+  frame); the rest is mostly 30 fps. There the CPU's drawing takes 22-28 ms and its logic 13-24, and the
+  RSP 30-40 ms (it ends within tens of microseconds of the RDP, so the RSP is what takes the time).
+  Done so far, each measured with the profiler: vanilla's level bounds (coopdx's 64x64 collision cells,
+  cleared every frame, took 10-17% of the CPU), each node's matrix made fixed point once from the
+  matrix stack, vanilla's affine `mtxf_mul`, no copying or scaling by 1 in `mtxf_scale_vec3f`, no
+  per-object state lists (coopdx's reset of the RSP's and RDP's state for each object, in every layer:
+  700 of BOB's 935 matrix loads), a shadow's trigonometry once. What's left is spread out, mostly
+  memory stalls on scene graph nodes and objects: the scene graph's walk and matrices, shadows (a floor
+  search and vertices for each, 20% of drawing), object updates, `find_floor`. A frame's gfx pool is
   192 KB, twice the most a course used in the tour (DDD's 97 KB).
 - RR fills the object pool (240, as vanilla's): what spawns past it doesn't.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
