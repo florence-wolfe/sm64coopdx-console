@@ -320,6 +320,14 @@ void display_and_vsync(void) {
     profiler_log_thread5_time(AFTER_DISPLAY_LISTS);
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);
     osViSwapBuffer((void *) PHYSICAL_TO_VIRTUAL(gPhysicalFrameBuffers[sCurrFBNum]));
+#ifdef TARGET_N64
+    // the screen starts blank (thread1_idle); vanilla's entry script unblanks it (BLACKOUT), coopdx's doesn't
+    static u8 sUnblanked = FALSE;
+    if (!sUnblanked) {
+        osViBlack(FALSE);
+        sUnblanked = TRUE;
+    }
+#endif
     profiler_log_thread5_time(THREAD5_END);
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);
     if (++sCurrFBNum == 3) {
