@@ -91,6 +91,33 @@ RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, 
 its big blocks). Each gives the return addresses found on the stack, innermost first (stale ones
 included); `mips-linux-gnu-nm -n` of the ELF names them.
 
+### The benchmark, against vanilla
+
+`N64_AUTOPLAY=1 N64_AUTOPLAY_LEVELS="9 24 5 22 23 36 17"` tours BOB, WF, CCM, LLL, DDD, TTM and BitDW, 600
+frames each, the same input each time. `n64/bench/vanilla.patch` gives the decomp (`build/decomp-check`, built
+with IDO as vanilla was: `make VERSION=us COMPARE=0`) the same log and tour, from the boot through the file
+select. On a console, `sc64deployer upload --save-type eeprom4k ROM`, reset, and `sc64deployer debug --isv
+0x03FF0000 > LOG`; `python3 n64/tools/bench.py LOG` averages each course: fps, the CPU's logic and drawing, the
+RSP's time and the RSP and RDP's, and the RDP's counters (pipeline, TMEM loading, command buffer, on a console
+only). Ares's CPU times are close to a console's, its RDP takes no time.
+
+On a console, December 2026 (ms a frame, vanilla / this port):
+
+| Course | fps | Logic | Drawing | RSP | RSP + RDP | TMEM |
+|---|---|---|---|---|---|---|
+| BOB | 28.9 / 23.4 | 7.9 / 15.6 | 11.0 / 15.6 | 20.4 / 28.6 | 21.4 / 29.1 | 1.5 / 2.6 |
+| WF | 28.4 / 25.0 | 7.3 / 9.1 | 9.9 / 19.9 | 14.6 / 23.0 | 18.8 / 26.9 | 1.3 / 2.4 |
+| CCM | 29.1 / 25.8 | 6.0 / 7.7 | 10.0 / 18.0 | 18.1 / 25.2 | 20.7 / 26.2 | 1.2 / 2.2 |
+| LLL | 28.9 / 24.8 | 7.1 / 10.3 | 8.6 / 16.5 | 13.0 / 20.7 | 17.6 / 24.2 | 1.1 / 2.1 |
+| DDD | 28.6 / 22.2 | 5.1 / 11.9 | 9.6 / 20.7 | 13.9 / 26.0 | 20.4 / 34.4 | 1.4 / 3.6 |
+| TTM | 28.3 / 24.1 | 7.4 / 13.5 | 10.6 / 17.4 | 14.6 / 25.1 | 18.4 / 26.5 | 0.9 / 2.3 |
+| BitDW | 30.0 / 29.9 | 4.2 / 7.5 | 6.2 / 12.0 | 11.6 / 14.3 | 12.9 / 15.6 | 0.6 / 1.3 |
+| Castle | 30.0 / 30.0 | 4.0 / 4.2 | 7.5 / 6.9 | 11.7 / 13.0 | 18.5 / 21.0 | 0.6 / 0.7 |
+
+The castle is vanilla's; the courses, with their objects, cost more in all of it. In a BOB frame of the
+same triangles and vertices (1830 and 3058 against 1845 and 3094), this port's display list changes the
+RSP's and RDP's state two and a half times as often (combiner, texture, geometry and render mode).
+
 ## How the console build works
 
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
