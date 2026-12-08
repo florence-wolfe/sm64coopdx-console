@@ -123,15 +123,21 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
 
 Checked in Ares (the Expansion Pak's 8 MB): it boots into the castle grounds with a fresh save, plays the
 intro (Peach's letter, Lakitu's flight and dialog), and Mario runs and jumps. 30 fps (two vblanks a
-frame) in the grounds and inside the castle; 20 fps while dialog text is on screen, which draws each
-character with its own matrix. In the grounds a frame is about 9.6 ms of game logic and 20 ms of drawing,
-so the margin is thin, and Ares's timing is only close to a console's. Not yet tried on a console.
+frame) in the grounds and inside the castle, dialog text included; a castle frame is 2-14 ms of game
+logic and 6-9 ms of drawing, and the RSP and RDP take 11-14 ms with it. The pause menu pauses, resumes
+and exits a course; a saved star is in the EEPROM at the next start (the test build saves one: delete
+the `.eeprom` Ares keeps next to its ROM for a fresh save). Ares's timing is only close to a console's.
+Not yet tried on a console.
 
 Open:
-- **Sound** is off. The RSP audio task is restored (`src/audio/external.c`, `N64_AUDIO=1`), but with it
-  something overwrites heap memory (the castle's graph nodes, with sample-like values), and it moves
-  when the timing does. Its commands only name the audio heap, and a task with just its first command
-  doesn't cause it. Audio also costs about 3.5 ms of CPU a frame, more than the margin.
+- **Sound** is off. The RSP audio task is restored (`src/audio/external.c`, `N64_AUDIO=1`). coopdx made
+  `wait_for_audio_frames` return at once (on PC it would wait forever), so `audio_reset_session`
+  repurposed the audio memory under frames still being made and played: it waits again in audio
+  builds. The audio thread still faults in its first second (the test build: `reclaim_notes`, a note's
+  layer pointer bad, at frame 20). Audio also costs about 3.5 ms of CPU a frame.
+- **The RSP and RDP** take longer than a frame where a course draws the most (in Ares, BOB 40-57 ms,
+  DDD 54, TTM 43; the castle 11-14), as the CPU's drawing does there: both scale with what's drawn.
+  Ares's RDP timing is approximate, so this wants measuring on a console before changing what's sent.
 - **The courses' frame rate.** In the tour, in Ares: the castle 29 fps on average, BOB, WF, JRB, CCM,
   LLL, DDD, TTM and THI 24-25 (their worst seconds 50-60 ms a frame), the rest 27-30. Done so far, each
   measured with the profiler: vanilla's level bounds (coopdx's 64x64 collision cells, cleared every
@@ -143,4 +149,4 @@ Open:
 - RR fills the object pool (240, as vanilla's): what spawns past it doesn't.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
-- The Rumble Pak and the EEPROM are untested; the file select and pause menus too.
+- The Rumble Pak is untested, and the file select (the game starts in file 1).
