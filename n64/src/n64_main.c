@@ -127,6 +127,10 @@ void n64_crash_init(void) {
     osCreateMesgQueue(&sFaultQueue, sFaultMesgs, ARRAY_COUNT(sFaultMesgs));
     osCreateThread(&sFaultThread, 2, fault_thread, NULL, sFaultStack + ARRAY_COUNT(sFaultStack), 127);
     osStartThread(&sFaultThread);
+#ifdef N64_PROFILE
+    void n64_profile_init(void); /* n64/src/profile.c */
+    n64_profile_init();
+#endif
 }
 
 void n64_game_init(void) {

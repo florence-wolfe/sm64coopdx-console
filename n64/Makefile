@@ -28,6 +28,11 @@ endif
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
 endif
+# N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
+# n64/tools/profile.py).
+ifeq ($(N64_PROFILE),1)
+  DEFINES += N64_PROFILE=1
+endif
 
 #==============================================================================#
 # Tools                                                                        #
@@ -68,7 +73,8 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-BUILD_DIR := build/n64$(if $(filter 1,$(N64_AUDIO)),-audio)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)
+OPTIONS := $(if $(filter 1,$(N64_AUDIO)),-audio)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)
+BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
 LD_SCRIPT := $(N64)/sm64.ld
@@ -157,6 +163,10 @@ ARCH_CFLAGS := -G 0 -mno-shared -march=vr4300 -mfix4300 -mabi=32 -mhard-float -m
                -fno-stack-protector -fno-common -fno-zero-initialized-in-bss -fno-PIC -mno-abicalls \
                -fno-strict-aliasing -fno-inline-functions -ffreestanding -fwrapv -fno-builtin
 OPT_FLAGS := -O2
+# profiling: line numbers for n64/tools/profile.py's addresses (the code is the same)
+ifeq ($(N64_PROFILE),1)
+  OPT_FLAGS += -g
+endif
 # Undeclared functions are errors: one returning a float or a 64-bit value would read the wrong registers.
 GAME_CFLAGS  = $(OPT_FLAGS) $(TARGET_CFLAGS) $(ARCH_CFLAGS) -std=gnu11 -Werror=implicit-function-declaration \
                $(GAME_INC) -include $(N64)/port.h

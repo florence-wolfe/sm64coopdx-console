@@ -276,18 +276,24 @@ int strncmp(const char *a, const char *b, size_t n) {
  * snprintf keeps its limit where the output function can see it: not reentrant, which the game's
  * threads don't need (they don't format at the same time). */
 
-static char *sLimit;
+/* Where the output goes and where it must stop. _Printf hands its output function back whatever pointer
+ * it returned, so this travels as one, per call: threads can format at once (n64/src/profile.c). */
+struct Limited {
+    char *pos, *limit;
+};
 
-static char *prout_limited(char *dst, const char *src, size_t count) {
-    size_t room = sLimit - dst;
+static char *prout_limited(char *state, const char *src, size_t count) {
+    struct Limited *out = (struct Limited *) state;
+    size_t room = out->limit - out->pos;
     if (count > room) { count = room; }
-    memcpy(dst, src, count);
-    return dst + count;
+    memcpy(out->pos, src, count);
+    out->pos += count;
+    return state;
 }
 
 int vsnprintf(char *dst, size_t size, const char *fmt, va_list args) {
-    sLimit = size > 0 ? dst + size - 1 : dst;
-    s32 written = _Printf(prout_limited, dst, fmt, args);
+    struct Limited out = { dst, size > 0 ? dst + size - 1 : dst };
+    s32 written = _Printf(prout_limited, (char *) &out, fmt, args);
     if (size > 0) {
         dst[written < 0 ? 0 : (size_t) written < size - 1 ? (size_t) written : size - 1] = '\0';
     }

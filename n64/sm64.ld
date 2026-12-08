@@ -215,6 +215,19 @@ SECTIONS
     RAM_SEG(goddard)
     RAM_SEG(gd_dynlists)
 
+    /* line numbers for profile builds (-g, n64/Makefile); not loaded, so not in the ROM */
+    .debug_info 0 : { *(.debug_info) }
+    .debug_abbrev 0 : { *(.debug_abbrev) }
+    .debug_line 0 : { *(.debug_line) }
+    .debug_line_str 0 : { *(.debug_line_str) }
+    .debug_str 0 : { *(.debug_str) }
+    .debug_aranges 0 : { *(.debug_aranges) }
+    .debug_ranges 0 : { *(.debug_ranges) }
+    .debug_rnglists 0 : { *(.debug_rnglists) }
+    .debug_loc 0 : { *(.debug_loc) }
+    .debug_loclists 0 : { *(.debug_loclists) }
+    .debug_frame 0 : { *(.debug_frame) }
+
     /DISCARD/ :
     {
         *(*);
