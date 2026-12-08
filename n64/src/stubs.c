@@ -27,6 +27,9 @@
 #include "pc/mods/mods.h"
 #include "pc/network/network.h"
 #include "pc/network/lag_compensation.h"
+#include "pc/network/sync_object.h"
+#include "game/level_update.h"
+#include "object_fields.h"
 #include "pc/network/packets/packet.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/smlua_hooks.h"
@@ -246,7 +249,11 @@ void network_forget_all_reliable_from(UNUSED u8 localIndex) {}
  * frames after it's set up, and the player alone in it then has it synced; the area timer counts the
  * game's frames but in a single player's pause. Objects on the area timer (thwomps, platforms, Koopa the
  * Quick's race) move only while their area is synced and their timer behind it (cur_obj_update). And the
- * sync objects an area's change forgot are freed a few frames later (sync_objects_update). */
+ * sync objects an area's change forgot are freed a few frames later (sync_objects_update).
+ * In play or paused, what network_update_objects does but send (src/pc/network/packets/packet_object.c, not
+ * the console's): a sync object whose object is gone is forgotten, and each one's owner set, which many
+ * behaviors ask (sync_object_is_owned_locally) before what only the owner does. A player alone owns them
+ * all; unset, none was owned (Klepto dropped his star but still held it). */
 static s32 sAreaFrames;
 void network_on_init_area(void) {
     sAreaFrames = 0;
@@ -265,6 +272,16 @@ void n64_network_update(void) { /* src/game/game_init.c, each frame */
     }
     if (!network_check_singleplayer_pause()) {
         gNetworkAreaTimer++;
+    }
+    if (sCurrPlayMode == PLAY_MODE_NORMAL || sCurrPlayMode == PLAY_MODE_PAUSED) {
+        for (struct SyncObject *so = sync_object_get_first(); so != NULL; so = sync_object_get_next()) {
+            if (so->o == NULL) { continue; }
+            if (so->o->oSyncID != so->id) {
+                sync_object_forget(so->id);
+                continue;
+            }
+            so->owned = sync_object_should_own(so->id);
+        }
     }
     sync_objects_update();
 }

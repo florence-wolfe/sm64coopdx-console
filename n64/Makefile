@@ -26,7 +26,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario).
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1

@@ -20,6 +20,8 @@
 #include "game/save_file.h"
 #include "course_table.h"
 #include "pc/network/network_player.h"
+#include "pc/network/sync_object.h"
+#include "game/interaction.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -264,6 +266,29 @@ static void get_king_bobomb_star(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=klepto (in SSL's first act): the sync objects a player alone owns (all of them), then
+ * Klepto punched, which drops his star: 30 frames later, what he holds and whether the star is out. */
+static void hit_klepto(u32 t) {
+    static struct Object *sKlepto;
+    if (t == 300) {
+        s32 count = 0, owned = 0;
+        for (struct SyncObject *so = sync_object_get_first(); so != NULL; so = sync_object_get_next()) {
+            count++;
+            owned += sync_object_is_owned_locally(so->id);
+        }
+        printf("autoplay: %d sync objects, %d owned\n", count, owned);
+        sKlepto = find_object(bhvKlepto);
+        if (sKlepto == NULL) { printf("autoplay: no Klepto\n"); return; }
+        printf("autoplay: Klepto holds %d; punched\n", sKlepto->oAnimState);
+        sKlepto->oInteractStatus = INT_STATUS_INTERACTED | ATTACK_PUNCH;
+    }
+    if (t == 330 && sKlepto != NULL) {
+        printf("autoplay: Klepto holds %d (nothing is %d), action %d; star %s\n", sKlepto->oAnimState,
+               KLEPTO_ANIM_STATE_HOLDING_NOTHING, sKlepto->oAction,
+               find_object(bhvStarSpawnCoordinates) != NULL ? "out" : "not out");
+    }
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -304,6 +329,9 @@ static void tour_courses(OSContPad *pad) {
     if (t == 300) { do_in_course(); }
 #ifdef N64_AUTOPLAY_DO_star
     if (t >= 240) { get_king_bobomb_star(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_klepto
+    hit_klepto(t);
 #endif
     if (t < 240) {
         if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }

@@ -70,7 +70,8 @@ back every 300 frames, with the heap logged. It also logs a checksum of each seg
 MIO0 decoder. That takes about 20 minutes in Ares; for a test of a few levels, `N64_AUTOPLAY_LEVELS="17 30"`
 visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star_exit`) does that 300 frames
 into each; `N64_AUTOPLAY_DO=star`, in BOB, gets King Bob-omb's star as a player does (him beaten, his dialog,
-the star's cutscene, the star, the dance, the save and the castle). `N64_AUTOPLAY_CHARACTER=1` plays as Luigi (2 Toad,
+the star's cutscene, the star, the dance, the save and the castle); `N64_AUTOPLAY_DO=klepto`, in SSL's first
+act, logs the sync objects owned and punches Klepto, who should drop his star. `N64_AUTOPLAY_CHARACTER=1` plays as Luigi (2 Toad,
 3 Waluigi, 4 Wario).
 
 The game logs to the IS-Viewer (Ares shows it; a SummerCart64 can pass it to a computer, the ROM's
@@ -147,7 +148,11 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
   Without that, objects on coopdx's area timer never moved (WF's bomps, rotating and tower platforms,
   exclamation boxes, Koopa the Quick). Objects get sync IDs as on PC (coopdx's debug contexts are counted,
   `n64/src/frame.c`): many behaviors take an ID of 0 for a sync event (Bowser's bombs exploded at once),
-  and a sync object's packet is 8 bytes, not 3000, since the console sends none. A level's entry dialog
+  and a sync object's packet is 8 bytes, not 3000, since the console sends none. Each frame, as
+  coopdx's object update does but for sending, a sync object whose object is gone is forgotten and each
+  one's owner set (`n64/src/stubs.c`): behaviors do what only the owner does when they own their object
+  (`sync_object_is_owned_locally`), and a player alone owns them all (unset, Klepto dropped his star and
+  still held it). A level's entry dialog
   stops the level as vanilla's does (`src/game/level_update.c`), where coopdx only takes Mario's input.
 - Changes to coopdx's own files are `TARGET_N64` blocks.
 
