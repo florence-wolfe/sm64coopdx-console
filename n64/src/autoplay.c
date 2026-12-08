@@ -168,16 +168,24 @@ static void warp_to(s16 level, s16 area, s16 node) {
     set_play_mode(sWarpDest.type == WARP_TYPE_CHANGE_LEVEL ? PLAY_MODE_CHANGE_LEVEL : PLAY_MODE_CHANGE_AREA);
 }
 
-/* Each course for 600 frames, from where its painting leads: A for the act select and the first dialogs,
+/* Each course, then Bowser's courses and fights, the cap and secret levels, for 600 frames each, from where
+ * its painting or entrance leads: A for the act select and the first dialogs,
  * then Mario running in circles and the camera turned (C right) every 40 frames, so it looks all around,
  * but for a pause (pause_course);
  * each logs the most of the frame's gfx pool (n64/src/frame.c) and the heap it used, and the Mario objects
  * there (one, or the one of each connected player). PSS twice, as a player reloading it. Then back into
  * the castle, through its front door's node. */
 #define COURSE_FRAMES 600
+#ifdef N64_AUTOPLAY_LEVELS
+/* A test of a few levels (n64/Makefile's N64_AUTOPLAY_LEVELS): only those, from the boot. */
+static const u8 sCourses[] = { N64_AUTOPLAY_LEVELS };
+#define LEVELS_START 200
+#else
 static const u8 sCourses[] = { LEVEL_BOB, LEVEL_WF,  LEVEL_JRB, LEVEL_CCM, LEVEL_BBH, LEVEL_HMC, LEVEL_LLL, LEVEL_SSL,
-                               LEVEL_DDD, LEVEL_SL,  LEVEL_WDW, LEVEL_TTM, LEVEL_THI, LEVEL_TTC, LEVEL_RR,  LEVEL_PSS,
-                               LEVEL_PSS };
+                               LEVEL_DDD, LEVEL_SL,  LEVEL_WDW, LEVEL_TTM, LEVEL_THI, LEVEL_TTC, LEVEL_RR,
+                               LEVEL_BITDW, LEVEL_BOWSER_1, LEVEL_BITFS, LEVEL_BOWSER_2, LEVEL_BITS, LEVEL_BOWSER_3,
+                               LEVEL_TOTWC, LEVEL_COTMC, LEVEL_VCUTM, LEVEL_WMOTR, LEVEL_SA, LEVEL_PSS, LEVEL_PSS };
+#endif
 
 static void log_marios(const char *when) {
     s32 total = 0;
@@ -211,6 +219,20 @@ static void pause_course(OSContPad *pad, u32 u, bool exitCourse) {
     }
 }
 
+/* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
+ * as collecting one makes it (back to the castle, through the transitions). */
+static void do_in_course(void) {
+#ifdef N64_AUTOPLAY_DO_metal
+    gMarioStates[0].flags |= MARIO_METAL_CAP | MARIO_CAP_ON_HEAD;
+    gMarioStates[0].capTimer = 1800;
+    printf("autoplay: metal cap, frame %u\n", gGlobalTimer);
+#endif
+#ifdef N64_AUTOPLAY_DO_star_exit
+    level_trigger_warp(&gMarioStates[0], WARP_OP_STAR_EXIT);
+    printf("autoplay: star exit, frame %u\n", gGlobalTimer);
+#endif
+}
+
 static void tour_courses(OSContPad *pad) {
     extern u32 gN64GfxPeak; /* n64/src/frame.c */
     static s32 sCourse = -1;
@@ -234,6 +256,7 @@ static void tour_courses(OSContPad *pad) {
     }
     u32 t = gGlobalTimer - sWarped;
     if (t == 240) { log_marios("arrived"); }
+    if (t == 300) { do_in_course(); }
     if (t < 240) {
         if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
     } else if (t >= 400 && t < 520) {
@@ -262,6 +285,13 @@ static void test_save(void) {
 }
 
 void n64_autoplay(OSContPad *pad) {
+#ifdef N64_AUTOPLAY_LEVELS
+    pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
+    pad->stick_x = pad->stick_y = 0;
+    if (gGlobalTimer == LEVELS_START) { sTourDone = TRUE; }
+    tour_courses(pad);
+    return;
+#endif
     switch_levels();
     u32 i = 0;
     while (gGlobalTimer >= sScript[i].until) { i++; }

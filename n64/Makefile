@@ -24,9 +24,16 @@ N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
   DEFINES += N64_AUDIO=1
 endif
-# N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator.
+# N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
+# of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
+# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each.
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
+  comma := ,
+  empty :=
+  space := $(empty) $(empty)
+  AUTOPLAY_CFLAGS := $(if $(N64_AUTOPLAY_LEVELS),-DN64_AUTOPLAY_LEVELS=$(subst $(space),$(comma),$(strip $(N64_AUTOPLAY_LEVELS)))) \
+                     $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1)
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).
@@ -409,7 +416,12 @@ $(ROM): $(ELF)
 # Compile everything, keep going, and list what fails: the port's to-do list.
 compile-check: $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 
-.PHONY: all clean default compile-check
+# The test build's options aren't in its file names: its script is compiled each time.
+$(BUILD_DIR)/$(N64)/src/autoplay.o: GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
+$(BUILD_DIR)/$(N64)/src/autoplay.o: FORCE
+FORCE:
+
+.PHONY: all clean default compile-check FORCE
 .SECONDARY:
 MAKEFLAGS += --no-builtin-rules
 -include $(DEP_FILES)
