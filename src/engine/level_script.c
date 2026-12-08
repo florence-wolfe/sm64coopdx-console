@@ -359,6 +359,10 @@ static void level_cmd_clear_level(void) {
     clear_objects();
     clear_area_graph_nodes();
     clear_areas();
+#ifdef TARGET_N64
+    extern u8 gN64ShowFrameNow; // src/game/game_init.c
+    gN64ShowFrameNow = TRUE;
+#endif
 
     sCurrentCmd = CMD_NEXT;
 }

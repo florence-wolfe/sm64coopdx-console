@@ -54,6 +54,9 @@ struct MarioAnimation gDemo = { 0 };
 u32 gGlobalTimer = 0;
 
 static u16 sCurrFBNum = 0;
+#ifdef TARGET_N64
+u8 gN64ShowFrameNow; // set by the level script's CLEAR_LEVEL (src/engine/level_script.c)
+#endif
 u16 frameBufferIndex = 0;
 void (*gGoddardVblankCallback)(void) = NULL;
 struct Controller *gPlayer1Controller = &gControllers[0];
@@ -336,6 +339,17 @@ void display_and_vsync(void) {
     if (++frameBufferIndex == 3) {
         frameBufferIndex = 0;
     }
+#ifdef TARGET_N64
+    // A frame is shown the next one, once the RDP has drawn it. The one a level's end draws (the screen in
+    // its transition's color) is shown as soon as it's drawn: the next one loads the next level, a long
+    // frame the screen would show the transition's last (Mario's head, a star) through.
+    if (gN64ShowFrameNow) {
+        gN64ShowFrameNow = FALSE;
+        osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_BLOCK);
+        osViSwapBuffer((void *) PHYSICAL_TO_VIRTUAL(gPhysicalFrameBuffers[sCurrFBNum]));
+        osSendMesg(&D_80339CB8, D_80339BEC, OS_MESG_NOBLOCK); // for the next frame's wait for it
+    }
+#endif
     gGlobalTimer++;
 }
 
