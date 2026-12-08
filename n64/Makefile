@@ -104,10 +104,10 @@ ULTRA_S_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.s))
 GODDARD_C_FILES := $(foreach dir,$(GODDARD_SRC_DIRS),$(wildcard $(dir)/*.c))
 
 # libultra's matrix functions make the console's float matrices (n64/src/gu.c), so they're built with the
-# game; the ones that write fixed point directly aren't used.
+# game; the ones that write fixed point directly aren't used. Its string functions are n64/src/libc.c's.
 GU_C_FILES    := $(addprefix $(N64)/lib/src/,guOrthoF.c guPerspectiveF.c guRotateF.c guScaleF.c guTranslateF.c \
                    guLookAtRef.c)
-ULTRA_C_FILES := $(filter-out $(GU_C_FILES) $(N64)/lib/src/guMtxF2L.c,$(ULTRA_C_FILES))
+ULTRA_C_FILES := $(filter-out $(GU_C_FILES) $(N64)/lib/src/guMtxF2L.c $(N64)/lib/src/string.c,$(ULTRA_C_FILES))
 ULTRA_S_FILES := $(filter-out $(addprefix $(N64)/lib/asm/,guMtxF2L.s guScale.s guTranslate.s),$(ULTRA_S_FILES))
 C_FILES       += $(GU_C_FILES)
 

@@ -1,6 +1,7 @@
 /* The console's frame (src/pc/pc_main.c's on PC). coopdx's game draws each frame as it was the frame
  * before, then patches its display list toward the current one for each frame the PC shows
- * (patch_interpolations); the console shows one a game frame, the current: the patch at delta 1. */
+ * (patch_interpolations). The console shows one a game frame, the current: its scene drawing draws
+ * that (src/game/rendering_graph_node.c), and the rest is patched at delta 1. */
 #include <ultra64.h>
 #include <math.h>
 #include <stdio.h>
@@ -82,7 +83,6 @@ void n64_frame_end(void) {
     if (gSkipInterpolationTitleScreen) { return; }
     u32 start = osGetCount();
     gRenderingInterpolated = TRUE;
-    patch_mtx_interpolated(1.0f);
     patch_screen_transition_interpolated(1.0f);
     patch_title_screen_interpolated(1.0f);
     patch_dialog_interpolated(1.0f);

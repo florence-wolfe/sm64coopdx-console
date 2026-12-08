@@ -36,9 +36,12 @@
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "pc/lua/utils/smlua_text_utils.h"
 
-/* ---- settings: coopdx's defaults (src/pc/configfile.c) ---- */
+/* ---- settings: coopdx's defaults (src/pc/configfile.c), but where noted ---- */
 
-unsigned int configDrawDistance = 6;
+/* Vanilla's draw distance (1x), not coopdx's default, "infinite" (6): that culls nothing far away and
+ * moves the far plane so far the projection's normalization (gSPPerspNormalize) underflows on the
+ * console. */
+unsigned int configDrawDistance = 1;
 bool configFadeoutDistantSounds = false;
 unsigned int configSoundOutput = 0;
 unsigned int configEnableRomhackCamera = 0;

@@ -145,8 +145,41 @@ void *realloc(void *p, size_t size) {
 
 /* ---- strings ---- */
 
+/* By words where the addresses allow: coopdx copies and clears matrices (64 bytes) and display list
+ * memory all the time. (libultra's memcpy, n64/lib/src/string.c, goes a byte at a time.) */
+void *memcpy(void *dst, const void *src, size_t n) {
+    u8 *d = dst;
+    const u8 *s = src;
+    if ((((uintptr_t) d | (uintptr_t) s) & 3) == 0) {
+        for (; n >= 16; n -= 16, d += 16, s += 16) {
+            u32 a = ((const u32 *) s)[0], b = ((const u32 *) s)[1], c = ((const u32 *) s)[2], e = ((const u32 *) s)[3];
+            ((u32 *) d)[0] = a;
+            ((u32 *) d)[1] = b;
+            ((u32 *) d)[2] = c;
+            ((u32 *) d)[3] = e;
+        }
+        for (; n >= 4; n -= 4, d += 4, s += 4) {
+            *(u32 *) d = *(const u32 *) s;
+        }
+    }
+    while (n--) { *d++ = *s++; }
+    return dst;
+}
+
 void *memset(void *dst, int c, size_t n) {
     u8 *d = dst;
+    if (((uintptr_t) d & 3) == 0) {
+        u32 word = (u8) c * 0x01010101u;
+        for (; n >= 16; n -= 16, d += 16) {
+            ((u32 *) d)[0] = word;
+            ((u32 *) d)[1] = word;
+            ((u32 *) d)[2] = word;
+            ((u32 *) d)[3] = word;
+        }
+        for (; n >= 4; n -= 4, d += 4) {
+            *(u32 *) d = word;
+        }
+    }
     while (n--) { *d++ = c; }
     return dst;
 }
@@ -170,6 +203,19 @@ int memcmp(const void *a, const void *b, size_t n) {
         if (*x != *y) { return *x - *y; }
     }
     return 0;
+}
+
+size_t strlen(const char *s) {
+    const char *p = s;
+    while (*p) { p++; }
+    return p - s;
+}
+
+char *strchr(const char *s, s32 c) {
+    for (; *s != (char) c; s++) {
+        if (*s == '\0') { return NULL; }
+    }
+    return (char *) s;
 }
 
 int strcmp(const char *a, const char *b) {

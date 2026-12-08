@@ -477,19 +477,28 @@ void geo_clear_interp_data() {
     reset_mtx();
 }
 
+#ifdef TARGET_N64
+// The console draws each frame as it is (n64/src/frame.c): no previous frame to keep.
+#define geo_update_interpolation(translation, rotation, scale, ...)
+#else
 #define geo_update_interpolation(translation, rotation, scale, ...) { \
     struct GraphNodeInterpData *interp = geo_get_interp_data(node, gCurGraphNodeObject); \
     geo_init_or_update_interp_data(interp, translation, rotation, scale, false); \
     { __VA_ARGS__; } \
     geo_init_or_update_interp_data(interp, translation, rotation, scale, true); \
 }
+#endif
 
 /**
  * Increments the matrix stack index and sets the matrixs at the new index.
  */
 static u8 increment_mat_stack(void) {
     Mtx *mtx = alloc_display_list(sizeof(*mtx));
+#ifdef TARGET_N64
+    Mtx *mtxPrev = mtx; // no previous frame
+#else
     Mtx *mtxPrev = alloc_display_list(sizeof(*mtxPrev));
+#endif
     if (mtx == NULL || mtxPrev == NULL) {
         LOG_ERROR("Failed to allocate our matrices for the matrix stack.");
         return FALSE;
@@ -503,7 +512,9 @@ static u8 increment_mat_stack(void) {
     }
 
     mtxf_to_mtx(mtx, gMatStack[gMatStackIndex]);
+#ifndef TARGET_N64
     mtxf_to_mtx(mtxPrev, gMatStackPrev[gMatStackIndex]);
+#endif
     gMatStackFixed[gMatStackIndex] = mtx;
     gMatStackPrevFixed[gMatStackIndex] = mtxPrev;
     return TRUE;
@@ -535,6 +546,10 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
         if ((currList = node->listHeads[i]) != NULL) {
             gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
             while (currList != NULL) {
+#ifdef TARGET_N64
+                gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
+                          G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#else
                 detect_and_skip_mtx_interpolation(&currList->transform, &currList->transformPrev);
 
                 struct MtxInterp *interp = growing_array_alloc(sMtxTbl, sizeof(struct MtxInterp));
@@ -546,6 +561,7 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
 
                 gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transformPrev),
                           G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#endif
 
                 gSPDisplayList(gDisplayListHead++, currList->displayList);
 
@@ -660,7 +676,11 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
     // "infinite" draw distance
     if (gOverrideFar == 0 && configDrawDistance == 6) { far = max(far, MAX_FAR_PLANE_DIST); }
 
+#ifdef TARGET_N64
+    guPerspective(mtx, &perspNorm, node->fov, aspect, near, far, 1.0f);
+#else
     guPerspective(mtx, &perspNorm, node->prevFov, aspect, near, far, 1.0f);
+#endif
 
     sPerspectiveNode = node;
     sPerspectiveMtx = mtx;
@@ -1069,7 +1089,11 @@ static void geo_process_background(struct GraphNodeBackground *node) {
 
         vec3f_copy(posCopy, gLakituState.pos);
         vec3f_copy(focusCopy, gLakituState.focus);
+#ifdef TARGET_N64
+        if (FALSE) { // the console draws the sky from where the camera is
+#else
         if (gGlobalTimer != gLakituState.skipCameraInterpolationTimestamp) {
+#endif
             vec3f_copy(gLakituState.pos, node->prevCameraPos);
             vec3f_copy(gLakituState.focus, node->prevCameraFocus);
             sBackgroundNode = node;
@@ -1353,6 +1377,11 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
             gCurGraphNodeObject->prevShadowPosTimestamp = gGlobalTimer;
         }
 
+#ifdef TARGET_N64
+        // the console draws the shadow where it is
+        vec3f_copy(shadowPosPrev, gCurGraphNodeObject->shadowPos);
+        gShadowInterpCurrent = NULL;
+#else
         struct ShadowInterp* interp = growing_array_alloc(sShadowInterp, sizeof(struct ShadowInterp));
         gShadowInterpCurrent = interp;
         interp->gfx = NULL;
@@ -1361,6 +1390,7 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
         interp->obj = gCurGraphNodeObject;
         vec3f_copy(interp->shadowPos, gCurGraphNodeObject->shadowPos);
         vec3f_copy(interp->shadowPosPrev, shadowPosPrev);
+#endif
 
         Gfx *shadowListPrev = create_shadow_below_xyz(shadowPosPrev[0], shadowPosPrev[1],
                                                       shadowPosPrev[2], shadowScale,
@@ -2079,8 +2109,12 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
         if (b != NULL) {
             clear_frame_buffer(clearColor);
 
+#ifdef TARGET_N64
+            make_viewport_clip_rect(b); // this frame's
+#else
             sViewportClipPos = gDisplayListHead;
             make_viewport_clip_rect(&sViewportPrev);
+#endif
 
             *viewport = *b;
         } else if (c != NULL) {
@@ -2100,7 +2134,11 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
         gMatStackPrevFixed[gMatStackIndex] = initialMatrix;
         // ^^^              ^^^
 
+#ifdef TARGET_N64
+        gSPViewport(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(viewport));
+#else
         gSPViewport(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(&sViewportPrev));
+#endif
         gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(gMatStackFixed[gMatStackIndex]), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
         gCurGraphNodeRoot = node;
