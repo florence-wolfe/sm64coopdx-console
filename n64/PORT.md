@@ -58,15 +58,28 @@ docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
 ```
 
 makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak). Options: `N64_AUDIO=1` for sound
-(see below), `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`).
-In Ares, the game logs to the IS-Viewer: faults, and every 60 frames where a frame's time went.
+(see below), `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
+the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
+dialog of a locked one, or not reached; two aren't), then out of the front door and back every 300 frames,
+with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
+MIO0 decoder.
+
+In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went. When the game stops,
+it says why on the screen as well as in the log (`n64/src/report.c`), so a photo of a freeze is enough to
+find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds: the
+RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, with the heap's map and
+its big blocks). Each gives the return addresses found on the stack, innermost first (stale ones
+included); `mips-linux-gnu-nm -n` of the ELF names them.
 
 ## How the console build works
 
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
-  right while the level is loaded. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
+  right while the level is loaded. A segment decompresses straight from the ROM, read as three streams:
+  vanilla reads it whole into memory first, a buffer (229 KB for the castle) that the heap, split by
+  what lives across levels (coopdx's surface and display list pools grow to the biggest level's), can't
+  always find. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
   layouts, Mario's animations) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s`
   the rest. Between them and the regions, a 1.28 MB heap (`n64/src/libc.c`). From the bottom: code and
   data 2.4 MB, bss 0.7 MB, buffers 0.7 MB, heap, regions 2.5 MB, frame buffers.
