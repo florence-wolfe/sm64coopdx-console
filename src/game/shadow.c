@@ -402,8 +402,25 @@ void get_vertex_coords(s8 index, s8 shadowVertexType, s8 *xCoord, s8 *zCoord) {
  */
 void calculate_vertex_xyz(s8 index, struct Shadow s, f32 *xPosVtx, f32 *yPosVtx, f32 *zPosVtx,
                           s8 shadowVertexType) {
+#ifdef TARGET_N64
+    // a shadow's 4 or 9 vertices share its floor's tilt and slope: their cosines and sines once, not five
+    // times a vertex (drawing's most sampled trigonometry, n64/tools/profile.py)
+    static f32 sTilt, sAngle, sCosTilt, sSinAngle, sCosAngle;
+    static u8 sKnown;
+    if (!sKnown || s.floorTilt != sTilt || s.floorDownwardAngle != sAngle) {
+        f32 angle = s.floorDownwardAngle * M_PI / 180.0;
+        sTilt = s.floorTilt;
+        sAngle = s.floorDownwardAngle;
+        sCosTilt = cosf(s.floorTilt * M_PI / 180.0);
+        sSinAngle = sinf(angle);
+        sCosAngle = cosf(angle);
+        sKnown = TRUE;
+    }
+    f32 tiltedScale = sCosTilt * s.shadowScale;
+#else
     f32 tiltedScale = cosf(s.floorTilt * M_PI / 180.0) * s.shadowScale;
     f32 downwardAngle = s.floorDownwardAngle * M_PI / 180.0;
+#endif
     f32 halfScale;
     f32 halfTiltedScale;
     s8 xCoordUnit;
@@ -416,8 +433,13 @@ void calculate_vertex_xyz(s8 index, struct Shadow s, f32 *xPosVtx, f32 *yPosVtx,
     halfScale = (xCoordUnit * s.shadowScale) / 2.0;
     halfTiltedScale = (zCoordUnit * tiltedScale) / 2.0;
 
+#ifdef TARGET_N64
+    *xPosVtx = (halfTiltedScale * sSinAngle) + (halfScale * sCosAngle) + s.parentX;
+    *zPosVtx = (halfTiltedScale * sCosAngle) - (halfScale * sSinAngle) + s.parentZ;
+#else
     *xPosVtx = (halfTiltedScale * sinf(downwardAngle)) + (halfScale * cosf(downwardAngle)) + s.parentX;
     *zPosVtx = (halfTiltedScale * cosf(downwardAngle)) - (halfScale * sinf(downwardAngle)) + s.parentZ;
+#endif
 
     if (gShadowAboveWaterOrLava) {
         *yPosVtx = s.floorHeight;
