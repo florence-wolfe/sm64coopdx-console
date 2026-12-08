@@ -9,9 +9,12 @@ sync keeps the shared world close.
 ## Milestones
 
 1. **coopdx single player as an N64 ROM**: the decomp's N64 platform under coopdx's game code, PC-only
-   systems stubbed, two players and a 240-object pool. Done when it boots and plays the castle at 30 fps
-   on a console within 8 MB. This milestone decides whether the port is feasible: stop if stubbing turns
-   into rewriting large parts of the game, or it won't fit in RAM or 30 fps.
+   systems stubbed, two players and a 240-object pool. Done when it boots and plays the castle at 30 fps,
+   with sound, saving to the EEPROM, on a console within 8 MB. This milestone decides whether the port
+   is feasible: stop if stubbing turns into rewriting large parts of the game, or it won't fit in RAM or
+   30 fps.
+   - **The courses at 30 fps**, before the link: the third milestone needs one with enemies, coins and a
+     star. Stop and decide what to cut if it takes rewriting large parts of coopdx's drawing.
 2. **The link**: coopdx's packets over the cart's USB through a computer app (sm64-splitscreen-online's,
    with rooms), replacing sockets and coopnet.
 3. **Two consoles**: the castle first, then a course with enemies, coins and a star, checking the sync
@@ -66,7 +69,11 @@ of the frame's gfx pool and of the heap it used and its Mario objects, then out 
 back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
 MIO0 decoder.
 
-In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went. When the game stops,
+In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went (the game's logic,
+drawing, the wait for the screen, and the RSP and RDP's time with a frame). `N64_PROFILE=1` adds a
+sampling profiler (`n64/src/profile.c`): `python3 n64/tools/profile.py SYMBOLS LOG "autoplay: to course"`
+lists the functions taking the CPU's time in each part of the test build's tour, with their callers and,
+for one function, its hottest addresses (its build has line numbers for `mips-linux-gnu-addr2line`). When the game stops,
 it says why on the screen as well as in the log (`n64/src/report.c`), so a photo of a freeze is enough to
 find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds: the
 RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, with the heap's map and
@@ -125,10 +132,13 @@ Open:
   something overwrites heap memory (the castle's graph nodes, with sample-like values), and it moves
   when the timing does. Its commands only name the audio heap, and a task with just its first command
   doesn't cause it. Audio also costs about 3.5 ms of CPU a frame, more than the margin.
-- **Drawing** is the cost: about twice vanilla's. Each matrix is allocated, copied and converted to fixed
-  point (`n64_mtx_fixed`, once a frame each); coopdx's camera, background and shadows still compute a
-  previous frame. The courses are slower than the castle: BOB looking across the level loads about
-  1100 matrices a frame (400 of them different) and runs at 12-15 fps in Ares. A frame's gfx pool is
+- **The courses' frame rate.** In the tour, in Ares: the castle 29 fps on average, BOB, WF, JRB, CCM,
+  LLL, DDD, TTM and THI 24-25 (their worst seconds 50-60 ms a frame), the rest 27-30. Done so far, each
+  measured with the profiler: vanilla's level bounds (coopdx's 64x64 collision cells, cleared every
+  frame, took 10-17% of the CPU), each node's matrix made fixed point once from the matrix stack
+  instead of a float copy converted at each load, vanilla's affine `mtxf_mul`, no copying or scaling by
+  1 in `mtxf_scale_vec3f`. What's left is spread out: the scene graph (objects, coopdx's bones, the
+  master list), collision (`find_floor`, coopdx's in floats), object updates. A frame's gfx pool is
   192 KB, twice the most a course used in the tour (DDD's 97 KB).
 - RR fills the object pool (240, as vanilla's): what spawns past it doesn't.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
