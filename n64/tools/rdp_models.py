@@ -20,6 +20,14 @@ Texture halves. Vanilla's impact smoke and Bowser's flame load each 64x64 16-bit
 it whole and comments out the second load; its vertices map the whole texture. This loads the halves
 again, the bottom one with its tile starting at row 32, where the bottom triangles' coordinates start.
 
+Metal. coopdx's characters' metal mixes two textures, a shade one times the player's metal color (the cap's)
+plus a light one, for each character's colored metal; each is 16-bit and 2048 texels (64x32, the wings'
+32x64), 8 KB together, twice TMEM, where the second load went past its end and they drew black. This
+halves each along its long side (32x32, 2 KB: halve_texture.py makes them), loads them at TMEM's 0 and
+256, and halves the texture's scale on that side, so the same texture coordinates cover it. And it leaves
+out the light texture's term (a few faint highlights: its texels average 4% of white): with it, the
+combine needs two cycles, which the next parts' display lists, inheriting the combine, aren't in.
+
 Vertex loads. coopdx's Toad loads up to 63 vertices at once (its PC renderer's buffer holds 64); Fast3D's
 holds 16. This draws a load's triangles in batches using at most 16 of its vertices, each batch loading
 those it uses, as runs of consecutive ones. The RSP lights and scales a vertex when it's loaded, so this
@@ -28,6 +36,42 @@ import re
 import sys
 
 import vanilla_dls
+
+LIST = re.compile(r"((?:static\s+)?(?:const\s+)?Gfx\s+(\w+)\[\]\s*=\s*\{)(.*?)(\n\};)", re.S)
+METAL = re.compile(r"gsDPSetTextureImage\([^)]*texture_metal(\w*)_(?:shade|light)\)")
+
+
+def metal(text):
+    """text with coopdx's metal textures halved and loaded both within TMEM (the module's comment)."""
+    text = re.sub(r'(#include "actors/\w+/custom_\w*metal(_wing)?\w*)\.rgba16\.inc\.c"',
+                  lambda m: m.group(1) + (".halfh" if m.group(2) else ".halfw") + '.rgba16.inc.c"', text)
+    def one(m):
+        name, body = m.group(2), m.group(3)
+        loads = METAL.findall(body)
+        if not loads and not ("metal_wings" in name and "gsSPTexture(" in body):
+            return m.group(0)
+        wing = any("wings" in t for t in loads) or not loads
+        body = body.replace("TEXEL0, 0, SHADE, TEXEL1,", "TEXEL0, 0, SHADE, 0,")
+        body = body.replace("G_IM_SIZ_16b_LOAD_BLOCK, 0, 512,", "G_IM_SIZ_16b_LOAD_BLOCK, 0, 256,")
+        body = re.sub(r"gsDPLoadBlock\((\d), 0, 0, 2047, (128|256)\)", r"gsDPLoadBlock(\1, 0, 0, 1023, 256)", body)
+        def tile(t):
+            a = [x.strip() for x in t.group(1).split(",")]
+            if a[0] != "G_IM_FMT_RGBA" or a[1] != "G_IM_SIZ_16b":
+                return t.group(0)
+            a[2] = "8"
+            a[3] = "256" if a[3] == "512" else a[3]
+            a[7 if wing else 10] = "5"
+            return "gsDPSetTile(" + ", ".join(a) + ")"
+        body = re.sub(r"gsDPSetTile\(([^)]*)\)", tile, body)
+        body = re.sub(r"gsDPSetTileSize\((\d), 0, 0, (\d+), (\d+)\)",
+                      lambda t: f"gsDPSetTileSize({t.group(1)}, 0, 0, {t.group(2) if wing else 124}, {124 if wing else t.group(3)})",
+                      body)
+        def scale(t):
+            a, b = int(t.group(1), 0), int(t.group(2), 0)
+            return f"gsSPTexture({a if wing else a // 2}, {b // 2 if wing else b},"
+        body = re.sub(r"gsSPTexture\((\w+), (\w+),(?=[^)]*, 1\))", scale, body)
+        return m.group(1) + body + m.group(4)
+    return LIST.sub(one, text)
 
 LERP = re.compile(r"^(\s*)gsDPSetCombineLERP\((.*)\),\s*$")
 PASS = ["0", "0", "0", "COMBINED", "0", "0", "0", "COMBINED"]
@@ -89,7 +133,7 @@ def main():
     out = []
     cycles, forced = 1, False
     load, triangles = None, []  # a load past Fast3D's buffer, and its triangles so far
-    text = vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read())
+    text = metal(vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read()))
     for line in text.splitlines(keepends=True):
         indent = re.match(r"\s*", line).group(0)
         if load:

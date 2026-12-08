@@ -19,6 +19,7 @@
 #include "game/game_init.h"
 #include "game/save_file.h"
 #include "course_table.h"
+#include "pc/network/network_player.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -285,6 +286,11 @@ static void test_save(void) {
 }
 
 void n64_autoplay(OSContPad *pad) {
+#ifdef N64_AUTOPLAY_CHARACTER
+    /* the character, as coopdx's player settings set it (its network update would apply it each frame) */
+    gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;
+    network_player_update_model(0);
+#endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
     pad->stick_x = pad->stick_y = 0;

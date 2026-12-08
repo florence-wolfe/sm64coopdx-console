@@ -9,10 +9,8 @@ is the fog where a list fogs, 0 up close, so those draw nothing there (BOB's Cha
 list's textures come out shaded where vanilla's are flat. The console uses vanilla's display lists where
 coopdx changed their state: n64/vanilla_dls.txt has them, made with `generate` from the decomp's sources
 (coopdx's player characters, Mario and his cap, stay coopdx's, colored for each player: rdp_models.py
-draws them for the RDP; but for their metal parts, which vanilla maps the metal texture onto and coopdx's
-combine drew black). A texture such a display list uses that coopdx's file doesn't have (vanilla's metal
-texture: coopdx's metal has textures of its own) is loaded from the ROM's copy, as coopdx loads its others
-(ROM_ASSET_LOAD_TEXTURE, the "// define:" lines).
+draws them for the RDP, their metal included). A texture such a display list uses that coopdx's file doesn't
+have is loaded from the ROM's copy, as coopdx loads its others (ROM_ASSET_LOAD_TEXTURE, "// define:" lines).
 `rewrite` writes IN, coopdx's file at PATH, to OUT with those display lists' bodies vanilla's."""
 import os
 import re
@@ -21,7 +19,7 @@ import sys
 STATE = re.compile(r"gs(DPSetCombineMode|DPSetCombineLERP|SPSetGeometryMode|SPClearGeometryMode|DPSetRenderMode|"
                    r"DPSetCycleType|DPSetAlphaCompare|SPGeometryMode|DPSetTextureFilter|DPSetTexturePersp|"
                    r"DPSetEnvColor|DPSetPrimColor|SPFogPosition|SPFogFactor)\([^;]*?\)\s*,")
-LIST = re.compile(r"((?:static\s+)?const\s+Gfx\s+(\w+)\[\]\s*=\s*\{)(.*?)(\n\};)", re.S)
+LIST = re.compile(r"((?:static\s+)?(?:const\s+)?Gfx\s+(\w+)\[\]\s*=\s*\{)(.*?)(\n\};)", re.S)
 KEEP = ("actors/mario/", "actors/mario_cap/")
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "vanilla_dls.txt")
 
@@ -50,8 +48,7 @@ def generate(coop, decomp):
                 theirText = open(vanilla, errors="replace").read()
                 used = set()
                 for name, body in ours.items():
-                    metal = re.search(r"gsSPSetGeometryMode\([^)]*G_TEXTURE_GEN", theirs.get(name, ""))
-                    if path.startswith(KEEP) and not metal:
+                    if path.startswith(KEEP):
                         continue
                     if name in theirs and state(body) != state(theirs[name]):
                         print(f"// path: {path} {name}")

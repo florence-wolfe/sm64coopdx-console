@@ -26,14 +26,16 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each.
+# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each; N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# 3 Waluigi, 4 Wario).
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
   comma := ,
   empty :=
   space := $(empty) $(empty)
   AUTOPLAY_CFLAGS := $(if $(N64_AUTOPLAY_LEVELS),-DN64_AUTOPLAY_LEVELS=$(subst $(space),$(comma),$(strip $(N64_AUTOPLAY_LEVELS)))) \
-                     $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1)
+                     $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1) \
+                     $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER))
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).
@@ -273,7 +275,14 @@ $(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_
 	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
 $(RDP_GROUPS:%=$(BUILD_DIR)/n64gen/actors/%.c): $(BUILD_DIR)/n64gen/actors/%.c: actors/%.c
 	$(V)cp $< $@
-$(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c)
+# coopdx's metal textures halved along their long side, to fit TMEM twice (rdp_models.py).
+METAL_HALVES := $(patsubst actors/%.rgba16.png,$(BUILD_DIR)/actors/%,$(wildcard actors/mario/custom_mario_metal*.rgba16.png))
+METAL_HALVES := $(foreach f,$(METAL_HALVES),$(f)$(if $(findstring _wing,$(f)),.halfh,.halfw).rgba16.inc.c)
+$(BUILD_DIR)/actors/%.halfw.rgba16.inc.c: $(BUILD_DIR)/actors/%.rgba16.inc.c $(TOOLS_DIR)/halve_texture.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/halve_texture.py $< $@ w 64 32
+$(BUILD_DIR)/actors/%.halfh.rgba16.inc.c: $(BUILD_DIR)/actors/%.rgba16.inc.c $(TOOLS_DIR)/halve_texture.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/halve_texture.py $< $@ h 32 64
+$(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $(METAL_HALVES)
 $(RDP_GROUP_O_FILES): GAME_INC += -Iactors
 $(RDP_GROUP_O_FILES): $(BUILD_DIR)/actors/%.o: $(BUILD_DIR)/n64gen/actors/%.c
 	$(compile_game)
