@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """rdp_models.py IN OUT
 
-Rewrites a model's display lists that coopdx changed from vanilla in ways only its PC renderer draws:
+Rewrites a model's display lists that coopdx changed from vanilla in ways only its PC renderer draws
+(first, those whose render state coopdx changed are vanilla's: vanilla_dls.py):
 
 Combiners. coopdx's character models (its colorable Mario, Luigi, Toad, Wario, Waluigi and their caps)
 mix two textures in their color combiner. Some do it in one-cycle mode, which coopdx's PC renderer allows
@@ -25,6 +26,8 @@ those it uses, as runs of consecutive ones. The RSP lights and scales a vertex w
 needs nothing changing either between a load and its triangles; nothing does in Toad's display lists."""
 import re
 import sys
+
+import vanilla_dls
 
 LERP = re.compile(r"^(\s*)gsDPSetCombineLERP\((.*)\),\s*$")
 PASS = ["0", "0", "0", "COMBINED", "0", "0", "0", "COMBINED"]
@@ -86,7 +89,8 @@ def main():
     out = []
     cycles, forced = 1, False
     load, triangles = None, []  # a load past Fast3D's buffer, and its triangles so far
-    for line in open(sys.argv[1]):
+    text = vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read())
+    for line in text.splitlines(keepends=True):
         indent = re.match(r"\s*", line).group(0)
         if load:
             m = TRIANGLES.match(line)

@@ -241,15 +241,29 @@ $(BUILD_DIR)/assets/demo_data.c: assets/demo_data.json tools/demo_data_converter
 	$(V)$(PYTHON) tools/demo_data_converter.py assets/demo_data.json $(GAME_INC) > $@.raw
 	$(V)$(PYTHON) $(TOOLS_DIR)/fill_struct_assets.py $(BASEROM) $@.raw $@
 
+# Display lists whose render state coopdx changed for its PC renderer are vanilla's (n64/tools/vanilla_dls.py,
+# n64/vanilla_dls.txt): a level's rewritten models are in $(BUILD_DIR), which the includes search before the
+# sources (GAME_INCLUDE_DIRS); an actor's are rewritten with the models below.
+VANILLA_DL_FILES := $(shell sed -n 's|^// path: \([^ ]*\) .*|\1|p' $(N64)/vanilla_dls.txt | sort -u)
+VANILLA_LEVEL_MODELS := $(filter levels/%,$(VANILLA_DL_FILES))
+VANILLA_ACTORS := $(patsubst actors/%/model.inc.c,%,$(filter actors/%,$(VANILLA_DL_FILES)))
+VANILLA_GROUPS := $(shell for a in $(VANILLA_ACTORS); do grep -l "\"$$a/model.inc.c\"" actors/*.c; done | \
+                    sed 's|actors/||; s|\.c$$||' | sort -u)
+$(VANILLA_LEVEL_MODELS:%=$(BUILD_DIR)/%): $(BUILD_DIR)/%: % $(TOOLS_DIR)/vanilla_dls.py $(N64)/vanilla_dls.txt
+	$(V)mkdir -p $(dir $@)
+	$(V)$(PYTHON) -B $(TOOLS_DIR)/vanilla_dls.py rewrite $< $< $@
+$(foreach f,$(VANILLA_LEVEL_MODELS),$(eval $(BUILD_DIR)/levels/$(word 2,$(subst /, ,$(f)))/leveldata.o: $(BUILD_DIR)/$(f)))
+
 # Models coopdx changed in ways only its PC renderer draws, rewritten for the RDP (n64/tools/rdp_models.py):
 # the groups that include them are compiled from copies next to the rewritten models.
-RDP_MODELS := mario mario_cap luigi luigi_cap toad_player toad_cap wario wario_cap waluigi waluigi_cap \
-              impact_smoke bowser_flame
-RDP_GROUPS := group0 group12 common1 custom0 zcustom0
+RDP_MODELS := $(sort mario mario_cap luigi luigi_cap toad_player toad_cap wario wario_cap waluigi waluigi_cap \
+              impact_smoke bowser_flame $(VANILLA_ACTORS))
+RDP_GROUPS := $(sort group0 group12 common1 custom0 zcustom0 $(VANILLA_GROUPS))
 RDP_GROUP_O_FILES := $(RDP_GROUPS:%=$(BUILD_DIR)/actors/%.o)
-$(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_models.py
+$(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py \
+                                          $(N64)/vanilla_dls.txt
 	$(V)mkdir -p $(dir $@)
-	$(V)$(PYTHON) $(TOOLS_DIR)/rdp_models.py $< $@
+	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
 $(RDP_GROUPS:%=$(BUILD_DIR)/n64gen/actors/%.c): $(BUILD_DIR)/n64gen/actors/%.c: actors/%.c
 	$(V)cp $< $@
 $(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c)
