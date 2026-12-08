@@ -8,7 +8,11 @@
 #define MEMORY_POOL_LEFT  0
 #define MEMORY_POOL_RIGHT 1
 
+#ifdef TARGET_N64
+#define GFX_POOL_SIZE        0x3000 // commands: 96kB (Vanilla: 6400, 50kB)
+#else
 #define GFX_POOL_SIZE      0x400000 //  4MB (Vanilla: 512kB)
+#endif
 #define DEFAULT_POOL_SIZE 0x2000000 // 32MB (Vanilla: ~11MB)
 
 struct DynamicPool
@@ -62,8 +66,14 @@ void *virtual_to_segmented(u32 segment, const void *addr);
 
 #define load_segment(...)
 #define load_to_fixed_pool_addr(...)
+#ifdef TARGET_N64
+// the console loads its assets into their regions of RAM (n64/regions.h, n64/src/segments.c)
+void load_segment_decompress(s32 segment, u8 *srcStart, u8 *srcEnd);
+#define load_segment_decompress_heap load_segment_decompress
+#else
 #define load_segment_decompress(...)
 #define load_segment_decompress_heap(...)
+#endif
 #define load_engine_code_segment(...)
 
 struct DynamicPool* dynamic_pool_init(void);

@@ -766,6 +766,7 @@ static void geo_process_camera(struct GraphNodeCamera *node) {
         mtxf_copy(gCamera->mtx, gMatStack[gMatStackIndex]);
     }
 
+#ifndef TARGET_N64 // the console has neither
     // compute inverse matrix for lighting engine and fresnel
     Mat4 invCameraMatrix;
     if (mtxf_inverse_non_affine(invCameraMatrix, gCamera->mtx)) {
@@ -773,6 +774,7 @@ static void geo_process_camera(struct GraphNodeCamera *node) {
         mtxf_to_mtx(invMtx, invCameraMatrix);
         gSPMatrix(gDisplayListHead++, invMtx, G_MTX_INVERSE_CAMERA_EXT);
     }
+#endif
 
     if (node->fnNode.node.children != 0) {
         gCurGraphNodeCamera = node;

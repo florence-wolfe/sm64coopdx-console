@@ -74,18 +74,49 @@ GODDARD_SRC_DIRS := src/goddard src/goddard/dynlists
 
 include Makefile.split
 
+# Not in the console build: coopdx's PC menus' font. Its extra HUD textures (custom_textures) go into
+# segment 2 with the HUD's (below).
+SEGMENTS := $(filter-out custom_font custom_textures,$(SEGMENTS))
+SEG_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.elf) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.elf) \
+             $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.elf)
+MIO0_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.mio0) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.mio0) \
+              $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.mio0)
+MIO0_OBJ_FILES := $(MIO0_FILES:.mio0=.mio0.o)
+
+# Each asset segment is linked at its RAM region (n64/regions.h), by its segment number. coopdx's
+# characters (custom0, zcustom0) get their own, which they share with nothing.
+$(foreach d,$(shell sed -nE 's/^#define (REGION_[0-9A-F]+) +(0x[0-9A-F]+).*/\1:=\2/p' $(N64)/regions.h),$(eval $(d)))
+REGION = $(REGION_$(patsubst 0x%000000,%,$(SEGMENT_ADDRESS)))
+$(BUILD_DIR)/actors/custom0.elf: SEGMENT_ADDRESS := 0x1A000000
+$(BUILD_DIR)/actors/zcustom0.elf: SEGMENT_ADDRESS := 0x1B000000
+
 LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c) $(wildcard levels/*/geo.c)
-C_FILES         := $(filter-out src/menu/ingame_text.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
-                   $(LEVEL_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c \
+# The parts of coopdx's PC platform the game needs on the console too: the local player, synced
+# objects, dialog text, and the model and object lookups its behaviors use.
+PC_C_FILES      := src/pc/network/network_player.c src/pc/network/network_utils.c src/pc/network/sync_object.c \
+                   src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
+C_FILES         := $(filter-out src/menu/ingame_text.c bin/custom_font.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
+                   $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c \
                    $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))
 ULTRA_C_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
 ULTRA_S_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.s))
 GODDARD_C_FILES := $(foreach dir,$(GODDARD_SRC_DIRS),$(wildcard $(dir)/*.c))
 
+# libultra's matrix functions make the console's float matrices (n64/src/gu.c), so they're built with the
+# game; the ones that write fixed point directly aren't used.
+GU_C_FILES    := $(addprefix $(N64)/lib/src/,guOrthoF.c guPerspectiveF.c guRotateF.c guScaleF.c guTranslateF.c \
+                   guLookAtRef.c)
+ULTRA_C_FILES := $(filter-out $(GU_C_FILES) $(N64)/lib/src/guMtxF2L.c,$(ULTRA_C_FILES))
+ULTRA_S_FILES := $(filter-out $(addprefix $(N64)/lib/asm/,guMtxF2L.s guScale.s guTranslate.s),$(ULTRA_S_FILES))
+C_FILES       += $(GU_C_FILES)
+
 O_FILES := $(foreach file,$(C_FILES),$(BUILD_DIR)/$(file:.c=.o)) \
            $(foreach file,$(S_FILES),$(BUILD_DIR)/$(file:.s=.o))
 O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(O_FILES))
+# The asset segments' objects go into their own ELFs (below), the rest into the game's.
+ASSET_O_FILES := $(SEG_FILES:.elf=.o) $(BUILD_DIR)/bin/custom_textures.o
+MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
 ULTRA_O_FILES   := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
                    $(foreach file,$(ULTRA_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 GODDARD_O_FILES := $(foreach file,$(GODDARD_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
@@ -115,7 +146,9 @@ ARCH_CFLAGS := -G 0 -mno-shared -march=vr4300 -mfix4300 -mabi=32 -mhard-float -m
                -fno-stack-protector -fno-common -fno-zero-initialized-in-bss -fno-PIC -mno-abicalls \
                -fno-strict-aliasing -fno-inline-functions -ffreestanding -fwrapv -fno-builtin
 OPT_FLAGS := -O2
-GAME_CFLAGS  = $(OPT_FLAGS) $(TARGET_CFLAGS) $(ARCH_CFLAGS) -std=gnu11 -w $(GAME_INC) -include $(N64)/port.h
+# Undeclared functions are errors: one returning a float or a 64-bit value would read the wrong registers.
+GAME_CFLAGS  = $(OPT_FLAGS) $(TARGET_CFLAGS) $(ARCH_CFLAGS) -std=gnu11 -Werror=implicit-function-declaration \
+               $(GAME_INC) -include $(N64)/port.h
 ULTRA_CFLAGS = $(OPT_FLAGS) $(TARGET_CFLAGS) $(ARCH_CFLAGS) -std=gnu90 -w $(ULTRA_INC)
 
 ASFLAGS := -march=vr4300 -mabi=32 $(foreach i,$(GAME_INCLUDE_DIRS),-I$(i)) -I$(BUILD_DIR) $(foreach d,$(DEFINES),--defsym $(d))
@@ -141,7 +174,7 @@ all: $(ROM)
 clean:
 	$(RM) -r $(BUILD_DIR)
 
-ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) \
+ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) $(dir $(PC_C_FILES)) \
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
             rom_assets n64gen) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
@@ -213,13 +246,31 @@ $(BUILD_DIR)/%.ci4: %.ci4.png
 # Compressed segments                                                          #
 #==============================================================================#
 
-$(BUILD_DIR)/%.elf: $(BUILD_DIR)/%.o
+# An asset segment at its region, with the symbols of the segments it uses ($(1)), checked to fit.
+define link_asset
 	$(call print,Linking ELF file:,$<,$@)
-	$(V)$(LD) -e 0 -Ttext=$(SEGMENT_ADDRESS) -Map $@.map -o $@ $<
+	$(V)$(LD) -T $(N64)/asset.ld --section-start=.data=$(REGION) -Map $@.map $(addprefix --just-symbols=,$(1)) \
+	    -o $@ $(filter %.o,$^)
+	$(V)$(PYTHON) $(TOOLS_DIR)/check_region.py $(N64)/regions.h $@
+endef
+
+$(BUILD_DIR)/%.elf: $(BUILD_DIR)/%.o
+	$(call link_asset)
 .SECONDEXPANSION:
 $(BUILD_DIR)/levels/%/leveldata.elf: $(BUILD_DIR)/levels/%/leveldata.o $(BUILD_DIR)/bin/$$(TEXTURE_BIN).elf
-	$(call print,Linking ELF file:,$<,$@)
-	$(V)$(LD) -e 0 -Ttext=$(SEGMENT_ADDRESS) -Map $@.map --just-symbols=$(BUILD_DIR)/bin/$(TEXTURE_BIN).elf -o $@ $<
+	$(call link_asset,$(BUILD_DIR)/bin/$(TEXTURE_BIN).elf)
+# Segment 2 holds coopdx's extra HUD textures too (bin/custom_textures.c), which its HUD tables use.
+$(BUILD_DIR)/bin/segment2.elf: $(BUILD_DIR)/bin/segment2.o $(BUILD_DIR)/bin/custom_textures.o
+	$(call link_asset)
+# coopdx's Mario cap model (segment 3) and characters use Mario's own textures, which his group keeps in
+# segment 4 in every level, where vanilla had copies in segment 3; the character caps (custom0) use the
+# characters' (zcustom0).
+$(BUILD_DIR)/actors/common1.elf: $(BUILD_DIR)/actors/common1.o $(BUILD_DIR)/actors/group0.elf
+	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
+$(BUILD_DIR)/actors/zcustom0.elf: $(BUILD_DIR)/actors/zcustom0.o $(BUILD_DIR)/actors/group0.elf
+	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
+$(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf $(BUILD_DIR)/actors/zcustom0.elf
+	$(call link_asset,$(BUILD_DIR)/actors/group0.elf $(BUILD_DIR)/actors/zcustom0.elf)
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(V)$(OBJCOPY) -O binary --only-section=.data $< $@
 $(BUILD_DIR)/levels/%/leveldata.bin: $(BUILD_DIR)/levels/%/leveldata.elf
@@ -263,6 +314,8 @@ $(BUILD_DIR)/%.o: %.c
 $(BUILD_DIR)/%.o: $(BUILD_DIR)/%.c
 	$(compile_game)
 
+$(GU_C_FILES:%.c=$(BUILD_DIR)/%.o): $(BUILD_DIR)/%.o: %.c
+	$(compile_game)
 $(ULTRA_O_FILES): GAME_CFLAGS = $(ULTRA_CFLAGS)
 $(BUILD_DIR)/$(N64)/lib/src/%.o: $(N64)/lib/src/%.c
 	$(call print,Compiling:,$<,$@)
@@ -280,8 +333,9 @@ $(BUILD_DIR)/rsp/%.bin $(BUILD_DIR)/rsp/%_data.bin: $(N64)/rsp/%.s
 	$(V)cd $(N64) && $(CURDIR)/$(RSPASM) -sym $(CURDIR)/$@.sym $(RSPASMFLAGS) -strequ CODE_FILE $(CURDIR)/$(BUILD_DIR)/rsp/$*.bin \
 	    -strequ DATA_FILE $(CURDIR)/$(BUILD_DIR)/rsp/$*_data.bin rsp/$*.s
 
-$(BUILD_DIR)/sm64.ld: $(LD_SCRIPT)
-	$(V)$(CPP) $(CPPFLAGS) -DBUILD_DIR=$(BUILD_DIR) -MMD -MP -MT $@ -MF $@.d -o $@ $<
+# -Umips: the MIPS preprocessor defines it, which would turn OUTPUT_ARCH (mips) into OUTPUT_ARCH (1).
+$(BUILD_DIR)/sm64.ld: $(LD_SCRIPT) $(N64)/regions.h
+	$(V)$(CPP) $(CPPFLAGS) -Umips -DBUILD_DIR=$(BUILD_DIR) -MMD -MP -MT $@ -MF $@.d -o $@ $<
 
 $(BUILD_DIR)/libultra.a: $(ULTRA_O_FILES)
 	$(V)$(AR) rcs -o $@ $^
@@ -289,11 +343,12 @@ $(BUILD_DIR)/libultra.a: $(ULTRA_O_FILES)
 $(BUILD_DIR)/libgoddard.a: $(GODDARD_O_FILES)
 	$(V)$(AR) rcs -o $@ $^
 
-$(ELF): $(O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N64)/undefined_syms.txt \
+$(ELF): $(MAIN_O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N64)/undefined_syms.txt \
         $(BUILD_DIR)/libultra.a $(BUILD_DIR)/libgoddard.a
 	@printf "Linking ELF file: %s\n" "$@"
 	$(V)$(LD) -L $(BUILD_DIR) -T $(N64)/undefined_syms.txt -T $(BUILD_DIR)/sm64.ld -Map $(BUILD_DIR)/$(TARGET).map \
-	    --no-check-sections $(addprefix -R ,$(SEG_FILES)) -o $@ $(O_FILES) -lultra -lgoddard $(LIBGCC)
+	    --no-check-sections $(addprefix -R ,$(SEG_FILES)) -o $@ $(MAIN_O_FILES) $(MIO0_OBJ_FILES) \
+	    --start-group -lultra -lgoddard $(LIBGCC) --end-group
 
 $(ROM): $(ELF)
 	$(call print,Building ROM:,$<,$@)

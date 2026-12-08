@@ -1360,6 +1360,7 @@ Gfx *render_painting(struct Painting *painting, u8 *img, s16 tWidth, s16 tHeight
         gSP1Triangle(gfx++, group * 3, group * 3 + 1, group * 3 + 2, 0);
     }
 
+#ifndef TARGET_N64
     if (painting->ripples.sVerticesCount >= numVtx * 2) {
         painting->ripples.sVerticesCount = 0;
     }
@@ -1385,6 +1386,7 @@ Gfx *render_painting(struct Painting *painting, u8 *img, s16 tWidth, s16 tHeight
 
     painting->ripples.sVerticesPtr[painting->ripples.sVerticesCount / numVtx] = verts;
     painting->ripples.sVerticesCount += numVtx;
+#endif
 
     gSPEndDisplayList(gfx);
     return dlist;

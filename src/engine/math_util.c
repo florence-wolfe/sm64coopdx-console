@@ -20,6 +20,10 @@ inline f32 coss(s16 sm64Angle) {
  * the resulting angle is in range [0, 0x2000] (1/8 of a circle).
  */
 static OPTIMIZE_O3 u16 atan2_lookup(f32 y, f32 x) {
+#ifdef TARGET_N64
+    // 0/0 is a NaN, which the console's FPU leaves to software (n64/src/fpu.c): vanilla's check
+    if (x == 0) { return gArctanTable[0]; }
+#endif
     s16 idx = (s16)(y / x * 1024.0f + 0.5f);
     idx = (idx >= 0 && idx < 0x401) ? idx : 0;
     return gArctanTable[idx];

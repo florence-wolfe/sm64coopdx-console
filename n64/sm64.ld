@@ -1,12 +1,14 @@
 OUTPUT_ARCH (mips)
 
-/* The console build's linker script (n64/Makefile): the decomp's (n64/sm64.decomp.ld) with the code in one
- * segment loaded at boot. The decomp lists each object file in order, to match the original ROM; this
- * build doesn't need to match, so the code goes in by directory. The data segments are vanilla's. */
-#include "segments.h"
-#include "config.h"
-
-#define ADDR_OR_ALIGN(addr) ALIGN(0x1000) /* USE_EXT_RAM: segments follow one another */
+/* The console build's linker script (n64/Makefile), from the decomp's (n64/sm64.decomp.ld).
+ *
+ * RAM, from the bottom: the code and every asset coopdx keeps in RAM all the time (behaviors, level
+ * scripts, geo layouts, Mario's animations; it uses their addresses as plain pointers), loaded at boot
+ * (the boot code copies the first megabyte, n64/asm/entry.s the rest); then the buffers; then the heap
+ * (malloc, n64/src/libc.c); then the regions the levels load their assets into (n64/regions.h); and the
+ * frame buffers at the top. The ROM: the boot code, that RAM image, then the compressed asset segments
+ * and the sound data, which the game reads from the ROM as it goes. */
+#include "n64/regions.h"
 
 #define BEGIN_SEG(name, addr) \
     _##name##SegmentStart = ADDR(.name); \
@@ -25,6 +27,12 @@ OUTPUT_ARCH (mips)
 #define END_NOLOAD(name) \
     _##name##SegmentNoloadEnd = ADDR(.name.noload) + SIZEOF(.name.noload);
 
+/* A segment vanilla loads raw (LOAD_RAW, EXECUTE): here it's in RAM from boot, and its loads do
+ * nothing (src/game/memory.h), but the level scripts still name it. */
+#define RAM_SEG(name) \
+    _##name##SegmentRomStart = 0; \
+    _##name##SegmentRomEnd = 0;
+
 #define MIO0_SEG(name, segAddr) \
     BEGIN_SEG(name##_mio0, segAddr) \
     { \
@@ -40,40 +48,20 @@ OUTPUT_ARCH (mips)
         . = ALIGN(0x10); \
     } \
     END_SEG(name##_segment_7) \
-    BEGIN_SEG(name, 0x0E000000) \
-    { \
-        BUILD_DIR/levels/name/script.o(.data); \
-        BUILD_DIR/levels/name/geo.o(.data); \
-    } \
-    END_SEG(name)
+    RAM_SEG(name)
 
-#define STANDARD_OBJECTS(name, segAddr, geoAddr) \
+#define STANDARD_OBJECTS(name, segAddr) \
     BEGIN_SEG(name##_mio0, segAddr) \
     { \
         BUILD_DIR/actors/name.mio0.o(.data); \
         . = ALIGN(0x10); \
     } \
     END_SEG(name##_mio0) \
-    BEGIN_SEG(name##_geo, geoAddr) \
-    { \
-        BUILD_DIR/actors/name##_geo.o(.data); \
-    } \
-    END_SEG(name##_geo)
+    RAM_SEG(name##_geo)
 
-/* The code objects: everything but the data segments' objects and the boot code. */
-#define CODE_OBJECTS(sections) \
-    BUILD_DIR/n64/asm/entry.o(sections); \
-    BUILD_DIR/src/game*.o(sections); \
-    BUILD_DIR/src/engine*.o(sections); \
-    BUILD_DIR/src/audio*.o(sections); \
-    BUILD_DIR/src/menu*.o(sections); \
-    EXCLUDE_FILE(*sound_data.o) BUILD_DIR/n64/src*.o(sections); \
-    BUILD_DIR/n64/asm/decompress.o(sections); \
-    BUILD_DIR/n64/lib/rsp.o(sections); \
-    BUILD_DIR/data/behavior_table.o(sections); \
-    BUILD_DIR/assets*.o(sections); \
-    */libultra.a:*.o(sections); \
-    */libgcc.a:*.o(sections);
+/* What isn't the code segment's: the boot code, the buffers and the ROM-only data. */
+#define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
+                 *sound_data.o *.mio0.o
 
 SECTIONS
 {
@@ -86,125 +74,72 @@ SECTIONS
     }
     END_SEG(boot)
 
-    . = 0x80000400;
-    BEGIN_NOLOAD(zbuffer) {
-        BUILD_DIR/src/buffers/zbuffer.o(.bss*);
-    }
-
-    . = SEG_BUFFERS;
-    BEGIN_NOLOAD(buffers)
+    /* The boot code copies the ROM's first megabyte after itself to the entry point. */
+    BEGIN_SEG(main, 0x80000400) SUBALIGN(16)
     {
-        BUILD_DIR/src/buffers/buffers.o(.bss*);
-        . = ALIGN(0x1000);
-        BUILD_DIR/src/buffers/gfx_output_buffer.o(.bss*);
-    }
-    END_NOLOAD(buffers)
-
-    BEGIN_SEG(main, ) SUBALIGN(16)
-    {
-        CODE_OBJECTS(.text*)
-        BUILD_DIR/libgoddard.a:*.o(.text*);
-        CODE_OBJECTS(.data*)
-        CODE_OBJECTS(.rodata*)
+        BUILD_DIR/n64/asm/entry.o(.text);
+        EXCLUDE_FILE(NOT_MAIN) *(.text*);
+        EXCLUDE_FILE(NOT_MAIN) *(.data*);
+        EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
+        EXCLUDE_FILE(NOT_MAIN) *(.sdata*);
         . = ALIGN(0x10);
     }
     END_SEG(main)
     BEGIN_NOLOAD(main)
     {
-        CODE_OBJECTS(.bss*)
-        CODE_OBJECTS(COMMON)
-        BUILD_DIR/libgoddard.a:*.o(.bss*);
-        . = ALIGN(0x8);
+        EXCLUDE_FILE(NOT_MAIN) *(.sbss*);
+        EXCLUDE_FILE(NOT_MAIN) *(.bss*);
+        EXCLUDE_FILE(NOT_MAIN) *(COMMON);
+        EXCLUDE_FILE(NOT_MAIN) *(.scommon);
+        . = ALIGN(0x40);
     }
     END_NOLOAD(main)
 
-    /* main.c DMAs the engine segment and level scripts the menu's (goddard): both are in main here. */
-    BEGIN_SEG(engine, ADDR_OR_ALIGN(SEG_ENGINE))
+    /* coopdx zero-initializes its buffers, so they're in .data; entry.s zeroes them with the bss. */
+    BEGIN_NOLOAD(buffers)
     {
+        BUILD_DIR/src/buffers/zbuffer.o(.data* .bss*);
+        . = ALIGN(0x40);
+        BUILD_DIR/src/buffers/buffers.o(.data* .bss*);
+        . = ALIGN(0x40);
+        BUILD_DIR/src/buffers/gfx_output_buffer.o(.data* .bss*);
+        . = ALIGN(0x40);
     }
-    END_SEG(engine)
-    BEGIN_NOLOAD(engine)
-    {
-    }
-    END_NOLOAD(engine)
+    END_NOLOAD(buffers)
 
-    . = ADDR_OR_ALIGN(SEG_FRAMEBUFFERS);
+    _heapStart = _buffersSegmentNoloadEnd;
+    _heapEnd = REGION_02;
+
+    . = REGIONS_END;
     BEGIN_NOLOAD(framebuffers)
     {
-        BUILD_DIR/src/buffers/framebuffers.o(.bss*);
+        BUILD_DIR/src/buffers/framebuffers.o(.data* .bss*);
     }
     END_NOLOAD(framebuffers)
 
-    BEGIN_SEG(entry, 0x10000000)
-    {
-        BUILD_DIR/levels/entry.o(.data);
-    }
-    END_SEG(entry)
-
+    /* The ROM-only data: the compressed asset segments (the address is their segment's, which only
+     * names it: n64/src/segments.c loads it into its region) and the sound data. */
     MIO0_SEG(segment2, 0x02000000)
+    STANDARD_OBJECTS(group0,  0x04000000)
+    STANDARD_OBJECTS(common0, 0x08000000)
+    STANDARD_OBJECTS(common1, 0x03000000)
+    STANDARD_OBJECTS(custom0, 0x1A000000)
+    STANDARD_OBJECTS(zcustom0, 0x1B000000)
 
-    STANDARD_OBJECTS(group0,  0x04000000, 0x17000000)
-    STANDARD_OBJECTS(common0, 0x08000000, 0x0F000000)
-    STANDARD_OBJECTS(common1, 0x03000000, 0x16000000)
-
-    BEGIN_SEG(behavior, 0x13000000)
-    {
-        BUILD_DIR/data/behavior_data.o(.data);
-    }
-    END_SEG(behavior)
-
-    BEGIN_SEG(goddard, SEG_GODDARD)
-    {
-    }
-    END_SEG(goddard)
-    BEGIN_NOLOAD(goddard)
-    {
-    }
-    END_NOLOAD(goddard)
-
-    BEGIN_SEG(intro, 0x14000000)
-    {
-        BUILD_DIR/levels/intro/script.o(.data);
-        BUILD_DIR/levels/intro/geo.o(.data);
-    }
-    END_SEG(intro)
     BEGIN_SEG(intro_segment_7, 0x07000000)
     {
         BUILD_DIR/levels/intro/leveldata.mio0.o(.data);
         . = ALIGN(0x10);
     }
     END_SEG(intro_segment_7)
-
     MIO0_SEG(debug_level_select, 0x07000000)
     MIO0_SEG(title_screen_bg, 0x0A000000)
-
-    BEGIN_SEG(gd_dynlists, 0x04000000)
-    {
-        BUILD_DIR/libgoddard.a:*.o(.data);
-        BUILD_DIR/libgoddard.a:*.o(.rodata*);
-    }
-    END_SEG(gd_dynlists)
-
-    gMainLevels = __romPos;
-
-    BEGIN_SEG(menu, 0x14000000)
-    {
-        BUILD_DIR/levels/menu/script.o(.data);
-        BUILD_DIR/levels/menu/geo.o(.data);
-    }
-    END_SEG(menu)
     BEGIN_SEG(menu_segment_7, 0x07000000)
     {
         BUILD_DIR/levels/menu/leveldata.mio0.o(.data);
         . = ALIGN(0x10);
     }
     END_SEG(menu_segment_7)
-
-    BEGIN_SEG(scripts, 0x15000000)
-    {
-        BUILD_DIR/levels/scripts.o(.data);
-    }
-    END_SEG(scripts)
 
     MIO0_SEG(water_skybox, 0x0A000000)
     MIO0_SEG(ccm_skybox, 0x0A000000)
@@ -214,7 +149,7 @@ SECTIONS
     MIO0_SEG(cloud_floor_skybox, 0x0A000000)
     MIO0_SEG(ssl_skybox, 0x0A000000)
     MIO0_SEG(bbh_skybox, 0x0A000000)
-    MIO0_SEG(bidw_skybox, 0x0A000000)
+    MIO0_SEG(bitdw_skybox, 0x0A000000)
     MIO0_SEG(bits_skybox, 0x0A000000)
 
     MIO0_SEG(fire, 0x09000000)
@@ -239,36 +174,45 @@ SECTIONS
 #undef STUB_LEVEL
 #undef DEFINE_LEVEL
 
-    STANDARD_OBJECTS(group1,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group2,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group3,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group4,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group5,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group6,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group7,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group8,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group9,  0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group10, 0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group11, 0x05000000, 0x0C000000)
-    STANDARD_OBJECTS(group12, 0x06000000, 0x0D000000)
-    STANDARD_OBJECTS(group13, 0x06000000, 0x0D000000)
-    STANDARD_OBJECTS(group14, 0x06000000, 0x0D000000)
-    STANDARD_OBJECTS(group15, 0x06000000, 0x0D000000)
-    STANDARD_OBJECTS(group16, 0x06000000, 0x0D000000)
-    STANDARD_OBJECTS(group17, 0x06000000, 0x0D000000)
+    STANDARD_OBJECTS(group1,  0x05000000)
+    STANDARD_OBJECTS(group2,  0x05000000)
+    STANDARD_OBJECTS(group3,  0x05000000)
+    STANDARD_OBJECTS(group4,  0x05000000)
+    STANDARD_OBJECTS(group5,  0x05000000)
+    STANDARD_OBJECTS(group6,  0x05000000)
+    STANDARD_OBJECTS(group7,  0x05000000)
+    STANDARD_OBJECTS(group8,  0x05000000)
+    STANDARD_OBJECTS(group9,  0x05000000)
+    STANDARD_OBJECTS(group10, 0x05000000)
+    STANDARD_OBJECTS(group11, 0x05000000)
+    STANDARD_OBJECTS(group12, 0x06000000)
+    STANDARD_OBJECTS(group13, 0x06000000)
+    STANDARD_OBJECTS(group14, 0x06000000)
+    STANDARD_OBJECTS(group15, 0x06000000)
+    STANDARD_OBJECTS(group16, 0x06000000)
+    STANDARD_OBJECTS(group17, 0x06000000)
 
-    /* ROM only: what the game DMAs piece by piece. */
+    /* The sound data's addresses are its ROM addresses, which the audio code DMAs from. */
     BEGIN_SEG(assets, __romPos)
     {
         BUILD_DIR/n64/src/sound_data.o(.data);
     }
     END_SEG(assets)
 
+    RAM_SEG(entry)
+    RAM_SEG(behavior)
+    RAM_SEG(scripts)
+    RAM_SEG(intro)
+    RAM_SEG(menu)
+    RAM_SEG(engine)
+    RAM_SEG(goddard)
+    RAM_SEG(gd_dynlists)
+
     /DISCARD/ :
     {
         *(*);
     }
 
-    ASSERT((_mainSegmentNoloadEnd <= _framebuffersSegmentNoloadStart), "Error: main segment extended into framebuffers.")
-    ASSERT((_framebuffersSegmentNoloadEnd <= RDRAM_END), "Error: framebuffers segment extended past RDRAM end")
+    ASSERT(_framebuffersSegmentNoloadEnd <= 0x80800000, "Error: the frame buffers run past the end of RAM.")
+    ASSERT(_heapStart + 0x80000 <= _heapEnd, "Error: under 512 KB of heap.")
 }

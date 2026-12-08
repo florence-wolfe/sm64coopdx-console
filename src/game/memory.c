@@ -343,11 +343,23 @@ void growing_array_debug_print(struct GrowingArray *array, const char *name, s32
 static struct GrowingPool* sDisplayListPool = NULL;
 
 void alloc_display_list_reset(void) {
+#ifndef TARGET_N64
     sDisplayListPool = growing_pool_init(sDisplayListPool, 100000);
+#endif
 }
 
 void *alloc_display_list(u32 size) {
+#ifdef TARGET_N64
+    // vanilla's: from the end of the frame's gfx pool, which the RSP still reads while the next frame
+    // is built in the other one
+    size = (size + 7) & ~7;
+    if (gGfxPoolEnd - size < (u8 *) gDisplayListHead) { return NULL; }
+    gGfxPoolEnd -= size;
+    memset(gGfxPoolEnd, 0, size);
+    return gGfxPoolEnd;
+#else
     return growing_pool_alloc(sDisplayListPool, size);
+#endif
 }
 
   //////////////

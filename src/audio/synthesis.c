@@ -7,7 +7,9 @@
 #include "seqplayer.h"
 #include "external.h"
 
+#ifndef TARGET_N64 // the console's audio commands are the RSP's
 #include "../pc/mixer.h"
+#endif
 
 #ifndef VERSION_SH
 #define DMEM_ADDR_TEMP 0x0

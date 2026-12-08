@@ -2238,6 +2238,30 @@ ROM_ASSET_LOAD_TEXTURE(texture_waterbox_mist, "textures/segment2/segment2.13458.
 ROM_ASSET_LOAD_TEXTURE(texture_waterbox_lava, "textures/segment2/segment2.13C58.rgba16.inc.c", 0x00108a40, 48390, 0x00016ab8, 2048);
 
 // 0x02014470 - 0x020144B0
+#ifdef TARGET_N64
+// the console's RSP reads fixed point (vanilla's)
+static const Mtx_Fixed matrix_identity = {
+    {{0x00010000, 0x00000000,
+      0x00000001, 0x00000000},
+     {0x00000000, 0x00010000,
+      0x00000000, 0x00000001},
+     {0x00000000, 0x00000000,
+      0x00000000, 0x00000000},
+     {0x00000000, 0x00000000,
+      0x00000000, 0x00000000}}
+};
+
+static const Mtx_Fixed matrix_fullscreen = {
+    {{0x00000000, 0x00000000,
+      0x00000000, 0x00000000},
+     {0x00000000, 0xffff0000,
+      0xffffffff, 0xffff0001},
+     {((65536 * 2 / SCREEN_WIDTH) << 16) | 0, 0x00000000,
+      (0 << 16) | (65536 * 2 / SCREEN_HEIGHT), 0x00000000},
+     {0x00000000, 0x00000000,
+      0x00000000, 0x00000000}}
+};
+#else
 static const Mtx matrix_identity = {
     {{1.0f, 0.0f, 0.0f, 0.0f},
     {0.0f, 1.0f, 0.0f, 0.0f},
@@ -2253,6 +2277,7 @@ static const Mtx matrix_fullscreen = {
     {0.0f, 0.0f, -1.0f, 0.0f},
     {-1.0f, -1.0f, -1.0f, 1.0f}}
 };
+#endif
 
 
 // 0x020144F0 - 0x02014508

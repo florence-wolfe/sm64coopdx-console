@@ -63,6 +63,11 @@ static const LevelScript script_L5[4];
 const LevelScript level_main_scripts_entry[] = {
     LOAD_MIO0(/*seg*/ 0x04, _group0_mio0SegmentRomStart, _group0_mio0SegmentRomEnd),
     LOAD_MIO0(/*seg*/ 0x03, _common1_mio0SegmentRomStart, _common1_mio0SegmentRomEnd),
+#ifdef TARGET_N64
+    // the characters, which only the console loads: into regions of their own (n64/regions.h)
+    LOAD_MIO0(/*seg*/ 0x1A, _custom0_mio0SegmentRomStart, _custom0_mio0SegmentRomEnd),
+    LOAD_MIO0(/*seg*/ 0x1B, _zcustom0_mio0SegmentRomStart, _zcustom0_mio0SegmentRomEnd),
+#endif
     LOAD_RAW( /*seg*/ 0x17, _group0_geoSegmentRomStart, _group0_geoSegmentRomEnd),
     LOAD_RAW( /*seg*/ 0x16, _common1_geoSegmentRomStart, _common1_geoSegmentRomEnd),
     LOAD_RAW( /*seg*/ 0x13, _behaviorSegmentRomStart, _behaviorSegmentRomEnd),

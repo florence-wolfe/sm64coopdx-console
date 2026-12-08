@@ -157,10 +157,18 @@
     CMD_PTR(NULL), \
     CMD_PTR(NULL)
 
+#ifdef TARGET_N64
+// the console loads compressed segments into RAM (n64/src/segments.c), as vanilla does
+#define LOAD_MIO0(seg, romStart, romEnd) \
+    CMD_BBH(0x18, 0x0C, seg), \
+    CMD_PTR(romStart), \
+    CMD_PTR(romEnd)
+#else
 #define LOAD_MIO0(seg, romStart, romEnd) \
     CMD_BBH(0x18, 0x0C, 0x0000), \
     CMD_PTR(NULL), \
     CMD_PTR(NULL)
+#endif
 
 // same as LOAD_MIO0, neither do anything
 #define LOAD_YAY0(seg, romStart, romEnd) \
@@ -171,10 +179,17 @@
 #define LOAD_MARIO_HEAD(sethead) \
     CMD_BBH(0x19, 0x04, sethead)
 
+#ifdef TARGET_N64
+#define LOAD_MIO0_TEXTURE(seg, romStart, romEnd) \
+    CMD_BBH(0x1A, 0x0C, seg), \
+    CMD_PTR(romStart), \
+    CMD_PTR(romEnd)
+#else
 #define LOAD_MIO0_TEXTURE(seg, romStart, romEnd) \
     CMD_BBH(0x1A, 0x0C, 0x0000), \
     CMD_PTR(NULL), \
     CMD_PTR(NULL)
+#endif
 
 // same as LOAD_MIO0_TEXTURE, neither do anything
 #define LOAD_YAY0_TEXTURE(seg, romStart, romEnd) \

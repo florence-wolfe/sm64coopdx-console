@@ -1,0 +1,171 @@
+/* The console's frame (src/pc/pc_main.c's on PC). coopdx's game draws each frame as it was the frame
+ * before, then patches its display list toward the current one for each frame the PC shows
+ * (patch_interpolations); the console shows one a game frame, the current: the patch at delta 1. */
+#include <ultra64.h>
+#include <math.h>
+#include <stdio.h>
+#include "types.h"
+#include "course_table.h"
+#include "engine/math_util.h"
+#include "game/level_update.h"
+#include "game/save_file.h"
+#include "pc/utils/misc.h"
+#include "pc/debug_context.h"
+
+u8 gRenderingInterpolated = 0;
+f32 gRenderingDelta = 1.0f;
+
+void patch_mtx_before(void);
+void patch_screen_transition_before(void);
+void patch_title_screen_before(void);
+void patch_dialog_before(void);
+void patch_hud_before(void);
+void patch_paintings_before(void);
+void patch_bubble_particles_before(void);
+void patch_snow_particles_before(void);
+void patch_scroll_targets_before(void);
+void patch_mtx_interpolated(f32 delta);
+void patch_screen_transition_interpolated(f32 delta);
+void patch_title_screen_interpolated(f32 delta);
+void patch_dialog_interpolated(f32 delta);
+void patch_hud_interpolated(f32 delta);
+void patch_paintings_interpolated(f32 delta);
+void patch_bubble_particles_interpolated(f32 delta);
+void patch_snow_particles_interpolated(f32 delta);
+void patch_scroll_targets_interpolated(f32 delta);
+
+/* Where a frame's time goes, in the log every 60 frames (CPU cycles: 46.875 MHz): the game's logic
+ * (the level script: coopdx's CTX_LEVEL_SCRIPT), drawing it (the rest of level_script_execute), patching
+ * it (n64_frame_end), and waiting for the RSP and the screen (display_and_vsync). */
+static u32 sFrameStart;
+static u32 sFrameCycles, sPatchCycles, sFrames;
+static u32 sContextStart[CTX_MAX], sContextCycles[CTX_MAX];
+u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
+
+void debug_context_begin(enum DebugContext ctx) { sContextStart[ctx] = osGetCount(); }
+void debug_context_end(enum DebugContext ctx) { sContextCycles[ctx] += osGetCount() - sContextStart[ctx]; }
+bool debug_context_within(UNUSED enum DebugContext ctx) { return false; }
+
+static void frame_stats(void) {
+    extern u32 gMtxFixedCalls, gMtxFixedCycles, gFpuEmulated, gHeapUsed;
+    u32 now = osGetCount();
+    if (sFrameStart != 0) { sFrameCycles += now - sFrameStart; }
+    sFrameStart = now;
+    if (++sFrames == 60) {
+        u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
+        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls %u us); fpu %u, heap %u\n",
+               sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
+               sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
+               gMtxFixedCycles / 60 / 47, gFpuEmulated, gHeapUsed);
+        sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedCycles = 0;
+        gN64ScriptCycles = gN64DisplayCycles = sContextCycles[CTX_LEVEL_SCRIPT] = 0;
+    }
+}
+
+/* Before the game's frame (pc_main.c: patch_interpolations_before). */
+void n64_frame_begin(void) {
+    frame_stats();
+    patch_mtx_before();
+    patch_screen_transition_before();
+    patch_title_screen_before();
+    patch_dialog_before();
+    patch_hud_before();
+    patch_paintings_before();
+    patch_bubble_particles_before();
+    patch_snow_particles_before();
+    patch_scroll_targets_before();
+}
+
+/* Before its display list goes to the RSP (pc_main.c: patch_interpolations, at delta 1). */
+void n64_frame_end(void) {
+    extern u8 gSkipInterpolationTitleScreen;
+    if (gSkipInterpolationTitleScreen) { return; }
+    u32 start = osGetCount();
+    gRenderingInterpolated = TRUE;
+    patch_mtx_interpolated(1.0f);
+    patch_screen_transition_interpolated(1.0f);
+    patch_title_screen_interpolated(1.0f);
+    patch_dialog_interpolated(1.0f);
+    patch_hud_interpolated(1.0f);
+    patch_paintings_interpolated(1.0f);
+    patch_bubble_particles_interpolated(1.0f);
+    patch_snow_particles_interpolated(1.0f);
+    patch_scroll_targets_interpolated(1.0f);
+    gRenderingInterpolated = FALSE;
+    sPatchCycles += osGetCount() - start;
+}
+
+/* ---- coopdx's (src/pc/utils/misc.c, which is otherwise the PC's) ---- */
+
+void update_all_mario_stars(void) {
+    s32 numStars = save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1);
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        gMarioStates[i].numStars = numStars;
+    }
+}
+
+f32 delta_interpolate_f32(f32 a, f32 b, f32 delta) {
+    return a * (1.0f - delta) + b * delta;
+}
+
+s32 delta_interpolate_s32(s32 a, s32 b, f32 delta) {
+    return a * (1.0f - delta) + b * delta;
+}
+
+void delta_interpolate_vec3f(VEC_OUT Vec3f res, Vec3f a, Vec3f b, f32 delta) {
+    f32 antiDelta = 1.0f - delta;
+    res[0] = ((a[0] * antiDelta) + (b[0] * delta));
+    res[1] = ((a[1] * antiDelta) + (b[1] * delta));
+    res[2] = ((a[2] * antiDelta) + (b[2] * delta));
+}
+
+void delta_interpolate_vec3s(VEC_OUT Vec3s res, Vec3s a, Vec3s b, f32 delta) {
+    f32 antiDelta = 1.0f - delta;
+    res[0] = ((a[0] * antiDelta) + (b[0] * delta));
+    res[1] = ((a[1] * antiDelta) + (b[1] * delta));
+    res[2] = ((a[2] * antiDelta) + (b[2] * delta));
+}
+
+void delta_interpolate_normal(s8 *res, s8 *a, s8 *b, f32 delta) {
+    f32 antiDelta = 1.0f - delta;
+    res[0] = ((a[0] * antiDelta) + (b[0] * delta));
+    res[1] = ((a[1] * antiDelta) + (b[1] * delta));
+    res[2] = ((a[2] * antiDelta) + (b[2] * delta));
+}
+
+void delta_interpolate_rgba(u8 *res, u8 *a, u8 *b, f32 delta) {
+    f32 antiDelta = 1.0f - delta;
+    res[0] = ((a[0] * antiDelta) + (b[0] * delta));
+    res[1] = ((a[1] * antiDelta) + (b[1] * delta));
+    res[2] = ((a[2] * antiDelta) + (b[2] * delta));
+    res[3] = ((a[3] * antiDelta) + (b[3] * delta));
+}
+
+void delta_interpolate_mtx(Mtx *out, Mtx *a, Mtx *b, f32 delta) {
+    f32 antiDelta = 1.0f - delta;
+    for (s32 i = 0; i < 4; i++) {
+        for (s32 j = 0; j < 4; j++) {
+            out->m[i][j] = (a->m[i][j] * antiDelta) + (b->m[i][j] * delta);
+        }
+    }
+}
+
+void detect_and_skip_mtx_interpolation(Mtx **mtxPrev, Mtx **mtx) {
+    // if the matrix has changed "too much", then skip interpolation
+    const f32 minDot = sqrt(2.0f) / -3.0f;
+    Vec3f prevX; vec3f_copy(prevX, (f32 *) (*mtxPrev)->m[0]); vec3f_normalize(prevX);
+    Vec3f prevY; vec3f_copy(prevY, (f32 *) (*mtxPrev)->m[1]); vec3f_normalize(prevY);
+    Vec3f prevZ; vec3f_copy(prevZ, (f32 *) (*mtxPrev)->m[2]); vec3f_normalize(prevZ);
+
+    Vec3f nextX; vec3f_copy(nextX, (f32 *) (*mtx)->m[0]); vec3f_normalize(nextX);
+    Vec3f nextY; vec3f_copy(nextY, (f32 *) (*mtx)->m[1]); vec3f_normalize(nextY);
+    Vec3f nextZ; vec3f_copy(nextZ, (f32 *) (*mtx)->m[2]); vec3f_normalize(nextZ);
+
+    f32 dotX = vec3f_dot(prevX, nextX);
+    f32 dotY = vec3f_dot(prevY, nextY);
+    f32 dotZ = vec3f_dot(prevZ, nextZ);
+
+    if ((dotX < minDot) || (dotY < minDot) || (dotZ < minDot)) {
+        *mtx = *mtxPrev;
+    }
+}

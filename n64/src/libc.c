@@ -1,0 +1,288 @@
+/* The console's C library: what coopdx calls that libultra doesn't have. The heap is the RAM between the
+ * buffers and the asset regions (n64/sm64.ld); printf goes to the IS-Viewer, which Ares shows. */
+#include <ultra64.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "macros.h"
+
+#define ALIGN16(x) (((x) + 15) & ~15)
+
+extern u8 _heapStart[], _heapEnd[];
+OSIntMask __osDisableInt(void);
+void __osRestoreInt(OSIntMask mask);
+s32 _Printf(char *(*prout)(char *, const char *, size_t), char *dst, const char *fmt, va_list args);
+
+/* ---- the heap ----
+ * First fit from a list of the free blocks. Each block starts with a header (16 bytes, so what malloc
+ * returns is 16-aligned) that knows the block before it, so freeing merges a block with both free
+ * neighbours. malloc and free run with interrupts off: the game and audio threads can both call them. */
+
+struct Block {
+    u32 size;     /* the whole block's, header included: a multiple of 16 */
+    u32 prevSize; /* the block before's, 0 for the first */
+    u32 used;
+    u32 unused;
+};
+struct FreeBlock {
+    struct Block header;
+    struct FreeBlock *next, *prev;
+};
+
+#define HEADER sizeof(struct Block)
+#define MIN_BLOCK sizeof(struct FreeBlock)
+
+static struct FreeBlock *sFree;
+static u8 *sHeapEnd;
+u32 gHeapUsed; /* bytes in use, headers included */
+
+static struct Block *next_block(struct Block *b) {
+    u8 *next = (u8 *) b + b->size;
+    return next < sHeapEnd ? (struct Block *) next : NULL;
+}
+
+static void list_remove(struct FreeBlock *f) {
+    if (f->prev) { f->prev->next = f->next; } else { sFree = f->next; }
+    if (f->next) { f->next->prev = f->prev; }
+}
+
+static void list_add(struct FreeBlock *f) {
+    f->prev = NULL;
+    f->next = sFree;
+    if (sFree) { sFree->prev = f; }
+    sFree = f;
+}
+
+static void heap_init(void) {
+    u8 *start = (u8 *) ALIGN16((uintptr_t) _heapStart);
+    sHeapEnd = (u8 *) ((uintptr_t) _heapEnd & ~15);
+    struct FreeBlock *f = (struct FreeBlock *) start;
+    f->header.size = sHeapEnd - start;
+    f->header.prevSize = 0;
+    f->header.used = FALSE;
+    list_add(f);
+}
+
+void *malloc(size_t size) {
+    OSIntMask mask = __osDisableInt();
+    if (sHeapEnd == NULL) { heap_init(); }
+    u32 need = ALIGN16(size) + HEADER;
+    if (need < MIN_BLOCK) { need = MIN_BLOCK; }
+    struct FreeBlock *f = sFree;
+    while (f != NULL && f->header.size < need) {
+        f = f->next;
+    }
+    if (f == NULL) {
+        __osRestoreInt(mask);
+        return NULL;
+    }
+    list_remove(f);
+    struct Block *b = &f->header;
+    if (b->size - need >= MIN_BLOCK) {
+        struct FreeBlock *rest = (struct FreeBlock *) ((u8 *) b + need);
+        rest->header.size = b->size - need;
+        rest->header.prevSize = need;
+        rest->header.used = FALSE;
+        b->size = need;
+        struct Block *after = next_block(&rest->header);
+        if (after) { after->prevSize = rest->header.size; }
+        list_add(rest);
+    }
+    b->used = TRUE;
+    gHeapUsed += b->size;
+    __osRestoreInt(mask);
+    return (u8 *) b + HEADER;
+}
+
+void free(void *p) {
+    if (p == NULL) { return; }
+    OSIntMask mask = __osDisableInt();
+    struct Block *b = (struct Block *) ((u8 *) p - HEADER);
+    gHeapUsed -= b->size;
+    b->used = FALSE;
+    struct Block *after = next_block(b);
+    if (after && !after->used) {
+        list_remove((struct FreeBlock *) after);
+        b->size += after->size;
+    }
+    if (b->prevSize != 0) {
+        struct Block *before = (struct Block *) ((u8 *) b - b->prevSize);
+        if (!before->used) {
+            before->size += b->size;
+            b = before; /* already in the list */
+            after = next_block(b);
+            if (after) { after->prevSize = b->size; }
+            __osRestoreInt(mask);
+            return;
+        }
+    }
+    after = next_block(b);
+    if (after) { after->prevSize = b->size; }
+    list_add((struct FreeBlock *) b);
+    __osRestoreInt(mask);
+}
+
+void *calloc(size_t n, size_t size) {
+    void *p = malloc(n * size);
+    if (p) { memset(p, 0, n * size); }
+    return p;
+}
+
+void *realloc(void *p, size_t size) {
+    if (p == NULL) { return malloc(size); }
+    if (size == 0) { free(p); return NULL; }
+    struct Block *b = (struct Block *) ((u8 *) p - HEADER);
+    if (b->size - HEADER >= size) { return p; }
+    void *q = malloc(size);
+    if (q) {
+        memcpy(q, p, b->size - HEADER);
+        free(p);
+    }
+    return q;
+}
+
+/* ---- strings ---- */
+
+void *memset(void *dst, int c, size_t n) {
+    u8 *d = dst;
+    while (n--) { *d++ = c; }
+    return dst;
+}
+
+void *memmove(void *dst, const void *src, size_t n) {
+    u8 *d = dst;
+    const u8 *s = src;
+    if (d < s) {
+        while (n--) { *d++ = *s++; }
+    } else {
+        d += n;
+        s += n;
+        while (n--) { *--d = *--s; }
+    }
+    return dst;
+}
+
+int memcmp(const void *a, const void *b, size_t n) {
+    const u8 *x = a, *y = b;
+    for (; n > 0; n--, x++, y++) {
+        if (*x != *y) { return *x - *y; }
+    }
+    return 0;
+}
+
+int strcmp(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return (u8) *a - (u8) *b;
+}
+
+int strncmp(const char *a, const char *b, size_t n) {
+    for (; n > 0; n--, a++, b++) {
+        if (*a != *b || *a == '\0') { return (u8) *a - (u8) *b; }
+    }
+    return 0;
+}
+
+/* ---- formatting (libultra's _Printf) ----
+ * snprintf keeps its limit where the output function can see it: not reentrant, which the game's
+ * threads don't need (they don't format at the same time). */
+
+static char *sLimit;
+
+static char *prout_limited(char *dst, const char *src, size_t count) {
+    size_t room = sLimit - dst;
+    if (count > room) { count = room; }
+    memcpy(dst, src, count);
+    return dst + count;
+}
+
+int vsnprintf(char *dst, size_t size, const char *fmt, va_list args) {
+    sLimit = size > 0 ? dst + size - 1 : dst;
+    s32 written = _Printf(prout_limited, dst, fmt, args);
+    if (size > 0) {
+        dst[written < 0 ? 0 : (size_t) written < size - 1 ? (size_t) written : size - 1] = '\0';
+    }
+    return written;
+}
+
+int snprintf(char *dst, size_t size, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int written = vsnprintf(dst, size, fmt, args);
+    va_end(args);
+    return written;
+}
+
+/* The IS-Viewer: write the text at the start of its buffer, then its length. */
+#define PI_STATUS (*(volatile u32 *) 0xA4600010)
+#define ISV_WRITE_LEN (*(volatile u32 *) 0xB3FF0014)
+#define ISV_BUFFER ((volatile u32 *) 0xB3FF0020)
+
+static void isv_write(const char *s, u32 len) {
+    OSIntMask mask = __osDisableInt();
+    for (u32 i = 0; i < len; i += 4) {
+        u32 word = 0;
+        for (u32 j = 0; j < 4; j++) {
+            word = (word << 8) | (i + j < len ? (u8) s[i + j] : 0);
+        }
+        while (PI_STATUS & 3) {}
+        ISV_BUFFER[i / 4] = word;
+    }
+    while (PI_STATUS & 3) {}
+    ISV_WRITE_LEN = len;
+    while (PI_STATUS & 3) {}
+    __osRestoreInt(mask);
+}
+
+int vprintf(const char *fmt, va_list args) {
+    char line[256];
+    int written = vsnprintf(line, sizeof(line), fmt, args);
+    isv_write(line, strlen(line));
+    return written;
+}
+
+int printf(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int written = vprintf(fmt, args);
+    va_end(args);
+    return written;
+}
+
+int fprintf(FILE *file, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int written = vprintf(fmt, args);
+    va_end(args);
+    return written;
+}
+
+/* What went wrong, in the log, then stop. */
+void n64_fatal(const char *message, u32 a, u32 b) {
+    printf("FATAL: %s (0x%x, 0x%x)\n", message, a, b);
+    __osDisableInt();
+    while (TRUE) {}
+}
+
+/* ---- files: the console has none ---- */
+
+FILE *fopen(const char *path, const char *mode) { return NULL; }
+int fclose(FILE *file) { return 0; }
+int remove(const char *path) { return -1; }
+
+/* ---- the rest ---- */
+
+static u32 sRandom = 1;
+int rand(void) {
+    sRandom = sRandom * 1103515245 + 12345;
+    return (sRandom >> 16) & RAND_MAX;
+}
+void srand(unsigned seed) { sRandom = seed; }
+
+int abs(int x) { return x < 0 ? -x : x; }
+time_t time(time_t *t) {
+    time_t now = (time_t) (osGetTime() / 46875000); /* the CPU counter's rate */
+    if (t) { *t = now; }
+    return now;
+}

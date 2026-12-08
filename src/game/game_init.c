@@ -224,6 +224,13 @@ void create_task_structure(void) {
     gGfxSPTask->msgqueue = &D_80339CB8;
     gGfxSPTask->msg = (OSMesg) 2;
     gGfxSPTask->task.t.type = M_GFXTASK;
+#ifdef TARGET_N64
+    gGfxSPTask->task.t.ucode_boot = rspF3DBootStart;
+    gGfxSPTask->task.t.ucode_boot_size = ((u8 *) rspF3DBootEnd - (u8 *) rspF3DBootStart);
+    gGfxSPTask->task.t.flags = 0;
+    gGfxSPTask->task.t.ucode = rspF3DStart;
+    gGfxSPTask->task.t.ucode_data = rspF3DDataStart;
+#endif
 
     gGfxSPTask->task.t.ucode_size = SP_UCODE_SIZE; // (this size is ignored)
     gGfxSPTask->task.t.ucode_data_size = SP_UCODE_DATA_SIZE;
@@ -301,7 +308,14 @@ void display_and_vsync(void) {
     }
 
     // we only produce interpolated frames now
+#ifdef TARGET_N64
+    // the console's frames are the game's: brought to this frame (n64/src/frame.c), then drawn
+    void n64_frame_end(void);
+    n64_frame_end();
+    send_display_list(&gGfxPool->spTask);
+#else
     //send_display_list(&gGfxPool->spTask);
+#endif
 
     profiler_log_thread5_time(AFTER_DISPLAY_LISTS);
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);
@@ -579,6 +593,10 @@ static struct LevelCommand *levelCommandAddr;
 // main game loop thread. runs forever as long as the game
 // continues.
 void thread5_game_loop(UNUSED void *arg) {
+#ifdef TARGET_N64
+    void n64_crash_init(void);
+    n64_crash_init(); // logs faults (n64/src/n64_main.c)
+#endif
 
     setup_game_memory();
     init_rumble_pak_scheduler_queue();
@@ -595,10 +613,28 @@ void thread5_game_loop(UNUSED void *arg) {
     set_sound_mode(save_file_get_sound_mode());
 
     gGlobalTimer++;
+
+#ifdef TARGET_N64
+    // the console's game loop: its thread is the game's (src/pc/pc_main.c runs it on PC)
+    void n64_game_init(void);
+    void n64_frame_begin(void);
+    void game_loop_one_iteration(void);
+    rendering_init(); // the first frame, which the game loop's first waits for (vanilla's render_init)
+    n64_game_init();
+    while (TRUE) {
+        n64_frame_begin();
+        game_loop_one_iteration();
+    }
+#endif
 }
 
 void game_loop_one_iteration(void) {
     profiler_log_thread5_time(THREAD5_START);
+
+#ifdef TARGET_N64
+    // the Rumble Pak's turn on the controllers' bus first: the read below waits for the bus's next message
+    thread6_rumble_loop(NULL);
+#endif
 
     // if any controllers are plugged in, start read the data for when
     // read_controller_inputs is called later.
@@ -607,12 +643,24 @@ void game_loop_one_iteration(void) {
         osContStartReadData(&gSIEventMesgQueue);
     }
 
+#ifndef TARGET_N64
     thread6_rumble_loop(NULL);
+#endif
     audio_game_loop_tick();
     config_gfx_pool();
     read_controller_inputs();
+#ifdef TARGET_N64
+    extern u32 gN64ScriptCycles, gN64DisplayCycles; // n64/src/frame.c
+    u32 n64Start = osGetCount();
+    levelCommandAddr = level_script_execute(levelCommandAddr);
+    gN64ScriptCycles += osGetCount() - n64Start;
+    n64Start = osGetCount();
+    display_and_vsync();
+    gN64DisplayCycles += osGetCount() - n64Start;
+#else
     levelCommandAddr = level_script_execute(levelCommandAddr);
     display_and_vsync();
+#endif
 
     // when debug info is enabled, print the "BUF %d" information.
     if (gShowDebugText) {

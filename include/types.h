@@ -599,7 +599,11 @@ struct TextureInfo
 #define PLAY_MODE_CHANGE_LEVEL 4
 #define PLAY_MODE_FRAME_ADVANCE 5
 
+#ifdef TARGET_N64
+#define MAX_PLAYERS 2 // the console's memory: two players
+#else
 #define MAX_PLAYERS 16
+#endif
 
 #define COOP_OBJ_FLAG_NETWORK     (1 << 0)
 #define COOP_OBJ_FLAG_LUA         (1 << 1)

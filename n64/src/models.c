@@ -1,0 +1,235 @@
+/* The console's model manager: DynOS's (data/dynos_mgr_models.cpp), which keeps the loaded models in C++
+ * maps, here in arrays. A model is a geo layout or display list processed into a graph node in one of
+ * the model pools; its id is what objects spawn with. An id can have several models (a level's over the
+ * permanent one): the latest is used, and clearing a pool brings back what was under it. */
+#include <ultra64.h>
+#include "types.h"
+#include "model_ids.h"
+#include "engine/geo_layout.h"
+#include "engine/graph_node.h"
+#include "game/memory.h"
+#include "data/dynos.c.h"
+#include "pc/lua/utils/smlua_model_utils.h"
+
+void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
+
+struct ModelInfo {
+    u32 id;
+    void *asset;
+    struct GraphNode *graphNode;
+    enum ModelPool modelPool;
+};
+
+#define MAX_MODELS 512        /* every pool's together */
+#define MAX_POOL_ASSETS 256   /* one pool's */
+#define MAX_OVERWRITES 64
+
+static struct DynamicPool *sModelPools[MODEL_POOL_MAX];
+/* Each pool's assets and the model each became (DynOS's sAssetMap). */
+static struct ModelInfo sAssets[MODEL_POOL_MAX][MAX_POOL_ASSETS];
+static u32 sAssetCount[MODEL_POOL_MAX];
+/* Every model, oldest first (DynOS's sIdMap: an id's models in the order they were loaded). */
+static struct ModelInfo sModels[MAX_MODELS];
+static u32 sModelCount;
+/* Ids that stand for another (DynOS's sOverwriteMap). */
+static struct { u32 from, to; } sOverwrites[MAX_OVERWRITES];
+static u32 sOverwriteCount;
+
+static struct ModelInfo *asset_find(enum ModelPool pool, void *asset) {
+    for (u32 i = 0; i < sAssetCount[pool]; i++) {
+        if (sAssets[pool][i].asset == asset) { return &sAssets[pool][i]; }
+    }
+    return NULL;
+}
+
+/* An id's latest model. */
+static struct ModelInfo *model_latest(u32 id) {
+    for (s32 i = (s32) sModelCount - 1; i >= 0; i--) {
+        if (sModels[i].id == id) { return &sModels[i]; }
+    }
+    return NULL;
+}
+
+static u32 model_count(u32 id) {
+    u32 count = 0;
+    for (u32 i = 0; i < sModelCount; i++) {
+        count += sModels[i].id == id;
+    }
+    return count;
+}
+
+static void overwrite_set(u32 from, u32 to) {
+    for (u32 i = 0; i < sOverwriteCount; i++) {
+        if (sOverwrites[i].from == from) { sOverwrites[i].to = to; return; }
+    }
+    if (sOverwriteCount == MAX_OVERWRITES) { n64_fatal("models: too many overwritten ids", from, to); }
+    sOverwrites[sOverwriteCount].from = from;
+    sOverwrites[sOverwriteCount].to = to;
+    sOverwriteCount++;
+}
+
+static u32 find_empty_id(bool permanent) {
+    u32 id = permanent ? 9999 : VANILLA_ID_END + 1;
+    s32 dir = permanent ? -1 : 1;
+    while (TRUE) {
+        if (id != 9999 && model_latest(id) == NULL) { return id; }
+        id += dir;
+    }
+}
+
+static struct GraphNode *check_pool(enum ModelPool pool, u32 *aId, void *aAsset, bool aDeDuplicate) {
+    if (!aDeDuplicate) { return NULL; }
+    struct ModelInfo *found = asset_find(pool, aAsset);
+    if (found == NULL) { return NULL; }
+    if (pool != MODEL_POOL_PERMANENT) {
+        if (*aId && *aId != found->id) { overwrite_set(*aId, found->id); }
+        *aId = found->id;
+        return found->graphNode;
+    }
+    if (!*aId || *aId == found->id) {
+        if (!*aId) { *aId = found->id; }
+        return found->graphNode;
+    }
+    return NULL;
+}
+
+enum ModelLoadType { MLT_GEO, MLT_DL, MLT_STORE };
+
+static struct GraphNode *load(u32 *aId, enum ModelPool aModelPool, void *aAsset, u8 aLayer,
+                              struct GraphNode *aGraphNode, bool aDeDuplicate, enum ModelLoadType mlt) {
+    if (aModelPool >= MODEL_POOL_MAX) { return NULL; }
+    if (!sModelPools[aModelPool]) { sModelPools[aModelPool] = dynamic_pool_init(); }
+
+    struct GraphNode *node;
+    if ((node = check_pool(MODEL_POOL_PERMANENT, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
+    if (aModelPool == MODEL_POOL_SESSION) {
+        if ((node = check_pool(MODEL_POOL_SESSION, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
+        if ((node = check_pool(MODEL_POOL_LEVEL, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
+    }
+    if (aModelPool == MODEL_POOL_LEVEL) {
+        if ((node = check_pool(MODEL_POOL_LEVEL, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
+    }
+
+    switch (mlt) {
+        case MLT_GEO:
+            node = process_geo_layout(sModelPools[aModelPool], aAsset);
+            break;
+        case MLT_DL:
+            node = (struct GraphNode *) init_graph_node_display_list(sModelPools[aModelPool], NULL, aLayer, aAsset);
+            break;
+        case MLT_STORE:
+            node = aGraphNode;
+            break;
+    }
+    if (!node) { return NULL; }
+    if (!*aId) { *aId = find_empty_id(aModelPool == MODEL_POOL_PERMANENT); }
+
+    struct ModelInfo info = { .id = *aId, .asset = aAsset, .graphNode = node, .modelPool = aModelPool };
+    if (sModelCount == MAX_MODELS) { n64_fatal("models: too many models", *aId, (u32) aAsset); }
+    sModels[sModelCount++] = info;
+    struct ModelInfo *existing = asset_find(aModelPool, aAsset);
+    if (existing) {
+        *existing = info;
+    } else {
+        if (sAssetCount[aModelPool] == MAX_POOL_ASSETS) { n64_fatal("models: too many in a pool", aModelPool, *aId); }
+        sAssets[aModelPool][sAssetCount[aModelPool]++] = info;
+    }
+    return node;
+}
+
+static struct GraphNode *load_and_register(u32 *aId, enum ModelPool aModelPool, void *aAsset, u8 aLayer,
+                                           struct GraphNode *aGraphNode, bool aDeDuplicate,
+                                           enum ModelLoadType mlt) {
+    struct GraphNode *node = load(aId, aModelPool, aAsset, aLayer, aGraphNode, aDeDuplicate, mlt);
+    smlua_model_util_register_model_id(*aId, aAsset);
+    return node;
+}
+
+struct GraphNode *dynos_model_load_geo(u32 *aId, enum ModelPool aModelPool, void *aAsset, bool aDeDuplicate) {
+    return load_and_register(aId, aModelPool, aAsset, 0, NULL, aDeDuplicate, MLT_GEO);
+}
+
+struct GraphNode *dynos_model_load_dl(u32 *aId, enum ModelPool aModelPool, u8 aLayer, void *aAsset) {
+    return load_and_register(aId, aModelPool, aAsset, aLayer, NULL, true, MLT_DL);
+}
+
+struct GraphNode *dynos_model_store_geo(u32 *aId, enum ModelPool aModelPool, void *aAsset, struct GraphNode *aGraphNode) {
+    return load_and_register(aId, aModelPool, aAsset, 0, aGraphNode, true, MLT_STORE);
+}
+
+struct GraphNode *dynos_model_get_geo(u32 aId) {
+    if (!aId) { return NULL; }
+    for (u32 i = 0; i < sOverwriteCount; i++) {
+        if (sOverwrites[i].from == aId) { aId = sOverwrites[i].to; break; }
+    }
+    struct ModelInfo *info = model_latest(aId);
+    if (info == NULL) { info = model_latest(MODEL_ERROR_MODEL); }
+    return info ? info->graphNode : NULL;
+}
+
+void dynos_model_overwrite_slot(u32 srcSlot, u32 dstSlot) {
+    overwrite_set(srcSlot, dstSlot);
+}
+
+/* The lowest id whose latest model is this graph node, or one with its geo layout. */
+u32 dynos_model_get_id_from_graph_node(struct GraphNode *aNode) {
+    u32 lowest = 9999;
+    const void *georef = NULL;
+    for (u32 i = 0; i < sModelCount; i++) {
+        struct ModelInfo *latest = model_latest(sModels[i].id);
+        if (latest == &sModels[i] && latest->graphNode == aNode && latest->id < lowest) {
+            lowest = latest->id;
+            georef = latest->graphNode->georef;
+        }
+    }
+    if (georef) {
+        for (u32 i = 0; i < sModelCount; i++) {
+            struct ModelInfo *latest = model_latest(sModels[i].id);
+            if (latest == &sModels[i] && latest->graphNode->georef == georef && latest->id < lowest) {
+                lowest = latest->id;
+            }
+        }
+    }
+    return lowest < 9999 ? lowest : MODEL_ERROR_MODEL;
+}
+
+u32 dynos_model_get_id_from_asset(void *asset) {
+    if (!asset) { return MODEL_NONE; }
+    u32 lowest = 9999;
+    for (s32 pool = 0; pool < MODEL_POOL_MAX; pool++) {
+        struct ModelInfo *info = asset_find(pool, asset);
+        if (info == NULL) { continue; }
+        u32 id = info->id;
+        if (id < lowest) { lowest = id; }
+        for (u32 i = 0; i < sOverwriteCount; i++) {
+            if (sOverwrites[i].from == id) {
+                if (sOverwrites[i].to < lowest) { lowest = sOverwrites[i].to; }
+                break;
+            }
+        }
+    }
+    return lowest < 9999 ? lowest : MODEL_ERROR_MODEL;
+}
+
+void dynos_model_clear_pool(enum ModelPool aModelPool) {
+    if (!sModelPools[aModelPool]) { return; }
+    dynamic_pool_free_pool(sModelPools[aModelPool]);
+    if (aModelPool == MODEL_POOL_LEVEL) { sOverwriteCount = 0; }
+
+    for (u32 a = 0; a < sAssetCount[aModelPool]; a++) {
+        struct ModelInfo *info = &sAssets[aModelPool][a];
+        // preventing clearing permanent vanilla model slot
+        if (info->id <= VANILLA_ID_END && model_count(info->id) <= 1
+            && asset_find(MODEL_POOL_PERMANENT, info->asset) != NULL) {
+            continue;
+        }
+        u32 kept = 0;
+        for (u32 i = 0; i < sModelCount; i++) {
+            if (!(sModels[i].id == info->id && sModels[i].modelPool == aModelPool)) {
+                sModels[kept++] = sModels[i];
+            }
+        }
+        sModelCount = kept;
+    }
+    sAssetCount[aModelPool] = 0;
+}

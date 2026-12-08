@@ -29,7 +29,11 @@ extern struct SaveBuffer gSaveBuffer;
 
 extern u8 gGfxSPTaskStack[];
 
+#ifdef TARGET_N64
+#define GFX_NUM_POOLS 2 // the RSP draws one frame's while the game builds the next
+#else
 #define GFX_NUM_POOLS 1
+#endif
 
 extern struct GfxPool gGfxPools[GFX_NUM_POOLS];
 

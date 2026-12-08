@@ -160,6 +160,10 @@ void player_palettes_read(const char* palettesPath, bool appendPalettes) {
 }
 
 void player_palette_export(char* name) {
+#ifdef TARGET_N64
+    // the console has no palette files
+    return;
+#else
     // construct palette path
     const char* palettesPath = fs_get_write_path(PALETTES_DIRECTORY);
     char ppath[SYS_MAX_PATH] = "";
@@ -224,6 +228,7 @@ EMBLEM_B = %d\n",
     fclose(file);
 
     LOG_INFO("Saving palette as '%s.ini'", name);
+#endif
 }
 
 bool player_palette_delete(const char* palettesPath, char* name, bool appendPalettes) {

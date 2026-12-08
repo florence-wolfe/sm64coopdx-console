@@ -15,6 +15,7 @@ int snprintf(char *s, size_t n, const char *fmt, ...);
 int vsprintf(char *s, const char *fmt, va_list ap);
 int vsnprintf(char *s, size_t n, const char *fmt, va_list ap);
 int printf(const char *fmt, ...);
+int vprintf(const char *fmt, va_list ap);
 int puts(const char *s);
 int sscanf(const char *s, const char *fmt, ...);
 FILE *fopen(const char *path, const char *mode);

@@ -23,7 +23,11 @@
 /**
  * The maximum number of objects that can be loaded at once.
  */
+#ifdef TARGET_N64
+#define OBJECT_POOL_CAPACITY 240 // vanilla's: the console's memory
+#else
 #define OBJECT_POOL_CAPACITY 1200
+#endif
 
 /**
  * Every object is categorized into an object list, which controls the order

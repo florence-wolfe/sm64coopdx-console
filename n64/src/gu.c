@@ -1,0 +1,50 @@
+/* The console's matrices (n64/override/PR/gbi.h) are floats, as coopdx's game code has them. libultra's
+ * gu functions (n64/lib/src/gu*F.c, built with the game) make them through guMtxF2L, which here
+ * copies. The RSP reads fixed point: gSPMatrix gives it a copy (n64_mtx_fixed). */
+#include <ultra64.h>
+#include <string.h>
+#include "game/memory.h"
+
+void guMtxIdentF(float mf[4][4]) {
+    for (s32 r = 0; r < 4; r++) {
+        for (s32 c = 0; c < 4; c++) {
+            mf[r][c] = r == c ? 1.0f : 0.0f;
+        }
+    }
+}
+
+void guMtxF2L(float mf[4][4], Mtx *m) {
+    memcpy(m->m, mf, sizeof(Mtx));
+}
+
+void guMtxL2F(float mf[4][4], Mtx *m) {
+    memcpy(mf, m->m, sizeof(Mtx));
+}
+
+void guMtxIdent(Mtx *m) {
+    guMtxIdentF(m->m);
+}
+
+/* A fixed-point copy of the float matrix at mtx (physical or virtual), in the frame's display list
+ * memory: the decomp's guMtxF2L. Returns its physical address, for the RSP. */
+u32 gMtxFixedCalls, gMtxFixedCycles;
+
+uintptr_t n64_mtx_fixed(uintptr_t mtx) {
+    u32 start = osGetCount();
+    gMtxFixedCalls++;
+    Mtx *src = (Mtx *) (mtx | 0x80000000);
+    Mtx_Fixed *dst = alloc_display_list(sizeof(Mtx_Fixed));
+    if (dst == NULL) { return mtx; }
+    s32 *ints = &dst->m[0][0];
+    s32 *fracs = &dst->m[2][0];
+    for (s32 r = 0; r < 4; r++) {
+        for (s32 c = 0; c < 2; c++) {
+            s32 a = src->m[r][2 * c] * 65536.0f;
+            s32 b = src->m[r][2 * c + 1] * 65536.0f;
+            *ints++ = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
+            *fracs++ = ((a << 16) & 0xFFFF0000) | (b & 0xFFFF);
+        }
+    }
+    gMtxFixedCycles += osGetCount() - start;
+    return VIRTUAL_TO_PHYSICAL(dst);
+}

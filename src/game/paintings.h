@@ -156,7 +156,11 @@ struct Painting
         struct PaintingMeshVertex *paintingMesh;
         Vec3f *paintingTriNorms;
 
+#ifdef TARGET_N64
+        Vtx_Interp sVertexBuffers[2][1]; // the console doesn't interpolate: nothing recorded
+#else
         Vtx_Interp sVertexBuffers[2][2 * 264 * 3];
+#endif
         u8 sVerticesCurIndex;
         u8 sVertexSwaps;
         Vtx_Interp* sVerticesCur;

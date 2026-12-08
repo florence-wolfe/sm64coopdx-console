@@ -23,7 +23,10 @@ void osCreateThread(OSThread *thread, OSId id, void (*entry)(void *), void *arg,
     mask = OS_IM_ALL;
     thread->context.sr = (mask & OS_IM_CPU) | SR_EXL;
     thread->context.rcp = (mask & RCP_IMASK) >> RCP_IMASKSHIFT;
-    thread->context.fpcsr = (u32) (FPCSR_FS | FPCSR_EV);
+    /* The console runs coopdx's code, written on PC, where invalid float operations give NaN rather than
+     * a fault: no FPU exceptions enabled (vanilla enables Invalid, FPCSR_EV). n64/src/n64_main.c
+     * handles the one the FPU can't turn off, float-to-integer conversions it can't do. */
+    thread->context.fpcsr = (u32) FPCSR_FS;
     thread->fp = 0;
     thread->state = OS_STATE_STOPPED;
     thread->flags = 0;

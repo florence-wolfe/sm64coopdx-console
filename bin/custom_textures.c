@@ -23,6 +23,8 @@ ALIGNED8 const Texture texture_shadow_spike_ext[] = {
 #include "textures/segment2/shadow_spike_custom.ia8.inc.c"
 };
 
+#ifndef TARGET_N64 // the rest are DynOS's and the menus' only
+
 ALIGNED8 const Texture texture_selectionbox_back_icon[] = {
 #include "textures/segment2/custom_selectionbox_back_icon.rgba16.inc.c"
 };
@@ -58,3 +60,4 @@ ALIGNED8 const Texture texture_ping_four[] = {
 ALIGNED8 const Texture texture_ping_full[] = {
 #include "textures/segment2/custom_ping_full.rgba16.inc.c"
 };
+#endif
