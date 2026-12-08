@@ -176,7 +176,11 @@ static void warp_to(s16 level, s16 area, s16 node) {
  * each logs the most of the frame's gfx pool (n64/src/frame.c) and the heap it used, and the Mario objects
  * there (one, or the one of each connected player). PSS twice, as a player reloading it. Then back into
  * the castle, through its front door's node. */
+#ifdef N64_AUTOPLAY_DO_star
+#define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
+#else
 #define COURSE_FRAMES 600
+#endif
 #ifdef N64_AUTOPLAY_LEVELS
 /* A test of a few levels (n64/Makefile's N64_AUTOPLAY_LEVELS): only those, from the boot. */
 static const u8 sCourses[] = { N64_AUTOPLAY_LEVELS };
@@ -220,6 +224,46 @@ static void pause_course(OSContPad *pad, u32 u, bool exitCourse) {
     }
 }
 
+static struct Object *find_object(const BehaviorScript *behavior) {
+    for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+        struct ObjectNode *h = &gObjectLists[list];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            if (obj_has_behavior((struct Object *) n, behavior)) { return (struct Object *) n; }
+        }
+    }
+    return NULL;
+}
+
+/* N64_AUTOPLAY_DO=star (in BOB): King Bob-omb's star as a player gets it. Him beaten (his last action, his
+ * dialog, then the star's spawn and its cutscene), Mario next to him, then on the star once it's landed:
+ * the star collected, the dance, the save and the exit back to the castle. A every 20 frames for the
+ * dialogs. */
+static void get_king_bobomb_star(OSContPad *pad, u32 t) {
+    static bool sOnStar;
+    struct MarioState *m = &gMarioStates[0];
+    pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 300) {
+        struct Object *king = find_object(bhvKingBobomb);
+        if (king == NULL) { printf("autoplay: no King Bob-omb\n"); return; }
+        king->oAction = 7;
+        vec3f_set(m->pos, king->oPosX + 200.0f, king->oPosY, king->oPosZ);
+        set_mario_action(m, ACT_IDLE, 0);
+        printf("autoplay: King Bob-omb beaten at %d %d %d, frame %u\n", (s32) king->oPosX, (s32) king->oPosY,
+               (s32) king->oPosZ, gGlobalTimer);
+    }
+    struct Object *star = t > 300 && !sOnStar ? find_object(bhvStarSpawnCoordinates) : NULL;
+    if (star != NULL && star->oAction == 3 && star->oTimer > 20) {
+        vec3f_set(m->pos, star->oPosX, star->oPosY - 50.0f, star->oPosZ);
+        sOnStar = TRUE;
+        printf("autoplay: Mario on the star, frame %u\n", gGlobalTimer);
+    }
+    if (t > 300 && t % 30 == 0) {
+        printf("autoplay: frame %u: level %d area %d, play mode %d, Mario's action %08x, transition %d\n",
+               gGlobalTimer, gCurrLevelNum, gCurrAreaIndex, sCurrPlayMode, m->action, gWarpTransition.isActive);
+    }
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -258,6 +302,9 @@ static void tour_courses(OSContPad *pad) {
     u32 t = gGlobalTimer - sWarped;
     if (t == 240) { log_marios("arrived"); }
     if (t == 300) { do_in_course(); }
+#ifdef N64_AUTOPLAY_DO_star
+    if (t >= 240) { get_king_bobomb_star(pad, t); return; }
+#endif
     if (t < 240) {
         if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
     } else if (t >= 400 && t < 520) {
