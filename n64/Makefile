@@ -67,7 +67,8 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 # Sources                                                                      #
 #==============================================================================#
 
-BUILD_DIR := build/n64
+# Builds with options have their own directory: make doesn't rebuild objects when flags change.
+BUILD_DIR := build/n64$(if $(filter 1,$(N64_AUDIO)),-audio)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
 LD_SCRIPT := $(N64)/sm64.ld
