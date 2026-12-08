@@ -19,8 +19,8 @@ BASEROM  := baserom.$(VERSION).z64
 
 DEFINES := VERSION_US=1 F3D_OLD=1 NON_MATCHING=1 AVOID_UB=1 _FINALROM=1 USE_EXT_RAM=1
 
-# N64_AUDIO=1: sound, the RSP audio task (src/audio/external.c). Off: with it the heap gets corrupted
-# (n64/PORT.md).
+# Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
+N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
   DEFINES += N64_AUDIO=1
 endif
@@ -73,7 +73,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 1,$(N64_AUDIO)),-audio)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf

@@ -60,8 +60,8 @@ the exception handler faulted on its own store in a loop (TLB miss on store, a z
 docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
 ```
 
-makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak). Options: `N64_AUDIO=1` for sound
-(see below), `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
+makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak), with sound. Options:
+`N64_AUDIO=0` for none, `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
 the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
 dialog of a locked one, or not reached; two aren't), each course (and PSS, twice) for 600 frames as its
 painting leads there, Mario running in circles and the camera turned all around, each logging the most
@@ -122,7 +122,7 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
 ## Milestone 1: where it is
 
 Checked in Ares (the Expansion Pak's 8 MB): it boots into the castle grounds with a fresh save, plays the
-intro (Peach's letter, Lakitu's flight and dialog), and Mario runs and jumps. 30 fps (two vblanks a
+intro (Peach's letter, Lakitu's flight and dialog), and Mario runs and jumps, with sound. 30 fps (two vblanks a
 frame) in the grounds and inside the castle, dialog text included; a castle frame is 2-14 ms of game
 logic and 6-9 ms of drawing, and the RSP and RDP take 11-14 ms with it. The pause menu pauses, resumes
 and exits a course; a saved star is in the EEPROM at the next start (the test build saves one: delete
@@ -130,16 +130,13 @@ the `.eeprom` Ares keeps next to its ROM for a fresh save). Ares's timing is onl
 Not yet tried on a console.
 
 Open:
-- **Sound** is off. The RSP audio task is restored (`src/audio/external.c`, `N64_AUDIO=1`). coopdx made
-  `wait_for_audio_frames` return at once (on PC it would wait forever), so `audio_reset_session`
-  repurposed the audio memory under frames still being made and played: it waits again in audio
-  builds. The audio thread still faults in its first second (the test build: `reclaim_notes`, a note's
-  layer pointer bad, at frame 20). Audio also costs about 3.5 ms of CPU a frame.
 - **The RSP and RDP** take longer than a frame where a course draws the most (in Ares, BOB 40-57 ms,
   DDD 54, TTM 43; the castle 11-14), as the CPU's drawing does there: both scale with what's drawn.
   Ares's RDP timing is approximate, so this wants measuring on a console before changing what's sent.
-- **The courses' frame rate.** In the tour, in Ares: the castle 29 fps on average, BOB, WF, JRB, CCM,
-  LLL, DDD, TTM and THI 24-25 (their worst seconds 50-60 ms a frame), the rest 27-30. Done so far, each
+- **The courses' frame rate.** In the tour, in Ares, with sound: the castle 29 fps on average; BOB 20,
+  WF, CCM, DDD, SL and TTM 22-23, JRB, LLL, THI and RR 24-25 (their worst seconds 55-70 ms a frame);
+  the rest 26-30. Sound costs the heavy courses 3-4 fps (the audio thread's 3.5 ms a frame and the
+  RSP's audio task). Done so far, each
   measured with the profiler: vanilla's level bounds (coopdx's 64x64 collision cells, cleared every
   frame, took 10-17% of the CPU), each node's matrix made fixed point once from the matrix stack
   instead of a float copy converted at each load, vanilla's affine `mtxf_mul`, no copying or scaling by
