@@ -722,15 +722,30 @@ OPTIMIZE_O3 void mtxf_align_terrain_triangle(VEC_OUT Mat4 mtx, Vec3f pos, s16 ya
  */
 OPTIMIZE_O3 void mtxf_mul(VEC_OUT Mat4 dest, Mat4 a, Mat4 b) {
     Mat4 tmp;
+#ifdef TARGET_N64
+    // vanilla's: both affine (the last column 0, 0, 0, 1), as the game's transforms are, so 36 multiplies
+    // instead of 64; straight into dest when it's neither input. It's most of drawing's math on the
+    // console (n64/tools/profile.py).
+    f32 (*out)[4] = (dest == a || dest == b) ? tmp : dest;
+    for (s32 i = 0; i < 4; i++) {
+        f32 x = a[i][0], y = a[i][1], z = a[i][2];
+        for (s32 j = 0; j < 3; j++) {
+            out[i][j] = x * b[0][j] + y * b[1][j] + z * b[2][j] + (i == 3 ? b[3][j] : 0.0f);
+        }
+        out[i][3] = i == 3 ? 1.0f : 0.0f;
+    }
+#else
+    f32 (*out)[4] = tmp;
     for (s32 i = 0; i < 4; i++) {
         for (s32 j = 0; j < 4; j++) {
-            tmp[i][j] = a[i][0] * b[0][j] +
+            out[i][j] = a[i][0] * b[0][j] +
                         a[i][1] * b[1][j] +
                         a[i][2] * b[2][j] +
                         a[i][3] * b[3][j];
         }
     }
-    mtxf_copy(dest, tmp);
+#endif
+    if (out == tmp) { mtxf_copy(dest, tmp); }
 }
 
 /**

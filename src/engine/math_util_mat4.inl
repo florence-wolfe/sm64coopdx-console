@@ -44,7 +44,14 @@ INLINE OPTIMIZE_O3 void mtxf_translate(VEC_OUT Mat4 dest, Vec3f b) {
 Scales the 4x4 floating-point matrix `mtx` by the scaling factors found in the 3D floating-point vector `s`, and stores the result in `dest`. This enlarges or shrinks objects in 3D space
 |descriptionEnd| */
 INLINE OPTIMIZE_O3 void mtxf_scale_vec3f(VEC_OUT Mat4 dest, Mat4 mtx, Vec3f s) {
+#ifdef TARGET_N64
+    // the drawing of every object and bone calls this with dest == mtx, most with a scale of 1: on the
+    // console, neither a copy onto itself nor multiplying by 1 (n64/tools/profile.py)
+    if (dest != mtx) { mtxf_copy(dest, mtx); }
+    if (s[0] == 1.0f && s[1] == 1.0f && s[2] == 1.0f) { return; }
+#else
     mtxf_copy(dest, mtx);
+#endif
     vec3f_mul(dest[0], s[0]);
     vec3f_mul(dest[1], s[1]);
     vec3f_mul(dest[2], s[2]);

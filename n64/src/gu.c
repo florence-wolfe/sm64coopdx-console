@@ -25,10 +25,24 @@ void guMtxIdent(Mtx *m) {
     guMtxIdentF(m->m);
 }
 
+/* The decomp's guMtxF2L: the integer halves of the 16.16 values, then the fractions. */
+static void to_fixed(Mtx_Fixed *dst, float mf[4][4]) {
+    s32 *ints = &dst->m[0][0];
+    s32 *fracs = &dst->m[2][0];
+    for (s32 r = 0; r < 4; r++) {
+        for (s32 c = 0; c < 2; c++) {
+            s32 a = mf[r][2 * c] * 65536.0f;
+            s32 b = mf[r][2 * c + 1] * 65536.0f;
+            *ints++ = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
+            *fracs++ = ((a << 16) & 0xFFFF0000) | (b & 0xFFFF);
+        }
+    }
+}
+
 /* A fixed-point copy of the float matrix at mtx (physical or virtual), in the frame's display list
- * memory: the decomp's guMtxF2L. Returns its physical address, for the RSP. A matrix loaded again in the
- * same frame (each display list of an object part loads its part's) gets the copy it got the first time:
- * remembered by its address and a checksum of its floats, so one changed in place is copied again. */
+ * memory. Returns its physical address, for the RSP. A matrix loaded again in the same frame gets the
+ * copy it got the first time: remembered by its address and a checksum of its floats, so one changed in
+ * place is copied again. */
 u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles;
 
 #define MEMO_SIZE 1024 /* a power of 2 */
@@ -49,19 +63,9 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
             return sMemo[slot].dst;
         }
     }
-    Mtx_Fixed *dst = alloc_display_list(sizeof(Mtx_Fixed));
-    if (dst == NULL) { return mtx; }
+    Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
     gMtxFixedConverted++;
-    s32 *ints = &dst->m[0][0];
-    s32 *fracs = &dst->m[2][0];
-    for (s32 r = 0; r < 4; r++) {
-        for (s32 c = 0; c < 2; c++) {
-            s32 a = src->m[r][2 * c] * 65536.0f;
-            s32 b = src->m[r][2 * c + 1] * 65536.0f;
-            *ints++ = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
-            *fracs++ = ((a << 16) & 0xFFFF0000) | (b & 0xFFFF);
-        }
-    }
+    to_fixed(dst, src->m);
     if (sMemo[slot].frame != gN64Frame) { /* remembered if the probe ended at a free slot */
         sMemo[slot].src = (u32) src;
         sMemo[slot].frame = gN64Frame;
@@ -70,4 +74,16 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
     }
     gMtxFixedCycles += osGetCount() - start;
     return VIRTUAL_TO_PHYSICAL(dst);
+}
+
+/* A fixed-point copy of mf in the frame's display list memory, for gSPMatrixFixed: what the scene's
+ * nodes get (src/game/rendering_graph_node.c), made once from the matrix stack instead of a float copy
+ * converted at each load. Typed Mtx, as coopdx's pointers to it are, but nothing reads it as floats. */
+Mtx *n64_mtx_fixed_from(float mf[4][4]) {
+    u32 start = osGetCount();
+    Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
+    to_fixed(dst, mf);
+    gMtxFixedConverted++;
+    gMtxFixedCycles += osGetCount() - start;
+    return (Mtx *) dst;
 }

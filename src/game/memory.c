@@ -348,10 +348,10 @@ void alloc_display_list_reset(void) {
 #endif
 }
 
-void *alloc_display_list(u32 size) {
 #ifdef TARGET_N64
-    // vanilla's: from the end of the frame's gfx pool, which the RSP still reads while the next frame
-    // is built in the other one
+// vanilla's: from the end of the frame's gfx pool, which the RSP still reads while the next frame is
+// built in the other one. Not zeroed, for what's written whole (n64/src/gu.c's matrices).
+void *n64_alloc_display_list_uninit(u32 size) {
     size = (size + 7) & ~7;
     if (gGfxPoolEnd - size < (u8 *) gDisplayListHead) {
         // coopdx's callers mostly don't expect NULL (its PC pool grows): say so rather than crash later
@@ -359,8 +359,15 @@ void *alloc_display_list(u32 size) {
         n64_fatal("alloc_display_list: the frame's gfx pool is full (size, pool)", size, sizeof(gGfxPool->buffer));
     }
     gGfxPoolEnd -= size;
-    memset(gGfxPoolEnd, 0, size);
     return gGfxPoolEnd;
+}
+#endif
+
+void *alloc_display_list(u32 size) {
+#ifdef TARGET_N64
+    void *p = n64_alloc_display_list_uninit(size);
+    memset(p, 0, (size + 7) & ~7); // zeroed, as coopdx's pool is
+    return p;
 #else
     return growing_pool_alloc(sDisplayListPool, size);
 #endif

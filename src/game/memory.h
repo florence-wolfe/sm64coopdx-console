@@ -104,6 +104,9 @@ void growing_array_debug_print(struct GrowingArray *array, const char *name, s32
 
 void alloc_display_list_reset(void);
 void *alloc_display_list(u32 size);
+#ifdef TARGET_N64
+void *n64_alloc_display_list_uninit(u32 size);
+#endif
 
 void alloc_anim_dma_table(struct MarioAnimation* marioAnim, void *b, struct Animation *targetAnim);
 s32 load_patchable_table(struct MarioAnimation *a, u32 b, bool isAnim);

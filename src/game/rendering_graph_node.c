@@ -493,12 +493,21 @@ void geo_clear_interp_data() {
  * Increments the matrix stack index and sets the matrixs at the new index.
  */
 static u8 increment_mat_stack(void) {
-    Mtx *mtx = alloc_display_list(sizeof(*mtx));
 #ifdef TARGET_N64
-    Mtx *mtxPrev = mtx; // no previous frame
+    // the node's matrix made fixed point once, from the stack, and loaded as it is (gSPMatrixFixed,
+    // n64/src/gu.c); no previous frame
+    gMatStackIndex++;
+    if (gMatStackIndex >= MATRIX_STACK_SIZE) {
+        LOG_ERROR("Exceeded matrix stack size.");
+        gMatStackIndex = MATRIX_STACK_SIZE - 1;
+        return FALSE;
+    }
+    gMatStackFixed[gMatStackIndex] = n64_mtx_fixed_from(gMatStack[gMatStackIndex]);
+    gMatStackPrevFixed[gMatStackIndex] = gMatStackFixed[gMatStackIndex];
+    return TRUE;
 #else
+    Mtx *mtx = alloc_display_list(sizeof(*mtx));
     Mtx *mtxPrev = alloc_display_list(sizeof(*mtxPrev));
-#endif
     if (mtx == NULL || mtxPrev == NULL) {
         LOG_ERROR("Failed to allocate our matrices for the matrix stack.");
         return FALSE;
@@ -512,12 +521,11 @@ static u8 increment_mat_stack(void) {
     }
 
     mtxf_to_mtx(mtx, gMatStack[gMatStackIndex]);
-#ifndef TARGET_N64
     mtxf_to_mtx(mtxPrev, gMatStackPrev[gMatStackIndex]);
-#endif
     gMatStackFixed[gMatStackIndex] = mtx;
     gMatStackPrevFixed[gMatStackIndex] = mtxPrev;
     return TRUE;
+#endif
 }
 
 /**
@@ -552,8 +560,8 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                 if (currList != node->listHeads[i]) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
-                gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
-                          G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+                gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
+                               G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #else
                 detect_and_skip_mtx_interpolation(&currList->transform, &currList->transformPrev);
 
@@ -714,8 +722,13 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
  * range of this node.
  */
 static void geo_process_level_of_detail(struct GraphNodeLevelOfDetail *node) {
+#ifdef TARGET_N64
+    // the stack's floats: the console's gMatStackFixed are fixed point (increment_mat_stack)
+    f32 distanceFromCam = gBehaviorValues.ProcessLODs ? (s32) -gMatStack[gMatStackIndex][3][2] : 0;
+#else
     Mtx *mtx = gMatStackFixed[gMatStackIndex];
     f32 distanceFromCam = gBehaviorValues.ProcessLODs ? (s32) -mtx->m[3][2] : 0; // z-component of the translation column
+#endif
 
     if ((f32)node->minDistance <= distanceFromCam && distanceFromCam < (f32)node->maxDistance) {
         if (node->node.children != 0) {
@@ -1692,20 +1705,19 @@ static void geo_process_object(struct Object *node) {
             dynos_gfx_swap_animations(node);
         }
         if (obj_is_in_view(&node->header.gfx, gMatStack[gMatStackIndex])) {
-            Mtx *mtx = alloc_display_list(sizeof(*mtx));
 #ifdef TARGET_N64
-            Mtx *mtxPrev = mtx; // no previous frame
+            gMatStackFixed[gMatStackIndex] = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); // increment_mat_stack's
+            gMatStackPrevFixed[gMatStackIndex] = gMatStackFixed[gMatStackIndex];
 #else
+            Mtx *mtx = alloc_display_list(sizeof(*mtx));
             Mtx *mtxPrev = alloc_display_list(sizeof(*mtxPrev));
-#endif
             if (mtx == NULL || mtxPrev == NULL) { return; }
 
             mtxf_to_mtx(mtx, gMatStack[gMatStackIndex]);
             gMatStackFixed[gMatStackIndex] = mtx;
-#ifndef TARGET_N64
             mtxf_to_mtx(mtxPrev, gMatStackPrev[gMatStackIndex]);
-#endif
             gMatStackPrevFixed[gMatStackIndex] = mtxPrev;
+#endif
 
             if (node->header.gfx.sharedChild != NULL) {
                 gCurMarioBodyState = get_mario_body_state_from_mario_object(node);
@@ -2128,8 +2140,10 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
         Vp *viewport = alloc_display_list(sizeof(*viewport));
         if (viewport == NULL) { return; }
 
+#ifndef TARGET_N64
         Mtx *initialMatrix = alloc_display_list(sizeof(*initialMatrix));
         if (initialMatrix == NULL) { return; }
+#endif
 
         gMatStackIndex = 0;
         gCurAnimType = 0;
@@ -2153,7 +2167,11 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
         }
 
         mtxf_identity(gMatStack[gMatStackIndex]);
+#ifdef TARGET_N64
+        Mtx *initialMatrix = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); // increment_mat_stack's
+#else
         mtxf_to_mtx(initialMatrix, gMatStack[gMatStackIndex]);
+#endif
         gMatStackFixed[gMatStackIndex] = initialMatrix;
 
         sViewport = viewport;
@@ -2169,7 +2187,11 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
 #else
         gSPViewport(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(&sViewportPrev));
 #endif
+#ifdef TARGET_N64
+        gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(gMatStackFixed[gMatStackIndex]), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#else
         gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(gMatStackFixed[gMatStackIndex]), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#endif
 
         gCurGraphNodeRoot = node;
         if (node->node.children != NULL) {
