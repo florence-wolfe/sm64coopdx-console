@@ -69,11 +69,17 @@ of the frame's gfx pool and of the heap it used and its Mario objects, then out 
 back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
 MIO0 decoder. That takes about 20 minutes in Ares; for a test of a few levels, `N64_AUTOPLAY_LEVELS="17 30"`
 visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star_exit`) does that 300 frames
-into each.
+into each; `N64_AUTOPLAY_DO=star`, in BOB, gets King Bob-omb's star as a player does (him beaten, his dialog,
+the star's cutscene, the star, the dance, the save and the castle). `N64_AUTOPLAY_CHARACTER=1` plays as Luigi (2 Toad,
+3 Waluigi, 4 Wario).
 
-In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went (the game's logic,
-drawing, the wait for the screen, the RSP and RDP's time with a frame and the RSP's part of it, and the
-audio tasks'). `N64_PROFILE=1` adds a sampling profiler (`n64/src/profile.c`): `python3
+The game logs to the IS-Viewer (Ares shows it; a SummerCart64 can pass it to a computer, the ROM's
+`0x03FF0000`) every 60 frames where a frame's time went (the game's logic, drawing, the wait for the
+screen, the RSP and RDP's time with a frame and the RSP's part of it, and the audio tasks') and how the
+sound was fed: buffers queued with the AI already out of samples (`dry`), made by a task that hadn't
+finished (`late`), not queued (`full`), frames whose sample DMAs weren't done (`dma late`) and audio tasks
+the scheduler dropped. Any of those is a crackle. It also logs a frame over half a second (`long frame`)
+and a sound reset that waited that long for its notes (vanilla's waits up to 4 seconds). `N64_PROFILE=1` adds a sampling profiler (`n64/src/profile.c`): `python3
 n64/tools/profile.py SYMBOLS LOG "autoplay: to course"` lists the functions taking the CPU's time in each
 part of the test build's tour, with their callers and, for one function, its hottest addresses (its
 build has line numbers for `mips-linux-gnu-addr2line`); `PROFILE_TAG=d` counts only the game's drawing,
@@ -123,7 +129,15 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
   (`atan2_lookup`'s 0/0 was one).
 - **Sound effects** go through vanilla's sound player sequence (the console's sound data is vanilla's,
   from the ROM), which has one channel a sound bank; coopdx's has more, so the console uses vanilla's one
-  (`src/audio/external.c`).
+  (`src/audio/external.c`). The sound's settings are vanilla's too (`src/audio/data.c`), and so are its
+  sample DMAs' size (`src/audio/load.c`): coopdx's are four times it, and each reads its whole size from
+  the cartridge, more each frame than the bus carries, so notes were mixed from buffers not yet filled
+  (in BitDW and PSS, 38 DMAs behind on average): the crackling.
+- **Loading.** A level's MIO0 segments are decompressed straight from the ROM, read ahead a buffer at a
+  time while the last is decompressed (`n64/src/segments.c`). The frame a level's end draws (the screen in
+  its transition's color) is shown as soon as it's drawn (`src/game/game_init.c`): the next frame is the
+  next level's load, which the screen would otherwise show the transition's last frame through (Mario's
+  head not quite closed).
 - **coopdx's PC systems**. Lua, DynOS, the menus and networking are stubs that behave as coopdx does with
   nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
   manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
@@ -145,9 +159,16 @@ frame) in the grounds and inside the castle, dialog text included; a castle fram
 logic and 6-9 ms of drawing, and the RSP and RDP take 11-14 ms with it. The pause menu pauses, resumes
 and exits a course; a saved star is in the EEPROM at the next start (the test build saves one: delete
 the `.eeprom` Ares keeps next to its ROM for a fresh save). Ares's timing is only close to a console's.
-Not yet tried on a console.
+
+On a console (December 2026): the courses slow where they do in Ares, so Ares is a fair measure of the frame
+rate. The sound crackled more than in Ares (the sample DMAs, fixed since); the iris after a star stayed
+open through the load (fixed since); the hang report flashed once and the game went on (a frame of over
+3 seconds); and the game froze after King Bob-omb's star, which Ares doesn't (`N64_AUTOPLAY_DO=star`).
 
 Open:
+- **The freeze after King Bob-omb's star, and the flash of the hang report, on a console.** A level's
+  load is 0.6-0.9 seconds in Ares (decompression a third, vanilla's sound reset, which waits for the
+  notes to end, a fifth); either may be what took over 3 seconds. The console's log would tell.
 - **Sound hangs Ares now and then.** About once in two to four full tours of the test build (more
   often with the profiler), the RSP stops finishing its tasks while the graphics task yields to an
   audio one: the audio task runs wild (its microcode walks past its command list) or the graphics task
