@@ -308,24 +308,92 @@ int snprintf(char *dst, size_t size, const char *fmt, ...) {
     return written;
 }
 
-/* The IS-Viewer: write the text at the start of its buffer, then its length. */
+/* The IS-Viewer. Ares prints the text at the start of its buffer when its length is written. A SummerCart64
+ * (firmware v2.20, sw/controller/src/isv.c; as sm64-splitscreen-online's src/isviewer.c does) polls a ring
+ * in its memory instead: the token "IS64" at +0x00, its read pointer at +0x04 (moved past what it has
+ * sent over USB), the write pointer at +0x14, the ring from +0x20; the console can write there only while
+ * the cartridge's ROM write is on and `sc64deployer debug --isv 0x03FF0000` listens, until then the token
+ * doesn't read back and nothing is written. A line is padded to whole words with NULs, and dropped when
+ * the ring is full: the game never waits on its log. */
 #define PI_STATUS (*(volatile u32 *) 0xA4600010)
-#define ISV_WRITE_LEN (*(volatile u32 *) 0xB3FF0014)
+#define ISV_TOKEN_WORD (*(volatile u32 *) 0xB3FF0000)
+#define ISV_READ_POINTER (*(volatile u32 *) 0xB3FF0004)
+#define ISV_WRITE_LEN (*(volatile u32 *) 0xB3FF0014) /* the SummerCart64's write pointer */
 #define ISV_BUFFER ((volatile u32 *) 0xB3FF0020)
+#define ISV_TOKEN 0x49533634 /* "IS64" */
+#define ISV_RING_SIZE (0x10000 - 0x20)
+/* Whether the cartridge is a SummerCart64: its identifier register, which its key unlocks. */
+#define SC64_IDENTIFIER (*(volatile u32 *) 0xBFFF000C)
+#define SC64_KEY (*(volatile u32 *) 0xBFFF0010)
+#define SC64_ID 0x53437632 /* "SCv2" */
+
+static void pi_wait(void) {
+    while (PI_STATUS & 3) {}
+}
+
+static u32 isv_word(const char *s, u32 len, u32 i) {
+    u32 word = 0;
+    for (u32 j = 0; j < 4; j++) {
+        word = (word << 8) | (i + j < len ? (u8) s[i + j] : 0);
+    }
+    return word;
+}
+
+static void sc64_write(const char *s, u32 len) {
+    static s32 sListening;
+    static u32 sWritePointer;
+    pi_wait();
+    ISV_TOKEN_WORD = ISV_TOKEN;
+    pi_wait();
+    if (ISV_TOKEN_WORD != ISV_TOKEN) {
+        sListening = FALSE;
+        return;
+    }
+    pi_wait();
+    u32 readPointer = ISV_READ_POINTER;
+    if (!sListening || readPointer >= ISV_RING_SIZE || (readPointer & 3)) {
+        /* just turned on (the pointers hold whatever was there): the ring starts over */
+        sListening = TRUE;
+        readPointer = sWritePointer = 0;
+        pi_wait();
+        ISV_READ_POINTER = 0;
+        pi_wait();
+        ISV_WRITE_LEN = 0;
+    }
+    u32 used = (sWritePointer + ISV_RING_SIZE - readPointer) % ISV_RING_SIZE;
+    if (used + ((len + 3) & ~3) >= ISV_RING_SIZE) { return; }
+    for (u32 i = 0; i < len; i += 4) {
+        pi_wait();
+        ISV_BUFFER[sWritePointer / 4] = isv_word(s, len, i);
+        sWritePointer = (sWritePointer + 4) % ISV_RING_SIZE;
+    }
+    pi_wait();
+    ISV_WRITE_LEN = sWritePointer;
+}
 
 static void isv_write(const char *s, u32 len) {
+    static enum { UNCHECKED, SUMMERCART64, OTHER } sCartridge;
     OSIntMask mask = __osDisableInt();
-    for (u32 i = 0; i < len; i += 4) {
-        u32 word = 0;
-        for (u32 j = 0; j < 4; j++) {
-            word = (word << 8) | (i + j < len ? (u8) s[i + j] : 0);
+    if (sCartridge == UNCHECKED) {
+        static const u32 sUnlock[] = { 0, 0x5F554E4C, 0x4F434B5F }; /* "_UNLOCK_" */
+        for (u32 i = 0; i < ARRAY_COUNT(sUnlock); i++) {
+            pi_wait();
+            SC64_KEY = sUnlock[i];
         }
-        while (PI_STATUS & 3) {}
-        ISV_BUFFER[i / 4] = word;
+        pi_wait();
+        sCartridge = SC64_IDENTIFIER == SC64_ID ? SUMMERCART64 : OTHER;
     }
-    while (PI_STATUS & 3) {}
-    ISV_WRITE_LEN = len;
-    while (PI_STATUS & 3) {}
+    if (sCartridge == SUMMERCART64) {
+        sc64_write(s, len);
+    } else {
+        for (u32 i = 0; i < len; i += 4) {
+            pi_wait();
+            ISV_BUFFER[i / 4] = isv_word(s, len, i);
+        }
+        pi_wait();
+        ISV_WRITE_LEN = len;
+    }
+    pi_wait();
     __osRestoreInt(mask);
 }
 
