@@ -16,6 +16,9 @@
 #include "game/mario.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
+#include "game/game_init.h"
+#include "game/save_file.h"
+#include "course_table.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -166,7 +169,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 }
 
 /* Each course for 600 frames, from where its painting leads: A for the act select and the first dialogs,
- * then Mario running in circles and the camera turned (C right) every 40 frames, so it looks all around;
+ * then Mario running in circles and the camera turned (C right) every 40 frames, so it looks all around,
+ * but for a pause (pause_course);
  * each logs the most of the frame's gfx pool (n64/src/frame.c) and the heap it used, and the Mario objects
  * there (one, or the one of each connected player). PSS twice, as a player reloading it. Then back into
  * the castle, through its front door's node. */
@@ -189,6 +193,21 @@ static void log_marios(const char *when) {
         printf("autoplay: %s: Mario object %08x at %d %d %d, %s, state %d\n", when, (u32) o, (s32) o->oPosX,
                (s32) o->oPosY, (s32) o->oPosZ, (o->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ? "hidden" : "drawn",
                o->oBehParams - 1);
+    }
+}
+
+/* A pause in a course, u frames after it started: Start, then Start again to go on; in the last course,
+ * "Exit course" instead (down, A), back to the castle. Each logs the play mode or level it got to. */
+static void pause_course(OSContPad *pad, u32 u, bool exitCourse) {
+    if (u < 3) { pad->button |= START_BUTTON; }
+    if (u == 30) { printf("autoplay: paused: play mode %d, frame %u\n", sCurrPlayMode, gGlobalTimer); }
+    if (!exitCourse) {
+        if (u >= 60 && u < 63) { pad->button |= START_BUTTON; }
+        if (u == 90) { printf("autoplay: unpaused: play mode %d\n", sCurrPlayMode); }
+    } else {
+        if (u >= 40 && u < 46) { pad->stick_y = -80; }
+        if (u >= 60 && u < 63) { pad->button |= A_BUTTON; }
+        if (u == 119) { printf("autoplay: exited the course: level %d\n", gCurrLevelNum); }
     }
 }
 
@@ -217,11 +236,28 @@ static void tour_courses(OSContPad *pad) {
     if (t == 240) { log_marios("arrived"); }
     if (t < 240) {
         if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
+    } else if (t >= 400 && t < 520) {
+        pause_course(pad, t - 400, sCourse == ARRAY_COUNT(sCourses) - 1);
     } else {
         s16 angle = gGlobalTimer * 0x180;
         pad->stick_x = 60 * sins(angle);
         pad->stick_y = 60 * coss(angle);
         if (t % 40 < 3) { pad->button |= R_CBUTTONS; }
+    }
+}
+
+/* Saving: the save's stars when the game starts, and after the intro, BOB's first star marked and the
+ * file saved to the EEPROM, so the next start (of the same ROM, whose EEPROM the emulator keeps) has it. */
+static void test_save(void) {
+    s32 file = gCurrSaveFileNum - 1;
+    if (gGlobalTimer == 10) {
+        printf("autoplay: started with %d stars saved (EEPROM probe %d)\n",
+               save_file_get_total_star_count(file, COURSE_MIN - 1, COURSE_MAX - 1), gEepromProbe);
+    }
+    if (gGlobalTimer == 3200) {
+        save_file_set_star_flags(file, COURSE_BOB - 1, 1);
+        save_file_do_save(file, TRUE);
+        printf("autoplay: saved %d stars\n", save_file_get_total_star_count(file, COURSE_MIN - 1, COURSE_MAX - 1));
     }
 }
 
@@ -234,5 +270,6 @@ void n64_autoplay(OSContPad *pad) {
     pad->stick_y = sScript[i].y;
     tour_doors(pad);
     tour_courses(pad);
+    test_save();
 }
 #endif
