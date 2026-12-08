@@ -45,6 +45,7 @@ static u32 sContextStart[CTX_MAX], sContextCycles[CTX_MAX];
 static u32 sGfxPeak; /* the most of the frame's gfx pool a frame used, display list and allocations */
 u32 gN64GfxPeak;     /* the same since n64/src/autoplay.c last cleared it */
 u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
+u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate; /* src/audio/external.c's, 0 without sound */
 
 /* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
  * level script or a hook gets a context (spawn_object.c), and only then a sync ID, which coopdx's behaviors
@@ -62,19 +63,28 @@ bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sCont
 
 static void frame_stats(void) {
     extern u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles, gFpuEmulated, gHeapUsed;
+    extern s16 gCurrLevelNum, gCurrAreaIndex;
     u32 now = osGetCount();
     if (sFrameStart != 0) { sFrameCycles += now - sFrameStart; }
+    if (sFrameStart != 0 && now - sFrameStart > 47 * 500000) { /* half a second: the watchdog's is three */
+        printf("long frame: %u ms, frame %u, now level %d area %d\n", (now - sFrameStart) / 47 / 1000,
+               gGlobalTimer, gCurrLevelNum, gCurrAreaIndex);
+    }
     sFrameStart = now;
     if (++sFrames == 60) {
         u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
         extern u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles; /* src/game/main.c */
+        extern u32 gN64AudioTasksDropped;
         printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us), "
-               "rsp+rdp %u (rsp %u), audio task %u; fpu %u, heap %u, gfx %u\n",
+               "rsp+rdp %u (rsp %u), audio task %u; fpu %u, heap %u, gfx %u; "
+               "audio dry %u, late %u, full %u, dma late %u, dropped %u\n",
                sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
                sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
                gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gN64GfxTaskCycles / 60 / 47,
-               gN64GfxRspCycles / 60 / 47, gN64AudioTaskCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak);
+               gN64GfxRspCycles / 60 / 47, gN64AudioTaskCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak,
+               gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate, gN64AudioTasksDropped);
         gN64GfxTaskCycles = gN64GfxRspCycles = gN64AudioTaskCycles = 0;
+        gN64AudioDry = gN64AudioLate = gN64AudioFull = gN64AudioDmaLate = gN64AudioTasksDropped = 0;
         sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = gMtxFixedCycles = sGfxPeak = 0;
         gN64ScriptCycles = gN64DisplayCycles = sContextCycles[CTX_LEVEL_SCRIPT] = 0;
     }

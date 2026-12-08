@@ -824,6 +824,15 @@ void func_eu_802e9bec(s32 player, s32 channel, s32 arg2) {
 #if defined(TARGET_N64) && defined(N64_AUDIO)
 // The console's: vanilla's (the decomp's), an RSP audio task a frame. coopdx mixes on the CPU on PC
 // (create_next_audio_buffer). Off when built with N64_AUDIO=0.
+// How the AI was fed, for the log (n64/src/frame.c): a buffer queued with the AI already out of samples (a
+// gap), with the task that made it unfinished, or not queued, the AI's queue full; a frame whose task started
+// with sample DMAs it reads unfinished. The counts start over after a sound reset, whose wait takes DMAs'
+// messages and outlasts the tasks sent.
+extern u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate;
+extern u32 gN64AudioTasksDone, gN64AudioTasksDropped; // src/game/main.c
+static u32 sAudioTasksMade, sAudioDmasIssued, sAudioDmasDone;
+static bool sAudioCountsStale = TRUE;
+
 struct SPTask *create_next_audio_frame_task(void) {
     u32 samplesRemainingInAI;
     s32 writtenCmds;
@@ -832,6 +841,7 @@ struct SPTask *create_next_audio_frame_task(void) {
 
     gAudioFrameCount++;
     if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING) {
+        sAudioCountsStale = TRUE;
         return NULL;
     }
 
@@ -842,10 +852,21 @@ struct SPTask *create_next_audio_frame_task(void) {
     samplesRemainingInAI = osAiGetLength() / 4;
 
     // Audio is triple buffered: the AI gets the sound the RSP made two frames ago.
+    while (osRecvMesg(&gCurrAudioFrameDmaQueue, NULL, OS_MESG_NOBLOCK) == 0) { sAudioDmasDone++; }
+    if (sAudioCountsStale) {
+        sAudioCountsStale = FALSE;
+        sAudioTasksMade = gN64AudioTasksDone + gN64AudioTasksDropped;
+        sAudioDmasIssued = sAudioDmasDone = gCurrAudioFrameDmaCount = 0;
+    }
     if (gAiBufferLengths[index] != 0) {
-        osAiSetNextBuffer(gAiBuffers[index], gAiBufferLengths[index] * 4);
+        if (samplesRemainingInAI == 0) { gN64AudioDry++; }
+        if (gN64AudioTasksDone + gN64AudioTasksDropped + 1 < sAudioTasksMade) { gN64AudioLate++; }
+        if (osAiSetNextBuffer(gAiBuffers[index], gAiBufferLengths[index] * 4) != 0) { gN64AudioFull++; }
     }
 
+    sAudioDmasIssued += gCurrAudioFrameDmaCount;
+    if (sAudioDmasDone < sAudioDmasIssued) { gN64AudioDmaLate++; }
+    sAudioTasksMade++;
     gCurrAudioFrameDmaCount = 0;
 
     gAudioTask = &gAudioTasks[gAudioTaskIndex];

@@ -1213,6 +1213,13 @@ void audio_reset_session(void) {
                 break;
             }
         }
+#ifdef TARGET_N64
+        if (frames > 30) { // half a second: what a console's long level load may be (n64/src/frame.c)
+            s32 on = 0;
+            for (i = 0; i < gMaxSimultaneousNotes; i++) { on += gNotes[i].enabled; }
+            printf("audio reset: %d frames for the notes to stop, %d still on\n", frames, on);
+        }
+#endif
 
         // Wait for the reverb to finish as well
         decrease_reverb_gain();

@@ -163,6 +163,10 @@ void handle_nmi_request(void) {
 #endif
 }
 
+#ifdef TARGET_N64
+u32 gN64AudioTasksDone, gN64AudioTasksDropped; // src/audio/external.c
+#endif
+
 void receive_new_tasks(void) {
     struct SPTask *spTask;
 
@@ -170,6 +174,9 @@ void receive_new_tasks(void) {
         spTask->state = SPTASK_STATE_NOT_STARTED;
         switch (spTask->task.t.type) {
             case 2:
+#ifdef TARGET_N64
+                if (sNextAudioSPTask != NULL) { gN64AudioTasksDropped++; } // one never started (n64/src/frame.c)
+#endif
                 sNextAudioSPTask = spTask;
                 break;
             case 1:
@@ -320,6 +327,7 @@ void handle_sp_complete(void) {
 #ifdef TARGET_N64
         if (curSPTask->task.t.type == M_AUDTASK) {
             gN64AudioTaskCycles += osGetCount() - gN64AudioTaskStart;
+            gN64AudioTasksDone++;
         } else {
             gN64GfxRspCycles += osGetCount() - sGfxTaskStart;
         }
