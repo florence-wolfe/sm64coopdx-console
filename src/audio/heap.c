@@ -1145,6 +1145,14 @@ s32 audio_shut_down_and_reset_step(void) {
  */
 void wait_for_audio_frames(UNUSED s32 frames) {
     gAudioFrameCount = 0;
+#if defined(TARGET_N64) && defined(N64_AUDIO)
+    // vanilla's: until the audio thread has made that many frames (create_next_audio_frame_task counts
+    // them). audio_reset_session waits so for the notes and reverb to fade and, with the load lock
+    // taken, for the audio frames being made and played to finish before it repurposes their memory:
+    // without it, the RSP and the sample DMAs wrote into the new session's (and the heap's) memory.
+    while (gAudioFrameCount < frames) {
+    }
+#endif
 }
 #endif
 
