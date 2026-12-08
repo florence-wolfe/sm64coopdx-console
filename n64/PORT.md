@@ -103,7 +103,12 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
   changes rely on some. Where they're in its engine, `TARGET_N64` blocks: the near plane (vanilla's,
   for the depth precision decals need), the light count where models copy lights (`n64/port.h`). Where
   they're in models, the build rewrites them (`n64/tools/rdp_models.py`): one-cycle combines reading a
-  second texture, 64x64 textures loaded whole (twice TMEM), Toad's 63-vertex loads. Everything else in
+  second texture, 64x64 textures loaded whole (twice TMEM), Toad's 63-vertex loads. coopdx also changed the
+  render state of 144 of vanilla's display lists in 83 models (most a decal combine made a modulating one,
+  which its renderer lights and fogs itself): on the RSP a fogged one's shade alpha is the fog, 0 up close,
+  so BOB's Chain Chomp gate drew nothing, and lit ones come out shaded. The build uses vanilla's display
+  lists there (`n64/vanilla_dls.txt`, made from the decomp's sources by `n64/tools/vanilla_dls.py
+  generate`), all but Mario's. Everything else in
   `gfx_pc.c` that departs from the RDP is a coopdx extension the console's code doesn't use.
   `n64/tools/check_display_lists.py` finds those in display lists, for coopdx's next changes:
   `fd -e c . actors levels bin src -E src/pc | xargs python3 n64/tools/check_display_lists.py` finds
@@ -114,11 +119,17 @@ included); `mips-linux-gnu-nm -n` of the ELF names them.
   be turned off. FPU exceptions are off, and a fault thread does those operations in software the way a
   PC would (`n64/src/fpu.c`), logging the first few with their PCs so their sources can be fixed
   (`atan2_lookup`'s 0/0 was one).
+- **Sound effects** go through vanilla's sound player sequence (the console's sound data is vanilla's,
+  from the ROM), which has one channel a sound bank; coopdx's has more, so the console uses vanilla's one
+  (`src/audio/external.c`).
 - **coopdx's PC systems**. Lua, DynOS, the menus and networking are stubs that behave as coopdx does with
   nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
   manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
   model and object lookups are built from its own sources. The console hosts its own game, as coopdx's
-  single player does (`n64/src/n64_main.c`).
+  single player does (`n64/src/n64_main.c`), and does what coopdx's network update does for a player
+  alone: an area is synced 10 frames after it loads, and the area timer counts frames but in a pause.
+  Without that, objects on coopdx's area timer never moved (WF's bomps, rotating and tower platforms,
+  exclamation boxes, Koopa the Quick).
 - Changes to coopdx's own files are `TARGET_N64` blocks.
 
 ## Milestone 1: where it is
