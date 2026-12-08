@@ -80,13 +80,15 @@ u32 camera_config_get_deceleration(void) { return 0; }
 
 struct GfxDimensions gfx_current_dimensions = { SCREEN_WIDTH, SCREEN_HEIGHT, 4.0f / 3.0f, 1.0f, 0 };
 
+/* coopdx's (src/pc/lua/utils/smlua_gfx_utils.c): a display list's length, its end or closing branch
+ * included. The opcodes are compared as bytes: Fast3D's G_ENDDL and other immediate ones are negative
+ * ints (gbi.h's G_IMMFIRST), which GFX_OP's byte never equals. */
 u32 gfx_get_length_no_sentinel(const Gfx *gfx) {
-    u32 length = 0;
-    while (GFX_OP(gfx) != G_ENDDL) {
-        gfx++;
-        length++;
+    if (!gfx) { return 0; }
+    for (u32 i = 0;; ++i) {
+        u8 op = GFX_OP(gfx + i);
+        if (op == (u8) G_ENDDL || (op == (u8) G_DL && C0(gfx + i, 16, 1) == G_DL_NOPUSH)) { return i + 1; }
     }
-    return length;
 }
 
 /* ---- the menus (djui): none open ---- */
