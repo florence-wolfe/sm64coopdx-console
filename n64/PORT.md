@@ -75,6 +75,16 @@ In Ares, the game logs to the IS-Viewer: faults, and every 60 frames where a fra
   (`n64/src/gu.c`). coopdx draws each frame as the frame before and patches it toward this one for every
   frame a PC shows; on the console `rendering_graph_node.c` draws only the current frame, and the other
   patches run once at delta 1 (`n64/src/frame.c`).
+- **Drawing as the PC does**. coopdx's PC renderer accepts things the RSP and RDP don't, and coopdx's
+  changes rely on some. Where they're in its engine, `TARGET_N64` blocks: the near plane (vanilla's,
+  for the depth precision decals need), the light count where models copy lights (`n64/port.h`). Where
+  they're in models, the build rewrites them (`n64/tools/rdp_models.py`): one-cycle combines reading a
+  second texture, 64x64 textures loaded whole (twice TMEM), Toad's 63-vertex loads. Everything else in
+  `gfx_pc.c` that departs from the RDP is a coopdx extension the console's code doesn't use.
+  `n64/tools/check_display_lists.py` finds those in display lists, for coopdx's next changes:
+  `fd -e c . actors levels bin src -E src/pc | xargs python3 n64/tools/check_display_lists.py` finds
+  only the models the build rewrites, whose rewritten copies (`fd model.inc.c build/n64/n64gen`) it
+  passes. It reads only display lists in source, not those the game's code builds.
 - **The FPU**. coopdx's code is written on PC, where a NaN just goes through. The VR4300 traps on an
   operation on a NaN or a denormal, or a conversion to an integer that doesn't fit, and those traps can't
   be turned off. FPU exceptions are off, and a fault thread does those operations in software the way a
@@ -102,7 +112,6 @@ Open:
   doesn't cause it. Audio also costs about 3.5 ms of CPU a frame, more than the margin.
 - **Drawing** is the cost: about twice vanilla's. Each matrix is allocated, copied and converted to fixed
   point (`n64_mtx_fixed`); coopdx's camera, background and shadows still compute a previous frame.
-- Toad's model loads 32 vertices at a time (F3DEX2); Fast3D takes 16.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
 - The Rumble Pak and the EEPROM are untested; the file select and pause menus too.
