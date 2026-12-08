@@ -51,8 +51,58 @@ check wrapper dropping `-m32`, which the container's arm64 GCC lacks) builds an 
 the title screen in Ares. Built with libdragon's `mips64-elf` GCC instead, the same source hung at boot:
 the exception handler faulted on its own store in a loop (TLB miss on store, a zero base register).
 
-## Next
+## Building and testing
 
-Step 2 of milestone 1: an N64 Makefile for coopdx's tree (`n64/`), with the decomp's libultra, RSP
-microcode, boot code and linker script, the asset macros filled at build time, and stub headers for the
-PC systems; then an inventory of what doesn't compile.
+```sh
+docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
+```
+
+makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak). Options: `N64_AUDIO=1` for sound
+(see below), `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`).
+In Ares, the game logs to the IS-Viewer: faults, and every 60 frames where a frame's time went.
+
+## How the console build works
+
+- **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
+  vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
+  assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
+  right while the level is loaded. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
+  layouts, Mario's animations) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s`
+  the rest. Between them and the regions, a 1.28 MB heap (`n64/src/libc.c`). From the bottom: code and
+  data 2.4 MB, bss 0.7 MB, buffers 0.7 MB, heap, regions 2.5 MB, frame buffers.
+- **Rendering**. The console's `gbi.h` is the decomp's, for Fast3D: coopdx's is its PC renderer's.
+  Matrices stay floats for the game's math; `gSPMatrix` hands the RSP a fixed-point copy
+  (`n64/src/gu.c`). coopdx draws each frame as the frame before and patches it toward this one for every
+  frame a PC shows; on the console `rendering_graph_node.c` draws only the current frame, and the other
+  patches run once at delta 1 (`n64/src/frame.c`).
+- **The FPU**. coopdx's code is written on PC, where a NaN just goes through. The VR4300 traps on an
+  operation on a NaN or a denormal, or a conversion to an integer that doesn't fit, and those traps can't
+  be turned off. FPU exceptions are off, and a fault thread does those operations in software the way a
+  PC would (`n64/src/fpu.c`), logging the first few with their PCs so their sources can be fixed
+  (`atan2_lookup`'s 0/0 was one).
+- **coopdx's PC systems**. Lua, DynOS, the menus and networking are stubs that behave as coopdx does with
+  nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
+  manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
+  model and object lookups are built from its own sources. The console hosts its own game, as coopdx's
+  single player does (`n64/src/n64_main.c`).
+- Changes to coopdx's own files are `TARGET_N64` blocks.
+
+## Milestone 1: where it is
+
+Checked in Ares (the Expansion Pak's 8 MB): it boots into the castle grounds with a fresh save, plays the
+intro (Peach's letter, Lakitu's flight and dialog), and Mario runs and jumps. 30 fps (two vblanks a
+frame) in the grounds and inside the castle; 20 fps while dialog text is on screen, which draws each
+character with its own matrix. In the grounds a frame is about 9.6 ms of game logic and 20 ms of drawing,
+so the margin is thin, and Ares's timing is only close to a console's. Not yet tried on a console.
+
+Open:
+- **Sound** is off. The RSP audio task is restored (`src/audio/external.c`, `N64_AUDIO=1`), but with it
+  something overwrites heap memory (the castle's graph nodes, with sample-like values), and it moves
+  when the timing does. Its commands only name the audio heap, and a task with just its first command
+  doesn't cause it. Audio also costs about 3.5 ms of CPU a frame, more than the margin.
+- **Drawing** is the cost: about twice vanilla's. Each matrix is allocated, copied and converted to fixed
+  point (`n64_mtx_fixed`); coopdx's camera, background and shadows still compute a previous frame.
+- Toad's model loads 32 vertices at a time (F3DEX2); Fast3D takes 16.
+- coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
+  player 2 needs that fixed.
+- The Rumble Pak and the EEPROM are untested; the file select and pause menus too.
