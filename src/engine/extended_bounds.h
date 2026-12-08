@@ -32,7 +32,13 @@
 #include "macros.h"
 
 //set this to the extended bounds mode you want, then do "make clean".
+#ifdef TARGET_N64
+// vanilla's: the console has only vanilla's levels. Mode 3's 64x64 cells make each partition 96 KB, and
+// clearing the dynamic one every frame (clear_dynamic_surfaces) took 10-17% of the CPU.
+#define EXTENDED_BOUNDS_MODE 0
+#else
 #define EXTENDED_BOUNDS_MODE 3
+#endif
 
 //the maximum amount of collision surfaces (static and dynamic combined)
 //8200 should work fine for a 2x extended stage, the vanilla value is 2300
