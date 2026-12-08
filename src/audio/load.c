@@ -416,6 +416,10 @@ void init_sample_dma_buffers(UNUSED s32 arg0) {
     sDmaBufSize = 0x2D0 * 4;
     sSampleDmas = sound_alloc_uninitialized(&gNotesAndBuffersPool,
             gMaxSimultaneousNotes * 4 * sizeof(struct SharedDma) * gAudioBufferParameters.presetUnk4);
+#elif defined(TARGET_N64)
+    // vanilla's: a sample DMA reads its whole buffer from the cartridge, and coopdx's, four times the size,
+    // read more each frame than the cartridge bus carries, so notes were mixed from buffers not yet filled
+    sDmaBufSize = 144 * 9;
 #else
     sDmaBufSize = 144 * 9 * 4;
 #endif
@@ -472,6 +476,8 @@ out1:
     sDmaBufSize = 0x2D0 * 4;
 #elif defined(VERSION_EU)
     sDmaBufSize = 0x200 * 4;
+#elif defined(TARGET_N64)
+    sDmaBufSize = 160 * 9; // vanilla's, as above
 #else
     sDmaBufSize = 160 * 9 * 4;
 #endif
