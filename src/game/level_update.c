@@ -318,9 +318,10 @@ void load_level_init_text(u32 arg) {
 
     if (!gotAchievement) {
 #ifdef TARGET_N64
-        // the console's player is alone: vanilla's, the level stopped (PLAY_MODE_CHANGE_AREA) until the dialog
-        // closes (reset_dialog_render_state); Mario's freeze alone leaves him flying on in the wing cap's tower
-        level_set_transition(-1, NULL);
+        // a player alone, as coopdx's pause (network_check_singleplayer_pause): vanilla's, the level stopped
+        // (PLAY_MODE_CHANGE_AREA) until the dialog closes (reset_dialog_render_state); Mario's freeze alone
+        // leaves him flying on in the wing cap's tower. With others, it would stop their game too.
+        if (network_player_connected_count() == 1) { level_set_transition(-1, NULL); }
 #else
         //level_set_transition(-1, NULL);
 #endif
