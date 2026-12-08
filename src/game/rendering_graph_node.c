@@ -1540,16 +1540,25 @@ static s32 obj_is_in_view(struct GraphNodeObject *node, Mat4 matrix) {
     return TRUE;
 }
 
+// On the console, none: vanilla's models set the state they draw with, and each of these is a node in
+// every layer, a matrix load and a display list for the RSP, for each object drawn (in BOB's widest view
+// 700 of 935 matrices). gsSPSaveState and gsSPLoadState are no-ops there anyway (n64/override/PR/gbi.h).
 static void geo_sanitize_object_gfx(void) {
+#ifndef TARGET_N64
     geo_append_display_list_to_all_layers(obj_sanitize_gfx);
+#endif
 }
 
 static void geo_load_object_gfx_state(void) {
+#ifndef TARGET_N64
     geo_append_display_list_to_all_layers(obj_load_gfx_state);
+#endif
 }
 
 static void geo_save_object_gfx_state(void) {
+#ifndef TARGET_N64
     geo_append_display_list_to_all_layers(obj_save_gfx_state);
+#endif
 }
 
 static struct MarioBodyState *get_mario_body_state_from_mario_object(struct Object *marioObj) {
