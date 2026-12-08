@@ -98,6 +98,10 @@ enum ModelLoadType { MLT_GEO, MLT_DL, MLT_STORE };
 static struct GraphNode *load(u32 *aId, enum ModelPool aModelPool, void *aAsset, u8 aLayer,
                               struct GraphNode *aGraphNode, bool aDeDuplicate, enum ModelLoadType mlt) {
     if (aModelPool >= MODEL_POOL_MAX) { return NULL; }
+    // The session's models (smlua_model_util_load's, loaded when an object first needs one) last across
+    // levels on PC, where every asset is always in memory. On the console a model's display lists are in
+    // its group's region, which the next level refills (n64/regions.h): they're the level's.
+    if (aModelPool == MODEL_POOL_SESSION) { aModelPool = MODEL_POOL_LEVEL; }
     if (!sModelPools[aModelPool]) { sModelPools[aModelPool] = dynamic_pool_init(); }
 
     struct GraphNode *node;

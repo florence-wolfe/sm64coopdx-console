@@ -3,6 +3,7 @@
  * so each does what coopdx does when it has nothing to do: no mods loaded, no packs, no menu open, no
  * other players. Declared by coopdx's own headers, so each matches what its callers expect. */
 #include <ultra64.h>
+#include <stdlib.h>
 #include "types.h"
 #include "course_table.h"
 #include "seq_ids.h"
@@ -177,7 +178,7 @@ const BehaviorScript *smlua_get_original_behavior_from_id(UNUSED enum BehaviorId
 const BehaviorScript *smlua_get_behavior_command(const BehaviorScript *behavior) { return behavior; }
 const char *smlua_get_behavior_name_from_id(UNUSED enum BehaviorId id) { return NULL; }
 void smlua_mod_error(void) {}
-void smlua_free(UNUSED void *ptr, UNUSED u16 lot) {}
+void smlua_free(void *ptr, UNUSED u16 lot) { free(ptr); } /* no Lua object to invalidate, but freed */
 void smlua_cobject_invalidate(UNUSED void *ptr, UNUSED u16 lot) {}
 CObject *smlua_push_object(UNUSED lua_State *L, UNUSED u16 lot, UNUSED void *p, UNUSED void *extraInfo) { return NULL; }
 s64 smlua_get_integer_mod_variable(UNUSED u16 modIndex, UNUSED const char *variable) { return 0; }

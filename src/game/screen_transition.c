@@ -37,6 +37,15 @@ extern void patch_screen_transition_before(void) {
 }
 
 void patch_screen_transition_interpolated(f32 delta) {
+#ifdef TARGET_N64
+    // The console patches at delta 1 (n64/src/frame.c): this frame's vertices. Interpolating would treat its
+    // vertices' positions as floats, which are the RSP's integers there (n64/override/PR/gbi.h).
+    if (sScreenTransitionVerticesPos[0] != NULL) {
+        gSPVertexNonGlobal(sScreenTransitionVerticesPos[0], VIRTUAL_TO_PHYSICAL(sScreenTransitionVertices), 8, 0);
+        gSPVertexNonGlobal(sScreenTransitionVerticesPos[1], VIRTUAL_TO_PHYSICAL(sScreenTransitionVertices), 4, 0);
+    }
+    return;
+#endif
     if (sScreenTransitionVerticesPos[0] != NULL) {
         for (s32 i = 0; i < 8; i++) {
             sScreenTransitionInterp[i] = sScreenTransitionVerticesPrev[i];
