@@ -201,6 +201,12 @@ void start_sptask(s32 taskType) {
     osSpTaskLoad(&gActiveSPTask->task);
     osSpTaskStartGo(&gActiveSPTask->task);
     gActiveSPTask->state = SPTASK_STATE_RUNNING;
+#ifdef TARGET_N64
+    if (taskType == M_AUDTASK) {
+        extern u32 gN64AudioTaskStart;
+        gN64AudioTaskStart = osGetCount();
+    }
+#endif
 }
 
 void interrupt_gfx_sptask(void) {
@@ -211,8 +217,9 @@ void interrupt_gfx_sptask(void) {
 }
 
 #ifdef TARGET_N64
-// how long the RSP and RDP take with a frame, from its task's start to the RDP's end (n64/src/frame.c)
-u32 gN64GfxTaskCycles;
+// how long the RSP and RDP take with a frame, from its task's start to the RDP's end; of it the RSP's, to
+// its end (audio tasks that interrupt it included); and the audio tasks' own time (n64/src/frame.c)
+u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles, gN64AudioTaskStart;
 static u32 sGfxTaskStart;
 #endif
 
@@ -310,6 +317,13 @@ void handle_sp_complete(void) {
         }
     } else {
         curSPTask->state = SPTASK_STATE_FINISHED;
+#ifdef TARGET_N64
+        if (curSPTask->task.t.type == M_AUDTASK) {
+            gN64AudioTaskCycles += osGetCount() - gN64AudioTaskStart;
+        } else {
+            gN64GfxRspCycles += osGetCount() - sGfxTaskStart;
+        }
+#endif
         if (curSPTask->task.t.type == M_AUDTASK) {
             // After audio tasks come gfx tasks.
             profiler_log_vblank_time();
