@@ -816,8 +816,7 @@ void func_eu_802e9bec(s32 player, s32 channel, s32 arg2) {
  */
 #if defined(TARGET_N64) && defined(N64_AUDIO)
 // The console's: vanilla's (the decomp's), an RSP audio task a frame. coopdx mixes on the CPU on PC
-// (create_next_audio_buffer). Off unless built with N64_AUDIO=1: running it corrupts the heap
-// (n64/PORT.md).
+// (create_next_audio_buffer). Off when built with N64_AUDIO=0.
 struct SPTask *create_next_audio_frame_task(void) {
     u32 samplesRemainingInAI;
     s32 writtenCmds;
