@@ -25,32 +25,49 @@ static const struct { u32 start, end; } sRegions[32] = {
     [0x1B] = { REGION_1B, REGIONS_END },
 };
 
-/* A sequential reader of the ROM, STREAM_BUFFER bytes a DMA. */
+/* A sequential reader of the ROM, STREAM_BUFFER bytes a DMA, in two buffers: the next part is read into one
+ * while the other is used. */
 #define STREAM_BUFFER 0x400
 struct RomStream {
-    u8 *buffer;
-    u32 rom; /* where the next fill reads from */
-    u32 pos;
+    u8 *buffers[2];
+    u8 filling; /* the buffer the DMA in flight fills */
+    u32 rom;    /* where the next DMA reads from */
+    u8 *p, *end;
+    OSIoMesg io;
+    OSMesgQueue queue;
+    OSMesg mesg;
 };
 
-static void stream_fill(struct RomStream *s) {
-    osInvalDCache(s->buffer, STREAM_BUFFER);
-    osPiStartDma(&gDmaIoMesg, OS_MESG_PRI_NORMAL, OS_READ, s->rom, s->buffer, STREAM_BUFFER, &gDmaMesgQueue);
-    osRecvMesg(&gDmaMesgQueue, NULL, OS_MESG_BLOCK);
+static void stream_dma(struct RomStream *s) {
+    u8 *buffer = s->buffers[s->filling];
+    osInvalDCache(buffer, STREAM_BUFFER);
+    osPiStartDma(&s->io, OS_MESG_PRI_NORMAL, OS_READ, s->rom, buffer, STREAM_BUFFER, &s->queue);
     s->rom += STREAM_BUFFER;
-    s->pos = 0;
 }
 
-static void stream_init(struct RomStream *s, u8 *buffer, u32 rom) {
-    s->buffer = buffer;
+/* The next part, once its DMA is done; then the part after it read into the buffer used until now. */
+static u8 *stream_next(struct RomStream *s) {
+    osRecvMesg(&s->queue, NULL, OS_MESG_BLOCK);
+    u8 *buffer = s->buffers[s->filling];
+    s->filling ^= 1;
+    stream_dma(s);
+    s->end = buffer + STREAM_BUFFER;
+    return buffer;
+}
+
+static void stream_init(struct RomStream *s, u8 (*buffers)[STREAM_BUFFER], u32 rom) {
+    s->buffers[0] = buffers[0];
+    s->buffers[1] = buffers[1];
+    s->filling = 0;
     s->rom = rom & ~15; /* DMA wants an even ROM address */
-    stream_fill(s);
-    s->pos = rom & 15;
+    osCreateMesgQueue(&s->queue, &s->mesg, 1);
+    stream_dma(s);
+    s->p = stream_next(s) + (rom & 15);
 }
 
-static inline u8 stream_u8(struct RomStream *s) {
-    if (s->pos == STREAM_BUFFER) { stream_fill(s); }
-    return s->buffer[s->pos++];
+static u8 stream_u8(struct RomStream *s) {
+    if (s->p == s->end) { s->p = stream_next(s); }
+    return *s->p++;
 }
 
 static u32 stream_u32(struct RomStream *s) {
@@ -63,9 +80,10 @@ static u32 stream_u32(struct RomStream *s) {
 /* MIO0 straight from the ROM into the region: its three parts (a bit a step, literal or copy; the
  * copies' lengths and distances; the literal bytes) are each read in order, so each is a stream. Vanilla
  * reads the whole segment into memory first, a buffer as big as it (229 KB for the castle's level data)
- * that the heap, split by what lives across levels, can't always find. */
+ * that the heap, split by what lives across levels, can't always find. The copies' and literals' places
+ * are kept in registers, a level's load being mostly this loop. */
 void load_segment_decompress(s32 segment, u8 *srcStart, UNUSED u8 *srcEnd) {
-    static u8 sBuffers[3][STREAM_BUFFER] __attribute__((aligned(16)));
+    static u8 sBuffers[3][2][STREAM_BUFFER] __attribute__((aligned(16)));
     if (segment < 0 || segment >= 32 || sRegions[segment].start == 0) {
         n64_fatal("load_segment_decompress: no region for segment", segment, (u32) srcStart);
     }
@@ -82,25 +100,28 @@ void load_segment_decompress(s32 segment, u8 *srcStart, UNUSED u8 *srcEnd) {
     stream_init(&copies, sBuffers[1], (u32) srcStart + copiesOffset);
     stream_init(&literals, sBuffers[2], (u32) srcStart + literalsOffset);
     u8 *out = (u8 *) sRegions[segment].start, *end = out + size;
-    u32 bits = 0, bitsLeft = 0;
+    u8 *copy = copies.p, *copyEnd = copies.end, *literal = literals.p, *literalEnd = literals.end;
     while (out < end) {
-        if (bitsLeft == 0) {
-            bits = stream_u32(&steps);
-            bitsLeft = 32;
-        }
-        if (bits & 0x80000000) {
-            *out++ = stream_u8(&literals);
-        } else {
-            u32 copy = stream_u8(&copies) << 8;
-            copy |= stream_u8(&copies);
-            u8 *from = out - (copy & 0xFFF) - 1;
-            for (u32 n = (copy >> 12) + 3; n != 0 && out < end; n--) {
-                *out++ = *from++;
+        u32 bits = stream_u32(&steps);
+        for (s32 bit = 0; bit < 32 && out < end; bit++, bits <<= 1) {
+            if (bits & 0x80000000) {
+                if (literal == literalEnd) { literal = stream_next(&literals); literalEnd = literals.end; }
+                *out++ = *literal++;
+                continue;
             }
+            if (copy == copyEnd) { copy = stream_next(&copies); copyEnd = copies.end; }
+            u32 length = *copy++ << 4;
+            if (copy == copyEnd) { copy = stream_next(&copies); copyEnd = copies.end; }
+            u32 distance = ((length & 0xF0) << 4 | *copy++) + 1;
+            length = (length >> 8) + 3;
+            if (length > (u32) (end - out)) { length = end - out; }
+            for (u8 *from = out - distance; length != 0; length--) { *out++ = *from++; }
         }
-        bits <<= 1;
-        bitsLeft--;
     }
+    /* the DMAs read ahead: done before their queues go */
+    osRecvMesg(&steps.queue, NULL, OS_MESG_BLOCK);
+    osRecvMesg(&copies.queue, NULL, OS_MESG_BLOCK);
+    osRecvMesg(&literals.queue, NULL, OS_MESG_BLOCK);
 #ifdef N64_AUTOPLAY /* for checking against another MIO0 decoder */
     u32 sum = 0;
     for (u8 *p = (u8 *) sRegions[segment].start; p < end; p++) { sum = sum * 31 + *p; }
