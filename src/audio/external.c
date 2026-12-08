@@ -814,9 +814,87 @@ void func_eu_802e9bec(s32 player, s32 channel, s32 arg2) {
 /**
  * Called from threads: thread4_sound
  */
+#if defined(TARGET_N64) && defined(N64_AUDIO)
+// The console's: vanilla's (the decomp's), an RSP audio task a frame. coopdx mixes on the CPU on PC
+// (create_next_audio_buffer). Off unless built with N64_AUDIO=1: running it corrupts the heap
+// (n64/PORT.md).
+struct SPTask *create_next_audio_frame_task(void) {
+    u32 samplesRemainingInAI;
+    s32 writtenCmds;
+    s32 index;
+    OSTask_t *task;
+
+    gAudioFrameCount++;
+    if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING) {
+        return NULL;
+    }
+
+    gAudioTaskIndex ^= 1;
+    gCurrAiBufferIndex++;
+    gCurrAiBufferIndex %= NUMAIBUFFERS;
+    index = (gCurrAiBufferIndex - 2 + NUMAIBUFFERS) % NUMAIBUFFERS;
+    samplesRemainingInAI = osAiGetLength() / 4;
+
+    // Audio is triple buffered: the AI gets the sound the RSP made two frames ago.
+    if (gAiBufferLengths[index] != 0) {
+        osAiSetNextBuffer(gAiBuffers[index], gAiBufferLengths[index] * 4);
+    }
+
+    gCurrAudioFrameDmaCount = 0;
+
+    gAudioTask = &gAudioTasks[gAudioTaskIndex];
+    gAudioCmd = gAudioCmdBuffers[gAudioTaskIndex];
+
+    index = gCurrAiBufferIndex;
+    gCurrAiBuffer = gAiBuffers[index];
+    gAiBufferLengths[index] =
+        ((gSamplesPerFrameTarget - samplesRemainingInAI + EXTRA_BUFFERED_AI_SAMPLES_TARGET) & ~0xf)
+        + SAMPLES_TO_OVERPRODUCE;
+    if (gAiBufferLengths[index] < gMinAiBufferLength) {
+        gAiBufferLengths[index] = gMinAiBufferLength;
+    }
+    if (gAiBufferLengths[index] > gSamplesPerFrameTarget + SAMPLES_TO_OVERPRODUCE) {
+        gAiBufferLengths[index] = gSamplesPerFrameTarget + SAMPLES_TO_OVERPRODUCE;
+    }
+
+    if (sGameLoopTicked != 0) {
+        update_game_sound();
+        sGameLoopTicked = 0;
+    }
+
+    gAudioCmd = synthesis_execute(gAudioCmd, &writtenCmds, gCurrAiBuffer, gAiBufferLengths[index]);
+    gAudioRandom = ((gAudioRandom + gAudioFrameCount) * gAudioFrameCount);
+
+    index = gAudioTaskIndex;
+    gAudioTask->msgqueue = NULL;
+    gAudioTask->msg = NULL;
+
+    task = &gAudioTask->task.t;
+    task->type = M_AUDTASK;
+    task->flags = 0;
+    task->ucode_boot = rspF3DBootStart;
+    task->ucode_boot_size = (u8 *) rspF3DBootEnd - (u8 *) rspF3DBootStart;
+    task->ucode = rspAspMainStart;
+    task->ucode_size = 0x800; // (this size is ignored)
+    task->ucode_data = rspAspMainDataStart;
+    task->ucode_data_size = (rspAspMainDataEnd - rspAspMainDataStart) * sizeof(u64);
+    task->dram_stack = NULL;
+    task->dram_stack_size = 0;
+    task->output_buff = NULL;
+    task->output_buff_size = NULL;
+    task->data_ptr = gAudioCmdBuffers[index];
+    task->data_size = writtenCmds * sizeof(u64);
+    task->yield_data_ptr = NULL;
+    task->yield_data_size = 0;
+
+    decrease_sample_dma_ttls();
+    return gAudioTask;
+}
+#else
 struct SPTask *create_next_audio_frame_task(void) {
     return NULL;
 }
+#endif
 
 void create_next_audio_buffer(s16 *samples, u32 num_samples) {
     gAudioFrameCount++;

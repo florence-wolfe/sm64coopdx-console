@@ -479,6 +479,10 @@ void read_controller_inputs(void) {
         osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
         osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
     }
+#if defined(TARGET_N64) && defined(N64_AUTOPLAY)
+    void n64_autoplay(OSContPad *pad); // a test build's scripted input (n64/src/autoplay.c)
+    n64_autoplay(&gControllerPads[0]);
+#endif
     run_demo_inputs();
 
     for (s32 i = 0; i < 1; i++) {
@@ -595,7 +599,7 @@ static struct LevelCommand *levelCommandAddr;
 void thread5_game_loop(UNUSED void *arg) {
 #ifdef TARGET_N64
     void n64_crash_init(void);
-    n64_crash_init(); // logs faults (n64/src/n64_main.c)
+    n64_crash_init(); // logs faults, runs coopdx's AT_STARTUP functions (n64/src/n64_main.c)
 #endif
 
     setup_game_memory();

@@ -1571,6 +1571,7 @@ static void geo_process_object(struct Object *node) {
             mtxf_mul(gMatStack[gMatStackIndex + 1], *node->header.gfx.throwMatrix,
                      gMatStack[gMatStackIndex]);
 
+#ifndef TARGET_N64 // the console has no previous frame (geo_update_interpolation)
             if (gGlobalTimer == node->header.gfx.prevThrowMatrixTimestamp + 1 &&
                 gGlobalTimer != node->header.gfx.skipInterpolationTimestamp &&
                 gGlobalTimer != gLakituState.skipCameraInterpolationTimestamp) {
@@ -1579,6 +1580,7 @@ static void geo_process_object(struct Object *node) {
             } else {
                 mtxf_mul(gMatStackPrev[gMatStackIndex + 1], (void *) node->header.gfx.throwMatrix, gMatStackPrev[gMatStackIndex]);
             }
+#endif
 
             mtxf_copy(node->header.gfx.prevThrowMatrix, *node->header.gfx.throwMatrix);
             node->header.gfx.prevThrowMatrixTimestamp = gGlobalTimer;
@@ -1598,7 +1600,9 @@ static void geo_process_object(struct Object *node) {
             vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
             node->header.gfx.prevTimestamp = gGlobalTimer;
             mtxf_cylboard(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex], node->header.gfx.pos, gCurGraphNodeCamera->roll);
+#ifndef TARGET_N64
             mtxf_cylboard(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex], posPrev, gCurGraphNodeCamera->roll);
+#endif
 
         } else if (node->header.gfx.node.flags & GRAPH_RENDER_BILLBOARD && !noBillboard) {
 
@@ -1615,7 +1619,9 @@ static void geo_process_object(struct Object *node) {
             vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
             node->header.gfx.prevTimestamp = gGlobalTimer;
             mtxf_billboard(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex], node->header.gfx.pos, gCurGraphNodeCamera->roll);
+#ifndef TARGET_N64
             mtxf_billboard(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex], posPrev, gCurGraphNodeCamera->roll);
+#endif
 
         } else {
 
@@ -1637,8 +1643,10 @@ static void geo_process_object(struct Object *node) {
             node->header.gfx.prevTimestamp = gGlobalTimer;
             mtxf_rotate_zxy_and_translate(mtxf, node->header.gfx.pos, node->header.gfx.angle);
             mtxf_mul(gMatStack[gMatStackIndex + 1], mtxf, gMatStack[gMatStackIndex]);
+#ifndef TARGET_N64
             mtxf_rotate_zxy_and_translate(mtxf, posPrev, anglePrev);
             mtxf_mul(gMatStackPrev[gMatStackIndex + 1], mtxf, gMatStackPrev[gMatStackIndex]);
+#endif
         }
 
         if (gGlobalTimer == node->header.gfx.prevScaleTimestamp + 1 &&
@@ -1654,8 +1662,10 @@ static void geo_process_object(struct Object *node) {
 
         mtxf_scale_vec3f(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex + 1],
                          node->header.gfx.scale);
+#ifndef TARGET_N64
         mtxf_scale_vec3f(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex + 1],
                          scalePrev);
+#endif
         node->header.gfx.throwMatrix = &gMatStack[++gMatStackIndex];
         node->header.gfx.throwMatrixPrev = &gMatStackPrev[gMatStackIndex];
         node->header.gfx.cameraToObject[0] = gMatStack[gMatStackIndex][3][0];
@@ -1671,12 +1681,18 @@ static void geo_process_object(struct Object *node) {
         }
         if (obj_is_in_view(&node->header.gfx, gMatStack[gMatStackIndex])) {
             Mtx *mtx = alloc_display_list(sizeof(*mtx));
+#ifdef TARGET_N64
+            Mtx *mtxPrev = mtx; // no previous frame
+#else
             Mtx *mtxPrev = alloc_display_list(sizeof(*mtxPrev));
+#endif
             if (mtx == NULL || mtxPrev == NULL) { return; }
 
             mtxf_to_mtx(mtx, gMatStack[gMatStackIndex]);
             gMatStackFixed[gMatStackIndex] = mtx;
+#ifndef TARGET_N64
             mtxf_to_mtx(mtxPrev, gMatStackPrev[gMatStackIndex]);
+#endif
             gMatStackPrevFixed[gMatStackIndex] = mtxPrev;
 
             if (node->header.gfx.sharedChild != NULL) {
@@ -1776,6 +1792,7 @@ void geo_process_held_object(struct GraphNodeHeldObject *node) {
         gMatStack[gMatStackIndex + 1][3][2] = gMatStack[gMatStackIndex][3][2];
         mtxf_mul(gMatStack[gMatStackIndex + 1], mat, gMatStack[gMatStackIndex + 1]);
         mtxf_scale_vec3f(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex + 1], node->objNode->header.gfx.scale);
+#ifndef TARGET_N64 // the console has no previous frame (geo_update_interpolation)
         if (node->objNode->header.gfx.sharedChild->extraFlags & GRAPH_EXTRA_ROTATE_HELD) {
             mtxf_rotate_zxy_and_translate(mat, translation, anglePrev);
         }
@@ -1786,6 +1803,7 @@ void geo_process_held_object(struct GraphNodeHeldObject *node) {
         mtxf_mul(gMatStackPrev[gMatStackIndex + 1], mat, gMatStackPrev[gMatStackIndex + 1]);
         mtxf_scale_vec3f(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex + 1],
                          scalePrev);
+#endif
 
         if (node->fnNode.func != NULL) {
             node->fnNode.func(GEO_CONTEXT_HELD_OBJ, &node->fnNode.node, (struct DynamicPool *) gMatStack[gMatStackIndex + 1]);

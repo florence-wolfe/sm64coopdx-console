@@ -19,6 +19,16 @@ BASEROM  := baserom.$(VERSION).z64
 
 DEFINES := VERSION_US=1 F3D_OLD=1 NON_MATCHING=1 AVOID_UB=1 _FINALROM=1 USE_EXT_RAM=1
 
+# N64_AUDIO=1: sound, the RSP audio task (src/audio/external.c). Off: with it the heap gets corrupted
+# (n64/PORT.md).
+ifeq ($(N64_AUDIO),1)
+  DEFINES += N64_AUDIO=1
+endif
+# N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator.
+ifeq ($(N64_AUTOPLAY),1)
+  DEFINES += N64_AUTOPLAY=1
+endif
+
 #==============================================================================#
 # Tools                                                                        #
 #==============================================================================#

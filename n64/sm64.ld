@@ -82,6 +82,12 @@ SECTIONS
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
         EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
         EXCLUDE_FILE(NOT_MAIN) *(.sdata*);
+        /* C constructors (coopdx's AT_STARTUP), which n64/src/n64_main.c runs: no C runtime does here */
+        . = ALIGN(4);
+        __init_array_start = .;
+        KEEP(*(.init_array*))
+        KEEP(*(.ctors*))
+        __init_array_end = .;
         . = ALIGN(0x10);
     }
     END_SEG(main)

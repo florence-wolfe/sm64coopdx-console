@@ -125,8 +125,15 @@ extern u32 gAudioRandom;
 #define AUDIO_INIT_POOL_SIZE (0x2500 + EXT_AUDIO_INIT_POOL_SIZE)
 #endif
 
+#ifdef TARGET_N64
+// vanilla's (US), for vanilla's presets (data.c)
+#define AUDIO_HEAP_SIZE 0x31150
+#undef AUDIO_INIT_POOL_SIZE
+#define AUDIO_INIT_POOL_SIZE 0x2500
+#else
 // Normal Heap Size, Extended Heap Size
 #define AUDIO_HEAP_SIZE (AUDIO_HEAP_BASE + EXT_AUDIO_HEAP_SIZE)
+#endif
 
 #ifdef VERSION_SH
 extern f32 unk_sh_data_1[];

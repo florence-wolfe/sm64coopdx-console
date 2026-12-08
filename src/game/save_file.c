@@ -490,6 +490,23 @@ void save_file_load_all(UNUSED u8 reload) {
     if (save_file_need_bswap(&gSaveBuffer))
         save_file_bswap(&gSaveBuffer);
 
+#ifdef TARGET_N64
+    // The console's EEPROM can hold anything (on PC coopdx makes the save file): a file whose copy isn't
+    // valid starts empty, and so does the menu data, as vanilla does but in memory only: nothing on the
+    // cartridge changes until the game saves.
+    for (s32 file = 0; file < NUM_SAVE_FILES; file++) {
+        if (!verify_save_block_signature(&gSaveBuffer.files[file][0], sizeof(gSaveBuffer.files[file][0]), SAVE_FILE_MAGIC)) {
+            bzero(&gSaveBuffer.files[file], sizeof(gSaveBuffer.files[file]));
+        }
+    }
+    if (!verify_save_block_signature(&gSaveBuffer.menuData[0], sizeof(gSaveBuffer.menuData[0]), MENU_DATA_MAGIC)) {
+        bzero(&gSaveBuffer.menuData[0], sizeof(gSaveBuffer.menuData[0]));
+        gSaveBuffer.menuData[0].coinScoreAges[0] = 0x3FFFFFFF; // wipe_main_menu_data's
+        gSaveBuffer.menuData[0].coinScoreAges[1] = 0x2AAAAAAA;
+        gSaveBuffer.menuData[0].coinScoreAges[2] = 0x15555555;
+    }
+#endif
+
     // Verify the main menu data and create a backup copy if only one of the slots is valid.
     /* Disable this so the 'backup' slot can be used
     s32 validSlots;
