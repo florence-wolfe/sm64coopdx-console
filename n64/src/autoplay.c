@@ -13,11 +13,8 @@ extern u32 gGlobalTimer;
 
 static const struct { u32 until; u16 button; s8 x, y; } sScript[] = {
     { 3000, 0, 0, 0 },          /* the intro and its dialogs: A every 20 frames (below) */
-    { 3090, 0, 0, 80 },         /* run forward */
-    { 3096, A_BUTTON, 0, 80 },  /* jump */
-    { 3150, 0, 0, 80 },
-    { 3156, A_BUTTON, 40, 80 },
-    { 3250, 0, 60, 60 },
+    { 3030, 0, 0, -80 },        /* run toward the camera, then stand facing it */
+    { 3290, 0, 0, 0 },
     { 0xFFFFFFFF, 0, 0, 0 },
 };
 
