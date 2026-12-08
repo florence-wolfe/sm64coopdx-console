@@ -27,14 +27,14 @@ static const struct { u32 until; u16 button; s8 x, y; } sScript[] = {
     { 0xFFFFFFFF, 0, 0, 0 },
 };
 
-/* After the script: into the castle, a walk through each of its doors (below), then through the castle's
- * front door and back every 300 frames, as a door does it (level_trigger_warp with the door's warp node,
- * 0, both ways), fades and all. */
+/* After the script: into the castle, a walk through each of its doors, a visit to each course (below),
+ * then through the castle's front door and back every 300 frames, as a door does it (level_trigger_warp
+ * with the door's warp node, 0, both ways), fades and all. */
 #define TOUR_START 3450
 #define DOOR_FRAMES 240
 #define MAX_DOORS 40
 #define AWAY 0xFFFFFFFF
-static bool sTourDone;
+static bool sTourDone, sCoursesDone;
 
 static void door_warp(u8 node) {
     static struct Object sDoor; /* a stand-in for the door Mario used: its parameters name the node */
@@ -47,7 +47,7 @@ static void door_warp(u8 node) {
 }
 
 static void switch_levels(void) {
-    if (gGlobalTimer == 3300 || (sTourDone && gGlobalTimer % 300 == 0)) { door_warp(0); }
+    if (gGlobalTimer == 3300 || (sCoursesDone && gGlobalTimer % 300 == 0)) { door_warp(0); }
 }
 
 /* The area's doors, ordered by position: the object list's order changes when the area loads again. */
@@ -155,6 +155,76 @@ static void tour_doors(OSContPad *pad) {
     if (get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
 }
 
+/* A warp as a painting does it: to the level's node, after a fade. Its play mode set here, as the end of
+ * play_mode_normal would: this runs before the frame's play_mode_normal, whose warp_area would otherwise
+ * take it for a warp within the area. */
+static void warp_to(s16 level, s16 area, s16 node) {
+    initiate_warp(level, area, node, 0);
+    play_transition(WARP_TRANSITION_FADE_INTO_COLOR, 30, 0xFF, 0xFF, 0xFF);
+    level_set_transition(30, NULL);
+    set_play_mode(sWarpDest.type == WARP_TYPE_CHANGE_LEVEL ? PLAY_MODE_CHANGE_LEVEL : PLAY_MODE_CHANGE_AREA);
+}
+
+/* Each course for 600 frames, from where its painting leads: A for the act select and the first dialogs,
+ * then Mario running in circles and the camera turned (C right) every 40 frames, so it looks all around;
+ * each logs the most of the frame's gfx pool (n64/src/frame.c) and the heap it used, and the Mario objects
+ * there (one, or the one of each connected player). PSS twice, as a player reloading it. Then back into
+ * the castle, through its front door's node. */
+#define COURSE_FRAMES 600
+static const u8 sCourses[] = { LEVEL_BOB, LEVEL_WF,  LEVEL_JRB, LEVEL_CCM, LEVEL_BBH, LEVEL_HMC, LEVEL_LLL, LEVEL_SSL,
+                               LEVEL_DDD, LEVEL_SL,  LEVEL_WDW, LEVEL_TTM, LEVEL_THI, LEVEL_TTC, LEVEL_RR,  LEVEL_PSS,
+                               LEVEL_PSS };
+
+static void log_marios(const char *when) {
+    s32 total = 0;
+    for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+        struct ObjectNode *h = &gObjectLists[list];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) { total++; }
+    }
+    printf("autoplay: %s: %d objects in level %d\n", when, total, gCurrLevelNum);
+    struct ObjectNode *head = &gObjectLists[OBJ_LIST_PLAYER];
+    for (struct ObjectNode *n = head->next; n != head; n = n->next) {
+        struct Object *o = (struct Object *) n;
+        if (!obj_has_behavior(o, bhvMario)) { continue; }
+        printf("autoplay: %s: Mario object %08x at %d %d %d, %s, state %d\n", when, (u32) o, (s32) o->oPosX,
+               (s32) o->oPosY, (s32) o->oPosZ, (o->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ? "hidden" : "drawn",
+               o->oBehParams - 1);
+    }
+}
+
+static void tour_courses(OSContPad *pad) {
+    extern u32 gN64GfxPeak; /* n64/src/frame.c */
+    static s32 sCourse = -1;
+    static u32 sWarped, sHeapPeak;
+    if (!sTourDone || sCoursesDone) { return; }
+    if (gHeapUsed > sHeapPeak) { sHeapPeak = gHeapUsed; }
+    if (sCourse < 0 || gGlobalTimer - sWarped == COURSE_FRAMES) {
+        if (sCourse >= 0) {
+            printf("autoplay: course level %d: gfx peak %u, heap peak %u\n", sCourses[sCourse], gN64GfxPeak, sHeapPeak);
+            log_marios("leaving");
+        }
+        if (++sCourse == ARRAY_COUNT(sCourses)) {
+            warp_to(LEVEL_CASTLE, 1, 0);
+            sCoursesDone = TRUE;
+            return;
+        }
+        warp_to(sCourses[sCourse], 1, 0x0A);
+        sWarped = gGlobalTimer;
+        gN64GfxPeak = sHeapPeak = 0;
+        printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
+    }
+    u32 t = gGlobalTimer - sWarped;
+    if (t == 240) { log_marios("arrived"); }
+    if (t < 240) {
+        if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
+    } else {
+        s16 angle = gGlobalTimer * 0x180;
+        pad->stick_x = 60 * sins(angle);
+        pad->stick_y = 60 * coss(angle);
+        if (t % 40 < 3) { pad->button |= R_CBUTTONS; }
+    }
+}
+
 void n64_autoplay(OSContPad *pad) {
     switch_levels();
     u32 i = 0;
@@ -163,5 +233,6 @@ void n64_autoplay(OSContPad *pad) {
     pad->stick_x = sScript[i].x;
     pad->stick_y = sScript[i].y;
     tour_doors(pad);
+    tour_courses(pad);
 }
 #endif

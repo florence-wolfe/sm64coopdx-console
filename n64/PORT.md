@@ -60,8 +60,10 @@ docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
 makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak). Options: `N64_AUDIO=1` for sound
 (see below), `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
 the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
-dialog of a locked one, or not reached; two aren't), then out of the front door and back every 300 frames,
-with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
+dialog of a locked one, or not reached; two aren't), each course (and PSS, twice) for 600 frames as its
+painting leads there, Mario running in circles and the camera turned all around, each logging the most
+of the frame's gfx pool and of the heap it used and its Mario objects, then out of the front door and
+back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
 MIO0 decoder.
 
 In Ares, the game logs to the IS-Viewer every 60 frames where a frame's time went. When the game stops,
@@ -124,7 +126,11 @@ Open:
   when the timing does. Its commands only name the audio heap, and a task with just its first command
   doesn't cause it. Audio also costs about 3.5 ms of CPU a frame, more than the margin.
 - **Drawing** is the cost: about twice vanilla's. Each matrix is allocated, copied and converted to fixed
-  point (`n64_mtx_fixed`); coopdx's camera, background and shadows still compute a previous frame.
+  point (`n64_mtx_fixed`, once a frame each); coopdx's camera, background and shadows still compute a
+  previous frame. The courses are slower than the castle: BOB looking across the level loads about
+  1100 matrices a frame (400 of them different) and runs at 12-15 fps in Ares. A frame's gfx pool is
+  192 KB, twice the most a course used in the tour (DDD's 97 KB).
+- RR fills the object pool (240, as vanilla's): what spawns past it doesn't.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
 - The Rumble Pak and the EEPROM are untested; the file select and pause menus too.
