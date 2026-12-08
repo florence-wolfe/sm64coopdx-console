@@ -57,11 +57,14 @@ static void frame_stats(void) {
     sFrameStart = now;
     if (++sFrames == 60) {
         u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
-        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us); fpu %u, "
-               "heap %u, gfx %u\n",
+        extern u32 gN64GfxTaskCycles; /* src/game/main.c */
+        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us), "
+               "rsp+rdp %u; fpu %u, heap %u, gfx %u\n",
                sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
                sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
-               gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak);
+               gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gN64GfxTaskCycles / 60 / 47, gFpuEmulated,
+               gHeapUsed, sGfxPeak);
+        gN64GfxTaskCycles = 0;
         sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = gMtxFixedCycles = sGfxPeak = 0;
         gN64ScriptCycles = gN64DisplayCycles = sContextCycles[CTX_LEVEL_SCRIPT] = 0;
     }

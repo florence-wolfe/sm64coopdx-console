@@ -210,10 +210,19 @@ void interrupt_gfx_sptask(void) {
     }
 }
 
+#ifdef TARGET_N64
+// how long the RSP and RDP take with a frame, from its task's start to the RDP's end (n64/src/frame.c)
+u32 gN64GfxTaskCycles;
+static u32 sGfxTaskStart;
+#endif
+
 void start_gfx_sptask(void) {
     if (gActiveSPTask == NULL && sCurrentDisplaySPTask != NULL
         && sCurrentDisplaySPTask->state == SPTASK_STATE_NOT_STARTED) {
         profiler_log_gfx_time(TASKS_QUEUED);
+#ifdef TARGET_N64
+        sGfxTaskStart = osGetCount();
+#endif
         start_sptask(M_GFXTASK);
     }
 }
@@ -330,6 +339,9 @@ void handle_dp_complete(void) {
         osSendMesg(sCurrentDisplaySPTask->msgqueue, sCurrentDisplaySPTask->msg, OS_MESG_NOBLOCK);
     }
     profiler_log_gfx_time(RDP_COMPLETE);
+#ifdef TARGET_N64
+    gN64GfxTaskCycles += osGetCount() - sGfxTaskStart;
+#endif
     sCurrentDisplaySPTask->state = SPTASK_STATE_FINISHED_DP;
     sCurrentDisplaySPTask = NULL;
 }
