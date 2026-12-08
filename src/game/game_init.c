@@ -630,11 +630,13 @@ void thread5_game_loop(UNUSED void *arg) {
     // the console's game loop: its thread is the game's (src/pc/pc_main.c runs it on PC)
     void n64_game_init(void);
     void n64_frame_begin(void);
+    void n64_network_update(void);
     void game_loop_one_iteration(void);
     rendering_init(); // the first frame, which the game loop's first waits for (vanilla's render_init)
     n64_game_init();
     while (TRUE) {
         n64_frame_begin();
+        n64_network_update(); // pc_main.c's network_update, before each frame (n64/src/stubs.c)
         game_loop_one_iteration();
     }
 #endif
