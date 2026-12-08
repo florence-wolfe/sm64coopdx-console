@@ -11,9 +11,24 @@
 #define N64_PLAYER_LIGHTS_SEGMENT 0x0F
 #define N64_PLAYER_LIGHT(part, ambient) \
     ((N64_PLAYER_LIGHTS_SEGMENT << 24) + (part) * 24 + ((ambient) ? 0 : 8))
+/* Each sets the light count too, as vanilla's gsSPSetLights1 did where coopdx's models copy lights:
+ * otherwise the parts take the count, and so which slot is the ambient light, from whatever was drawn
+ * before them (a stale green from the grass). */
 #define gsSPCopyLightsPlayerPart(part) \
+    gsSPNumLights(NUMLIGHTS_1), \
     gsSPLight(N64_PLAYER_LIGHT(part, 0), 1), \
     gsSPLight(N64_PLAYER_LIGHT(part, 1), 2)
+/* The blender's first cycle passing the color through (G_RM_PASS's), for display lists that switch to
+ * two-cycle mode in a layer whose render mode is set for one cycle (n64/tools/rdp_models.py): the
+ * layer's mode in both cycles would blend with the frame buffer twice. The fields of G_RM_*'s first
+ * cycle are 2 bits at 30, 26, 22 and 18. */
+#define gsDPSetBlenderPassFirstCycle() \
+    gsSPSetOtherMode(G_SETOTHERMODE_L, 30, 2, G_BL_CLR_IN << 30), \
+    gsSPSetOtherMode(G_SETOTHERMODE_L, 26, 2, G_BL_0 << 26), \
+    gsSPSetOtherMode(G_SETOTHERMODE_L, 22, 2, G_BL_CLR_IN << 22), \
+    gsSPSetOtherMode(G_SETOTHERMODE_L, 18, 2, G_BL_1 << 18)
+
 /* Slot 2 * (part + 1) + 1 is a part's directional light, the next its ambient. */
 #define gsSPCopyLightEXT(dst, src) \
+    gsSPNumLights(NUMLIGHTS_1), \
     gsSPLight(N64_PLAYER_LIGHT(((src) - 3) / 2, ((src) - 3) % 2), dst)

@@ -187,7 +187,7 @@ clean:
 
 ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) $(dir $(PC_C_FILES)) \
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
-            rom_assets n64gen) $(MIO0_DIR)
+            rom_assets n64gen n64gen/actors) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
 
 $(BUILD_DIR)/$(N64)/lib/rsp.o: $(BUILD_DIR)/rsp/rspboot.bin $(BUILD_DIR)/rsp/fast3d.bin $(BUILD_DIR)/rsp/audio.bin
@@ -230,6 +230,22 @@ $(BUILD_DIR)/assets/mario_anim_data.c: $(wildcard assets/anims/*.inc.c) tools/ma
 $(BUILD_DIR)/assets/demo_data.c: assets/demo_data.json tools/demo_data_converter.py $(BASEROM)
 	$(V)$(PYTHON) tools/demo_data_converter.py assets/demo_data.json $(GAME_INC) > $@.raw
 	$(V)$(PYTHON) $(TOOLS_DIR)/fill_struct_assets.py $(BASEROM) $@.raw $@
+
+# Models coopdx changed in ways only its PC renderer draws, rewritten for the RDP (n64/tools/rdp_models.py):
+# the groups that include them are compiled from copies next to the rewritten models.
+RDP_MODELS := mario mario_cap luigi luigi_cap toad_player toad_cap wario wario_cap waluigi waluigi_cap \
+              impact_smoke bowser_flame
+RDP_GROUPS := group0 group12 common1 custom0 zcustom0
+RDP_GROUP_O_FILES := $(RDP_GROUPS:%=$(BUILD_DIR)/actors/%.o)
+$(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_models.py
+	$(V)mkdir -p $(dir $@)
+	$(V)$(PYTHON) $(TOOLS_DIR)/rdp_models.py $< $@
+$(RDP_GROUPS:%=$(BUILD_DIR)/n64gen/actors/%.c): $(BUILD_DIR)/n64gen/actors/%.c: actors/%.c
+	$(V)cp $< $@
+$(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c)
+$(RDP_GROUP_O_FILES): GAME_INC += -Iactors
+$(RDP_GROUP_O_FILES): $(BUILD_DIR)/actors/%.o: $(BUILD_DIR)/n64gen/actors/%.c
+	$(compile_game)
 
 # A binary file as a C list of bytes.
 $(BUILD_DIR)/%.inc.c: $(BUILD_DIR)/%

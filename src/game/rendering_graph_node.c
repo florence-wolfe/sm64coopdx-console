@@ -547,6 +547,11 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
             gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
             while (currList != NULL) {
 #ifdef TARGET_N64
+                // the layer's render mode again: a display list may have changed it (n64/port.h's
+                // gsDPSetBlenderPassFirstCycle)
+                if (currList != node->listHeads[i]) {
+                    gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
+                }
                 gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
                           G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #else
@@ -670,7 +675,14 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
 
     gProjectionVanillaNearValue = node->near;
     gProjectionVanillaFarValue = node->far;
+#ifdef TARGET_N64
+    // the level's near plane, as vanilla: coopdx's nearer one (gProjectionMaxNearValue) relies on its PC
+    // renderer remapping depth (gfx_pc.c's sDepthZAdd); in the RDP's depth buffer it leaves too little
+    // precision for decals on walls, which flicker through them
+    f32 near = get_first_person_enabled() ? 1.f : replace_value_if_not_zero(node->near, gOverrideNear);
+#else
     f32 near = get_first_person_enabled() ? 1.f : replace_value_if_not_zero(MIN(node->near, gProjectionMaxNearValue), gOverrideNear);
+#endif
     f32 far = replace_value_if_not_zero(node->far, gOverrideFar);
 
     // "infinite" draw distance
