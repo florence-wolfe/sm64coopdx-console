@@ -7,7 +7,13 @@
 #include <assert.h>
 #include <stdbool.h>
 
+#ifdef TARGET_N64
+// No network: the console never writes a packet (n64/src/stubs.c), but each synced object holds one
+// (struct SyncObject's lastReliablePacket), 3 KB each at coopdx's length, more than its heap holds
+#define PACKET_LENGTH 8
+#else
 #define PACKET_LENGTH 3000
+#endif
 #define PACKET_DESTINATION_BROADCAST ((u8)-1)
 #define PACKET_DESTINATION_SERVER ((u8)-2)
 

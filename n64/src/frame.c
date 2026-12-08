@@ -46,9 +46,19 @@ static u32 sGfxPeak; /* the most of the frame's gfx pool a frame used, display l
 u32 gN64GfxPeak;     /* the same since n64/src/autoplay.c last cleared it */
 u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
 
-void debug_context_begin(enum DebugContext ctx) { sContextStart[ctx] = osGetCount(); }
-void debug_context_end(enum DebugContext ctx) { sContextCycles[ctx] += osGetCount() - sContextStart[ctx]; }
-bool debug_context_within(UNUSED enum DebugContext ctx) { return false; }
+/* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
+ * level script or a hook gets a context (spawn_object.c), and only then a sync ID, which coopdx's behaviors
+ * expect (a Bowser bomb whose ID is 0 takes itself for hit and explodes). */
+static s32 sContextDepth[CTX_MAX];
+void debug_context_begin(enum DebugContext ctx) {
+    sContextDepth[ctx]++;
+    sContextStart[ctx] = osGetCount();
+}
+void debug_context_end(enum DebugContext ctx) {
+    sContextDepth[ctx]--;
+    sContextCycles[ctx] += osGetCount() - sContextStart[ctx];
+}
+bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sContextDepth[ctx] > 0; }
 
 static void frame_stats(void) {
     extern u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles, gFpuEmulated, gHeapUsed;

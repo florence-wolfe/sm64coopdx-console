@@ -21,7 +21,13 @@ extern struct MarioState gMarioStates[];
 #define SYNC_DISTANCE_ONLY_DEATH -1.0f
 #define SYNC_DISTANCE_ONLY_EVENTS -2.0f
 #define SYNC_DISTANCE_INFINITE 0
+#ifdef TARGET_N64
+// No network: the console never writes a packet (n64/src/stubs.c), but each synced object holds one
+// (struct SyncObject's lastReliablePacket), 3 KB each at coopdx's length, more than its heap holds
+#define PACKET_LENGTH 8
+#else
 #define PACKET_LENGTH 3000
+#endif
 #define NETWORKTYPESTR (gNetworkType == NT_CLIENT                            \
                         ? "Client"                                           \
                         : (gNetworkType == NT_SERVER ? "Server" : " None ")) \

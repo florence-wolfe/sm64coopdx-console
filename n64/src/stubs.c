@@ -245,7 +245,8 @@ void network_forget_all_reliable_from(UNUSED u8 localIndex) {}
 /* What network_update does for a player alone (src/pc/network/network.c): an area counts as loaded 10
  * frames after it's set up, and the player alone in it then has it synced; the area timer counts the
  * game's frames but in a single player's pause. Objects on the area timer (thwomps, platforms, Koopa the
- * Quick's race) move only while their area is synced and their timer behind it (cur_obj_update). */
+ * Quick's race) move only while their area is synced and their timer behind it (cur_obj_update). And the
+ * sync objects an area's change forgot are freed a few frames later (sync_objects_update). */
 static s32 sAreaFrames;
 void network_on_init_area(void) {
     sAreaFrames = 0;
@@ -265,6 +266,7 @@ void n64_network_update(void) { /* src/game/game_init.c, each frame */
     if (!network_check_singleplayer_pause()) {
         gNetworkAreaTimer++;
     }
+    sync_objects_update();
 }
 void network_shutdown(UNUSED bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, UNUSED bool reconnecting) {}
 void area_remove_sync_ids_add(UNUSED u32 syncId) {}
