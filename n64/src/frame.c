@@ -75,14 +75,20 @@ static void frame_stats(void) {
         u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
         extern u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles; /* src/game/main.c */
         extern u32 gN64AudioTasksDropped;
+        extern u32 gN64RdpClock, gN64RdpPipe, gN64RdpTmem, gN64RdpBuffer; /* src/game/main.c, 62.5 MHz */
         printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us), "
-               "rsp+rdp %u (rsp %u), audio task %u; fpu %u, heap %u, gfx %u; "
-               "audio dry %u, late %u, full %u, dma late %u, dropped %u\n",
+               "rsp+rdp %u (rsp %u), audio task %u; fpu %u, heap %u, gfx %u; level %d area %d\n",
                sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
                sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
                gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gN64GfxTaskCycles / 60 / 47,
                gN64GfxRspCycles / 60 / 47, gN64AudioTaskCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak,
-               gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate, gN64AudioTasksDropped);
+               gCurrLevelNum, gCurrAreaIndex);
+        printf("rcp: us/frame: rdp clock %u, pipe %u, tmem %u, buffer %u; audio dry %u, late %u, full %u, "
+               "dma late %u, dropped %u\n",
+               gN64RdpClock / 60 * 2 / 125, gN64RdpPipe / 60 * 2 / 125, gN64RdpTmem / 60 * 2 / 125,
+               gN64RdpBuffer / 60 * 2 / 125, gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate,
+               gN64AudioTasksDropped);
+        gN64RdpClock = gN64RdpPipe = gN64RdpTmem = gN64RdpBuffer = 0;
         gN64GfxTaskCycles = gN64GfxRspCycles = gN64AudioTaskCycles = 0;
         gN64AudioDry = gN64AudioLate = gN64AudioFull = gN64AudioDmaLate = gN64AudioTasksDropped = 0;
         sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = gMtxFixedCycles = sGfxPeak = 0;

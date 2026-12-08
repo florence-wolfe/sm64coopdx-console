@@ -196,6 +196,19 @@ void receive_new_tasks(void) {
     }
 }
 
+#ifdef TARGET_N64
+// how long the RSP and RDP take with a frame, from its task's start to the RDP's end; of it the RSP's, to
+// its end (audio tasks that interrupt it included); and the audio tasks' own time (n64/src/frame.c)
+u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles, gN64AudioTaskStart;
+static u32 sGfxTaskStart;
+// the RDP's counters (libultra's rcp.h, which coopdx's headers lack), of its clock (62.5 MHz): the cycles
+// since they were cleared, those its pipeline was busy (drawing), loading TMEM, and its command buffer busy
+#define DPC_STATUS_WRITE (*(volatile u32 *) 0xA410000C)
+#define DPC_CLR_COUNTERS 0x3C0 /* the TMEM, pipe, command and clock counters */
+#define DPC_COUNTER(offset) (*(volatile u32 *) (0xA4100000 + (offset)) & 0xFFFFFF)
+u32 gN64RdpClock, gN64RdpPipe, gN64RdpTmem, gN64RdpBuffer;
+#endif
+
 void start_sptask(s32 taskType) {
     UNUSED s32 pad; // needed to pad the stack
 
@@ -204,6 +217,14 @@ void start_sptask(s32 taskType) {
     } else {
         gActiveSPTask = sCurrentDisplaySPTask;
     }
+#ifdef TARGET_N64
+    // a frame's start, wherever its task first starts (here, at a vblank or after an audio task): its time
+    // and the RDP's counters from here (n64/src/frame.c)
+    if (taskType == M_GFXTASK && gActiveSPTask->state == SPTASK_STATE_NOT_STARTED) {
+        sGfxTaskStart = osGetCount();
+        DPC_STATUS_WRITE = DPC_CLR_COUNTERS;
+    }
+#endif
 
     osSpTaskLoad(&gActiveSPTask->task);
     osSpTaskStartGo(&gActiveSPTask->task);
@@ -223,20 +244,10 @@ void interrupt_gfx_sptask(void) {
     }
 }
 
-#ifdef TARGET_N64
-// how long the RSP and RDP take with a frame, from its task's start to the RDP's end; of it the RSP's, to
-// its end (audio tasks that interrupt it included); and the audio tasks' own time (n64/src/frame.c)
-u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles, gN64AudioTaskStart;
-static u32 sGfxTaskStart;
-#endif
-
 void start_gfx_sptask(void) {
     if (gActiveSPTask == NULL && sCurrentDisplaySPTask != NULL
         && sCurrentDisplaySPTask->state == SPTASK_STATE_NOT_STARTED) {
         profiler_log_gfx_time(TASKS_QUEUED);
-#ifdef TARGET_N64
-        sGfxTaskStart = osGetCount();
-#endif
         start_sptask(M_GFXTASK);
     }
 }
@@ -363,6 +374,10 @@ void handle_dp_complete(void) {
     profiler_log_gfx_time(RDP_COMPLETE);
 #ifdef TARGET_N64
     gN64GfxTaskCycles += osGetCount() - sGfxTaskStart;
+    gN64RdpClock += DPC_COUNTER(0x10);
+    gN64RdpBuffer += DPC_COUNTER(0x14);
+    gN64RdpPipe += DPC_COUNTER(0x18);
+    gN64RdpTmem += DPC_COUNTER(0x1C);
 #endif
     sCurrentDisplaySPTask->state = SPTASK_STATE_FINISHED_DP;
     sCurrentDisplaySPTask = NULL;
