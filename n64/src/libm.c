@@ -17,6 +17,16 @@ double round(double x) { return roundf(x); }
 double sin(double x) { return sinf(x); }
 double cos(double x) { return cosf(x); }
 
+/* x less the whole multiples of y in it, its sign x's (exact while x / y fits an int, as DJUI's angles do). */
+float fmodf(float x, float y) {
+    if (y == 0.0f || isnan(x) || isinf(x)) { return NAN; }
+    float q = x / y;
+    if (!(fabsf(q) < 2147483648.0f)) { return 0.0f; }
+    return x - (float) (int) q * y;
+}
+
+float tanf(float x) { return sinf(x) / cosf(x); }
+
 float fminf(float a, float b) { return isnan(a) ? b : isnan(b) ? a : a < b ? a : b; }
 double fmin(double a, double b) { return isnan(a) ? b : isnan(b) ? a : a < b ? a : b; }
 float fmaxf(float a, float b) { return isnan(a) ? b : isnan(b) ? a : a > b ? a : b; }

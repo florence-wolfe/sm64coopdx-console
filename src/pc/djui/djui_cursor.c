@@ -29,6 +29,7 @@ void djui_cursor_set_visible(bool visible) {
         djui_base_set_visible(&sMouseCursor->base, visible);
     }
 
+#ifndef TARGET_N64 // the PC's window's own cursor
     if (gWindowApi) {
         if (configWindow.fullscreen) {
             gWindowApi->set_cursor_visible(false);
@@ -36,6 +37,7 @@ void djui_cursor_set_visible(bool visible) {
             gWindowApi->set_cursor_visible(!visible);
         }
     }
+#endif
     sSavedMouseX = mouse_window_x;
     sSavedMouseY = mouse_window_y;
 }
@@ -136,7 +138,9 @@ static void djui_cursor_update_position(void) {
         sSavedMouseX = mouse_window_x;
         sSavedMouseY = mouse_window_y;
     } else if (!sCursorMouseControlled || (sMouseCursor && !sMouseCursor->base.visible)) {
-        f32 dist = sqrtf(powf(mouse_window_x - sSavedMouseX, 2) + powf(mouse_window_y - sSavedMouseY, 2));
+        f32 dx = mouse_window_x - sSavedMouseX;
+        f32 dy = mouse_window_y - sSavedMouseY;
+        f32 dist = sqrtf(dx * dx + dy * dy);
         if (dist > 5) {
             sCursorMouseControlled = true;
             djui_cursor_set_visible(true);
@@ -183,6 +187,9 @@ void djui_cursor_interp(void) {
 void djui_cursor_update(void) {
     djui_cursor_update_position();
 
+#ifdef TARGET_N64 // not drawn: the console has no mouse, and the element its controller is on shows highlighted
+    return;
+#endif
     Gfx *savedDisplayListHead = gDisplayListHead;
     djui_cursor_render_cursor();
     gDisplayListHead = savedDisplayListHead;

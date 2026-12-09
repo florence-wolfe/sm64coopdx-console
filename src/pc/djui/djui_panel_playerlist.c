@@ -30,7 +30,13 @@ static struct DjuiText* djuiTextDescriptions[MAX_PLAYERS] = { 0 };
 static struct DjuiText* djuiTextLocations[MAX_PLAYERS] = { 0 };
 static struct DjuiText* djuiTextAct[MAX_PLAYERS] = { 0 };
 
+#ifdef TARGET_N64 // in the console's 640 units: its players' rows, without descriptions (which only mods set)
+const u8 sPlayerListSize = MAX_PLAYERS;
+#define PLAYER_LIST_WIDTH 600
+#else
 const u8 sPlayerListSize = 16;
+#define PLAYER_LIST_WIDTH 710
+#endif
 u8 sPageIndex = 0;
 static u8 sPlayer = 0; // all player slots always exist this switches their visibility on and off if they're connected or not
 
@@ -125,7 +131,7 @@ void djui_panel_playerlist_create(UNUSED struct DjuiBase* caller) {
     panel->base.on_render_pre = djui_panel_playerlist_on_render_pre;
     djui_base_set_alignment(&panel->base, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
     djui_base_set_size_type(&panel->base, DJUI_SVT_ABSOLUTE, DJUI_SVT_ABSOLUTE);
-    djui_base_set_size(&panel->base, 710, bodyHeight + (32 + 16) + 32 + 32);
+    djui_base_set_size(&panel->base, PLAYER_LIST_WIDTH, bodyHeight + (32 + 16) + 32 + 32);
     djui_base_set_visible(&panel->base, false);
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     djui_flow_layout_set_margin((struct DjuiFlowLayout*)body, 4);
@@ -162,6 +168,9 @@ void djui_panel_playerlist_create(UNUSED struct DjuiBase* caller) {
         djui_base_set_color(&t3->base, 220, 220, 220, 255);
         djui_text_set_alignment(t3, DJUI_HALIGN_CENTER, DJUI_VALIGN_TOP);
         djuiTextDescriptions[i] = t3;
+#ifdef TARGET_N64
+        djui_base_set_visible(&t3->base, false);
+#endif
 
         struct DjuiText* t4 = djui_text_create(&row->base, DLANG(PLAYER_LIST, LOCATION));
         djui_base_set_size_type(&t4->base, DJUI_SVT_ABSOLUTE, DJUI_SVT_ABSOLUTE);

@@ -25,6 +25,7 @@ void patch_hud_before(void);
 void patch_paintings_before(void);
 void patch_bubble_particles_before(void);
 void patch_snow_particles_before(void);
+void patch_djui_hud_before(void);
 void patch_scroll_targets_before(void);
 void patch_mtx_interpolated(f32 delta);
 void patch_screen_transition_interpolated(f32 delta);
@@ -34,6 +35,7 @@ void patch_hud_interpolated(f32 delta);
 void patch_paintings_interpolated(f32 delta);
 void patch_bubble_particles_interpolated(f32 delta);
 void patch_snow_particles_interpolated(f32 delta);
+void patch_djui_hud(f32 delta);
 void patch_scroll_targets_interpolated(f32 delta);
 
 /* Where a frame's time goes, in the log every 60 frames (CPU cycles: 46.875 MHz): the game's logic
@@ -115,6 +117,7 @@ void n64_frame_begin(void) {
     patch_paintings_before();
     patch_bubble_particles_before();
     patch_snow_particles_before();
+    patch_djui_hud_before();
     patch_scroll_targets_before();
 }
 
@@ -131,6 +134,7 @@ void n64_frame_end(void) {
     patch_paintings_interpolated(1.0f);
     patch_bubble_particles_interpolated(1.0f);
     patch_snow_particles_interpolated(1.0f);
+    patch_djui_hud(1.0f);
     patch_scroll_targets_interpolated(1.0f);
     gRenderingInterpolated = FALSE;
     sPatchCycles += osGetCount() - start;
@@ -153,6 +157,14 @@ void update_all_mario_stars(void) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         gMarioStates[i].numStars = numStars;
     }
+}
+
+/* src/pc/utils/misc.c's, which is the PC's otherwise: DJUI's panels slide with it. */
+float smooth_step(float edge0, float edge1, float x) {
+    float t = (x - edge0) / (edge1 - edge0);
+    if (t < 0) { t = 0; }
+    if (t > 1) { t = 1; }
+    return t * t * (3.0f - 2.0f * t);
 }
 
 f32 delta_interpolate_f32(f32 a, f32 b, f32 delta) {

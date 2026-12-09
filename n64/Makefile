@@ -26,7 +26,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario).
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
@@ -128,14 +128,20 @@ LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c
 # The parts of coopdx's PC platform the game needs on the console too: the players and their network
 # (its packets but for mods, Lua and chat: n64/src/stubs.c), synced objects, dialog text, and the model and
 # object lookups its behaviors use.
+# coopdx's menus and HUD text (DJUI), but its top level and its drawing, the console's (n64/src/djui_n64.c,
+# n64/src/djui_gfx.c), and nametags.
+DJUI_C_FILES    := $(addprefix src/pc/djui/djui_,base.c root.c rect.c text.c font.c unicode.c popup.c hud_utils.c \
+                     language.c interactable.c cursor.c image.c flow_layout.c button.c selectionbox.c \
+                     slider.c three_panel.c theme.c panel.c panel_menu.c \
+                     panel_playerlist.c) src/pc/nametags.c
 NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_list.c download.c lua_custom.c \
                      lua_sync_table.c command_mod.c custom.c chat.c global_popup.c), \
                      $(wildcard src/pc/network/packets/*.c))
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
-                   src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
-C_FILES         := $(filter-out src/menu/ingame_text.c bin/custom_font.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
-                   $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c \
+                   $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
+C_FILES         := $(filter-out src/menu/ingame_text.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
+                   $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c \
                    $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))
 ULTRA_C_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
@@ -253,6 +259,15 @@ $(BUILD_DIR)/$(N64)/src/sound_data.o: $(BUILD_DIR)/sound/sound_data.ctl.inc.c $(
 # console's copy leaves them uninitialized so that their ROM asset lines define them.
 $(BUILD_DIR)/n64gen/ingame_text.c: src/menu/ingame_text.c
 	$(V)sed -E 's/ = \{ 0xFF \};/;/; s|#include "ingame_text.h"|#include "menu/ingame_text.h"|' $< > $@
+
+# DJUI's strings the console's code names, compiled in (n64/tools/djui_lang.py); its fonts, 4-bit atlases of
+# their ASCII glyphs, the first 3 rows of 16 (n64/tools/djui_fonts.py, bin/custom_font.c).
+DJUI_LANG_SOURCES := $(filter-out $(BUILD_DIR)/%,$(C_FILES))
+$(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJUI_LANG_SOURCES)
+	$(V)$(PYTHON) $(TOOLS_DIR)/djui_lang.py $< $@ $(DJUI_LANG_SOURCES)
+$(BUILD_DIR)/n64gen/custom_font_%.i4.inc.c: textures/custom_font/custom_font_%.rgba32.png $(TOOLS_DIR)/djui_fonts.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/djui_fonts.py $< 48 $@
+$(BUILD_DIR)/bin/custom_font.o: $(BUILD_DIR)/n64gen/custom_font_normal.i4.inc.c $(BUILD_DIR)/n64gen/custom_font_special.i4.inc.c
 
 # Mario's animations and the demos' inputs: coopdx's converters, their ROM data filled in. coopdx reads
 # both from RAM (gMarioAnims, gDemoInputs), so they're in the code segment rather than ROM-only.

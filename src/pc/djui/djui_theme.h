@@ -1,7 +1,11 @@
 #pragma once
 #include "djui.h"
 
+#ifdef TARGET_N64 // the console's screen is 640 units wide: a centered panel as wide as the PC's left one
+#define DJUI_THEME_CENTERED_WIDTH 1.0f
+#else
 #define DJUI_THEME_CENTERED_WIDTH 1.3f
+#endif
 #define DJUI_THEME_CENTERED_HEIGHT 0.921f
 
 enum DjuiThemeType {

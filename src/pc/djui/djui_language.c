@@ -1,10 +1,32 @@
 #include <stdio.h>
 #include "djui_unicode.h"
+#include "pc/djui/djui_language.h"
+#ifdef TARGET_N64
+#include <string.h>
+#include "types.h"
+#include "macros.h"
+
+// The console's strings, English, compiled in: it has no files to read.
+bool djui_language_init(UNUSED char* lang) {
+    return true;
+}
+
+char* djui_language_get(const char *section, const char *key) {
+    for (u32 i = 0; i < gDjuiLanguageStringCount; i++) {
+        const struct DjuiLanguageString* s = &gDjuiLanguageStrings[i];
+        if (strcmp(s->key, key) == 0 && strcmp(s->section, section) == 0) { return (char*)s->value; }
+    }
+    return (char*)key;
+}
+
+char* djui_language_find_key(UNUSED const char* section, UNUSED const char* value) {
+    return NULL;
+}
+#else
 #include "pc/ini.h"
 #include "pc/platform.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/mods_utils.h"
-#include "pc/djui/djui_language.h"
 #include "pc/djui/djui_popup.h"
 
 static ini_t* sEnglishLang = NULL;
@@ -48,6 +70,7 @@ char* djui_language_find_key(const char* section, const char* value) {
     if (!sLang) return NULL;
     return (char*)ini_find_key(sLang, section, value);
 }
+#endif
 
 void djui_language_replace(char* src, char* dst, int size, char key, char* value) {
     char tmpChar[10] = { 0 };

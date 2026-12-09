@@ -69,6 +69,16 @@ unsigned int configMenuSound = 0;
 bool configMenuRandom = false;
 bool configMenuDemos = false;
 unsigned int configPlayerModel = 0;
+/* The console has no settings file: its settings are these. */
+const char *configfile_name(void) { return ""; }
+void configfile_save(UNUSED const char *filename) {}
+unsigned int configDjuiTheme = DJUI_THEME_DARK;
+bool configDjuiThemeCenter = true;
+bool configDjuiThemeGradients = true;
+unsigned int configDjuiThemeFont = FONT_NORMAL;
+unsigned int configDjuiScale = 0;
+bool configExCoopTheme = false;
+bool configShowPing = false;
 char configPlayerName[MAX_CONFIG_STRING] = "Player";
 
 /* The free camera is off: these only matter while it's on. */
@@ -105,38 +115,22 @@ u32 gfx_get_length_no_sentinel(const Gfx *gfx) {
 
 bool gDjuiInMainMenu = false;
 bool gDjuiInPlayerMenu = false;
-bool gDjuiDisabled = true;
 bool gDjuiChatBoxFocus = false;
 bool gDjuiConsoleFocus = false;
-bool gDjuiPanelPauseCreated = false;
 char gDjuiConsoleTmpBuffer[CONSOLE_MAX_TMP_BUFFER];
-bool gInteractableOverridePad = false;
-OSContPad gInteractablePad = { 0 };
 struct MainMenuSounds gMainMenuSounds[] = { { "Title Screen", SEQ_MENU_TITLE_SCREEN } };
 
-void djui_render(void) {}
-void djui_reset_hud_params(void) {}
-void djui_hud_clear_interp_data(void) {}
-void djui_gfx_displaylist_begin(void) {}
-void djui_gfx_displaylist_end(void) {}
-void djui_base_set_visible(UNUSED struct DjuiBase *base, UNUSED bool visible) {}
-void djui_panel_pause_create(UNUSED struct DjuiBase *caller) {}
-struct DjuiText *gDjuiPaletteToggle = NULL;
-char *djui_language_get(UNUSED const char *section, const char *key) { return (char *) key; }
-void djui_language_replace(char *src, char *dst, int size, UNUSED char key, UNUSED char *value) {
-    snprintf(dst, size, "%s", src);
-}
-void djui_language_replace2(char *src, char *dst, int size, UNUSED char key1, UNUSED char *value1,
-                            UNUSED char key2, UNUSED char *value2) {
-    snprintf(dst, size, "%s", src);
-}
-void djui_popup_create(UNUSED const char *message, UNUSED int lines) {}
-/* Names are ASCII on the console. */
-char *djui_unicode_next_char(char *text) { return *text ? text + 1 : text; }
-bool djui_unicode_valid_char(const char *text) { return (u8) *text >= ' ' && (u8) *text < 0x7F; }
 void djui_console_message_create(UNUSED const char *message, UNUSED enum ConsoleMessageLevel level) {}
-void nametags_render(void) {}
-void nametags_reset(void) {}
+struct DjuiConsole *gDjuiConsole = NULL;
+struct DjuiThreePanel *gDjuiModList = NULL;
+bool gDjuiPanelJoinMessageVisible = false;
+bool gDjuiPanelMainCreated = false;
+bool gDjuiShuttingDown = false;
+bool gDjuiChangingTheme = false;
+bool djui_is_popup_disabled(void) { return false; } /* only mods disable them */
+/* Nametags' health meters (gNametagsSettings.showHealth, off): not yet. */
+void hud_render_power_meter_interpolated(UNUSED s32 health, UNUSED f32 prevX, UNUSED f32 prevY, UNUSED f32 prevWidth,
+                                         UNUSED f32 prevHeight, UNUSED f32 x, UNUSED f32 y, UNUSED f32 width, UNUSED f32 height) {}
 
 /* ---- the mouse: none ---- */
 
@@ -146,6 +140,8 @@ u32 mouse_window_buttons_pressed = 0;
 u32 mouse_window_buttons_released = 0;
 s32 mouse_x = 0;
 s32 mouse_y = 0;
+s32 mouse_window_x = 0;
+s32 mouse_window_y = 0;
 f32 mouse_scroll_x = 0;
 f32 mouse_scroll_y = 0;
 u32 mouse_scroll_timestamp = 0;
@@ -253,7 +249,6 @@ void network_send_moderator(UNUSED u8 toLocalIndex) {}
 char gLastRemoteBhv[256] = "";
 struct DjuiChatBox *gDjuiChatBox = NULL;
 struct DjuiChatBox *djui_chat_box_create(void) { return NULL; }
-void djui_panel_shutdown(void) {}
 void djui_panel_modlist_create(UNUSED struct DjuiBase *caller) {}
 void djui_panel_join_message_error(UNUSED char *message) {}
 /* the receivers of what the console doesn't send: mods' and Lua's packets, chat, popups */

@@ -14,11 +14,13 @@ static void djui_font_normal_render_char(const char* c) {
     u32 index = djui_unicode_get_sprite_index(c);
 
     if (index & 0x010000) {
+#ifndef TARGET_N64 // no Japanese glyphs on the console, whose text is ASCII
         index &= ~0x010000;
         u32 tx = index % 64;
         u32 ty = index / 64;
         extern ALIGNED8 const Texture texture_font_jp[];
         djui_gfx_render_texture_tile_font(texture_font_jp, 512, 1024, G_IM_FMT_RGBA, G_IM_SIZ_32b, tx * 8, ty * 16, 8, 16);
+#endif
     } else {
         u32 tx = index % 32;
         u32 ty = index / 32;
@@ -209,11 +211,13 @@ static void djui_font_custom_hud_render_char(const char* c) {
     u32 index = djui_unicode_get_sprite_index(c);
 
     if (index & 0x010000) {
+#ifndef TARGET_N64 // no Japanese glyphs on the console, whose text is ASCII
         index &= ~0x010000;
         u32 tx = index % 64;
         u32 ty = index / 64;
         extern ALIGNED8 const Texture texture_font_jp[];
         djui_gfx_render_texture_tile_font(texture_font_jp, 512, 1024, G_IM_FMT_RGBA, G_IM_SIZ_32b, tx * 8, ty * 16, 8, 16);
+#endif
     } else {
         u32 tx = index % 16;
         u32 ty = index / 16;
@@ -229,11 +233,13 @@ static void djui_font_custom_hud_recolor_render_char(const char* c) {
     u32 index = djui_unicode_get_sprite_index(c);
 
     if (index & 0x010000) {
+#ifndef TARGET_N64 // no Japanese glyphs on the console, whose text is ASCII
         index &= ~0x010000;
         u32 tx = index % 64;
         u32 ty = index / 64;
         extern ALIGNED8 const Texture texture_font_jp[];
         djui_gfx_render_texture_tile_font(texture_font_jp, 512, 1024, G_IM_FMT_RGBA, G_IM_SIZ_32b, tx * 8, ty * 16, 8, 16);
+#endif
     } else {
         u32 tx = index % 16;
         u32 ty = index / 16;
@@ -286,11 +292,13 @@ static void djui_font_special_render_char(const char* c) {
 
     u32 index = djui_unicode_get_sprite_index(c);
     if (index & 0x010000) {
+#ifndef TARGET_N64 // no Japanese glyphs on the console, whose text is ASCII
         index &= ~0x010000;
         u32 tx = index % 64;
         u32 ty = index / 64;
         extern ALIGNED8 const Texture texture_font_jp[];
         djui_gfx_render_texture_tile_font(texture_font_jp, 512, 1024, G_IM_FMT_RGBA, G_IM_SIZ_32b, tx * 8, ty * 16, 8, 16);
+#endif
     } else {
         u32 tx = index % 32;
         u32 ty = index / 32;
@@ -325,6 +333,15 @@ static const struct DjuiFont sDjuiFontSpecial = {
 ///////////////
 
 const struct DjuiFont* gDjuiFonts[] = {
+#ifdef TARGET_N64 // the console has the normal font, the HUD's and the special one (bin/custom_font.c)
+    &sDjuiFontNormal,
+    &sDjuiFontNormal,
+    &sDjuiFontHud,
+    &sDjuiFontNormal,
+    &sDjuiFontHud,
+    &sDjuiFontHud,
+    &sDjuiFontSpecial
+#else
     &sDjuiFontNormal,
     &sDjuiFontTitle,
     &sDjuiFontHud,
@@ -332,4 +349,5 @@ const struct DjuiFont* gDjuiFonts[] = {
     &sDjuiFontCustomHud,
     &sDjuiFontCustomHudRecolor,
     &sDjuiFontSpecial
+#endif
 };

@@ -42,6 +42,7 @@ void djui_hud_print_outlined_text_interpolated(const char* text, f32 prevX, f32 
 
 void nametags_render(void) {
     if (gNetworkType == NT_NONE ||
+        gNetworkPlayerLocal == NULL || // joining: the console plays on while the host answers
         (!gNametagsSettings.showSelfTag && network_player_connected_count() == 1) ||
         !gNetworkPlayerLocal->currAreaSyncValid ||
         find_object_with_behavior(bhvActSelector) != NULL) {

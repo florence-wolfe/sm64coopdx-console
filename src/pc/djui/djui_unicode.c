@@ -14,6 +14,7 @@ struct SmCodeGlyph {
     u32 spriteIndex;
 };
 
+#ifndef TARGET_N64 // the console's text is ASCII (names, English strings): no other characters' glyphs
 struct SmCodeGlyph sSmCodeGlyphs[] = {
     { "Á", 'A', 0, 0 },
     { "Å", 'A', 0, 0 },
@@ -201,6 +202,7 @@ struct SmCodeGlyph sSmCodeDuplicateGlyphs[] = {
     { "у", 'y', 0, 0 },
     { "х", 'x', 0, 0 },
 };
+#endif
 
 static void* sCharMap = NULL;
 
@@ -232,6 +234,7 @@ static u64 convert_unicode_char_to_u64(const char* text) {
 
 void djui_unicode_init(void) {
     sCharMap = hmap_create(true);
+#ifndef TARGET_N64
 
     size_t glyphCount = sizeof(sSmCodeGlyphs) / sizeof(sSmCodeGlyphs[0]);
     for (size_t i = 0; i < glyphCount; i++) {
@@ -271,6 +274,7 @@ void djui_unicode_init(void) {
         assert(key > 127);
         hmap_put(sCharMap, key, glyph);
     }
+#endif
 }
 
 u32 djui_unicode_get_sprite_index(const char* text) {

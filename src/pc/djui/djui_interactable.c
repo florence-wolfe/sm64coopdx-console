@@ -195,6 +195,7 @@ bool djui_interactable_is_input_focus(struct DjuiBase* base) {
     return gInteractableFocus == base;
 }
 
+#ifndef TARGET_N64 // the console has no keyboard: its controller's buttons come in its pad
 bool djui_interactable_on_key_down(int scancode) {
     if (gInteractableBinding != NULL) {
         return true;
@@ -332,6 +333,8 @@ void djui_interactable_on_key_up(int scancode) {
         case SCANCODE_ENTER: sKeyboardButtons &= ~PAD_BUTTON_A; break;
     }
 }
+
+#endif
 
 void djui_interactable_on_text_input(char* text) {
     if (gInteractableFocus == NULL) { return; }
@@ -481,7 +484,9 @@ void djui_interactable_update(void) {
                ((mouseButtons & R_MOUSE_BUTTON) && !(sLastMouseButtons & R_MOUSE_BUTTON))) {
         // pressed unbind
         if (gDjuiHovered != NULL) {
+#ifndef TARGET_N64 // no key bindings on the console
             djui_bind_unbind(gDjuiHovered);
+#endif
         }
     } else {
         // cursor up event

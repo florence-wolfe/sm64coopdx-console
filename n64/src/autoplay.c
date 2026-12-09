@@ -9,6 +9,7 @@
 #include "sm64.h"
 #include "behavior_data.h"
 #include "engine/math_util.h"
+#include "engine/surface_collision.h"
 #include "game/level_update.h"
 #include "game/area.h"
 #include "game/camera.h"
@@ -181,6 +182,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
  * the castle, through its front door's node. */
 #ifdef N64_AUTOPLAY_DO_star
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
+#elif defined(N64_AUTOPLAY_DO_djui)
+#define COURSE_FRAMES 900 /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -429,6 +432,58 @@ static void squish_goomba(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=djui (in BOB, consoles linked, n64/tools/link_test.sh): coopdx's menus and HUD text
+ * (DJUI). Each player's Mario stands 250 units further than the last's ahead and to the right of the
+ * start, so the host sees the others, nametags over them; their arrivals show as popups. Then the player
+ * list (L held), the game paused, the pause panel (R), the player panel (A on its first button), the next
+ * character (A on the player panel's first box), and back to the game (B, then START, which closes the
+ * panels and unpauses, as on PC). Each step logs its frame, for screenshots, and the heap; the panels' state
+ * and the players' characters every 20 frames after. */
+static void djui_steps(OSContPad *pad, u32 t) {
+    static const struct { u16 from, to, button; const char *what; } sSteps[] = {
+        { 400, 460, L_TRIG, "player list" },
+        { 500, 503, START_BUTTON, "paused" },
+        { 560, 563, R_TRIG, "pause panel" },
+        { 620, 623, A_BUTTON, "player panel" },
+        { 680, 683, A_BUTTON, "next character" },
+        { 760, 763, B_BUTTON, "back to the pause panel" },
+        { 800, 803, START_BUTTON, "panels closed and unpaused" },
+    };
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 250 && player != 0) {
+        s16 yaw = m->faceAngle[1] - 0x2000;
+        f32 x = m->pos[0] + 250.0f * player * sins(yaw);
+        f32 z = m->pos[2] + 250.0f * player * coss(yaw);
+        vec3f_set(m->pos, x, find_floor_height(x, m->pos[1] + 1000.0f, z) + 100.0f, z);
+        set_mario_action(m, ACT_FREEFALL, 0);
+    }
+    for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
+        if (t < sSteps[i].from || t >= sSteps[i].to) { continue; }
+        pad->button = sSteps[i].button;
+        if (t == sSteps[i].from) {
+            printf("autoplay: djui: %s, frame %u (t %u), heap %u\n", sSteps[i].what, gGlobalTimer, t, gHeapUsed);
+        }
+    }
+    if (t >= 540 && t % 20 == 0) {
+        extern bool gDjuiPanelPauseCreated, gInteractableOverridePad;
+        extern struct DjuiBase *gDjuiHovered, *gInteractableFocus;
+        extern s16 sCurrPlayMode;
+        bool djui_panel_is_active(void);
+        char models[24] = ""; /* each connected player's character, by local index (0 is this console's) */
+        for (s32 i = 0, n = 0; i < MAX_PLAYERS; i++) {
+            if (gNetworkPlayers[i].connected) {
+                n += snprintf(models + n, sizeof(models) - n, " %u", gNetworkPlayers[i].overrideModelIndex);
+            }
+        }
+        printf("autoplay: djui: t %u: panels %d, pause %d, override %d, hovered %p, focus %p, play mode %d, "
+               "characters:%s\n", t, djui_panel_is_active(), gDjuiPanelPauseCreated, gInteractableOverridePad,
+               (void *) gDjuiHovered, (void *) gInteractableFocus, sCurrPlayMode, models);
+    }
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -479,6 +534,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_goomba
     if (t >= 240) { squish_goomba(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_djui
+    if (t >= 240) { djui_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */

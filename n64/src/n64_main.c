@@ -171,6 +171,8 @@ void n64_game_init(void) {
 
     void link_init(void);        /* n64/src/link.h */
     void n64_network_host(void); /* n64/src/net.c */
+    void djui_init(void);        /* n64/src/djui_n64.c */
+    djui_init();
     link_init();
     gCurrSaveFileNum = 1;
     n64_network_host();

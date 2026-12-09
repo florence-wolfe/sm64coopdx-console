@@ -100,7 +100,10 @@ runs the same ROM in two (or more) Ares instances at real-time speed and links t
 time on a laptop. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
 console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across them: the
 first to join owns a goomba and squishes it, and the host, too far for its copy to run, and the second to
-join, through the host, log it following the owner's and dying.
+join, through the host, log it following the owner's and dying. `N64_AUTOPLAY_DO=djui` (likewise) checks
+coopdx's menus and HUD text: the players stand in sight of the host's camera (nametags), then each holds L
+(the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi and closes
+them; it logs the panels' state and every player's character, which each console should see switched.
 
 ### The benchmark, against vanilla
 
@@ -195,8 +198,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   its transition's color) is shown as soon as it's drawn (`src/game/game_init.c`): the next frame is the
   next level's load, which the screen would otherwise show the transition's last frame through (Mario's
   head not quite closed).
-- **coopdx's PC systems**. Lua, DynOS, the menus and networking are stubs that behave as coopdx does with
-  nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
+- **DJUI** (coopdx's menus and HUD text, `src/pc/djui`): its elements, panels, player list, popups and
+  nametags, with the console's top level (`n64/src/djui_n64.c`, in place of `djui.c`, which makes every PC
+  menu), its own pause and player panels (`n64/src/djui_panels.c`: coopdx's, less names and hex codes typed
+  in, palette files and the menus it doesn't have) and its drawing in Fast3D's commands
+  (`n64/src/djui_gfx.c`). DJUI's units are half a pixel, so the normal font's 8x16 glyphs draw at their
+  size; its quads are unit squares that matrices move and scale, the glyphs' in 1/32 units for their half
+  widths. The fonts are 4-bit intensity atlases of their ASCII glyphs (`n64/tools/djui_fonts.py`), the
+  strings the code names are compiled in from `lang/English.ini` (`n64/tools/djui_lang.py`), and the text
+  is ASCII (no tables of other characters' glyphs). Elements are clipped by the RDP's scissor; a rect draws
+  at its clipped rectangle with the whole screen's. The pause screen opens the pause panel with R, as on
+  PC; L held shows the player list (a key on PC); the controller's selection shows as the highlighted
+  element (the PC's hand cursor isn't drawn). Where coopdx's code assumed a PC: libultra's
+  `osContGetReadData` fills a pad for each controller port (into DJUI's one pad, it overwrote the flag
+  after it), the HUD's patching each frame (`n64/src/frame.c`) frees its interpolation records, and the
+  console joins with its game running, so nametags wait for the local player.
+- **coopdx's PC systems**. Lua, DynOS, the rest of the menus and networking are stubs that behave as
+  coopdx does with nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
   manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
   model and object lookups are built from its own sources. The console hosts its own game, as coopdx's
   single player does (`n64/src/n64_main.c`), and does what coopdx's network update does for a player
@@ -316,8 +334,18 @@ Open:
   (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
   memory).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
-  of removed sync IDs, which the console's 240 objects would fit in 1 KB); the heap's headroom at the
-  courses' peaks is 160 KB. A second player adds a few KB of packets.
+  of removed sync IDs, which the console's 240 objects would fit in 1 KB); DJUI 75 KB (61 KB of code, the
+  fonts 14 KB; `djui_hud_utils.c`, mostly Lua's HUD functions, is 13 KB of it), and its panels 3-10 KB of
+  heap while open. The heap's headroom at the courses' peaks was 160 KB before DJUI. A second player adds
+  a few KB of packets. Not the console's: `src/game/player_palette.c`'s 11 KB table of palette files'
+  presets (the console's panel has coopdx's five).
+- **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). Not yet: the palette editor's
+  sliders, the cap toggle, popups for leaving, nametags' health meters (stubbed), and DJUI's CPU cost
+  (each glyph is a tile load and a quad; the frame's gfx pool peaked at 126 KB with three players and the
+  player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where
+  they didn't (the player list's rows, the centered theme's panel width).
+- **Untriaged**: coopdx's audio heap logs a failed 1440-byte allocation at boot (`Tried to alloc 1440
+  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too.
 - **Speed with three players** (the target: as close to one player's as can be). In BOB's course
   stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
   heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some

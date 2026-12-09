@@ -513,11 +513,17 @@ void read_controller_inputs(void) {
     // controller information.
     if (gControllerBits) {
         osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
+#ifdef TARGET_N64 // libultra's fills a pad for each controller port: controller 1's goes where the PC's puts it
+        OSContPad pads[MAXCONTROLLERS];
+        osContGetReadData(pads);
+        *(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]) = pads[0];
+#else
         osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
+#endif
     }
 #if defined(TARGET_N64) && defined(N64_AUTOPLAY)
-    void n64_autoplay(OSContPad *pad); // a test build's scripted input (n64/src/autoplay.c)
-    n64_autoplay(&gControllerPads[0]);
+    void n64_autoplay(OSContPad *pad); // a test build's scripted input (n64/src/autoplay.c), DJUI's while its panels are open
+    n64_autoplay(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
 #endif
     run_demo_inputs();
 

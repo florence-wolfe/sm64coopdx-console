@@ -3,17 +3,32 @@
 #include "game/ingame_menu.h"
 #include "make_const_nonconst.h"
 
+/* The console's fonts are the normal one and nametags' (the special one), as 4-bit intensity atlases of
+ * their ASCII glyphs (n64/tools/djui_fonts.py, n64/Makefile), the console's text being ASCII
+ * (src/pc/djui/djui_unicode.c); DJUI draws its others with the normal one (src/pc/djui/djui_font.c). Their
+ * widths are everyone's. */
+
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_jp[] = {
 #include "textures/custom_font/custom_font_jp.rgba32.inc.c"
 };
+#endif
 
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_jp_aliased[] = {
 #include "textures/custom_font/custom_font_jp_aliased.rgba32.inc.c"
 };
+#endif
 
+#ifdef TARGET_N64
+ALIGNED8 const u8 texture_font_normal[] = {
+#include "n64gen/custom_font_normal.i4.inc.c"
+};
+#else
 ALIGNED8 const u8 texture_font_normal[] = {
 #include "textures/custom_font/custom_font_normal.rgba32.inc.c"
 };
+#endif
 
 const f32 font_normal_widths[] = {
 /*        !        "        #        $        %        &        '        (        )        *        +        ,        -        .        /        */
@@ -34,9 +49,11 @@ const f32 font_normal_widths[] = {
 
 //////////////////////////////////////////////////////////
 
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_title[] = {
 #include "textures/custom_font/custom_font_title.rgba32.inc.c"
 };
+#endif
 
 const f32 font_title_widths[] = {
 /*      !      "      #      $      %      &      '      (      )      *      +      ,      -      .      /      */
@@ -57,9 +74,11 @@ const f32 font_title_widths[] = {
 
 //////////////////////////////////////////////////////////
 
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_aliased[] = {
 #include "textures/custom_font/custom_font_aliased.rgba32.inc.c"
 };
+#endif
 
 const f32 font_aliased_widths[] = {
 /*        !        "        #        $        %        &        '        (        )        *        +        ,        -        .        /        */
@@ -80,13 +99,17 @@ const f32 font_aliased_widths[] = {
 
 //////////////////////////////////////////////////////////
 
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_hud[] = {
 #include "textures/custom_font/custom_font_hud.rgba32.inc.c"
 };
+#endif
 
+#ifndef TARGET_N64
 ALIGNED8 const u8 texture_font_hud_recolor[] = {
 #include "textures/custom_font/custom_font_hud_recolor.rgba32.inc.c"
 };
+#endif
 
 const f32 font_hud_widths[] = {
 /*        !        "        #        $        %        &        '        (        )        *        +        ,        -        .        /        */
@@ -107,9 +130,15 @@ const f32 font_hud_widths[] = {
 
 //////////////////////////////////////////////////////////
 
+#ifdef TARGET_N64
+ALIGNED8 const u8 texture_font_special[] = {
+#include "n64gen/custom_font_special.i4.inc.c"
+};
+#else
 ALIGNED8 const u8 texture_font_special[] = {
 #include "textures/custom_font/custom_font_special.rgba32.inc.c"
 };
+#endif
 
 const f32 font_special_widths[] = {
 /*        !        "        #        $        %        &        '        (        )        *        +        ,        -        .        /        */

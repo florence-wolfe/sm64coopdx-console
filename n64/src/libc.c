@@ -272,6 +272,21 @@ int strncmp(const char *a, const char *b, size_t n) {
     return 0;
 }
 
+char *strncpy(char *dst, const char *src, size_t n) {
+    size_t i = 0;
+    for (; i < n && src[i] != '\0'; i++) { dst[i] = src[i]; }
+    for (; i < n; i++) { dst[i] = '\0'; }
+    return dst;
+}
+
+char *strstr(const char *haystack, const char *needle) {
+    size_t n = strlen(needle);
+    for (; *haystack != '\0'; haystack++) {
+        if (strncmp(haystack, needle, n) == 0) { return (char *) haystack; }
+    }
+    return n == 0 ? (char *) haystack : NULL;
+}
+
 /* ---- formatting (libultra's _Printf) ----
  * snprintf keeps its limit where the output function can see it: not reentrant, which the game's
  * threads don't need (they don't format at the same time). */

@@ -25,6 +25,8 @@ float fminf(float, float);
 double fmin(double, double);
 float fmaxf(float, float);
 double fmax(double, double);
+float fmodf(float, float);
+float tanf(float);
 
 #define fabsf(x) __builtin_fabsf(x)
 #define fabs(x) __builtin_fabs(x)
