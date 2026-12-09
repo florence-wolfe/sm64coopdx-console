@@ -99,7 +99,11 @@ with IDO as vanilla was: `make VERSION=us COMPARE=0`) the same log and tour, fro
 select. On a console, `sc64deployer upload --save-type eeprom4k ROM`, reset, and `sc64deployer debug --isv
 0x03FF0000 > LOG`; `python3 n64/tools/bench.py LOG` averages each course: fps, the CPU's logic and drawing, the
 RSP's time and the RSP and RDP's, and the RDP's counters (pipeline, TMEM loading, command buffer, on a console
-only). Ares's CPU times are close to a console's, its RDP takes no time.
+only). Ares's CPU times are close to a console's, its RDP takes no time. Its input counts from each course's start, so both builds
+run the same path (they lose the same lives). `N64_DLCOUNT=1`, and `n64/bench/vanilla-dlcount.patch` on top
+of the other, count what each frame's display list gives the RSP (`n64/src/dlcount.c`, every 4th frame):
+`n64/tools/dlsum.py OURS VANILLA` sets the courses side by side, `n64/tools/dltop.py LOG SYMS LEVEL` names a
+course's lists that change the most state. Counts don't depend on timing: Ares is enough.
 
 On a console, December 2026 (ms a frame, vanilla / this port):
 

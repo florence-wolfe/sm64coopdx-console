@@ -311,7 +311,8 @@ static void tour_courses(OSContPad *pad) {
     if (gHeapUsed > sHeapPeak) { sHeapPeak = gHeapUsed; }
     if (sCourse < 0 || gGlobalTimer - sWarped == COURSE_FRAMES) {
         if (sCourse >= 0) {
-            printf("autoplay: course level %d: gfx peak %u, heap peak %u\n", sCourses[sCourse], gN64GfxPeak, sHeapPeak);
+            printf("autoplay: course level %d: gfx peak %u, heap peak %u, lives %d\n", sCourses[sCourse], gN64GfxPeak,
+                   sHeapPeak, gMarioStates[0].numLives);
             log_marios("leaving");
         }
         if (++sCourse == ARRAY_COUNT(sCourses)) {
@@ -333,12 +334,15 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_klepto
     hit_klepto(t);
 #endif
+#ifdef N64_AUTOPLAY_LEVELS
+    pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */
+#endif
     if (t < 240) {
-        if (gGlobalTimer % 20 < 3) { pad->button |= A_BUTTON; }
+        if (t % 20 < 3) { pad->button |= A_BUTTON; }
     } else if (t >= 400 && t < 520) {
         pause_course(pad, t - 400, sCourse == ARRAY_COUNT(sCourses) - 1);
     } else {
-        s16 angle = gGlobalTimer * 0x180;
+        s16 angle = t * 0x180;
         pad->stick_x = 60 * sins(angle);
         pad->stick_y = 60 * coss(angle);
         if (t % 40 < 3) { pad->button |= R_CBUTTONS; }

@@ -42,6 +42,10 @@ endif
 ifeq ($(N64_PROFILE),1)
   DEFINES += N64_PROFILE=1
 endif
+# N64_DLCOUNT=1: what each frame's display list gives the RSP, in the log (n64/src/dlcount.c).
+ifeq ($(N64_DLCOUNT),1)
+  DEFINES += N64_DLCOUNT=1
+endif
 
 #==============================================================================#
 # Tools                                                                        #
@@ -82,7 +86,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf

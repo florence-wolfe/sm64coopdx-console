@@ -142,8 +142,8 @@
      return sCurrentCmd;
  }
 --- a/src/game/bench.c	1969-12-31 19:00:00
-+++ b/src/game/bench.c	2026-12-08 18:34:43
-@@ -0,0 +1,271 @@
++++ b/src/game/bench.c	2026-12-08 18:56:56
+@@ -0,0 +1,272 @@
 +// The vanilla baseline for sm64coopdx-console's benchmark (its n64/src/frame.c and autoplay.c's
 +// N64_AUTOPLAY_LEVELS tour): the same log, every 60 frames where a frame's time went, in the same lines,
 +// and the same scripted tour of the same courses, so the two compare course by course.
@@ -389,7 +389,7 @@
 +    }
 +    if (sCourse < 0 || gGlobalTimer - sWarped == COURSE_FRAMES) {
 +        if (sCourse >= 0) {
-+            bench_printf("autoplay: course level %d\n", sCourses[sCourse]);
++            bench_printf("autoplay: course level %d, lives %d\n", sCourses[sCourse], gMarioState->numLives);
 +        }
 +        if (++sCourse == (s32) (sizeof(sCourses) / sizeof(sCourses[0]))) {
 +            bench_warp_to(LEVEL_CASTLE, 1, 0);
@@ -401,6 +401,7 @@
 +        bench_printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
 +    }
 +    t = gGlobalTimer - sWarped;
++    pad->button = t % 20 < 3 ? A_BUTTON : 0; // from the course's start: the port's path
 +    if (t < 240) {
 +        return;
 +    }
@@ -408,7 +409,7 @@
 +        pause_course(pad, t - 400, sCourse == (s32) (sizeof(sCourses) / sizeof(sCourses[0])) - 1);
 +        return;
 +    }
-+    angle = gGlobalTimer * 0x180;
++    angle = t * 0x180;
 +    pad->stick_x = 60 * sins(angle);
 +    pad->stick_y = 60 * coss(angle);
 +    if (t % 40 < 3) {

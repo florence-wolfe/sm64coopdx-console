@@ -1,0 +1,55 @@
+--- a/src/game/game_init.c	2026-12-08 18:29:12
++++ b/src/game/game_init.c	2026-12-08 18:49:21
+@@ -360,6 +360,8 @@
+  * - Yields to the VI framerate twice, locking the game at 30 FPS.
+  * - Selects which framebuffer will be rendered and displayed to next time.
+  */
++void dlcount_frame(void *root); // src/game/dlcount.c
++
+ void display_and_vsync(void) {
+     profiler_log_thread5_time(BEFORE_DISPLAY_LISTS);
+     osRecvMesg(&gGfxVblankQueue, &gMainReceivedMesg, OS_MESG_BLOCK);
+@@ -367,6 +369,7 @@
+         gGoddardVblankCallback();
+         gGoddardVblankCallback = NULL;
+     }
++    dlcount_frame(gGfxPool->buffer); // src/game/dlcount.c
+     exec_display_list(&gGfxPool->spTask);
+     profiler_log_thread5_time(AFTER_DISPLAY_LISTS);
+     osRecvMesg(&gGameVblankQueue, &gMainReceivedMesg, OS_MESG_BLOCK);
+--- a/src/game/bench.c	2026-12-08 18:56:56
++++ b/src/game/bench.c	2026-12-08 18:56:56
+@@ -120,7 +120,7 @@
+     return p;
+ }
+ 
+-static void bench_printf(const char *fmt, ...) {
++void bench_printf(const char *fmt, ...) {
+     char line[256];
+     char *p = line;
+     char *end = line + sizeof(line);
+@@ -162,6 +162,8 @@
+ u32 gBenchGfxTask, gBenchGfxRsp, gBenchAudioTask; // src/game/main.c
+ u32 gBenchRdpClock, gBenchRdpPipe, gBenchRdpTmem, gBenchRdpBuffer;
+ static u32 sFrameStart, sFrameCycles, sFrames;
++
++void dlcount_report(void);
+ 
+ void bench_frame_begin(void) {
+     u32 now = osGetCount();
+@@ -179,6 +181,7 @@
+                      sFrameCycles / 60 / 47, gBenchLogic / 60 / 47, (gBenchScript - gBenchLogic) / 60 / 47,
+                      gBenchDisplay / 60 / 47, gBenchGfxTask / 60 / 47, gBenchGfxRsp / 60 / 47,
+                      gBenchAudioTask / 60 / 47, gCurrLevelNum, gCurrAreaIndex);
++        dlcount_report(); // src/game/dlcount.c
+         bench_printf("rcp: us/frame: rdp clock %u, pipe %u, tmem %u, buffer %u\n", gBenchRdpClock / 60 * 2 / 125,
+                      gBenchRdpPipe / 60 * 2 / 125, gBenchRdpTmem / 60 * 2 / 125, gBenchRdpBuffer / 60 * 2 / 125);
+         sFrames = sFrameCycles = gBenchLogic = gBenchScript = gBenchDisplay = 0;
+@@ -190,6 +193,7 @@
+ // ---- the tour: the port's N64_AUTOPLAY_LEVELS="9 24 5 22 23 36 17" ----
+ 
+ void bench_warp_to(s16 level, s16 area, s16 node); // src/game/level_update.c
++void dlcount_report(void);
+ 
+ #define COURSE_FRAMES 600
+ static const u8 sCourses[] = { LEVEL_BOB, LEVEL_WF, LEVEL_CCM, LEVEL_LLL, LEVEL_DDD, LEVEL_TTM, LEVEL_BITDW };

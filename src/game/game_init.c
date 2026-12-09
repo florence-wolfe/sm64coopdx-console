@@ -315,6 +315,10 @@ void display_and_vsync(void) {
     // the console's frames are the game's: brought to this frame (n64/src/frame.c), then drawn
     void n64_frame_end(void);
     n64_frame_end();
+#ifdef N64_DLCOUNT
+    void dlcount_frame(void *root); // n64/src/dlcount.c
+    dlcount_frame(gGfxPool->buffer);
+#endif
     send_display_list(&gGfxPool->spTask);
 #else
     //send_display_list(&gGfxPool->spTask);

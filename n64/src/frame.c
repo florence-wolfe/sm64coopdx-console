@@ -88,6 +88,10 @@ static void frame_stats(void) {
                gN64RdpClock / 60 * 2 / 125, gN64RdpPipe / 60 * 2 / 125, gN64RdpTmem / 60 * 2 / 125,
                gN64RdpBuffer / 60 * 2 / 125, gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate,
                gN64AudioTasksDropped);
+#ifdef N64_DLCOUNT
+        void dlcount_report(void); /* n64/src/dlcount.c */
+        dlcount_report();
+#endif
         gN64RdpClock = gN64RdpPipe = gN64RdpTmem = gN64RdpBuffer = 0;
         gN64GfxTaskCycles = gN64GfxRspCycles = gN64AudioTaskCycles = 0;
         gN64AudioDry = gN64AudioLate = gN64AudioFull = gN64AudioDmaLate = gN64AudioTasksDropped = 0;
