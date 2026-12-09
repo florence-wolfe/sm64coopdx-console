@@ -65,6 +65,9 @@ struct DjuiThreePanel* djui_panel_menu_create(char* headerText, bool forcedLeftS
     struct DjuiThreePanelTheme three = theme->threePanels;
     bool center = !forcedLeftSide && configDjuiThemeCenter;
     f32 widthMultiplier = center ? DJUI_THEME_CENTERED_WIDTH : 1.0f;
+#ifdef TARGET_N64
+    if (forcedLeftSide) { widthMultiplier = DJUI_THEME_LEFT_WIDTH / DJUI_DEFAULT_PANEL_WIDTH; }
+#endif
     f32 heightMultiplier = center ? DJUI_THEME_CENTERED_HEIGHT : 1.0f;
 
     djui_base_set_size_type(&panel->base, DJUI_SVT_ABSOLUTE, DJUI_SVT_RELATIVE);

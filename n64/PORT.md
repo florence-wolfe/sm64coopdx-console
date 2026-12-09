@@ -342,8 +342,8 @@ Open:
   a few KB of packets. Not the console's: `src/game/player_palette.c`'s 11 KB table of palette files'
   presets (the console's panel has coopdx's five).
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
-  editor are coopdx's left-side panels, 532 of the screen's 640 units wide: they hide the Mario they edit,
-  whom the editor's camera puts in the screen's middle. Not yet: popups for leaving, nametags' health
+  editor, coopdx's left-side panels (532 units wide, of the screen's 640), are 352 on the console, and the
+  editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: popups for leaving, nametags' health
   meters (stubbed), and DJUI's CPU cost
   (each glyph is a tile load and a quad; the frame's gfx pool peaked at 126 KB with three players and the
   player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where

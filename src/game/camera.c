@@ -11003,6 +11003,15 @@ void cutscene_palette_editor(struct Camera *c) {
     c->focus[0] = m->pos[0];
     c->focus[1] = m->pos[1] + 0x80;
     c->focus[2] = m->pos[2];
+
+#ifdef TARGET_N64 // Mario in the middle of the screen's right, which the player's panels leave: the camera moved to his right
+    // by the distance, at his, from the screen's middle to there (half the panels' width, of the screen's 640 units)
+    f32 side = 0x200 * tanf(gFOVState.fov * (M_PI / 360.0f)) * ((f32) SCREEN_WIDTH / SCREEN_HEIGHT) * (DJUI_THEME_LEFT_WIDTH / 640.0f);
+    c->pos[0] -= side * coss(m->faceAngle[1]);
+    c->pos[2] += side * sins(m->faceAngle[1]);
+    c->focus[0] -= side * coss(m->faceAngle[1]);
+    c->focus[2] += side * sins(m->faceAngle[1]);
+#endif
 }
 
 /******************************************************************************************************

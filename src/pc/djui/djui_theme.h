@@ -3,6 +3,8 @@
 
 #ifdef TARGET_N64 // the console's screen is 640 units wide: a centered panel as wide as the PC's left one
 #define DJUI_THEME_CENTERED_WIDTH 1.0f
+// and the player's panels, on the left, narrower: the palette editor's Mario shows to their right (src/game/camera.c)
+#define DJUI_THEME_LEFT_WIDTH 352.0f
 #else
 #define DJUI_THEME_CENTERED_WIDTH 1.3f
 #endif
