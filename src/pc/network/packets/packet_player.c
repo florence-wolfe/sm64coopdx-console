@@ -442,7 +442,9 @@ void network_update_player(void) {
     static u32 sLastButtonPressed = 0;
     static u32 sLastButtonReleased = 0;
 
-    f32 stickDist = sqrtf(powf(sLastStickX - m->controller->stickX, 2) + powf(sLastStickY - m->controller->stickY, 2));
+    f32 stickDX = sLastStickX - m->controller->stickX;
+    f32 stickDY = sLastStickY - m->controller->stickY;
+    f32 stickDist = sqrtf(stickDX * stickDX + stickDY * stickDY);
     bool shouldSend = (sTicksSinceSend > 2)
         || (sLastPlayerAction    != m->action)
         || (sLastButtonDown      != m->controller->buttonDown)

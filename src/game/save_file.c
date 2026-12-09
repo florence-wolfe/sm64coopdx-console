@@ -149,6 +149,15 @@ static inline void bswap_savefile(struct SaveFile *data) {
 static s32 read_eeprom_data(void *buffer, s32 size) {
     s32 status = 0;
 
+#ifdef TARGET_N64
+    // a joined game's save, the host's (src/pc/network/packets/packet_join.c), as coopdx's PC EEPROM reads it
+    // (src/pc/ultra_reimplementation.c)
+    extern u8 *gOverrideEeprom;
+    if (gOverrideEeprom != NULL) {
+        memcpy(buffer, gOverrideEeprom + ((u8 *) buffer - (u8 *) &gSaveBuffer), size);
+        return 0;
+    }
+#endif
     if (gEepromProbe != 0) {
         s32 triesLeft = 4;
         u32 offset = (u32)((u8 *) buffer - (u8 *) &gSaveBuffer) / 8;
@@ -173,6 +182,14 @@ static s32 read_eeprom_data(void *buffer, s32 size) {
 static s32 write_eeprom_data(void *buffer, s32 size, const uintptr_t baseofs) {
     s32 status = 1;
 
+#ifdef TARGET_N64
+    // a joined game's save, not the console's own
+    extern u8 *gOverrideEeprom;
+    if (gOverrideEeprom != NULL) {
+        memcpy(gOverrideEeprom + baseofs, buffer, size);
+        return 0;
+    }
+#endif
     if (gEepromProbe != 0) {
         s32 triesLeft = 4;
         u32 offset = (u32)baseofs >> 3;

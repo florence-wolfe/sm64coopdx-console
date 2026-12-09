@@ -1,6 +1,6 @@
 /* The console's start: what coopdx's PC start (src/pc/pc_main.c) does that the game needs, once the game
  * thread has set itself up (thread5_game_loop). As coopdx's single player does, the console hosts its own
- * game (network_init(NT_SERVER)), with no one to join it yet. */
+ * game (network_init(NT_SERVER)), until its computer has it join another (n64/src/net.c). */
 #include <ultra64.h>
 #include <PR/os_pfs.h>
 #include <stdio.h>
@@ -169,7 +169,9 @@ void n64_game_init(void) {
     gServerSettings.maxPlayers = MAX_PLAYERS;
     gServerSettings.pauseAnywhere = FALSE;
 
-    gNetworkType = NT_SERVER;
+    void link_init(void);        /* n64/src/link.h */
+    void n64_network_host(void); /* n64/src/net.c */
+    link_init();
     gCurrSaveFileNum = 1;
-    network_player_connected(NPT_LOCAL, 0, 0, &configPlayerPalette, "Player", "0");
+    n64_network_host();
 }

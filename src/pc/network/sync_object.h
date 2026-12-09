@@ -34,7 +34,12 @@ struct SyncObject {
     bool rememberLastReliablePacket;
     bool lastReliablePacketIsStale;
     u16 extendedModelId;
+#ifdef TARGET_N64
+    // allocated when one is first remembered: as a packet in each, they'd take more memory than the console has
+    struct Packet* lastReliablePacket;
+#else
     struct Packet lastReliablePacket;
+#endif
     u8 forgetting;
     u8 ctx;
 };
@@ -49,6 +54,7 @@ void sync_objects_update(void);
 void sync_objects_clear(void);
 void sync_object_forget(u32 syncId);
 void sync_object_forget_last_reliable_packet(u32 syncId);
+void sync_object_remember_last_reliable_packet(struct SyncObject* so, struct Packet* p);
 struct SyncObject* sync_object_init(struct Object *o, float maxSyncDistance);
 void sync_object_init_field_with_size(struct Object *o, void *field, u8 sizeBytes);
 

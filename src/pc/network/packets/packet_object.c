@@ -378,7 +378,7 @@ void network_send_object_reliability(struct Object* o, bool reliable) {
         sync_object_forget(so->id);
     } else if (so->rememberLastReliablePacket) {
         // remember packet
-        packet_duplicate(&p, &so->lastReliablePacket);
+        sync_object_remember_last_reliable_packet(so, &p);
     }
 
     // send the packet out
@@ -447,7 +447,7 @@ void network_receive_object(struct Packet* p) {
         sync_object_forget(so->id);
     } else if (p->reliable) {
         // remember packet
-        packet_duplicate(p, &so->lastReliablePacket);
+        sync_object_remember_last_reliable_packet(so, p);
     }
 
     // trigger on-received callback
@@ -478,6 +478,23 @@ void network_update_objects(void) {
     if (gNetworkAreaLoaded && delayedPacketObjectHead != NULL) {
         network_delayed_packet_object_execute();
     }
+
+#ifdef TARGET_N64
+    // Alone, a console owns every object but those whose behaviors decide, as sync_object_should_own comes
+    // to, without its distances to each player (1 ms of a frame in BOB), and has no one to send them to.
+    // Behaviors ask (sync_object_is_owned_locally) before what only the owner does.
+    if (!network_player_any_connected()) {
+        for (struct SyncObject* so = sync_object_get_first(); so != NULL; so = sync_object_get_next()) {
+            if (so->o == NULL) { continue; }
+            if (so->o->oSyncID != so->id) {
+                sync_object_forget(so->id);
+                continue;
+            }
+            so->owned = (so->override_ownership == NULL) || sync_object_should_own(so->id);
+        }
+        return;
+    }
+#endif
 
 #ifdef DEVELOPMENT
     static f32 lastDebugSync = 0;

@@ -101,11 +101,18 @@ void network_send_join(struct Packet* joinRequestPacket) {
     // do connection event
     network_player_connected(NPT_CLIENT, globalIndex, sJoinRequestPlayerModel, &sJoinRequestPlayerPalette, sJoinRequestPlayerName, sJoinRequestDiscordId);
 
+#ifdef TARGET_N64
+    // the console's save as its EEPROM has it, which the game keeps in memory
+    extern struct SaveBuffer gSaveBuffer;
+    _Static_assert(sizeof(gSaveBuffer) == sizeof(eeprom), "the save is the EEPROM's 512 bytes");
+    memcpy(eeprom, &gSaveBuffer, sizeof(eeprom));
+#else
     fs_file_t* fp = fs_open(SAVE_FILENAME);
     if (fp != NULL) {
         fs_read(fp, eeprom, 512);
         fs_close(fp);
     }
+#endif
 
     char version[MAX_VERSION_LENGTH] = { 0 };
     snprintf(version, MAX_VERSION_LENGTH, "%s", get_version());

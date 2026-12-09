@@ -46,6 +46,10 @@ endif
 ifeq ($(N64_DLCOUNT),1)
   DEFINES += N64_DLCOUNT=1
 endif
+# N64_NETLOG=1: coopdx's log, the network's every step, in the console's (n64/override/pc/debuglog.h).
+ifeq ($(N64_NETLOG),1)
+  DEFINES += N64_NETLOG=1
+endif
 
 #==============================================================================#
 # Tools                                                                        #
@@ -86,7 +90,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -121,9 +125,14 @@ $(BUILD_DIR)/actors/custom0.elf: SEGMENT_ADDRESS := 0x1A000000
 $(BUILD_DIR)/actors/zcustom0.elf: SEGMENT_ADDRESS := 0x1B000000
 
 LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c) $(wildcard levels/*/geo.c)
-# The parts of coopdx's PC platform the game needs on the console too: the local player, synced
-# objects, dialog text, and the model and object lookups its behaviors use.
-PC_C_FILES      := src/pc/network/network_player.c src/pc/network/network_utils.c src/pc/network/sync_object.c \
+# The parts of coopdx's PC platform the game needs on the console too: the players and their network
+# (its packets but for mods, Lua and chat: n64/src/stubs.c), synced objects, dialog text, and the model and
+# object lookups its behaviors use.
+NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_list.c download.c lua_custom.c \
+                     lua_sync_table.c command_mod.c custom.c chat.c global_popup.c), \
+                     $(wildcard src/pc/network/packets/*.c))
+PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
+                   src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
 C_FILES         := $(filter-out src/menu/ingame_text.c bin/custom_font.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
                    $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c \

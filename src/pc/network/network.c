@@ -1,4 +1,4 @@
-#include "socket/socket.h"
+#include "pc/network/socket/socket.h"
 #include "coopnet/coopnet.h"
 #include <stdio.h>
 #include "network.h"
@@ -96,6 +96,7 @@ struct NametagsSettings gNametagsSettings = {
     .showSelfTag = false,
 };
 
+#ifndef TARGET_N64 // the console's own start and joining (n64/src/net.c)
 void network_set_system(enum NetworkSystemType nsType) {
     network_forget_all_reliable();
 
@@ -195,6 +196,7 @@ bool network_init(enum NetworkType inNetworkType, bool reconnecting) {
 
     return true;
 }
+#endif
 
 void network_on_init_area(void) {
     // reset loading timer
@@ -448,6 +450,7 @@ void* network_duplicate_address(u8 localIndex) {
     return gNetworkSystem->dup_addr(localIndex);
 }
 
+#ifndef TARGET_N64 // the menus'
 void network_reset_reconnect_and_rehost(void) {
     gNetworkStartupTimer = 0;
     sNetworkReconnectTimer = 0;
@@ -516,6 +519,8 @@ static void network_rehost_update(void) {
     djui_panel_do_host(true, true);
 }
 
+#endif
+
 static void network_update_area_timer(void) {
     bool brokenClock = false;
 #ifdef DEVELOPMENT
@@ -564,8 +569,10 @@ void network_update(void) {
         gNetworkStartupTimer--;
     }
 
+#ifndef TARGET_N64
     network_rehost_update();
     network_reconnect_update();
+#endif
 
 #ifdef COOPNET
     network_update_coopnet();
@@ -631,13 +638,16 @@ void network_update(void) {
         }
     }*/
 
+#ifndef TARGET_N64
     // Kick the player back to the Main Menu if network init failed
     if ((gNetworkType == NT_NONE) && !gDjuiInMainMenu) {
         network_reset_reconnect_and_rehost();
         network_shutdown(true, false, false, false);
     }
+#endif
 }
 
+#ifndef TARGET_N64 // the console's network_shutdown: n64/src/net.c
 static inline void color_set(Color color, u8 r, u8 g, u8 b) {
     color[0] = r;
     color[1] = g;
@@ -807,3 +817,4 @@ void network_shutdown(bool sendLeaving, bool exiting, bool popup, bool reconnect
 
     djui_reset_popup_disabled_override();
 }
+#endif

@@ -26,6 +26,15 @@ struct SyncObjectForgetEntry* sForgetList = NULL;
 
 static u32 sNextSyncId = SYNC_ID_BLOCK_SIZE / 2;
 
+static void forget_packet(struct SyncObject* so) {
+#ifdef TARGET_N64
+    free(so->lastReliablePacket);
+    so->lastReliablePacket = NULL;
+#else
+    so->lastReliablePacket.error = true;
+#endif
+}
+
   ////////////
  // system //
 ////////////
@@ -53,6 +62,7 @@ void sync_objects_update(void) {
                 sForgetList = next;
             }
             //LOG_INFO("Freeing sync object %u : %s\n", entry->so->id, get_behavior_name_from_id(get_id_from_behavior(entry->so->behavior)));
+            forget_packet(entry->so);
             free(entry->so);
             free(entry);
 
@@ -84,7 +94,7 @@ void sync_object_forget(u32 syncId) {
         u32 syncId2 = so->o->oSyncID;
         struct SyncObject* so2 = sync_object_get(syncId2);
         if (so == so2) {
-            so->lastReliablePacket.error = true;
+            forget_packet(so);
         }
         area_remove_sync_ids_add(syncId2);
     }
@@ -122,7 +132,17 @@ void sync_object_forget(u32 syncId) {
 void sync_object_forget_last_reliable_packet(u32 syncId) {
     struct SyncObject* so = sync_object_get(syncId);
     if (!so) { return; }
-    so->lastReliablePacket.error = true;
+    forget_packet(so);
+}
+
+void sync_object_remember_last_reliable_packet(struct SyncObject* so, struct Packet* p) {
+#ifdef TARGET_N64
+    if (so->lastReliablePacket == NULL) { so->lastReliablePacket = malloc(sizeof(struct Packet)); }
+    if (so->lastReliablePacket == NULL) { return; }
+    packet_duplicate(p, so->lastReliablePacket);
+#else
+    packet_duplicate(p, &so->lastReliablePacket);
+#endif
 }
 
 struct SyncObject* sync_object_init(struct Object *o, float maxSyncDistance) {
@@ -185,7 +205,7 @@ struct SyncObject* sync_object_init(struct Object *o, float maxSyncDistance) {
     memset(so->extraFields, 0, sizeof(so->extraFields));
     memset(so->extraFieldsSizeBytes, 0, sizeof(so->extraFieldsSizeBytes));
 
-    so->lastReliablePacket.error = true;
+    forget_packet(so);
     o->coopFlags |= COOP_OBJ_FLAG_INITIALIZED;
 
     return so;
@@ -261,7 +281,11 @@ bool sync_object_is_owned_locally(u32 syncId) {
 struct Packet* sync_object_get_last_reliable_packet(u32 syncId) {
     struct SyncObject* so = sync_object_get(syncId);
     if (!so) { return NULL; }
+#ifdef TARGET_N64
+    return so->lastReliablePacket;
+#else
     return &so->lastReliablePacket;
+#endif
 }
 
   /////////////

@@ -114,7 +114,7 @@ void network_send_area(struct NetworkPlayer* toNp) {
             if (so == NULL || so->o == NULL) { continue; }
             if (so->lastReliablePacketIsStale) { continue; }
             struct Packet* entPacket = sync_object_get_last_reliable_packet(so->id);
-            if (entPacket->error) { continue; }
+            if (entPacket == NULL || entPacket->error) { continue; }
             struct Packet p2 = { 0 };
             packet_duplicate(entPacket, &p2);
             network_send_to(toNp->localIndex, &p2);

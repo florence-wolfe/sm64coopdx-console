@@ -1,9 +1,26 @@
 #include <stdio.h>
+#ifndef TARGET_N64
 #include <zlib.h>
+#endif
 #include "../network.h"
 #include "pc/network/ban_list.h"
 #include "pc/debuglog.h"
 
+#ifdef TARGET_N64
+/* The console's packets go only to other consoles, uncompressed: zlib's compressor would take some 256 KB
+ * (its window and hash tables) of the console's memory, and its time. */
+void packet_compress(struct Packet* p, u8** compBuffer, u32* compSize) {
+    *compBuffer = p->buffer;
+    *compSize = p->dataLength + sizeof(u32);
+}
+
+bool packet_decompress(struct Packet* p, u8* compBuffer, u32 compSize) {
+    if (compSize < sizeof(u32) || compSize > PACKET_LENGTH) { return false; }
+    memcpy(p->buffer, compBuffer, compSize);
+    p->dataLength = compSize - sizeof(u32);
+    return true;
+}
+#else
 static u32 sCompBufferLen = 0;
 static Bytef* sCompBuffer = NULL;
 
@@ -41,6 +58,7 @@ bool packet_decompress(struct Packet* p, u8* compBuffer, u32 compSize) {
         return false;
     }
 }
+#endif
 
 void packet_process(struct Packet* p) {
     if (gNetworkType == NT_NONE) { return; }
