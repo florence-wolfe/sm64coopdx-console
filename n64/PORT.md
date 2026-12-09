@@ -304,10 +304,13 @@ from variables of their size (and on the console, a constant length smaller than
 compile), and two casts into the packet buffer, now copies.
 
 Open:
-- **The app**: a fork of sm64-splitscreen-online's (rooms, NAT traversal, its window), relaying coopdx's
-  datagrams in place of its lockstep, the host's taking more than one guest and numbering them as the
-  link's peers. Then the SummerCart64's USB in place of the mailbox (32 KB of RAM
-  the console build won't need).
+- **The app** (`netplay/`, December 2026): sm64-splitscreen-online's, forked: a room on the room server
+  is a lobby of up to four players, each guest's app connected to the host's, and the apps relay the
+  consoles' datagrams (`netplay/README.md`). Two and three consoles play the goomba test through it in
+  Ares (`n64/tools/online_test.sh`, the room server run locally). Still to do: the SummerCart64's side
+  on the console (`n64/src/link_sc64.c`, datagrams over USB; the app's half is written) and a console
+  test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
+  (packaging, an icon of its own, updates).
 - **Untested**: leaving a game (a kick, the host gone: back to a game of one's own), stars and coins
   collected with two players, one player changing level while the other stays, packet loss and latency
   (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
