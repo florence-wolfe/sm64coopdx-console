@@ -600,7 +600,7 @@ struct TextureInfo
 #define PLAY_MODE_FRAME_ADVANCE 5
 
 #ifdef TARGET_N64
-#define MAX_PLAYERS 3 // consoles in a game: each slot is 4 KB, and a hidden Mario when alone (n64/PORT.md)
+#define MAX_PLAYERS 4 // consoles in a game: each slot is 4 KB, and a hidden Mario when alone (n64/PORT.md)
 #else
 #define MAX_PLAYERS 16
 #endif
