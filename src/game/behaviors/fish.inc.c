@@ -37,6 +37,12 @@ static void fish_spawner_act_spawn(void) {
     // Spawn and animate the schoolQuantity of fish if Mario enters render distance
     // or the stage is Secret Aquarium.
     // Fish moves randomly within a range of 700.0f.
+#ifdef TARGET_N64
+    // vanilla's: a school once a player is within 1500 (in the aquarium at once), where coopdx has them all
+    // from the level's start (DDD's 45 fish where vanilla has 5). A fish is no sync object: each console's own.
+    struct Object *player = nearest_player_to_object(o);
+    if (gCurrLevelNum != LEVEL_SA && (player == NULL || dist_between_objects(o, player) >= 1500.0f)) { return; }
+#endif
     for (i = 0; i < schoolQuantity; i++) {
         fishObject = spawn_object(o, model, bhvFish);
         if (fishObject == NULL) { continue; }
@@ -52,6 +58,14 @@ static void fish_spawner_act_spawn(void) {
  * Mario is more than 2000 units higher.
  */
 void fish_spawner_act_idle(void) {
+#ifdef TARGET_N64
+    // vanilla's, with vanilla's draw distance (src/game/hardcoded.c): gone, to come back, with every player
+    // 2000 above
+    struct Object *player = nearest_player_to_object(o);
+    if ((gCurrLevelNum != LEVEL_SA) && player != NULL && (player->oPosY - o->oPosY > 2000.0f)) {
+        o->oAction = FISH_SPAWNER_ACT_RESPAWN;
+    }
+#endif
     // due to the lack of draw distance, you can see fish flickering to random positions from higher up, therefore it would be better to disable this.
     // struct Object *player = nearest_player_to_object(o);
     // if ((gCurrLevelNum != LEVEL_SA) && (player->oPosY - o->oPosY > 2000.0f)) {

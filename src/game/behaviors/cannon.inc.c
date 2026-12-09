@@ -16,10 +16,22 @@ void opened_cannon_act_0(void) {
         o->oCannonUnk10C = 0;
     }
     cur_obj_become_tangible();
+#ifndef TARGET_N64
     cur_obj_enable_rendering();
+#endif
 
     struct Object* player = nearest_player_to_object(o);
     s32 distanceToPlayer = player ? dist_between_objects(o, player) : 10000;
+#ifdef TARGET_N64
+    // vanilla's: drawn, its barrel too (bhv_cannon_barrel_loop), only near a player, down in its hole, and only
+    // once the course's cannon is open: coopdx has one under every closed lid from the level's start, for its
+    // sync id, drawn wherever the player was
+    if (distanceToPlayer < 500.0f && save_file_is_cannon_unlocked(gCurrSaveFileNum - 1, gCurrCourseNum) == 1) {
+        cur_obj_enable_rendering();
+    } else {
+        cur_obj_disable_rendering();
+    }
+#endif
 
     if (distanceToPlayer < 500.0f) {
         //cur_obj_become_tangible();
