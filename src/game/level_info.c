@@ -355,11 +355,14 @@ const char *get_level_name_ascii(s16 courseNum, s16 levelNum, s16 areaIndex, s16
         }
     }
 
+#ifndef TARGET_N64 // the names mods replace: the console has no mods (and the table would be 112 KB of RAM)
     if (courseNum >= 0 && courseNum <= COURSE_MAX && gReplacedCourseActNameTable[courseNum].courseName.modNum != 0) {
         snprintf(output, 256, "%s", gReplacedCourseActNameTable[courseNum].courseName.name.value);
     }
 
-    else if (!hasCustomName) {
+    else
+#endif
+    if (!hasCustomName) {
         if (courseNum >= COURSE_MIN && courseNum < COURSE_MAX) {
             void **courseNameTbl = get_course_name_table();
             const u8 *courseName = segmented_to_virtual(courseNameTbl[courseNum - COURSE_BOB]);
@@ -419,6 +422,7 @@ const char *get_star_name_ascii(s16 courseNum, s16 starNum, s16 charCase) {
     static char output[256];
 
     s16 starIndex = starNum - 1;
+#ifndef TARGET_N64 // the names mods replace: none on the console
     if (starIndex >= 0 && starIndex < MAX_ACTS_AND_100_COINS &&
         courseNum >= 0 && courseNum <= COURSE_MAX &&
         gReplacedCourseActNameTable[courseNum].actName[starIndex].modNum != 0) {
@@ -426,7 +430,9 @@ const char *get_star_name_ascii(s16 courseNum, s16 starNum, s16 charCase) {
     }
 
     // Main courses: BOB to RR
-    else if (COURSE_IS_MAIN_COURSE(courseNum)) {
+    else
+#endif
+    if (COURSE_IS_MAIN_COURSE(courseNum)) {
         if (starIndex >= 0 && starIndex < MAX_ACTS) {
             void **actNameTable = get_act_name_table();
             const u8 *starName = segmented_to_virtual(actNameTable[(courseNum - COURSE_BOB) * MAX_ACTS + starIndex]);

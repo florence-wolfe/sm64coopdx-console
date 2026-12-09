@@ -164,7 +164,6 @@ u8 gSmLuaConvertSuccess = false;
 u8 gSmLuaSuppressErrors = false;
 struct GrowingArray *gHookedBehaviors = NULL;
 struct Mods gActiveMods = { 0 };
-struct CourseActNames gReplacedCourseActNameTable[COURSE_END + 1] = { 0 };
 
 #undef SMLUA_EVENT_HOOK
 #define OUTPUT

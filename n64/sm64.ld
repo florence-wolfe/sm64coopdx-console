@@ -7,7 +7,11 @@ OUTPUT_ARCH (mips)
  * (the boot code copies the first megabyte, n64/asm/entry.s the rest); then the buffers; then the heap
  * (malloc, n64/src/libc.c); then the regions the levels load their assets into (n64/regions.h); and the
  * frame buffers at the top. The ROM: the boot code, that RAM image, then the compressed asset segments
- * and the sound data, which the game reads from the ROM as it goes. */
+ * and the sound data, which the game reads from the ROM as it goes.
+ *
+ * The link leaves out the code and data nothing refers to (--gc-sections, n64/Makefile), so what's placed
+ * here by its file, which nothing refers to by name (the boot code, the entry, the asset segments, the
+ * sound data and the buffers), is kept (KEEP). */
 #include "n64/regions.h"
 
 #define BEGIN_SEG(name, addr) \
@@ -36,7 +40,7 @@ OUTPUT_ARCH (mips)
 #define MIO0_SEG(name, segAddr) \
     BEGIN_SEG(name##_mio0, segAddr) \
     { \
-        BUILD_DIR/bin/name.mio0.o(.data); \
+        KEEP(BUILD_DIR/bin/name.mio0.o(.data)); \
         . = ALIGN(0x10); \
     } \
     END_SEG(name##_mio0)
@@ -44,7 +48,7 @@ OUTPUT_ARCH (mips)
 #define STANDARD_LEVEL(name) \
     BEGIN_SEG(name##_segment_7, 0x07000000) \
     { \
-        BUILD_DIR/levels/name/leveldata.mio0.o(.data); \
+        KEEP(BUILD_DIR/levels/name/leveldata.mio0.o(.data)); \
         . = ALIGN(0x10); \
     } \
     END_SEG(name##_segment_7) \
@@ -53,7 +57,7 @@ OUTPUT_ARCH (mips)
 #define STANDARD_OBJECTS(name, segAddr) \
     BEGIN_SEG(name##_mio0, segAddr) \
     { \
-        BUILD_DIR/actors/name.mio0.o(.data); \
+        KEEP(BUILD_DIR/actors/name.mio0.o(.data)); \
         . = ALIGN(0x10); \
     } \
     END_SEG(name##_mio0) \
@@ -69,15 +73,15 @@ SECTIONS
 
     BEGIN_SEG(boot, 0x04000000)
     {
-        BUILD_DIR/n64/asm/rom_header.o(.text);
-        BUILD_DIR/n64/asm/boot.o(.text);
+        KEEP(BUILD_DIR/n64/asm/rom_header.o(.text));
+        KEEP(BUILD_DIR/n64/asm/boot.o(.text));
     }
     END_SEG(boot)
 
     /* The boot code copies the ROM's first megabyte after itself to the entry point. */
     BEGIN_SEG(main, 0x80000400) SUBALIGN(16)
     {
-        BUILD_DIR/n64/asm/entry.o(.text);
+        KEEP(BUILD_DIR/n64/asm/entry.o(.text));
         EXCLUDE_FILE(NOT_MAIN) *(.text*);
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
@@ -105,11 +109,11 @@ SECTIONS
     /* coopdx zero-initializes its buffers, so they're in .data; entry.s zeroes them with the bss. */
     BEGIN_NOLOAD(buffers)
     {
-        BUILD_DIR/src/buffers/zbuffer.o(.data* .bss*);
+        KEEP(BUILD_DIR/src/buffers/zbuffer.o(.data* .bss*));
         . = ALIGN(0x40);
-        BUILD_DIR/src/buffers/buffers.o(.data* .bss*);
+        KEEP(BUILD_DIR/src/buffers/buffers.o(.data* .bss*));
         . = ALIGN(0x40);
-        BUILD_DIR/src/buffers/gfx_output_buffer.o(.data* .bss*);
+        KEEP(BUILD_DIR/src/buffers/gfx_output_buffer.o(.data* .bss*));
         . = ALIGN(0x40);
     }
     END_NOLOAD(buffers)
@@ -120,7 +124,7 @@ SECTIONS
     . = REGIONS_END;
     BEGIN_NOLOAD(framebuffers)
     {
-        BUILD_DIR/src/buffers/framebuffers.o(.data* .bss*);
+        KEEP(BUILD_DIR/src/buffers/framebuffers.o(.data* .bss*));
     }
     END_NOLOAD(framebuffers)
 
@@ -135,7 +139,7 @@ SECTIONS
 
     BEGIN_SEG(intro_segment_7, 0x07000000)
     {
-        BUILD_DIR/levels/intro/leveldata.mio0.o(.data);
+        KEEP(BUILD_DIR/levels/intro/leveldata.mio0.o(.data));
         . = ALIGN(0x10);
     }
     END_SEG(intro_segment_7)
@@ -143,7 +147,7 @@ SECTIONS
     MIO0_SEG(title_screen_bg, 0x0A000000)
     BEGIN_SEG(menu_segment_7, 0x07000000)
     {
-        BUILD_DIR/levels/menu/leveldata.mio0.o(.data);
+        KEEP(BUILD_DIR/levels/menu/leveldata.mio0.o(.data));
         . = ALIGN(0x10);
     }
     END_SEG(menu_segment_7)
@@ -202,7 +206,7 @@ SECTIONS
     /* The sound data's addresses are its ROM addresses, which the audio code DMAs from. */
     BEGIN_SEG(assets, __romPos)
     {
-        BUILD_DIR/n64/src/sound_data.o(.data);
+        KEEP(BUILD_DIR/n64/src/sound_data.o(.data*));
     }
     END_SEG(assets)
 

@@ -162,6 +162,10 @@ O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(O_FILES))
 # The asset segments' objects go into their own ELFs (below), the rest into the game's.
 ASSET_O_FILES := $(SEG_FILES:.elf=.o) $(BUILD_DIR)/bin/custom_textures.o
 MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
+# The program's functions and variables each in a section of its own, which the link leaves out when nothing
+# refers to it (--gc-sections, below; n64/sm64.ld keeps what it places by file): coopdx's for its PC menus
+# and Lua mods, vanilla's unused ones.
+$(MAIN_O_FILES): GAME_CFLAGS += -ffunction-sections -fdata-sections
 ULTRA_O_FILES   := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
                    $(foreach file,$(ULTRA_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 GODDARD_O_FILES := $(foreach file,$(GODDARD_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
@@ -446,7 +450,7 @@ $(ELF): $(MAIN_O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N6
         $(BUILD_DIR)/libultra.a $(BUILD_DIR)/libgoddard.a
 	@printf "Linking ELF file: %s\n" "$@"
 	$(V)$(LD) -L $(BUILD_DIR) -T $(N64)/undefined_syms.txt -T $(BUILD_DIR)/sm64.ld -Map $(BUILD_DIR)/$(TARGET).map \
-	    --no-check-sections $(addprefix -R ,$(SEG_FILES)) -o $@ $(MAIN_O_FILES) $(MIO0_OBJ_FILES) \
+	    --no-check-sections --gc-sections $(addprefix -R ,$(SEG_FILES)) -o $@ $(MAIN_O_FILES) $(MIO0_OBJ_FILES) \
 	    --start-group -lultra -lgoddard $(LIBGCC) --end-group
 
 $(ROM): $(ELF)
