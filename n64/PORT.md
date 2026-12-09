@@ -108,6 +108,12 @@ the box: left and right step a box's choices on the console), opens the palette 
 (left, wrapping to the last part, then right twice), raises its green for 40 frames more for each player than the last's, toggles the
 cap (Z) and closes them; it logs the panels' state, every player's character and shirt (each console
 should see the others' once they leave the editor) and cap (in hand after Z, back on after the panels).
+`N64_AUTOPLAY_DO=fps` with `N64_AUTOPLAY_LEVELS="9 24 12 5 22 23 11 36 13 15"` (BOB, WF, JRB, CCM, LLL, DDD,
+WDW, TTM, THI and RR, the tour's slowest) measures the frame rate in each course's heaviest views, its first
+seconds with the whole course in sight, the camera turned all around, every player running in circles in
+the host's sight; `n64/tools/fps_check.py OUTDIR` fails a run where a console's course averages under 27
+fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't measure a course. Ares's CPU
+and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
 
@@ -361,7 +367,12 @@ Open:
   they didn't (the player list's rows, the centered theme's panel width).
 - **Untriaged**: coopdx's audio heap logs a failed 1440-byte allocation at boot (`Tried to alloc 1440
   bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too.
-- **Speed with three players** (the target: as close to one player's as can be). In BOB's course
+- **Speed with three players** (the target: as close to one player's as can be). The fps test
+  (December 2026, Ares, `N64_AUTOPLAY_DO=fps`): alone, each of the ten heavy courses averages 29-30 fps;
+  with three players 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21; THI and WF closest, 26-28),
+  its slowest seconds at 20 (WDW 18). In BOB, DDD and WDW the other two players add 5-15 ms of the CPU's
+  drawing, up to 5 of logic and 1.5 of network, and 6-15 ms of the RSP's (DDD's drawing 8.5 to 23.5 ms,
+  its RSP 12.7 to 27.9). In BOB's course
   stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
   heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some
   6 ms of logic and 2 of drawing: the network's (ownership test 0.6 ms, packets' copies, clears and

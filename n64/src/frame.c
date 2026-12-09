@@ -48,6 +48,7 @@ static u32 sGfxPeak; /* the most of the frame's gfx pool a frame used, display l
 u32 gN64GfxPeak;     /* the same since n64/src/autoplay.c last cleared it */
 u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
 u32 gN64NetCycles;                       /* coopdx's network update, before each frame's (src/game/game_init.c) */
+u32 gN64FramePeriod;                     /* the last whole frame's time, begin to begin (n64/src/autoplay.c) */
 u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate; /* src/audio/external.c's, 0 without sound */
 
 /* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
@@ -68,7 +69,10 @@ static void frame_stats(void) {
     extern u32 gMtxFixedCalls, gMtxFixedConverted, gFpuEmulated, gHeapUsed;
     extern s16 gCurrLevelNum, gCurrAreaIndex;
     u32 now = osGetCount();
-    if (sFrameStart != 0) { sFrameCycles += now - sFrameStart; }
+    if (sFrameStart != 0) {
+        gN64FramePeriod = now - sFrameStart;
+        sFrameCycles += gN64FramePeriod;
+    }
     if (sFrameStart != 0 && now - sFrameStart > 47 * 500000) { /* half a second: the watchdog's is three */
         printf("long frame: %u ms, frame %u, now level %d area %d\n", (now - sFrameStart) / 47 / 1000,
                gGlobalTimer, gCurrLevelNum, gCurrAreaIndex);

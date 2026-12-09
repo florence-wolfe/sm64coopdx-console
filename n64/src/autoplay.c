@@ -438,6 +438,19 @@ static void squish_goomba(OSContPad *pad, u32 t) {
     }
 }
 
+/* Player k's Mario (k > 0) 250 * k units further than the last's ahead and to the right of where it stands,
+ * on the floor there (unless there's none within 1000 units below: a course's gaps), so the first console's
+ * camera sees the others. */
+static void place_in_view(struct MarioState *m, u8 player) {
+    s16 yaw = m->faceAngle[1] - 0x2000;
+    f32 x = m->pos[0] + 250.0f * player * sins(yaw);
+    f32 z = m->pos[2] + 250.0f * player * coss(yaw);
+    f32 floor = find_floor_height(x, m->pos[1] + 1000.0f, z);
+    if (floor < m->pos[1] - 1000.0f) { return; }
+    vec3f_set(m->pos, x, floor + 100.0f, z);
+    set_mario_action(m, ACT_FREEFALL, 0);
+}
+
 /* N64_AUTOPLAY_DO=djui (in BOB, consoles linked, n64/tools/link_test.sh): coopdx's menus and HUD text
  * (DJUI). Each player's Mario stands 250 units further than the last's ahead and to the right of the
  * start, so the host sees the others, nametags over them; their arrivals show as popups. Then the player
@@ -474,13 +487,7 @@ static void djui_steps(OSContPad *pad, u32 t) {
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
-    if (t == 250 && player != 0) {
-        s16 yaw = m->faceAngle[1] - 0x2000;
-        f32 x = m->pos[0] + 250.0f * player * sins(yaw);
-        f32 z = m->pos[2] + 250.0f * player * coss(yaw);
-        vec3f_set(m->pos, x, find_floor_height(x, m->pos[1] + 1000.0f, z) + 100.0f, z);
-        set_mario_action(m, ACT_FREEFALL, 0);
-    }
+    if (t == 250 && player != 0) { place_in_view(m, player); }
     for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
         if (t < sSteps[i].from || t >= sSteps[i].to) { continue; }
         pad->button = sSteps[i].button;
@@ -521,6 +528,40 @@ static void djui_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
+ * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
+ * around and the players running in circles in sight of the first's (place_in_view), without the tour's
+ * pause: each frame's time, from the console's clock, from 240 frames in (the course's dialogs and the
+ * camera's settling done) to its end, while it's the level. Each course logs (fps_log) the average, the
+ * slowest 30 frames (a second at 30 fps) and the frames late (three vblanks or more), which
+ * n64/tools/fps_check.py checks. */
+#define LATE_CYCLES (46875 * 40) /* 40 ms, at the CPU counter's 46.875 MHz: a 30 fps frame is 33.4 */
+static u32 sFpsFrames, sFpsCycles, sFpsLate, sFpsWindow[30], sFpsWindowCycles, sFpsSlowest;
+
+static void fps_measure(void) {
+    extern u32 gN64FramePeriod; /* n64/src/frame.c */
+    u32 period = gN64FramePeriod;
+    sFpsWindowCycles += period - sFpsWindow[sFpsFrames % 30];
+    sFpsWindow[sFpsFrames % 30] = period;
+    sFpsFrames++;
+    sFpsCycles += period;
+    if (period > LATE_CYCLES) { sFpsLate++; }
+    if (sFpsFrames >= 30 && sFpsWindowCycles > sFpsSlowest) { sFpsSlowest = sFpsWindowCycles; }
+}
+
+static void fps_log(s32 level) {
+    if (sFpsFrames < 30) {
+        printf("autoplay: fps level %d: %u frames, too few\n", level, sFpsFrames);
+    } else {
+        u32 average = (u64) sFpsFrames * 468750000 / sFpsCycles; /* tenths of a frame a second */
+        u32 slowest = (u64) 30 * 468750000 / sFpsSlowest;
+        printf("autoplay: fps level %d: %u frames, average %u.%u fps, slowest second %u.%u fps, %u%% late\n", level,
+               sFpsFrames, average / 10, average % 10, slowest / 10, slowest % 10, sFpsLate * 100 / sFpsFrames);
+    }
+    sFpsFrames = sFpsCycles = sFpsLate = sFpsWindowCycles = sFpsSlowest = 0;
+    bzero(sFpsWindow, sizeof(sFpsWindow));
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -551,6 +592,9 @@ static void tour_courses(OSContPad *pad) {
                    sHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
                    gN64ObjectsNotSpawned);
             log_marios("leaving");
+#ifdef N64_AUTOPLAY_DO_fps
+            fps_log(sCourses[sCourse]);
+#endif
         }
         if (++sCourse == ARRAY_COUNT(sCourses)) {
             warp_to(LEVEL_CASTLE, 1, 0);
@@ -580,12 +624,21 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_fps
+    if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }
+    if (t == 250 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex != 0) {
+        place_in_view(&gMarioStates[0], gNetworkPlayerLocal->globalIndex);
+    }
+#define PAUSE_IN_COURSES 0 /* its frames are the course's */
+#else
+#define PAUSE_IN_COURSES 1
+#endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */
 #endif
     if (t < 240) {
         if (t % 20 < 3) { pad->button |= A_BUTTON; }
-    } else if (t >= 400 && t < 520) {
+    } else if (PAUSE_IN_COURSES && t >= 400 && t < 520) {
         pause_course(pad, t - 400, sCourse == ARRAY_COUNT(sCourses) - 1);
     } else {
         s16 angle = t * 0x180;
