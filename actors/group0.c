@@ -9,6 +9,7 @@
 #include "mario/model.inc.c"
 #ifdef TARGET_N64
 #include "n64/mario_lod_model.inc.c" // vanilla's medium poly Mario (n64/tools/mario_lod.py)
+#include "n64/bubble_player_model.inc.c" // coopdx's player bubble, which every level can draw
 #endif
 
 #include "bubble/model.inc.c"

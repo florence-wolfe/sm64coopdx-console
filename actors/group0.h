@@ -98,4 +98,10 @@ extern const Gfx white_particle_small_dl_end[];
 extern const Gfx white_particle_small_dl[];
 extern const Gfx white_particle_small_unused_dl[];
 
+#ifdef TARGET_N64
+// coopdx's player bubble, which every level can draw (n64/bubble_player_model.inc.c)
+extern const GeoLayout bubble_player_geo[];
+extern const Gfx bubble_player_dl[];
+#endif
+
 #endif

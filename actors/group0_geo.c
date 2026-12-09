@@ -8,6 +8,9 @@
 #include "group0.h"
 
 #include "bubble/geo.inc.c"
+#ifdef TARGET_N64
+#include "n64/bubble_player_geo.inc.c" // coopdx's player bubble, which every level can draw
+#endif
 #include "walk_smoke/geo.inc.c"
 #include "burn_smoke/geo.inc.c"
 #include "stomp_smoke/geo.inc.c"

@@ -122,7 +122,11 @@ const LevelScript level_main_scripts_entry[] = {
 
     // CUSTOM MODELS BEGIN
 
+#ifdef TARGET_N64 // the water bomb's model in Mario's group, which every level loads (n64/bubble_player_model.inc.c)
+    LOAD_MODEL_FROM_GEO(MODEL_BUBBLE_PLAYER,             bubble_player_geo),
+#else
     LOAD_MODEL_FROM_GEO(MODEL_BUBBLE_PLAYER,             water_bomb_geo),
+#endif
 
     LOAD_MODEL_FROM_GEO(MODEL_LUIGI,                     luigi_geo),
     LOAD_MODEL_FROM_GEO(MODEL_LUIGIS_CAP,                luigis_cap_geo),

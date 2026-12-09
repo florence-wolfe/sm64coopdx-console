@@ -440,7 +440,11 @@ struct ModelUtilsInfo sModels[E_MODEL_MAX] = {
     MODEL_UTIL_GEO(E_MODEL_TTM_MOON_SMILEY,                    ttm_geo_000DBC),
 
     // custom models
+#ifdef TARGET_N64 // the water bomb's model in Mario's group, which every level loads (n64/bubble_player_model.inc.c)
+    MODEL_UTIL_GEO_PERM(E_MODEL_BUBBLE_PLAYER,             bubble_player_geo,             MODEL_BUBBLE_PLAYER),
+#else
     MODEL_UTIL_GEO_PERM(E_MODEL_BUBBLE_PLAYER,             water_bomb_geo,                MODEL_BUBBLE_PLAYER),
+#endif
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGI,                     luigi_geo,                     MODEL_LUIGI),
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGIS_CAP,                luigis_cap_geo,                MODEL_LUIGIS_CAP),
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGIS_METAL_CAP,          luigis_metal_cap_geo,          MODEL_LUIGIS_METAL_CAP),
