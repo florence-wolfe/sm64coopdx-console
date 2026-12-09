@@ -102,8 +102,10 @@ console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an
 first to join owns a goomba and squishes it, and the host, too far for its copy to run, and the second to
 join, through the host, log it following the owner's and dying. `N64_AUTOPLAY_DO=djui` (likewise) checks
 coopdx's menus and HUD text: the players stand in sight of the host's camera (nametags), then each holds L
-(the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi and closes
-them; it logs the panels' state and every player's character, which each console should see switched.
+(the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi, opens the
+palette editor, raises the shirt's green for 40 frames more for each player than the last's, toggles the
+cap (Z) and closes them; it logs the panels' state, every player's character and shirt (each console
+should see the others' once they leave the editor) and cap (in hand after Z, back on after the panels).
 
 ### The benchmark, against vanilla
 
@@ -339,13 +341,17 @@ Open:
   heap while open. The heap's headroom at the courses' peaks was 160 KB before DJUI. A second player adds
   a few KB of packets. Not the console's: `src/game/player_palette.c`'s 11 KB table of palette files'
   presets (the console's panel has coopdx's five).
-- **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). Not yet: the palette editor's
-  sliders, the cap toggle, popups for leaving, nametags' health meters (stubbed), and DJUI's CPU cost
+- **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
+  editor are coopdx's left-side panels, 532 of the screen's 640 units wide: they hide the Mario they edit,
+  whom the editor's camera puts in the screen's middle. Not yet: popups for leaving, nametags' health
+  meters (stubbed), and DJUI's CPU cost
   (each glyph is a tile load and a quad; the frame's gfx pool peaked at 126 KB with three players and the
   player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where
   they didn't (the player list's rows, the centered theme's panel width).
 - **Untriaged**: coopdx's audio heap logs a failed 1440-byte allocation at boot (`Tried to alloc 1440
-  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too.
+  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too. With two or three consoles linked, the
+  host logs packets failing coopdx's hash check (`invalid packet hash!`, tens a minute with three, and a
+  `Failed to decompress!`), and the joined consoles none; before DJUI too.
 - **Speed with three players** (the target: as close to one player's as can be). In BOB's course
   stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
   heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some

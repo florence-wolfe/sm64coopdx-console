@@ -22,6 +22,7 @@
 #include "course_table.h"
 #include "pc/network/network_player.h"
 #include "pc/network/sync_object.h"
+#include "pc/djui/djui.h"
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
 
@@ -183,7 +184,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #ifdef N64_AUTOPLAY_DO_star
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_djui)
-#define COURSE_FRAMES 900 /* its steps */
+#define COURSE_FRAMES 1400 /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -436,9 +437,12 @@ static void squish_goomba(OSContPad *pad, u32 t) {
  * (DJUI). Each player's Mario stands 250 units further than the last's ahead and to the right of the
  * start, so the host sees the others, nametags over them; their arrivals show as popups. Then the player
  * list (L held), the game paused, the pause panel (R), the player panel (A on its first button), the next
- * character (A on the player panel's first box), and back to the game (B, then START, which closes the
- * panels and unpauses, as on PC). Each step logs its frame, for screenshots, and the heap; the panels' state
- * and the players' characters every 20 frames after. */
+ * character (A on the player panel's first box), the palette editor (down twice, A), its next part (the
+ * shirt), its green slider (down twice, A) moved up for 40 frames more for each player than the last's (the
+ * stick held right) and let go (B), the cap toggled (Z), and back to the game (B twice, then START, which
+ * closes the panels and unpauses, as on PC). Each step logs its frame, for screenshots, and the heap; the
+ * panels' state and the players' characters every 20 frames after, and from the editor on, their shirts
+ * and caps. */
 static void djui_steps(OSContPad *pad, u32 t) {
     static const struct { u16 from, to, button; const char *what; } sSteps[] = {
         { 400, 460, L_TRIG, "player list" },
@@ -446,8 +450,18 @@ static void djui_steps(OSContPad *pad, u32 t) {
         { 560, 563, R_TRIG, "pause panel" },
         { 620, 623, A_BUTTON, "player panel" },
         { 680, 683, A_BUTTON, "next character" },
-        { 760, 763, B_BUTTON, "back to the pause panel" },
-        { 800, 803, START_BUTTON, "panels closed and unpaused" },
+        { 720, 723, D_JPAD, "to the palette preset" },
+        { 740, 743, D_JPAD, "to edit palette" },
+        { 760, 763, A_BUTTON, "palette editor" },
+        { 800, 803, A_BUTTON, "next part (the shirt)" },
+        { 820, 823, D_JPAD, "to red" },
+        { 840, 843, D_JPAD, "to green" },
+        { 860, 863, A_BUTTON, "green focused" },
+        { 1020, 1023, B_BUTTON, "green let go" },
+        { 1060, 1063, Z_TRIG, "cap toggled" },
+        { 1160, 1163, B_BUTTON, "back to the player panel" },
+        { 1200, 1203, B_BUTTON, "back to the pause panel" },
+        { 1240, 1243, START_BUTTON, "panels closed and unpaused" },
     };
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -466,6 +480,22 @@ static void djui_steps(OSContPad *pad, u32 t) {
         if (t == sSteps[i].from) {
             printf("autoplay: djui: %s, frame %u (t %u), heap %u\n", sSteps[i].what, gGlobalTimer, t, gHeapUsed);
         }
+    }
+    if (t >= 880 && t < 880 + 40 * (player + 1)) { pad->stick_x = 80; }
+    if (t >= 740 && t % 20 == 0) {
+        extern struct DjuiText *gDjuiPaletteToggle;
+        char shirts[48] = "", caps[24] = ""; /* each connected player's, by local index */
+        for (s32 i = 0, n = 0, c = 0; i < MAX_PLAYERS; i++) {
+            if (!gNetworkPlayers[i].connected) { continue; }
+            u8 *shirt = gNetworkPlayers[i].palette.parts[SHIRT];
+            u32 flags = gMarioStates[i].flags;
+            n += snprintf(shirts + n, sizeof(shirts) - n, " %02x%02x%02x", shirt[0], shirt[1], shirt[2]);
+            c += snprintf(caps + c, sizeof(caps) - c, " %s", (flags & MARIO_CAP_ON_HEAD) ? "head"
+                                                              : (flags & MARIO_CAP_IN_HAND) ? "hand" : "off");
+        }
+        printf("autoplay: djui: t %u: shirts:%s, caps:%s, action %x, cutscene %d, toggle text %d\n", t, shirts, caps,
+               m->action, gCamera ? gCamera->cutscene : -1,
+               gDjuiPaletteToggle ? gDjuiPaletteToggle->base.visible : -1);
     }
     if (t >= 540 && t % 20 == 0) {
         extern bool gDjuiPanelPauseCreated, gInteractableOverridePad;
