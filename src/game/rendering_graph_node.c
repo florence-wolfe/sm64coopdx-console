@@ -552,14 +552,22 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
 
     for (s32 i = 0; i < GFX_NUM_MASTER_LISTS; i++) {
         if ((currList = node->listHeads[i]) != NULL) {
+#ifdef TARGET_N64
+            bool prevMarked = FALSE;
+#endif
             gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
             while (currList != NULL) {
 #ifdef TARGET_N64
-                // the layer's render mode again: a display list may have changed it (n64/port.h's
-                // gsDPSetBlenderPassFirstCycle)
-                if (currList != node->listHeads[i]) {
+                // the layer's render mode again around a display list that changes its blender, which
+                // starts with a mark (n64/port.h's gsSPMarkBlenderChanged): after it, for the next, and before
+                // it, whose second cycle blends with the layer's, which vanilla's lists leave as they like
+                // (bob_seg7_dl_0700A920 ends with G_RM_NOOP2)
+                bool marked = ((Gfx *) segmented_to_virtual(currList->displayList))->words.w1
+                              == N64_BLENDER_CHANGED_MARK;
+                if (currList != node->listHeads[i] && (marked || prevMarked)) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
+                prevMarked = marked;
                 gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
                                G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #else

@@ -12,8 +12,8 @@ cycle's TEXEL1 is the second texture, with the second cycle passing the first's 
 display list next sets a combine mode or ends. (Their two-cycle combines are already written for the RDP.)
 In two-cycle mode, converted or not, the blender's first cycle passes the color through
 (gsDPSetBlenderPassFirstCycle, n64/port.h): the layer's render mode is a one-cycle one, which would blend
-twice; the master list sets the layer's mode again for the next display list
-(src/game/rendering_graph_node.c).
+twice. A display list that does, or calls one that does, starts with a mark (gsSPMarkBlenderChanged), after
+which the master list sets the layer's mode again (src/game/rendering_graph_node.c).
 
 Texture halves. Vanilla's impact smoke and Bowser's flame load each 64x64 16-bit texture (8 KB) as two
 64x32 halves (TMEM holds 4 KB), the top half's before its triangles and the bottom's after. coopdx loads
@@ -175,7 +175,25 @@ def main():
                     args[8:] = PASS
                     line = f"{m.group(1)}gsDPSetCombineLERP({', '.join(args)}),\n"
         out.append(line)
-    open(sys.argv[2], "w").write("".join(out))
+    open(sys.argv[2], "w").write(mark_blender_changes("".join(out)))
+
+
+def mark_blender_changes(text):
+    """text with each display list that sets the blender's first cycle to pass, or calls one in this file
+    that does, starting with gsSPMarkBlenderChanged()."""
+    bodies = {m.group(2): m.group(3) for m in LIST.finditer(text)}
+    marked = {name for name, body in bodies.items() if "gsDPSetBlenderPassFirstCycle" in body}
+    while True:
+        callers = {name for name, body in bodies.items() if name not in marked
+                   and any(re.search(r"gsSP(DisplayList|BranchList)\(\s*" + m + r"\s*\)", body) for m in marked)}
+        if not callers:
+            break
+        marked |= callers
+    def mark(m):
+        if m.group(2) not in marked:
+            return m.group(0)
+        return m.group(1) + "\n    gsSPMarkBlenderChanged()," + m.group(3) + m.group(4)
+    return LIST.sub(mark, text)
 
 
 main()

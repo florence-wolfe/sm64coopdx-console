@@ -22,6 +22,11 @@
  * two-cycle mode in a layer whose render mode is set for one cycle (n64/tools/rdp_models.py): the
  * layer's mode in both cycles would blend with the frame buffer twice. The fields of G_RM_*'s first
  * cycle are 2 bits at 30, 26, 22 and 18. */
+/* The first command of a display list that sets that (n64/tools/rdp_models.py marks it, and a list that
+ * calls one): a no-op to the RSP, after which the master list sets the layer's render mode again
+ * (src/game/rendering_graph_node.c). */
+#define N64_BLENDER_CHANGED_MARK 0x424C4E44 /* "BLND" */
+#define gsSPMarkBlenderChanged() {{ _SHIFTL(G_SPNOOP, 24, 8), N64_BLENDER_CHANGED_MARK }}
 #define gsDPSetBlenderPassFirstCycle() \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 30, 2, G_BL_CLR_IN << 30), \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 26, 2, G_BL_0 << 26), \

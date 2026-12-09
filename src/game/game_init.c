@@ -305,6 +305,16 @@ void config_gfx_pool(void) {
 void display_and_vsync(void) {
     profiler_log_thread5_time(BEFORE_DISPLAY_LISTS);
     osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_BLOCK);
+#ifdef N64_AUTOPLAY
+    // the frame before's picture, drawn now: a checksum every 300 frames, to tell a change that should draw
+    // the same from one that doesn't (the test build's input is the same each run)
+    if (gGlobalTimer % 300 == 1) {
+        u16 *fb = (u16 *) (gPhysicalFrameBuffers[(frameBufferIndex + 2) % 3] | 0xA0000000);
+        u32 sum = 0;
+        for (s32 i = 0; i < SCREEN_WIDTH * SCREEN_HEIGHT; i++) { sum = sum * 31 + fb[i]; }
+        printf("autoplay: frame %u: picture sum %08x\n", gGlobalTimer - 1, sum);
+    }
+#endif
     if (gGoddardVblankCallback != NULL) {
         gGoddardVblankCallback();
         gGoddardVblankCallback = NULL;
