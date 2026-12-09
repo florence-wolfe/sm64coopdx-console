@@ -689,6 +689,39 @@ const GeoLayout mario_geo_load_body[] = {
    GEO_RETURN(),
 };
 
+#ifdef TARGET_N64
+// Vanilla's levels of detail (its mario_geo_render_body): from 600 units from the camera, his body's medium
+// poly parts (n64/tools/mario_lod.py), a third of the triangles, with coopdx's head. Vanilla's farthest, a low
+// poly head, has the cap's logo in its textures, which coopdx colors per player. Metal Mario stays whole.
+#include "n64/mario_lod_geo.inc.c"
+
+const GeoLayout mario_geo_load_medium_poly_body[] = {
+   GEO_SWITCH_CASE(0, geo_switch_mario_cap_effect),
+   GEO_OPEN_NODE(),
+      GEO_BRANCH(1, mario_geo_medium_poly_body),
+      GEO_BRANCH(1, mario_vanish_geo_medium_poly_body),
+      GEO_BRANCH(1, mario_metal_geo_body),
+      GEO_BRANCH(1, mario_metal_vanish_geo_body),
+   GEO_CLOSE_NODE(),
+   GEO_RETURN(),
+};
+
+const GeoLayout mario_geo_render_body[] = {
+   GEO_NODE_START(),
+   GEO_OPEN_NODE(),
+      GEO_RENDER_RANGE(-2048, 600),
+      GEO_OPEN_NODE(),
+         GEO_BRANCH(1, mario_geo_load_body),
+      GEO_CLOSE_NODE(),
+      GEO_RENDER_RANGE(600, 32767),
+      GEO_OPEN_NODE(),
+         GEO_BRANCH(1, mario_geo_load_medium_poly_body),
+      GEO_CLOSE_NODE(),
+   GEO_CLOSE_NODE(),
+   GEO_RETURN(),
+};
+#endif
+
 // This last geo is used to load all of Mario Geo in the Level Scripts
 
 // 0x17002DD4
@@ -707,7 +740,11 @@ const GeoLayout mario_geo[] = {
                GEO_ASM(LAYER_TRANSPARENT << 2, geo_mirror_mario_backface_culling),
                GEO_ASM(0, geo_mirror_mario_set_alpha),
                GEO_OPEN_NODE(),
+#ifdef TARGET_N64
+                  GEO_BRANCH(1, mario_geo_render_body),
+#else
                   GEO_BRANCH(1, mario_geo_load_body),
+#endif
                GEO_CLOSE_NODE(),
                GEO_ASM((LAYER_OPAQUE << 2) | 1, geo_mirror_mario_backface_culling),
                GEO_ASM((LAYER_ALPHA << 2) | 1, geo_mirror_mario_backface_culling),

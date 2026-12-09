@@ -7,6 +7,9 @@
 
 // Note: This bin does not use bin IDs, unlike the other segmented bins.
 #include "mario/model.inc.c"
+#ifdef TARGET_N64
+#include "n64/mario_lod_model.inc.c" // vanilla's medium poly Mario (n64/tools/mario_lod.py)
+#endif
 
 #include "bubble/model.inc.c"
 
