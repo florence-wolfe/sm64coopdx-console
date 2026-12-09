@@ -167,7 +167,13 @@ struct BehaviorValues gDefaultBehaviorValues = {
     .ShowStarDialog           = TRUE,
     .RespawnShellBoxes        = TRUE,
     .MultipleCapCollection    = FALSE,
+#ifdef TARGET_N64
+    // vanilla's: an object out of its drawing distance (from this console's player) moves and collides no
+    // more (ACTIVE_FLAG_FAR_AWAY), as coopdx does with it off; on, every hidden object ran in full
+    .InfiniteRenderDistance   = FALSE,
+#else
     .InfiniteRenderDistance   = TRUE,
+#endif
     .ProcessLODs              = FALSE,
     .CourtyardBoosRequirement = 12,
     .starsNeededForDialog     = { 1, 3, 8, 30, 50, 70 },

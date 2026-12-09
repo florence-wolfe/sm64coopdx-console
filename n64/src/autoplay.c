@@ -289,6 +289,86 @@ static void hit_klepto(u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=coins (in BOB): a coin formation's coins are there only near Mario, and those collected,
+ * here or (as its respawn info says) by another player, don't come back. Mario taken to the formation
+ * farthest from where he starts, one coin collected, Mario taken back, another marked collected as
+ * another console's would be (network_receive_level_respawn_info), and Mario taken to the formation again,
+ * its coins counted at each step. */
+static s32 formation_coins(struct Object *formation, u32 *indexes) {
+    s32 count = 0;
+    *indexes = 0;
+    struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvYellowCoin))];
+    for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+        struct Object *coin = (struct Object *) n;
+        if (coin->parentObj == formation && coin->activeFlags != ACTIVE_FLAG_DEACTIVATED
+            && (obj_has_behavior(coin, bhvYellowCoin) || obj_has_behavior(coin, bhvCoinFormationSpawn))) {
+            count++;
+            *indexes |= 1 << coin->oBehParams2ndByte;
+        }
+    }
+    return count;
+}
+
+static void test_coin_formation(OSContPad *pad, u32 t) {
+    static struct Object *sFormation;
+    static Vec3f sHome;
+    static u32 sRemote;
+    struct MarioState *m = &gMarioStates[0];
+    u32 indexes;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 300) {
+        vec3f_copy(sHome, m->pos);
+        f32 farthest = 0;
+        struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvCoinFormation))];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            struct Object *f = (struct Object *) n;
+            f32 d = dist_between_object_and_point(f, sHome[0], sHome[1], sHome[2]);
+            if (obj_has_behavior(f, bhvCoinFormation) && d > farthest) { farthest = d; sFormation = f; }
+        }
+        if (sFormation == NULL) { printf("autoplay: no coin formation\n"); return; }
+        s32 c = formation_coins(sFormation, &indexes);
+        printf("autoplay: coins: formation %d away, from the start: %d coins\n", (s32) farthest, c);
+    }
+    if (sFormation == NULL || t < 300) { return; }
+    if (t == 300 || t == 420) {
+        vec3f_set(m->pos, sFormation->oPosX, sFormation->oPosY + 300.0f, sFormation->oPosZ);
+        set_mario_action(m, ACT_FREEFALL, 0);
+    }
+    if (t == 340 || t == 460) {
+        s32 c = formation_coins(sFormation, &indexes);
+        printf("autoplay: coins: at the formation: %d coins (indexes %x), collected %x\n", c, indexes,
+               sFormation->oCoinUnkF4 & 0xFF);
+    }
+    if (t == 340) { /* onto a coin: collected */
+        struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvYellowCoin))];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            struct Object *coin = (struct Object *) n;
+            if (coin->parentObj == sFormation && obj_has_behavior(coin, bhvYellowCoin)) {
+                vec3f_set(m->pos, coin->oPosX, coin->oPosY, coin->oPosZ);
+                break;
+            }
+        }
+    }
+    if (t == 370) {
+        s32 c = formation_coins(sFormation, &indexes);
+        printf("autoplay: coins: one collected: %d coins (indexes %x), collected %x\n", c, indexes,
+               sFormation->oCoinUnkF4 & 0xFF);
+        vec3f_copy(m->pos, sHome);
+        set_mario_action(m, ACT_FREEFALL, 0);
+        sRemote = indexes & -indexes; /* another of its coins, collected by another console */
+    }
+    if (t == 400) {
+        s32 c = formation_coins(sFormation, &indexes);
+        printf("autoplay: coins: away: %d coins; another console collects index bit %x\n", c, sRemote);
+        if (sFormation->respawnInfo != NULL && sFormation->respawnInfoType == RESPAWN_INFO_TYPE_32) {
+            *(u32 *) sFormation->respawnInfo |= sRemote << 8;
+        } else if (sFormation->respawnInfo != NULL && sFormation->respawnInfoType == RESPAWN_INFO_TYPE_16) {
+            *(u16 *) sFormation->respawnInfo |= sRemote << 8;
+        }
+    }
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -333,6 +413,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_klepto
     hit_klepto(t);
+#endif
+#ifdef N64_AUTOPLAY_DO_coins
+    if (t >= 240) { test_coin_formation(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */

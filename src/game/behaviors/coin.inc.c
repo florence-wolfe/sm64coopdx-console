@@ -111,10 +111,13 @@ void bhv_coin_loop(void) {
 
 void bhv_coin_formation_spawn_loop(void) {
 
+#ifndef TARGET_N64 // the console's are there only near a player (bhv_coin_formation_loop): which get an id
+                   // at an area's start would depend on where the players are
     // give yellow coins a sync id to fix romhack coin formations
     if (!gNetworkAreaLoaded && o->oSyncID == 0) {
         sync_object_init(o, SYNC_DISTANCE_ONLY_EVENTS);
     }
+#endif
 
     if (o->oTimer == 0) {
         cur_obj_set_behavior(bhvYellowCoin);
@@ -187,10 +190,33 @@ void bhv_coin_formation_init(void) {
     o->oCoinUnkF4 = (o->oBehParams >> 8) & 0xFF;
 }
 
+#ifdef TARGET_N64
+/* The console's: vanilla's, a formation's coins there only within 2000 of a player, gone past 2100. coopdx
+ * has them all from a level's start (an object then each a console takes, so a coin another player collects
+ * is found and removed on every console: network_receive_collect_coin): in BOB, TTM and the rest, coins
+ * nowhere near updated and drawn each frame. Those another player collected while none were here are in
+ * the formation's respawn info (network_receive_level_respawn_info), read again before they're spawned. */
+static f32 coin_formation_player_distance(void) {
+    struct Object *player = nearest_player_to_object(o);
+    return player != NULL ? dist_between_objects(o, player) : 0.0f;
+}
+
+static u8 coin_formation_respawn_bits(void) {
+    if (o->respawnInfo == NULL) { return 0; }
+    if (o->respawnInfoType == RESPAWN_INFO_TYPE_32) { return (*(u32 *) o->respawnInfo >> 8) & 0xFF; }
+    if (o->respawnInfoType == RESPAWN_INFO_TYPE_16) { return (*(u16 *) o->respawnInfo >> 8) & 0xFF; }
+    return 0;
+}
+#endif
+
 void bhv_coin_formation_loop(void) {
     s32 bitIndex;
     switch (o->oAction) {
         case 0:
+#ifdef TARGET_N64
+            if (coin_formation_player_distance() >= 2000.0f) { break; }
+            o->oCoinUnkF4 |= coin_formation_respawn_bits();
+#endif
             for (bitIndex = 0; bitIndex < 8; bitIndex++) {
                 if (!(o->oCoinUnkF4 & (1 << bitIndex)))
                     spawn_coin_in_formation(bitIndex, o->oBehParams2ndByte);
@@ -198,6 +224,9 @@ void bhv_coin_formation_loop(void) {
             o->oAction++;
             break;
         case 1:
+#ifdef TARGET_N64
+            if (coin_formation_player_distance() > 2100.0f) { o->oAction++; }
+#endif
             break;
         case 2:
             o->oAction = 0;
