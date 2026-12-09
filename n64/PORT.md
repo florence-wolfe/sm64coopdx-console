@@ -131,7 +131,10 @@ has `relay.py` stop passing a console's datagrams and tell each side its peers a
 would), and `N64_AUTOPLAY_DO=kick` has the host kick the third as coopdx's kick command does: the third
 checks it's alone in a game of its own on its own save, the first two that they're still together. The
 relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams lost), `RELAY_DELAY_MS` and
-`RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these. Ares's CPU
+`RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these.
+`N64_AUTOPLAY_DO=bubble` (in RR, `N64_AUTOPLAY_LEVELS=15`, likewise) puts the others in coopdx's bubble,
+whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
+it, with its bubble. Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla

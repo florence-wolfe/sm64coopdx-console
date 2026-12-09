@@ -850,6 +850,24 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_kick
     if (t >= 240) { kick_steps(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_bubble
+    /* (consoles linked, in a level without the water bomb's group 3, whose model coopdx's bubble is: RR) the
+     * others in coopdx's bubble 300 frames in, the host still standing: 20 frames later each of them checks
+     * it's in it, the bubble there (it floats to the host and pops, so not much later) */
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    static bool sInBubble;
+    if (t >= 300 && t <= 320 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex != 0) {
+        if (t == 300) {
+            printf("autoplay: bubble: player %u bubbled, frame %u\n", gNetworkPlayerLocal->globalIndex, gGlobalTimer);
+            mario_set_bubbled(&gMarioStates[0]);
+        }
+        sInBubble |= gMarioStates[0].action == ACT_BUBBLED && gMarioStates[0].bubbleObj != NULL;
+        if (t == 320) { check(sInBubble, "in its bubble", 0); }
+    }
+    if (t == 500) { printf("autoplay: checks done\n"); }
+    if (t >= 240) { return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_fps
     if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }
     if (t == 250 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex != 0) {
