@@ -4,7 +4,8 @@
 Each console is an Ares instance with its debug server on (DebugServer/Enabled, DebugServer/Port, and
 Input/Defocus=Allow so those in the background keep going). The relay finds each console's mailbox
 (n64/src/link_ares.c, its symbol gN64LinkMailbox in SYMS, the build's `nm -n`), tells the first console to
-host and the others to join once each has set its mailbox up, and moves datagrams between the host and
+host and the others to join (n64/src/link.h's control messages) once each has set its mailbox up, and
+moves datagrams between the host and
 each of the others through Ares's debugger, while they run, as each player's computer would over the
 internet: the others' to the host, as from their peer numbers (1 on, in order), and the host's to the
 peer each names (n64/src/link.h). It prints what it moves every second: datagrams and bytes from each
@@ -18,9 +19,11 @@ import time
 
 MAGIC = 0x434C4E4B
 RING = 0x4000
-HEADER = 32  # magic, role, outHead, outTail, inHead, inTail, unused[2]
+HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
-ROLE_HOST, ROLE_JOIN = 1, 2
+PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
+LINK_PROTOCOL = 1
+LINK_HELLO, LINK_HOST, LINK_JOIN = 1, 2, 3
 CHUNK = 0x800  # bytes a debugger request reads or writes
 
 
@@ -102,6 +105,7 @@ class Gdb:
 class Console:
     def __init__(self, name, port, base, role):
         self.name, self.gdb, self.base, self.role = name, Gdb(port), base, role
+        self.greeted = False
         self.out = self.base + HEADER
         self.inn = self.out + RING
         self.ready = False
@@ -124,7 +128,7 @@ class Console:
         """The console's new datagrams; then as many of those waiting for it as its ring has room for."""
         if self.gdb.stopped:
             self.gdb.resume()
-        magic, _role, out_head, out_tail, in_head, in_tail = struct.unpack(">6I", self.gdb.read(self.base, 24))
+        magic, out_head, out_tail, in_head, in_tail = struct.unpack(">5I", self.gdb.read(self.base, 20))
         if magic != MAGIC:
             self.ready = False
             return []
@@ -132,8 +136,8 @@ class Console:
             self.ready = True
             self.out_tail, self.in_head = out_tail, in_head
             self.to_console.clear()
-            self.gdb.write(self.base + 4, struct.pack(">I", self.role))
-            print(f"relay: {self.name}: ready, told to {'host' if self.role == ROLE_HOST else 'join'}", flush=True)
+            self.to_console.append((PEER_COMPUTER, bytes([self.role]) + self.name.encode()))
+            print(f"relay: {self.name}: ready, told to {'host' if self.role == LINK_HOST else 'join'}", flush=True)
         sent = []  # (peer, datagram)
         if out_head != self.out_tail:
             data = self.ring_read(self.out, self.out_tail, (out_head - self.out_tail) % 2**32)
@@ -143,7 +147,7 @@ class Console:
                 sent.append((data[i + 2], data[i + FRAME:i + FRAME + n]))
                 i += FRAME + n
             self.out_tail = out_head
-            self.gdb.write(self.base + 12, struct.pack(">I", self.out_tail))
+            self.gdb.write(self.base + 8, struct.pack(">I", self.out_tail))
         written = b""
         while self.to_console:
             peer, d = self.to_console[0]
@@ -154,8 +158,15 @@ class Console:
         if written:
             self.ring_write(self.inn, self.in_head, written)
             self.in_head = (self.in_head + len(written)) % 2**32
-            self.gdb.write(self.base + 16, struct.pack(">I", self.in_head))
-        return sent
+            self.gdb.write(self.base + 12, struct.pack(">I", self.in_head))
+        # its hellos (control messages) are the relay's, not the other consoles'
+        for peer, d in sent:
+            if peer == PEER_COMPUTER and d[:1] == bytes([LINK_HELLO]) and not self.greeted:
+                self.greeted = True
+                protocol = int.from_bytes(d[1:5], "big")
+                if protocol != LINK_PROTOCOL:
+                    print(f"relay: {self.name}: link protocol {protocol}, the relay's {LINK_PROTOCOL}", flush=True)
+        return [(peer, d) for peer, d in sent if peer != PEER_COMPUTER]
 
 
 def main():
@@ -167,8 +178,8 @@ def main():
             base = (int(p[0], 16) & 0x1FFFFFFF) | 0xA0000000  # uncached, as the console writes it
     if base is None:
         sys.exit(f"relay: no gN64LinkMailbox in {syms}")
-    host = Console("host", ports[0], base, ROLE_HOST)
-    joins = [Console(f"join{k}", port, base, ROLE_JOIN) for k, port in enumerate(ports[1:], 1)]
+    host = Console("host", ports[0], base, LINK_HOST)
+    joins = [Console(f"join{k}", port, base, LINK_JOIN) for k, port in enumerate(ports[1:], 1)]
     consoles = [host] + joins
     counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
     start = last = time.time()

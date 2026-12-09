@@ -6,7 +6,9 @@
  * coopdx's single player hosts one), until its computer has it join another's. Packets go only to other
  * consoles running the same build: uncompressed (src/pc/network/packets/packet.c), no mods. */
 #include <ultra64.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "types.h"
 #include "pc/configfile.h"
 #include "pc/debuglog.h"
@@ -23,6 +25,7 @@ u32 gN64NetDropped;         /* packets the link had no room for: lost, as datagr
 /* Each player's peer, by local index, as coopdx's socket system keeps each one's address
  * (src/pc/network/socket/socket.c): [0] is the last packet's, which a player connecting from it gets. */
 static u8 sPeers[MAX_PLAYERS] = { [0 ... MAX_PLAYERS - 1] = LINK_PEER_NONE };
+static void control(const u8 *data, u16 length);
 
 static bool ns_initialize(UNUSED enum NetworkType type, UNUSED bool reconnecting) { return true; }
 static s64 ns_get_id(UNUSED u8 localIndex) { return 0; }
@@ -51,6 +54,10 @@ static void ns_update(void) {
     while ((length = link_recv(&peer, sData, sizeof(sData))) != 0) {
         if (length > sizeof(sData)) {
             LOG_ERROR("dropped a packet of %u bytes", length);
+            continue;
+        }
+        if (peer == LINK_PEER_COMPUTER) {
+            control(sData, length);
             continue;
         }
         sPeers[0] = peer;
@@ -111,14 +118,67 @@ static void join(void) {
     network_send_join_request();
 }
 
-/* Each frame, before the game's (src/game/game_init.c): coopdx's network update (pc_main.c's), and what the
- * computer has this console do. */
+/* What the computer said (n64/src/link.h), done before the next frame's network update: not in the middle
+ * of the receiving one. */
+static u8 sRoleAsked;            /* LINK_HOST or LINK_JOIN, 0 for none */
+static char sRoleName[32];
+static u32 sPeersGone[256 / 32]; /* a bit for each peer */
+
+static void control(const u8 *data, u16 length) {
+    if (length >= 1 && (data[0] == LINK_HOST || data[0] == LINK_JOIN)) {
+        sRoleAsked = data[0];
+        u16 n = length - 1 < sizeof(sRoleName) - 1 ? length - 1 : sizeof(sRoleName) - 1;
+        memcpy(sRoleName, data + 1, n);
+        sRoleName[n] = '\0';
+    } else if (length >= 2 && data[0] == LINK_PEER_GONE) {
+        sPeersGone[data[1] / 32] |= 1u << (data[1] % 32);
+    }
+}
+
+/* Its computer has this console host a game (its own, as it plays without one) or join its computer's,
+ * as the player named; one already in another game leaves it first. */
+static void take_role(void) {
+    snprintf(configPlayerName, MAX_CONFIG_STRING, "%s", sRoleName);
+    bool inAnother = gNetworkType == NT_CLIENT || network_player_any_connected();
+    if (sRoleAsked == LINK_JOIN) {
+        if (inAnother) { network_shutdown(true, false, false, false); }
+        join();
+    } else if (gNetworkType == NT_CLIENT) {
+        network_shutdown(true, false, false, false);
+    } else {
+        n64_network_host(); /* the same game, under the name */
+    }
+    sRoleAsked = 0;
+}
+
+/* A peer's connection gone: on a host, that player left; on a client, the host is gone, and the game with
+ * it (coopdx would find out from its timeouts, 15 seconds later). */
+static void peer_gone(u8 peer) {
+    if (gNetworkType == NT_CLIENT) {
+        if (peer == 0) { network_shutdown(false, false, false, false); }
+        return;
+    }
+    for (u8 i = 1; i < MAX_PLAYERS; i++) {
+        if (gNetworkPlayers[i].connected && sPeers[i] == peer) {
+            network_player_disconnected(gNetworkPlayers[i].globalIndex);
+        }
+    }
+}
+
+/* Each frame, before the game's (src/game/game_init.c): coopdx's network update (pc_main.c's), what the
+ * computer asked, and every second this console's hello to it. */
 void n64_network_update(void) {
-    static enum LinkRole sRole;
-    enum LinkRole role = link_role();
-    if (role != sRole) {
-        sRole = role;
-        if (role == LINK_ROLE_JOIN && gNetworkType == NT_SERVER && !network_player_any_connected()) { join(); }
+    static u32 sFrames;
+    if (sFrames++ % 30 == 0) {
+        u8 hello[5] = { LINK_HELLO, LINK_PROTOCOL >> 24, LINK_PROTOCOL >> 16, LINK_PROTOCOL >> 8, LINK_PROTOCOL };
+        link_send(LINK_PEER_COMPUTER, hello, sizeof(hello));
+    }
+    if (sRoleAsked != 0) { take_role(); }
+    for (u32 peer = 0; peer < 256; peer++) {
+        if (sPeersGone[peer / 32] & (1u << (peer % 32))) {
+            sPeersGone[peer / 32] &= ~(1u << (peer % 32));
+            peer_gone(peer);
+        }
     }
     network_update();
 }

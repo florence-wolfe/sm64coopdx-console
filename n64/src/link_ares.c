@@ -15,12 +15,11 @@
 
 struct LinkMailbox {
     u32 magic;
-    u32 role;    /* the relay's: enum LinkRole */
     u32 outHead;
-    u32 outTail; /* the relay's */
-    u32 inHead;  /* the relay's */
+    u32 outTail; /* the computer's */
+    u32 inHead;  /* the computer's */
     u32 inTail;
-    u32 unused[2];
+    u32 unused[3];
     u8 out[RING]; /* from a data cache line's start: the counters' lines are never cached */
     u8 in[RING];
 };
@@ -39,14 +38,9 @@ static void ring_range(u8 *ring, u32 start, u32 length, void (*fn)(void *, s32))
 void link_init(void) {
     osWritebackDCache(&gN64LinkMailbox, sizeof(gN64LinkMailbox)); /* nothing of it in the cache to write later */
     MAILBOX->magic = 0;
-    MAILBOX->role = LINK_ROLE_NONE;
     MAILBOX->outHead = MAILBOX->outTail = 0;
     MAILBOX->inHead = MAILBOX->inTail = 0;
     MAILBOX->magic = LINK_MAGIC;
-}
-
-enum LinkRole link_role(void) {
-    return MAILBOX->role;
 }
 
 #define FRAME 3 /* a datagram's length and peer */

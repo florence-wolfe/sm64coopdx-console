@@ -1,21 +1,29 @@
 /* The console's link to the computer that relays its packets to the other consoles (its network,
  * n64/src/net.c): datagrams, in order, none lost but when a ring is full. In Ares it's a mailbox in RAM
- * that the relay reads and writes through Ares's debugger (n64/src/link_ares.c, n64/tools/relay.py).
+ * that the computer reads and writes through Ares's debugger (n64/src/link_ares.c; netplay/app,
+ * n64/tools/relay.py).
  *
  * Each datagram has a peer: on a host's console, which of its game's other consoles it's from or for, a
- * number its computer gives each (from 1; LINK_PEER_NONE is none); on the others', the host's, 0. */
+ * number its computer gives each (from 1; LINK_PEER_NONE is none); on the others', the host's, 0. Those
+ * with LINK_PEER_COMPUTER are between the console and its computer: control messages, their first byte
+ * their kind. Without a computer, the console plays a game of its own. */
 #pragma once
 #include <ultra64.h>
 #include <stdbool.h>
 
-/* What the computer has this console do: nothing (no computer, so a game of its own), host a game, or
- * join one. */
-enum LinkRole { LINK_ROLE_NONE, LINK_ROLE_HOST, LINK_ROLE_JOIN };
-
 #define LINK_PEER_NONE 0xFF
+#define LINK_PEER_COMPUTER 0xFE
+/* The control messages' and the datagrams' version: the computer's must be the same
+ * (netplay/app/src/console.rs). */
+#define LINK_PROTOCOL 1
+enum LinkControl {
+    LINK_HELLO = 1,     /* console to computer, every second: LINK_PROTOCOL (4 bytes) */
+    LINK_HOST = 2,      /* computer to console: host a game, as the player named by the rest (up to 31 bytes) */
+    LINK_JOIN = 3,      /* computer to console: join its computer's game, as the player named by the rest */
+    LINK_PEER_GONE = 4, /* computer to console: the connection to a peer (1 byte) is gone */
+};
 
 void link_init(void);
-enum LinkRole link_role(void);
 /* false when the outgoing ring has no room for it */
 bool link_send(u8 peer, const u8 *data, u16 length);
 /* The next datagram's length, 0 when none: its bytes in data, up to max (a longer one's are cut off), and
