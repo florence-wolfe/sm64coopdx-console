@@ -120,11 +120,18 @@ fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't m
 and a red coin, then the host beats King Bob-omb (from beside him, so its console owns him) and collects
 his star, which takes it out of the course; at the course's end each console checks the coins gone, the
 star in its save and its count, the host gone and the others still there, and logs its coin count, which
-`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish).
+`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish); then
+the others leave, and each checks its own save: the host's has the star, the others' haven't (a guest saves
+into the host's, in memory).
 `N64_AUTOPLAY_DO=leave` (likewise, `checks.py`) has players leave as coopdx's do (`network_shutdown`): the
 third once it sees all three, the host when it sees the third gone, which ends the second's game too; each
 console checks it's alone in a game of its own, on its own save, and the first two that they saw the third
-go. Ares's CPU
+go. `N64_AUTOPLAY_DO=vanish` is the same with the players going offline instead (a test message on the link
+has `relay.py` stop passing a console's datagrams and tell each side its peers are gone, as their computers
+would), and `N64_AUTOPLAY_DO=kick` has the host kick the third as coopdx's kick command does: the third
+checks it's alone in a game of its own on its own save, the first two that they're still together. The
+relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams lost), `RELAY_DELAY_MS` and
+`RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these. Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
@@ -359,9 +366,10 @@ Open:
   on the console (`n64/src/link_sc64.c`, datagrams over USB; the app's half is written) and a console
   test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
-- **Untested**: a kick, a console gone without leaving (the link's `LINK_PEER_GONE`), packet loss and latency
-  (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
-  memory).
+- **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
+  shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
+  offline and kicked, and the first two with a tenth of the datagrams lost and 100 ms of delay, give or
+  take 40 (`RELAY_LOSS=0.1 RELAY_DELAY_MS=100 RELAY_JITTER_MS=40`).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
   of removed sync IDs, which the console's 300 objects would fit in 1 KB); DJUI 75 KB (61 KB of code, the
   fonts 14 KB), and its panels 3-10 KB of heap while open. The heap's headroom at the courses' peaks was

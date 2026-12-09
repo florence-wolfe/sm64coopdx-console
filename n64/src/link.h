@@ -21,6 +21,8 @@ enum LinkControl {
     LINK_HOST = 2,      /* computer to console: host a game, as the player named by the rest (up to 31 bytes) */
     LINK_JOIN = 3,      /* computer to console: join its computer's game, as the player named by the rest */
     LINK_PEER_GONE = 4, /* computer to console: the connection to a peer (1 byte) is gone */
+    LINK_TEST_VANISH = 5, /* console to computer, test builds' (n64/tools/relay.py): drop this console's
+                             connections, as if it went offline: each side told its peers are gone */
 };
 
 void link_init(void);

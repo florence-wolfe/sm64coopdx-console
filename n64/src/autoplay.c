@@ -22,6 +22,8 @@
 #include "course_table.h"
 #include "pc/network/network_player.h"
 #include "pc/network/sync_object.h"
+#include "pc/network/network.h"
+#include "link.h"
 #include "pc/djui/djui.h"
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
@@ -187,7 +189,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1400 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
-#elif defined(N64_AUTOPLAY_DO_leave)
+#elif defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_kick)
 #define COURSE_FRAMES 1500 /* its steps, the others' far into theirs */
 #else
 #define COURSE_FRAMES 600
@@ -539,7 +541,9 @@ static void djui_steps(OSContPad *pad, u32 t) {
  * star's exit, the host's setting). At the course's end (the consoles' frames apart: the others join later),
  * each console checks what it sees: both coins gone, the star in its save and its count, the host gone from
  * BOB and the others still there; and logs its coin count, which every console's must equal (coopdx shares
- * coins; checks.py compares them). A every 20 frames from the beating on, for dialogs. */
+ * coins; checks.py compares them). Then the others leave, back to their own games and saves (a guest
+ * saves into the host's, in memory): each checks its own save, the others' without the star, the host's
+ * with it. A every 20 frames from the beating on, for dialogs. */
 static struct Object *nearest_object(const BehaviorScript *behavior, Vec3f pos) {
     struct Object *nearest = NULL;
     f32 best = 0;
@@ -574,8 +578,10 @@ static void coop_steps(OSContPad *pad, u32 t) {
     static Vec3f sStart, sCoin, sRedCoin;
     static struct Object *sKing;
     static bool sOnStar;
+    static u8 sPlayer; /* its place in the game, which leaving it changes */
     struct MarioState *m = &gMarioStates[0];
-    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    if (t == 250) { sPlayer = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0; }
+    u8 player = sPlayer;
     pad->button = t >= 420 && gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 250) {
@@ -628,6 +634,18 @@ static void coop_steps(OSContPad *pad, u32 t) {
         } else {
             check(gCurrLevelNum == LEVEL_BOB, "others stayed in it", gCurrLevelNum);
         }
+    }
+    if (t == 1340 && player != 0) {
+        printf("autoplay: coop: player %u leaves, frame %u\n", player, gGlobalTimer);
+        network_shutdown(true, false, false, false);
+    }
+    if (t == 1420) {
+        u32 flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
+        if (player == 0) {
+            check(flags & 1, "the host's own save has the star", flags);
+        } else {
+            check(!(flags & 1), "its own save hasn't the host's star", flags);
+        }
         printf("autoplay: checks done\n");
     }
 }
@@ -638,7 +656,8 @@ static void coop_steps(OSContPad *pad, u32 t) {
  * third player leaves once it sees all three; the host leaves 120 frames after it sees the third gone, which
  * ends the second's game too. Each console, back in a game of its own, checks it's alone in it, on its own
  * save, and that the first two saw the third leave. A console's part is its player's place when it first
- * sees all three (in a game of its own, after, it's the first). */
+ * sees all three (in a game of its own, after, it's the first). N64_AUTOPLAY_DO=vanish: the same, but they
+ * go offline instead (the link's test message, n64/tools/relay.py: each side's told its peers are gone). */
 static void leave_steps(OSContPad *pad, u32 t) {
     extern u8 *gOverrideEeprom; /* n64/src/net.c */
     static bool sThreeSeen, sThirdGone, sLeft;
@@ -658,7 +677,12 @@ static void leave_steps(OSContPad *pad, u32 t) {
     }
     if (!sLeft && sThreeSeen && ((sPlayer == 2 && t >= 300) || (sPlayer == 0 && sThirdGone && t >= sThirdGoneAt + 120))) {
         printf("autoplay: leave: player %u leaves, frame %u\n", sPlayer, gGlobalTimer);
+#ifdef N64_AUTOPLAY_DO_vanish
+        u8 vanish = LINK_TEST_VANISH;
+        link_send(LINK_PEER_COMPUTER, &vanish, 1);
+#else
         network_shutdown(true, false, false, false);
+#endif
         sLeft = TRUE;
     }
     if (t % 120 == 0) {
@@ -670,6 +694,53 @@ static void leave_steps(OSContPad *pad, u32 t) {
         check(gNetworkType == NT_SERVER && count == 1, "alone in a game of its own", count);
         check(gOverrideEeprom == NULL, "on its own save", 0);
         if (sPlayer != 2) { check(sThirdGone, "saw the third leave", 0); }
+        printf("autoplay: checks done\n");
+    }
+}
+
+/* N64_AUTOPLAY_DO=kick (in BOB, three consoles linked; checks.py): the host kicks the third player once it
+ * sees all three, as coopdx's kick command does (src/pc/chat_commands.c: the kick, then the player
+ * disconnected). The third checks it's back alone in a game of its own, on its own save; the first two
+ * that they're still in theirs together, having seen the third go. */
+static void kick_steps(OSContPad *pad, u32 t) {
+    extern u8 *gOverrideEeprom; /* n64/src/net.c */
+    static bool sThreeSeen, sThirdGone, sKicked;
+    static u8 sPlayer;
+    u8 count = network_player_connected_count();
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (!sThreeSeen && count == 3) {
+        sThreeSeen = TRUE;
+        sPlayer = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    }
+    if (sThreeSeen && sPlayer != 2 && count == 2 && !sThirdGone) {
+        sThirdGone = TRUE;
+        printf("autoplay: kick: the third player gone, frame %u\n", gGlobalTimer);
+    }
+    if (sThreeSeen && sPlayer == 0 && !sKicked && t >= 300) {
+        for (s32 i = 1; i < MAX_PLAYERS; i++) {
+            struct NetworkPlayer *np = &gNetworkPlayers[i];
+            if (!np->connected || np->globalIndex != 2) { continue; }
+            printf("autoplay: kick: the host kicks player 2, frame %u\n", gGlobalTimer);
+            network_send_kick(np->localIndex, EKT_KICKED);
+            network_player_disconnected(np->globalIndex);
+        }
+        sKicked = TRUE;
+    }
+    if (t % 120 == 0) {
+        printf("autoplay: kick: frame %u: players %u, network type %d, level %d, joined save %d\n", gGlobalTimer,
+               count, gNetworkType, gCurrLevelNum, gOverrideEeprom != NULL);
+    }
+    if (t == 1400) {
+        check(sThreeSeen, "saw all three", 0);
+        if (sPlayer == 2) {
+            check(gNetworkType == NT_SERVER && count == 1, "kicked: alone in a game of its own", count);
+            check(gOverrideEeprom == NULL, "kicked: on its own save", 0);
+        } else {
+            check(count == 2, "the other two still together", count);
+            check(gNetworkType == (sPlayer == 0 ? NT_SERVER : NT_CLIENT), "still host or guest", gNetworkType);
+            check(sThirdGone, "saw the third go", 0);
+        }
         printf("autoplay: checks done\n");
     }
 }
@@ -773,8 +844,11 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_coop
     if (t >= 240) { coop_steps(pad, t); return; }
 #endif
-#ifdef N64_AUTOPLAY_DO_leave
+#if defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish)
     if (t >= 240) { leave_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_kick
+    if (t >= 240) { kick_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_fps
     if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }

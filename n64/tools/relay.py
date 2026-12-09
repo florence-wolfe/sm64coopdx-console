@@ -10,8 +10,15 @@ each of the others through Ares's debugger, while they run, as each player's com
 internet: the others' to the host, as from their peer numbers (1 on, in order), and the host's to the
 peer each names (n64/src/link.h). It prints what it moves every second: datagrams and bytes from each
 console, and the packets by coopdx's type (src/pc/network/packets/packet.h), whose first byte the
-console's uncompressed packets are."""
+console's uncompressed packets are.
+
+A bad network, for tests, from the environment: RELAY_LOSS (a fraction of the consoles' datagrams lost),
+RELAY_DELAY_MS and RELAY_JITTER_MS (each held that long, give or take the jitter, so they may arrive out of
+order), RELAY_SEED (the random choices'; 1 by default). The computer's own messages come through as they
+are."""
 import collections
+import os
+import random
 import socket
 import struct
 import sys
@@ -23,7 +30,7 @@ HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
 PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
 LINK_PROTOCOL = 1
-LINK_HELLO, LINK_HOST, LINK_JOIN = 1, 2, 3
+LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH = 1, 2, 3, 4, 5
 CHUNK = 0x800  # bytes a debugger request reads or writes
 
 
@@ -120,6 +127,7 @@ class Console:
         self.out = self.base + HEADER
         self.inn = self.out + RING
         self.ready = False
+        self.vanished = False  # cut off (LINK_TEST_VANISH): only the computer's messages still reach it
         self.out_tail = self.in_head = 0
         self.to_console = collections.deque()  # datagrams for this console, waiting for room
 
@@ -177,6 +185,9 @@ class Console:
                 protocol = int.from_bytes(d[1:5], "big")
                 if protocol != LINK_PROTOCOL:
                     print(f"relay: {self.name}: link protocol {protocol}, the relay's {LINK_PROTOCOL}", flush=True)
+        if any(peer == PEER_COMPUTER and d[:1] == bytes([LINK_TEST_VANISH]) for peer, d in sent):
+            self.vanished = True
+            print(f"relay: {self.name}: vanishes", flush=True)
         return [(peer, d) for peer, d in sent if peer != PEER_COMPUTER]
 
 
@@ -209,19 +220,46 @@ def main():
     joins = [Console(f"join{k}", port, base, LINK_JOIN) for k, port in enumerate(ports[1:], 1)]
     consoles = [host] + joins
     counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
+    loss = float(os.environ.get("RELAY_LOSS", 0))
+    delay = float(os.environ.get("RELAY_DELAY_MS", 0)) / 1000
+    jitter = float(os.environ.get("RELAY_JITTER_MS", 0)) / 1000
+    rng = random.Random(int(os.environ.get("RELAY_SEED", 1)))
+    held, lost = [], 0  # (when due, console, (peer, datagram)); datagrams dropped
+    if loss or delay or jitter:
+        print(f"relay: losing {loss:.0%}, holding {delay * 1000:.0f} ms, give or take {jitter * 1000:.0f}", flush=True)
+
+    def send(console, peer, d):
+        nonlocal lost
+        if rng.random() < loss:
+            lost += 1
+        elif delay or jitter:
+            held.append((time.time() + max(0.0, delay + rng.uniform(-jitter, jitter)), console, (peer, d)))
+        else:
+            console.to_console.append((peer, d))
     start = last = time.time()
     while time.time() - start < seconds:
         try:
             for k, src in enumerate(consoles):
-                for peer, d in src.exchange():
+                was_there = not src.vanished
+                sent = src.exchange()
+                if was_there and src.vanished:  # each side's computer tells it its peers are gone
+                    gone = lambda peer: (PEER_COMPUTER, bytes([LINK_PEER_GONE, peer]))
+                    if src is host:
+                        for j in joins:
+                            j.to_console.append(gone(0))
+                            host.to_console.append(gone(joins.index(j) + 1))
+                    else:
+                        host.to_console.append(gone(k))
+                        src.to_console.append(gone(0))
+                for peer, d in sent if not src.vanished else []:
                     if not hash_ok(d):
                         print(f"relay: {now_s(start)} {src.name}: bad hash, {len(d)} bytes to peer {peer}: "
                               f"{d[:16].hex()}", flush=True)
                     if src is host:  # to the peer it names; the host is the others' peer 0
-                        if 1 <= peer <= len(joins):
-                            joins[peer - 1].to_console.append((0, d))
-                    else:  # to the host, as from this console's peer number
-                        host.to_console.append((k, d))
+                        if 1 <= peer <= len(joins) and not joins[peer - 1].vanished:
+                            send(joins[peer - 1], 0, d)
+                    elif not host.vanished:  # to the host, as from this console's peer number
+                        send(host, k, d)
                     c = counts[src.name]
                     c[0] += 1
                     c[1] += len(d)
@@ -230,7 +268,15 @@ def main():
             print(f"relay: {e}", flush=True)
             break
         now = time.time()
+        due = [h for h in held if h[0] <= now]
+        held = [h for h in held if h[0] > now]
+        for _, console, item in sorted(due, key=lambda h: h[0]):
+            if not console.vanished:
+                console.to_console.append(item)
         if now - last >= 1:
+            if lost:
+                print(f"relay: {now - start:6.1f}s {lost} datagrams lost", flush=True)
+                lost = 0
             for name, (n, b, types) in counts.items():
                 if n:
                     kinds = " ".join(f"{t}:{k}" for t, k in sorted(types.items()))
