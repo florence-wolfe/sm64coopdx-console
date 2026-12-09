@@ -1515,9 +1515,13 @@ static s32 obj_is_in_view(struct GraphNodeObject *node, Mat4 matrix) {
     // the amount of units between the center of the screen and the horizontal edge
     // given the distance from the object to the camera.
 
+#ifndef TARGET_N64 // the console's: vanilla's, from the vertical field of view (its objects at the screen's sides
+                   // pop out a little early); coopdx's, a third wider, drew more objects (BOB's trees 5.3 a frame
+                   // where vanilla has 3.8)
     // This multiplication should really be performed on 4:3 as well,
     // but the issue will be more apparent on widescreen.
     hScreenEdge *= GFX_DIMENSIONS_ASPECT_RATIO;
+#endif
 
     s16 cullingRadius = 300;
     struct GraphNode *geo = node->sharedChild;
