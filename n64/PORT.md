@@ -17,8 +17,9 @@ sync keeps the shared world close.
      star. Stop and decide what to cut if it takes rewriting large parts of coopdx's drawing.
 2. **The link**: coopdx's packets over the cart's USB through a computer app (sm64-splitscreen-online's,
    with rooms), replacing sockets and coopnet.
-3. **Two consoles**: the castle first, then a course with enemies, coins and a star, checking the sync
-   against coopdx on PC.
+3. **Two consoles**: the castle first, then a course with enemies, coins and a star. Console to console
+   only, every one running this build: no coopdx on PC in the same game, so the console may play by
+   vanilla's rules where coopdx's cost too much (PORT.md's benchmark), as long as the consoles agree.
 4. **What else to bring over** (HORSE, whose stars, the HUD) from sm64-splitscreen-online.
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
@@ -216,9 +217,19 @@ open through the load (fixed since); the hang report flashed once and the game w
 3 seconds); and the game froze after King Bob-omb's star, which Ares doesn't (`N64_AUTOPLAY_DO=star`).
 
 Open:
-- **The freeze after King Bob-omb's star, and the flash of the hang report, on a console.** A level's
-  load is 0.6-0.9 seconds in Ares (decompression a third, vanilla's sound reset, which waits for the
-  notes to end, a fifth); either may be what took over 3 seconds. The console's log would tell.
+- **The CPU's drawing and logic, left for later** (December 2026). In Ares, the same path as vanilla, BOB's
+  frames take 14.2 ms of drawing to vanilla's 11.3 and 7.8 ms of logic to its 5.1, DDD's 12.7 to 9.0 and
+  4.8 to 4.3 (the RSP within 1-3 ms of vanilla's, the triangles within -5 to +11%). Sampled
+  (`aresprof.py`, BOB): coopdx's scene graph walk and matrices (geo_process_node_and_siblings and what it
+  inlines, mtxf_mul, to_fixed: some 25% of the time, vanilla's drawing 20%); Mario's per-layer lists
+  (player colors made three times a frame, geo_mario_get_player_color, and a revert list a layer);
+  zeroed allocations (alloc_display_list, growing_pool_alloc: 2% in memset); more exceptions and thread
+  switches (6.5% to 4.5%: the RSP's longer tasks yield to audio more); per object, coopdx's nearest-player
+  lookups (is_player_active) and model id lookups in behaviors (smlua_model_util_load); and the synced
+  objects coopdx spawns at a level's start (BOB's 9 goombas more), which spawning near a player would
+  need coopdx's network spawning for.
+- **The freeze after King Bob-omb's star, and the flash of the hang report, on a console**: not seen
+  since the sound's DMAs were fixed. A level's load is 0.5-0.6 seconds on a console.
 - **Sound hangs Ares now and then.** About once in two to four full tours of the test build (more
   often with the profiler), the RSP stops finishing its tasks while the graphics task yields to an
   audio one: the audio task runs wild (its microcode walks past its command list) or the graphics task
