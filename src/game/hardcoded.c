@@ -174,7 +174,13 @@ struct BehaviorValues gDefaultBehaviorValues = {
 #else
     .InfiniteRenderDistance   = TRUE,
 #endif
+#ifdef TARGET_N64
+    // vanilla's: a far object drawn with its far model (a level of detail node, by its distance from the
+    // camera), and one past its range not drawn; off, every one was drawn with its nearest, at any distance
+    .ProcessLODs              = TRUE,
+#else
     .ProcessLODs              = FALSE,
+#endif
     .CourtyardBoosRequirement = 12,
     .starsNeededForDialog     = { 1, 3, 8, 30, 50, 70 },
     .dialogs = {
