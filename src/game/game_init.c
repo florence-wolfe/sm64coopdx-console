@@ -664,7 +664,10 @@ void thread5_game_loop(UNUSED void *arg) {
     n64_game_init();
     while (TRUE) {
         n64_frame_begin();
-        n64_network_update(); // pc_main.c's network_update, before each frame (n64/src/stubs.c)
+        extern u32 gN64NetCycles; // n64/src/frame.c
+        u32 n64Start = osGetCount();
+        n64_network_update(); // pc_main.c's network_update, before each frame (n64/src/net.c)
+        gN64NetCycles += osGetCount() - n64Start;
         game_loop_one_iteration();
     }
 #endif
