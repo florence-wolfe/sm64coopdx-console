@@ -199,13 +199,18 @@ static const u8 sCourses[] = { LEVEL_BOB, LEVEL_WF,  LEVEL_JRB, LEVEL_CCM, LEVEL
                                LEVEL_TOTWC, LEVEL_COTMC, LEVEL_VCUTM, LEVEL_WMOTR, LEVEL_SA, LEVEL_PSS, LEVEL_PSS };
 #endif
 
-static void log_marios(const char *when) {
-    s32 total = 0;
+/* the objects in the pool's lists (gObjectCounter, vanilla's, leaves out its spawner list's) */
+static u32 count_objects(void) {
+    u32 total = 0;
     for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
         struct ObjectNode *h = &gObjectLists[list];
         for (struct ObjectNode *n = h->next; n != h; n = n->next) { total++; }
     }
-    printf("autoplay: %s: %d objects in level %d\n", when, total, gCurrLevelNum);
+    return total;
+}
+
+static void log_marios(const char *when) {
+    printf("autoplay: %s: %u objects in level %d\n", when, count_objects(), gCurrLevelNum);
     struct ObjectNode *head = &gObjectLists[OBJ_LIST_PLAYER];
     for (struct ObjectNode *n = head->next; n != head; n = n->next) {
         struct Object *o = (struct Object *) n;
@@ -532,14 +537,19 @@ static void do_in_course(void) {
 
 static void tour_courses(OSContPad *pad) {
     extern u32 gN64GfxPeak; /* n64/src/frame.c */
+    extern u32 gN64ObjectsUnloadedForRoom, gN64ObjectsNotSpawned; /* src/game/spawn_object.c */
     static s32 sCourse = -1;
-    static u32 sWarped, sHeapPeak;
+    static u32 sWarped, sHeapPeak, sObjectsPeak;
     if (!sTourDone || sCoursesDone) { return; }
     if (gHeapUsed > sHeapPeak) { sHeapPeak = gHeapUsed; }
+    u32 objects = count_objects();
+    if (objects > sObjectsPeak) { sObjectsPeak = objects; }
     if (sCourse < 0 || gGlobalTimer - sWarped == COURSE_FRAMES) {
         if (sCourse >= 0) {
-            printf("autoplay: course level %d: gfx peak %u, heap peak %u, lives %d\n", sCourses[sCourse], gN64GfxPeak,
-                   sHeapPeak, gMarioStates[0].numLives);
+            printf("autoplay: course level %d: gfx peak %u, heap peak %u, lives %d, objects peak %u of %u, "
+                   "unimportant ones unloaded for room %u, objects not spawned %u\n", sCourses[sCourse], gN64GfxPeak,
+                   sHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
+                   gN64ObjectsNotSpawned);
             log_marios("leaving");
         }
         if (++sCourse == ARRAY_COUNT(sCourses)) {
@@ -549,7 +559,7 @@ static void tour_courses(OSContPad *pad) {
         }
         warp_to(sCourses[sCourse], 1, 0x0A);
         sWarped = gGlobalTimer;
-        gN64GfxPeak = sHeapPeak = 0;
+        gN64GfxPeak = sHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
         printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
     }
     u32 t = gGlobalTimer - sWarped;

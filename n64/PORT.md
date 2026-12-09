@@ -67,7 +67,8 @@ makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak), with so
 the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
 dialog of a locked one, or not reached; two aren't), each course, then Bowser's courses and fights, the cap
 levels, WMotR, the aquarium and PSS (twice), for 600 frames each as its painting or entrance leads there, Mario running in circles and the camera turned all around, each logging the most
-of the frame's gfx pool and of the heap it used and its Mario objects, then out of the front door and
+of the frame's gfx pool, of the heap and of the object pool it used, the objects that didn't spawn (the
+pool full, and on the first, what fills it) and its Mario objects, then out of the front door and
 back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
 MIO0 decoder. That takes about 20 minutes in Ares; for a test of a few levels, `N64_AUTOPLAY_LEVELS="17 30"`
 visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star_exit`) does that 300 frames
@@ -89,7 +90,7 @@ build has line numbers for `mips-linux-gnu-addr2line`); `PROFILE_TAG=d` counts o
 `PROFILE_TAG=g` the rest of its thread (the logic). When the game stops,
 it says why on the screen as well as in the log (`n64/src/report.c`), so a photo of a freeze is enough to
 find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds: the
-RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, with the heap's map and
+RSP's and RDP's status, every thread's place and, in the log, the RDP's commands where it stopped) or a fatal error (`n64_fatal`, with the heap's map and
 its big blocks). Each gives the return addresses found on the stack, innermost first (stale ones
 included); `mips-linux-gnu-nm -n` of the ELF names them.
 
@@ -158,7 +159,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
-  right while the level is loaded. A segment decompresses straight from the ROM, read as three streams:
+  right while the level is loaded. A model coopdx loads in every level must be in a group every level
+  loads: its player bubble, vanilla's water bomb (group 3), is a copy in Mario's group 0
+  (`n64/bubble_player_model.inc.c`); from group 3, levels without it ran another group's data as its
+  display list, and the RDP hung. A segment decompresses straight from the ROM, read as three streams:
   vanilla reads it whole into memory first, a buffer (229 KB for the castle) that the heap, split by
   what lives across levels (coopdx's surface and display list pools grow to the biggest level's), can't
   always find. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
@@ -283,7 +287,10 @@ Open:
   memory stalls on scene graph nodes and objects: the scene graph's walk and matrices, shadows (a floor
   search and vertices for each, 20% of drawing), object updates, `find_floor`. A frame's gfx pool is
   192 KB, twice the most a course used in the tour (DDD's 97 KB).
-- RR fills the object pool (240, as vanilla's): what spawns past it doesn't.
+- The object pool is vanilla's 240: what spawns past it doesn't (no hang; an unimportant object, a
+  particle, is unloaded first if there's one). RR peaks at 171 alone, but with three players spread out
+  (falling, bubbled) at 239, its coin formations' coins most of it (coopdx spawns a formation's coins for
+  any player near it), and coins went unspawned; anything could, a red coin star among them.
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
 - The Rumble Pak is untested, and the file select (the game starts in file 1).
@@ -339,10 +346,12 @@ Open:
   memory).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
   of removed sync IDs, which the console's 240 objects would fit in 1 KB); DJUI 75 KB (61 KB of code, the
-  fonts 14 KB; `djui_hud_utils.c`, mostly Lua's HUD functions, is 13 KB of it), and its panels 3-10 KB of
-  heap while open. The heap's headroom at the courses' peaks was 160 KB before DJUI. A second player adds
-  a few KB of packets. Not the console's: `src/game/player_palette.c`'s 11 KB table of palette files'
-  presets (the console's panel has coopdx's five).
+  fonts 14 KB), and its panels 3-10 KB of heap while open. The heap's headroom at the courses' peaks was
+  160 KB before DJUI; the link now leaves out the code and data nothing uses (`--gc-sections`, 42 KB:
+  coopdx's for its PC menus and Lua mods, vanilla's unused) and the course and act names mods replace
+  aren't kept (a 112 KB table), 154 KB more heap. A second player adds a few KB of packets. Left: the
+  removed sync IDs, and the audio's 151 sequence channels (coopdx's; vanilla's 48 for its three sequence
+  players), 31 KB.
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
   editor, coopdx's left-side panels (532 units wide, of the screen's 640), are 352 on the console, and the
   editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: popups for leaving, nametags' health

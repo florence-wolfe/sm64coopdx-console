@@ -255,6 +255,10 @@ void unload_object(struct Object *obj) {
  * an unimportant object if necessary. If this is not possible, hang using an
  * infinite loop.
  */
+#ifdef N64_AUTOPLAY // the pool full: what made room or didn't spawn, which the test build's tour logs (n64/src/autoplay.c)
+u32 gN64ObjectsUnloadedForRoom, gN64ObjectsNotSpawned;
+#endif
+
 struct Object *allocate_object(struct ObjectNode *objList) {
     if (!objList) { return NULL; }
     struct Object *obj = try_allocate_object(objList, &gFreeObjectList);
@@ -272,6 +276,9 @@ struct Object *allocate_object(struct ObjectNode *objList) {
             return NULL;
         } else {
             // If an unimportant object does exist, unload it and take its slot.
+#ifdef N64_AUTOPLAY
+            gN64ObjectsUnloadedForRoom++;
+#endif
             unload_object(unimportantObj);
             obj = try_allocate_object(objList, &gFreeObjectList);
             if (gCurrentObject == obj) {
@@ -389,6 +396,28 @@ struct Object *create_object(const BehaviorScript *bhvScript) {
 
     struct ObjectNode *objList = &gObjectLists[objListIndex];
     struct Object *obj = allocate_object(objList);
+#ifdef N64_AUTOPLAY
+    if (obj == NULL && gN64ObjectsNotSpawned++ < 20) {
+        extern int printf(const char *, ...);
+        printf("autoplay: no room for an object of behavior %p, frame %u\n", (void *) bhvScript, gGlobalTimer);
+        if (gN64ObjectsNotSpawned == 1) { /* what fills the pool: its most common behaviors */
+            const BehaviorScript *bhvs[48];
+            u32 counts[48], kinds = 0;
+            for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+                for (struct ObjectNode *n = gObjectLists[list].next; n != &gObjectLists[list]; n = n->next) {
+                    const BehaviorScript *b = ((struct Object *) n)->behavior;
+                    u32 k = 0;
+                    while (k < kinds && bhvs[k] != b) { k++; }
+                    if (k == kinds && kinds < 48) { bhvs[kinds] = b; counts[kinds++] = 0; }
+                    if (k < kinds) { counts[k]++; }
+                }
+            }
+            for (u32 k = 0; k < kinds; k++) {
+                if (counts[k] >= 4) { printf("autoplay:   %u objects of behavior %p\n", counts[k], (void *) bhvs[k]); }
+            }
+        }
+    }
+#endif
     if (obj == NULL) { return NULL; }
 
     obj->initBhvCommand = smlua_get_behavior_command(bhvScript);

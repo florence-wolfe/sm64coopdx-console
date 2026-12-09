@@ -84,6 +84,11 @@ static void report_hang(void) {
             n64_report_callers((u32) t->context.sp);
         }
     }
+    /* the RDP's commands (8 bytes each) up to where it's reading, and the next */
+    u32 current = RCP_REG(DPC_CURRENT) & ~7;
+    for (u32 at = current - 48; at < current + 16; at += 8) {
+        n64_report("  rdp %06x: %08x %08x", at, RCP_REG(at), RCP_REG(at + 4));
+    }
 }
 
 static void watchdog(void) {
