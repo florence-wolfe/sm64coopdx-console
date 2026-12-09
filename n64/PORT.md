@@ -315,7 +315,13 @@ Open:
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
   of removed sync IDs, which the console's 240 objects would fit in 1 KB); the heap's headroom at the
   courses' peaks is 160 KB. A second player adds a few KB of packets.
-- **Speed**: what's left is mostly the general work of a bigger running world (object updates, floor
-  and wall searches, the scene graph and matrices for more Marios: the CPU items above). Not done:
-  deciding each object's owner every few frames instead of every frame (some 0.4 ms with two players,
-  but ownership would change up to a few frames late).
+- **Speed with three players** (the target: as close to one player's as can be). In BOB's course
+  stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
+  heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some
+  6 ms of logic and 2 of drawing: the network's (ownership test 0.6 ms, packets' copies, clears and
+  hashes 0.8), the other Marios' physics and collisions with objects (floors, walls, hitboxes: some 2),
+  per-object player loops (is_player_active 0.3), object updates (0.5), and the other Marios' drawing
+  (the scene graph and matrices, 1.5). Not done: deciding each object's owner every few frames instead
+  of every frame (some 0.4 ms, but ownership would change up to a few frames late). The general CPU
+  items above (vanilla's BOB frames take 3 ms less drawing and 2.7 ms less logic) would help every
+  player count.
