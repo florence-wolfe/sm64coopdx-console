@@ -22,6 +22,7 @@
 #include "pc/network/network_player.h"
 #include "pc/network/sync_object.h"
 #include "game/interaction.h"
+#include "game/obj_behaviors.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -369,6 +370,59 @@ static void test_coin_formation(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=goomba (in BOB, two consoles linked, n64/tools/link_test.sh): a goomba's owner's moves
+ * show on the other console, and when it's squished there, it dies on the other. The goomba is the one with
+ * the lowest sync ID, the same on both. The joining console's Mario stands 400 units from it, so that console
+ * owns it (the nearer player's does) and, 80 frames later, squishes it as a stomp would (its attack status).
+ * The host's Mario stays at the start, nearly 4000 units away: its copy of the goomba is too far to run
+ * (vanilla's rule), so only the network moves it or ends it. Both log the goomba as their console has it
+ * (by its sync ID) every 30 frames. */
+static struct Object *goomba_by_sync_id(u32 syncId) {
+    struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvGoomba))];
+    struct Object *found = NULL;
+    for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+        struct Object *g = (struct Object *) n;
+        if (!obj_has_behavior(g, bhvGoomba) || g->oSyncID == 0) { continue; }
+        if (syncId != 0 ? g->oSyncID == syncId : (found == NULL || g->oSyncID < found->oSyncID)) { found = g; }
+    }
+    return found;
+}
+
+static void squish_goomba(OSContPad *pad, u32 t) {
+    static u32 sSyncId;
+    static bool sGone;
+    struct MarioState *m = &gMarioStates[0];
+    struct MarioState *other = &gMarioStates[1];
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 250) {
+        struct Object *g = goomba_by_sync_id(0);
+        if (g == NULL) { printf("autoplay: goomba: none\n"); return; }
+        sSyncId = g->oSyncID;
+        if (!host) {
+            vec3f_set(m->pos, g->oPosX + 400.0f, g->oPosY + 100.0f, g->oPosZ);
+            set_mario_action(m, ACT_FREEFALL, 0);
+        }
+    }
+    if (sSyncId == 0 || sGone) { return; }
+    struct Object *g = goomba_by_sync_id(sSyncId);
+    if (g == NULL) {
+        printf("autoplay: goomba %u: frame %u (t %u): gone\n", sSyncId, gGlobalTimer, t);
+        sGone = TRUE;
+        return;
+    }
+    if (!host && t == 330) {
+        g->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED | ATTACK_FROM_ABOVE;
+        printf("autoplay: goomba %u: frame %u (t %u): squished\n", sSyncId, gGlobalTimer, t);
+    }
+    if (t % 30 == 0) {
+        printf("autoplay: goomba %u: frame %u (t %u): action %d, at %d %d %d, owned %d; Marios %d and %d away\n",
+               sSyncId, gGlobalTimer, t, g->oAction, (s32) g->oPosX, (s32) g->oPosY, (s32) g->oPosZ,
+               sync_object_is_owned_locally(sSyncId), (s32) player_distance(m, g), (s32) player_distance(other, g));
+    }
+}
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions). */
 static void do_in_course(void) {
@@ -416,6 +470,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_coins
     if (t >= 240) { test_coin_formation(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_goomba
+    if (t >= 240) { squish_goomba(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */

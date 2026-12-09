@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""relay.py SYMS PORT_HOST PORT_JOIN [SECONDS]: two consoles' link in Ares, on one computer.
+
+Each console is an Ares instance with its debug server on (DebugServer/Enabled, DebugServer/Port, and
+Input/Defocus=Allow so the one in the background keeps going). The relay finds each console's mailbox
+(n64/src/link_ares.c, its symbol gN64LinkMailbox in SYMS, the build's `nm -n`), tells the first console to
+host and the second to join once each has set its mailbox up, and moves every datagram one console sends
+into the other's incoming ring, through Ares's debugger, while both run. It prints what it moves every
+second: datagrams and bytes each way, and the packets by coopdx's type (src/pc/network/packets/packet.h),
+whose first byte the console's uncompressed packets are."""
+import collections
+import socket
+import struct
+import sys
+import time
+
+MAGIC = 0x434C4E4B
+RING = 0x4000
+HEADER = 32  # magic, role, outHead, outTail, inHead, inTail, unused[2]
+ROLE_HOST, ROLE_JOIN = 1, 2
+CHUNK = 0x800  # bytes a debugger request reads or writes
+
+
+class Gdb:
+    """Ares's debug server: requests answered while the console runs (after 'c')."""
+
+    def __init__(self, port):
+        deadline = time.time() + 30
+        while True:
+            try:
+                self.sock = socket.create_connection(("::1", port), timeout=10)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.2)
+        self.pending = b""
+        self.stopped = False
+        self.sock.sendall(b"+")  # Ares wants GDB's opening: an ack, then qSupported
+        self.request("qSupported:swbreak+")
+        self.resume()
+
+    def resume(self):
+        """Ares halts the emulation when a client connects; 'c' resumes it, unanswered (Ares still answers
+        reads and writes while it runs). Before the console has powered on, Ares answers 'c' at once with a
+        stop and stays halted: so 'c' again until one goes unanswered (as sm64-splitscreen-online's app)."""
+        while True:
+            self.sock.sendall(self.packet("c"))
+            self.sock.settimeout(0.3)
+            try:
+                self.reply()
+            except socket.timeout:
+                break
+            finally:
+                self.sock.settimeout(10)
+            time.sleep(0.2)
+        self.stopped = False
+
+    @staticmethod
+    def packet(body):
+        return f"${body}#{sum(body.encode()) % 256:02x}".encode()
+
+    def reply(self):
+        while True:
+            s = self.pending.find(b"$")
+            e = self.pending.find(b"#", s)
+            if s >= 0 and e >= 0 and len(self.pending) >= e + 3:
+                reply = self.pending[s + 1:e].decode()
+                self.pending = self.pending[e + 3:]
+                self.sock.sendall(b"+")
+                return reply
+            data = self.sock.recv(65536)
+            if not data:
+                raise ConnectionError("Ares closed the debug connection")
+            self.pending += data
+
+    def request(self, body):
+        self.sock.sendall(self.packet(body))
+        while True:
+            reply = self.reply()
+            if reply[:1] not in ("S", "T"):
+                return reply
+            self.stopped = True  # the console halted: the answer to 'c', resumed after this request
+
+    def read(self, addr, n):
+        out = b""
+        while len(out) < n:
+            k = min(CHUNK, n - len(out))
+            out += bytes.fromhex(self.request(f"m{addr + len(out):x},{k:x}"))
+        return out
+
+    def write(self, addr, data):
+        for i in range(0, len(data), CHUNK):
+            part = data[i:i + CHUNK]
+            if self.request(f"M{addr + i:x},{len(part):x}:{part.hex()}") != "OK":
+                raise RuntimeError(f"write at {addr + i:08x} failed")
+
+
+class Console:
+    def __init__(self, name, port, base, role):
+        self.name, self.gdb, self.base, self.role = name, Gdb(port), base, role
+        self.out = self.base + HEADER
+        self.inn = self.out + RING
+        self.ready = False
+        self.out_tail = self.in_head = 0
+        self.to_console = collections.deque()  # datagrams for this console, waiting for room
+
+    def ring_read(self, ring, start, n):
+        at = start % RING
+        first = min(n, RING - at)
+        return self.gdb.read(ring + at, first) + (self.gdb.read(ring, n - first) if n > first else b"")
+
+    def ring_write(self, ring, start, data):
+        at = start % RING
+        first = min(len(data), RING - at)
+        self.gdb.write(ring + at, data[:first])
+        if len(data) > first:
+            self.gdb.write(ring, data[first:])
+
+    def exchange(self):
+        """The console's new datagrams; then as many of those waiting for it as its ring has room for."""
+        if self.gdb.stopped:
+            self.gdb.resume()
+        magic, _role, out_head, out_tail, in_head, in_tail = struct.unpack(">6I", self.gdb.read(self.base, 24))
+        if magic != MAGIC:
+            self.ready = False
+            return []
+        if not self.ready:  # set up (again: a reset console starts its rings over)
+            self.ready = True
+            self.out_tail, self.in_head = out_tail, in_head
+            self.to_console.clear()
+            self.gdb.write(self.base + 4, struct.pack(">I", self.role))
+            print(f"relay: {self.name}: ready, told to {'host' if self.role == ROLE_HOST else 'join'}", flush=True)
+        sent = []
+        if out_head != self.out_tail:
+            data = self.ring_read(self.out, self.out_tail, (out_head - self.out_tail) % 2**32)
+            i = 0
+            while i + 2 <= len(data):
+                n = data[i] << 8 | data[i + 1]
+                sent.append(data[i + 2:i + 2 + n])
+                i += 2 + n
+            self.out_tail = out_head
+            self.gdb.write(self.base + 12, struct.pack(">I", self.out_tail))
+        written = b""
+        while self.to_console:
+            d = self.to_console[0]
+            if RING - ((self.in_head - in_tail) % 2**32) - len(written) < 2 + len(d):
+                break
+            written += struct.pack(">H", len(d)) + d
+            self.to_console.popleft()
+        if written:
+            self.ring_write(self.inn, self.in_head, written)
+            self.in_head = (self.in_head + len(written)) % 2**32
+            self.gdb.write(self.base + 16, struct.pack(">I", self.in_head))
+        return sent
+
+
+def main():
+    syms, port_host, port_join = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    seconds = float(sys.argv[4]) if len(sys.argv) > 4 else float("inf")
+    base = None
+    for line in open(syms):
+        p = line.split()
+        if len(p) == 3 and p[2] == "gN64LinkMailbox":
+            base = (int(p[0], 16) & 0x1FFFFFFF) | 0xA0000000  # uncached, as the console writes it
+    if base is None:
+        sys.exit(f"relay: no gN64LinkMailbox in {syms}")
+    host = Console("host", port_host, base, ROLE_HOST)
+    join = Console("join", port_join, base, ROLE_JOIN)
+    pairs = ((host, join), (join, host))
+    counts = {c.name: [0, 0, collections.Counter()] for c in (host, join)}
+    start = last = time.time()
+    while time.time() - start < seconds:
+        try:
+            for src, dst in pairs:
+                for d in src.exchange():
+                    dst.to_console.append(d)
+                    c = counts[src.name]
+                    c[0] += 1
+                    c[1] += len(d)
+                    c[2][d[0] if d else -1] += 1
+        except (OSError, ConnectionError) as e:  # an Ares closed
+            print(f"relay: {e}", flush=True)
+            break
+        now = time.time()
+        if now - last >= 1:
+            for name, (n, b, types) in counts.items():
+                if n:
+                    kinds = " ".join(f"{t}:{k}" for t, k in sorted(types.items()))
+                    print(f"relay: {now - start:6.1f}s {name} sent {n} ({b} bytes): {kinds}", flush=True)
+            counts = {c.name: [0, 0, collections.Counter()] for c in (host, join)}
+            last = now
+        time.sleep(0.002)
+
+
+main()
