@@ -126,6 +126,16 @@ it draws every object's nearest level of detail at any distance (ProcessLODs). I
 state changes a frame the courses are within half again of vanilla's now (from two to three times), in
 triangles still a quarter to three quarters more (DDD the most).
 
+Then, from comparing each course's objects in both builds (`objdiff.py`, its census) and the CPU's functions
+(`aresprof.py`, sampling Ares through its debugger, for any ROM): fish schools and cannons as vanilla's (coopdx
+keeps every school from a level's start, and a cannon under every closed lid, drawn); vanilla's view culling
+(coopdx's is a third wider); Mario's levels of detail (vanilla's medium poly body, made each player's colors,
+`n64/tools/mario_lod.py`); floor searches in integers; no timing of each matrix. In Ares the courses' triangles
+a frame are vanilla's now (-5% to +11%), the RSP within 1-3 ms of vanilla's, and the CPU's drawing 2-4 ms more.
+Still coopdx's: the synced objects it spawns at a level's start that vanilla spawns near Mario (goombas,
+Bub, chain chomp's chain, LLL's bridge platforms and flames, TTM's clouds, BitDW's platforms): spawning them
+near a player would need coopdx's network spawning, so their ids agree between consoles.
+
 ## How the console build works
 
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
