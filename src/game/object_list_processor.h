@@ -24,7 +24,7 @@
  * The maximum number of objects that can be loaded at once.
  */
 #ifdef TARGET_N64
-#define OBJECT_POOL_CAPACITY 240 // vanilla's: the console's memory
+#define OBJECT_POOL_CAPACITY 300 // vanilla's 240, and room for coopdx's players: three in RR filled 240
 #else
 #define OBJECT_POOL_CAPACITY 1200
 #endif

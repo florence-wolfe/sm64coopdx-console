@@ -287,10 +287,10 @@ Open:
   memory stalls on scene graph nodes and objects: the scene graph's walk and matrices, shadows (a floor
   search and vertices for each, 20% of drawing), object updates, `find_floor`. A frame's gfx pool is
   192 KB, twice the most a course used in the tour (DDD's 97 KB).
-- The object pool is vanilla's 240: what spawns past it doesn't (no hang; an unimportant object, a
-  particle, is unloaded first if there's one). RR peaks at 171 alone, but with three players spread out
-  (falling, bubbled) at 239, its coin formations' coins most of it (coopdx spawns a formation's coins for
-  any player near it), and coins went unspawned; anything could, a red coin star among them.
+- The object pool holds 300 (vanilla's 240; 1.6 KB each): what spawns past it doesn't (no hang; an
+  unimportant object, a particle, is unloaded first if there's one). RR peaks at 171 alone; with three
+  players spread out (falling, bubbled), 240 filled, mostly with coin formations' coins (coopdx spawns a
+  formation's coins for any player near it), and coins went unspawned (some 246 wanted).
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
 - The Rumble Pak is untested, and the file select (the game starts in file 1).
@@ -349,7 +349,7 @@ Open:
   fonts 14 KB), and its panels 3-10 KB of heap while open. The heap's headroom at the courses' peaks was
   160 KB before DJUI; the link now leaves out the code and data nothing uses (`--gc-sections`, 42 KB:
   coopdx's for its PC menus and Lua mods, vanilla's unused) and the course and act names mods replace
-  aren't kept (a 112 KB table), 154 KB more heap. A second player adds a few KB of packets. Left: the
+  aren't kept (a 112 KB table), 154 KB more heap, of which 98 KB went to 60 more objects. A second player adds a few KB of packets. Left: the
   removed sync IDs, and the audio's 151 sequence channels (coopdx's; vanilla's 48 for its three sequence
   players), 31 KB.
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
