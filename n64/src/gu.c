@@ -43,14 +43,13 @@ static void to_fixed(Mtx_Fixed *dst, float mf[4][4]) {
  * memory. Returns its physical address, for the RSP. A matrix loaded again in the same frame gets the
  * copy it got the first time: remembered by its address and a checksum of its floats, so one changed in
  * place is copied again. */
-u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles;
+u32 gMtxFixedCalls, gMtxFixedConverted; /* for the log (n64/src/frame.c) */
 
 #define MEMO_SIZE 1024 /* a power of 2 */
 static struct { u32 src, frame, sum, dst; } sMemo[MEMO_SIZE];
 
 uintptr_t n64_mtx_fixed(uintptr_t mtx) {
     extern u32 gN64Frame; /* n64/src/frame.c */
-    u32 start = osGetCount();
     gMtxFixedCalls++;
     Mtx *src = (Mtx *) (mtx | 0x80000000);
     u32 sum = 0;
@@ -59,7 +58,6 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
     for (s32 probe = 0; probe < 8; probe++, slot = (slot + 1) & (MEMO_SIZE - 1)) {
         if (sMemo[slot].frame != gN64Frame) { break; } /* free this frame */
         if (sMemo[slot].src == (u32) src && sMemo[slot].sum == sum) {
-            gMtxFixedCycles += osGetCount() - start;
             return sMemo[slot].dst;
         }
     }
@@ -72,7 +70,6 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
         sMemo[slot].sum = sum;
         sMemo[slot].dst = VIRTUAL_TO_PHYSICAL(dst);
     }
-    gMtxFixedCycles += osGetCount() - start;
     return VIRTUAL_TO_PHYSICAL(dst);
 }
 
@@ -80,10 +77,8 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
  * nodes get (src/game/rendering_graph_node.c), made once from the matrix stack instead of a float copy
  * converted at each load. Typed Mtx, as coopdx's pointers to it are, but nothing reads it as floats. */
 Mtx *n64_mtx_fixed_from(float mf[4][4]) {
-    u32 start = osGetCount();
     Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
     to_fixed(dst, mf);
     gMtxFixedConverted++;
-    gMtxFixedCycles += osGetCount() - start;
     return (Mtx *) dst;
 }

@@ -62,7 +62,7 @@ void debug_context_end(enum DebugContext ctx) {
 bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sContextDepth[ctx] > 0; }
 
 static void frame_stats(void) {
-    extern u32 gMtxFixedCalls, gMtxFixedConverted, gMtxFixedCycles, gFpuEmulated, gHeapUsed;
+    extern u32 gMtxFixedCalls, gMtxFixedConverted, gFpuEmulated, gHeapUsed;
     extern s16 gCurrLevelNum, gCurrAreaIndex;
     u32 now = osGetCount();
     if (sFrameStart != 0) { sFrameCycles += now - sFrameStart; }
@@ -76,11 +76,11 @@ static void frame_stats(void) {
         extern u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles; /* src/game/main.c */
         extern u32 gN64AudioTasksDropped;
         extern u32 gN64RdpClock, gN64RdpPipe, gN64RdpTmem, gN64RdpBuffer; /* src/game/main.c, 62.5 MHz */
-        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies, %u us), "
+        printf("frames: %u us/frame: logic %u, draw %u, patch %u, display %u (mtx %u calls, %u copies), "
                "rsp+rdp %u (rsp %u), audio task %u; fpu %u, heap %u, gfx %u; level %d area %d\n",
                sFrameCycles / 60 / 47, logic / 60 / 47, (gN64ScriptCycles - logic) / 60 / 47,
                sPatchCycles / 60 / 47, (gN64DisplayCycles - sPatchCycles) / 60 / 47, gMtxFixedCalls / 60,
-               gMtxFixedConverted / 60, gMtxFixedCycles / 60 / 47, gN64GfxTaskCycles / 60 / 47,
+               gMtxFixedConverted / 60, gN64GfxTaskCycles / 60 / 47,
                gN64GfxRspCycles / 60 / 47, gN64AudioTaskCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak,
                gCurrLevelNum, gCurrAreaIndex);
         printf("rcp: us/frame: rdp clock %u, pipe %u, tmem %u, buffer %u; audio dry %u, late %u, full %u, "
@@ -95,7 +95,7 @@ static void frame_stats(void) {
         gN64RdpClock = gN64RdpPipe = gN64RdpTmem = gN64RdpBuffer = 0;
         gN64GfxTaskCycles = gN64GfxRspCycles = gN64AudioTaskCycles = 0;
         gN64AudioDry = gN64AudioLate = gN64AudioFull = gN64AudioDmaLate = gN64AudioTasksDropped = 0;
-        sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = gMtxFixedCycles = sGfxPeak = 0;
+        sFrames = sFrameCycles = sPatchCycles = gMtxFixedCalls = gMtxFixedConverted = sGfxPeak = 0;
         gN64ScriptCycles = gN64DisplayCycles = sContextCycles[CTX_LEVEL_SCRIPT] = 0;
     }
 }
