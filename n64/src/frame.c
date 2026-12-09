@@ -65,6 +65,32 @@ void debug_context_end(enum DebugContext ctx) {
 }
 bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sContextDepth[ctx] > 0; }
 
+/* The game's and the sound's threads' stacks, filled with a mark before they start (src/game/main.c): the
+ * deepest each has gone is where the mark ends, logged when it grows. A stack that has gone past its end
+ * shows as all of it used, and below it are the RSP's display list stack and its yield buffer
+ * (src/buffers/buffers.c). */
+#define STACK_MARK 0x57AC57AC
+void n64_stack_mark(u8 *stack, u32 size) {
+    for (u32 *w = (u32 *) stack; w < (u32 *) (stack + size); w++) { *w = STACK_MARK; }
+}
+
+u32 n64_stack_used(u8 *stack, u32 size) {
+    u32 *w = (u32 *) stack;
+    while (w < (u32 *) (stack + size) && *w == STACK_MARK) { w++; }
+    return stack + size - (u8 *) w;
+}
+
+static void stack_stats(void) {
+    extern u8 gThread4Stack[], gThread5Stack[]; /* src/buffers/buffers.c */
+    static u32 sGame, sSound;
+    u32 game = n64_stack_used(gThread5Stack, 0x2000), sound = n64_stack_used(gThread4Stack, 0x2000);
+    if (game > sGame || sound > sSound) {
+        printf("stack: the game thread's deepest %u bytes of 8192, the sound thread's %u\n", game, sound);
+        sGame = game;
+        sSound = sound;
+    }
+}
+
 static void frame_stats(void) {
     extern u32 gMtxFixedCalls, gMtxFixedConverted, gFpuEmulated, gHeapUsed;
     extern s16 gCurrLevelNum, gCurrAreaIndex;
@@ -79,6 +105,7 @@ static void frame_stats(void) {
     }
     sFrameStart = now;
     if (++sFrames == 60) {
+        stack_stats();
         u32 logic = sContextCycles[CTX_LEVEL_SCRIPT];
         extern u32 gN64GfxTaskCycles, gN64GfxRspCycles, gN64AudioTaskCycles; /* src/game/main.c */
         extern u32 gN64AudioTasksDropped;

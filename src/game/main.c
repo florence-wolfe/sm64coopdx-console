@@ -387,6 +387,11 @@ void thread3_main(UNUSED void *arg) {
     setup_mesg_queues();
     load_engine_code_segment();
 
+#ifdef TARGET_N64
+    void n64_stack_mark(u8 *stack, u32 size); /* n64/src/frame.c: how deep the threads go, in the log */
+    n64_stack_mark(gThread4Stack, 0x2000);
+    n64_stack_mark(gThread5Stack, 0x2000);
+#endif
     create_thread(&gSoundThread, 4, thread4_sound, NULL, gThread4Stack + 0x2000, 20);
     osStartThread(&gSoundThread);
 

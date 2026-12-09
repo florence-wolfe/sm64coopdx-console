@@ -84,6 +84,10 @@ static void report_hang(void) {
             n64_report_callers((u32) t->context.sp);
         }
     }
+    extern u8 gThread4Stack[], gThread5Stack[];
+    u32 n64_stack_used(u8 *stack, u32 size); /* n64/src/frame.c */
+    n64_report("stacks: the game thread's deepest %u bytes of 8192, the sound thread's %u",
+               n64_stack_used(gThread5Stack, 0x2000), n64_stack_used(gThread4Stack, 0x2000));
     /* the RDP's commands (8 bytes each) up to where it's reading, and the next */
     u32 current = RCP_REG(DPC_CURRENT) & ~7;
     for (u32 at = current - 48; at < current + 16; at += 8) {

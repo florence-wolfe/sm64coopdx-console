@@ -120,7 +120,11 @@ fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't m
 and a red coin, then the host beats King Bob-omb (from beside him, so its console owns him) and collects
 his star, which takes it out of the course; at the course's end each console checks the coins gone, the
 star in its save and its count, the host gone and the others still there, and logs its coin count, which
-`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish). Ares's CPU
+`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish).
+`N64_AUTOPLAY_DO=leave` (likewise, `checks.py`) has players leave as coopdx's do (`network_shutdown`): the
+third once it sees all three, the host when it sees the third gone, which ends the second's game too; each
+console checks it's alone in a game of its own, on its own save, and the first two that they saw the third
+go. Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
@@ -279,15 +283,18 @@ Open:
   need coopdx's network spawning for.
 - **The freeze after King Bob-omb's star, and the flash of the hang report, on a console**: not seen
   since the sound's DMAs were fixed. A level's load is 0.5-0.6 seconds on a console.
-- **Sound hangs Ares now and then.** About once in two to four full tours of the test build (more
-  often with the profiler), the RSP stops finishing its tasks while the graphics task yields to an
-  audio one: the audio task runs wild (its microcode walks past its command list) or the graphics task
-  stays mid-yield. Never without sound, which never yields. Ruled out: the scheduler (every audio task
-  starts one vblank after it's sent, none on a running RSP or a list being written), the microcode
-  images, the command lists' ranges, the cache writebacks, the boot. The graphics task takes 20-40 ms
-  here, so it yields at nearly every vblank, where vanilla's rarely do; whether a console does this
-  too isn't known. Not yielding (audio after graphics) would avoid it, at the risk of late audio in
-  the heaviest views.
+- **Sound hangs Ares now and then.** Rare in the tour, but each of three profiler tours (`N64_PROFILE=1`,
+  Mario, Luigi and Toad, December 2026) hung, at frames 193 to 16,374, and a ROM hangs at the same frame
+  each run. Always the same: the RSP in the graphics task with a yield asked for, and the RDP 8 bytes past
+  its end, having run the frame's last commands, a scissor and the full sync, with its end at that full
+  sync. Fast3D (`rsp/fast3d.s` in the decomp) sends each RDP command as it comes and waits to send one
+  until the RDP isn't reading where it goes, and Ares runs the RDP's commands within the write of their
+  end (its `rdp/io.cpp`), so the frame's end ran, and then Fast3D sent the scissor again (its end back to
+  the full sync) and waits forever to send the full sync again: as if resumed from a yield's saved state
+  older than where it was. Why isn't known. Not it: the game thread's stack (6.8 of 8 KB at most, now in
+  the log and the hang report), the RDP's counters cleared at each task's start, the yield buffer's cache
+  lines (shared with nothing), the scheduler (vanilla's). Whether a console does it isn't known either.
+  Not yielding (audio after graphics) would avoid it, at the risk of late audio in the heaviest views.
 - **The courses' frame rate.** Alone, the fps test (December 2026) has the ten slowest courses' opening
   views at 29-30 fps. Before the fixes below, in the tour, in Ares, with sound: the castle 29 fps on
   average; BOB, WF, CCM, DDD and TTM 24, JRB, LLL, WDW, THI and RR 25-26, the rest 28-30. The heavy views are each
@@ -355,7 +362,7 @@ Open:
   on the console (`n64/src/link_sc64.c`, datagrams over USB; the app's half is written) and a console
   test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
-- **Untested**: leaving a game (a kick, the host gone: back to a game of one's own), packet loss and latency
+- **Untested**: a kick, a console gone without leaving (the link's `LINK_PEER_GONE`), packet loss and latency
   (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
   memory).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table

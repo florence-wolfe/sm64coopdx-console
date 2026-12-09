@@ -187,6 +187,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1400 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
+#elif defined(N64_AUTOPLAY_DO_leave)
+#define COURSE_FRAMES 1500 /* its steps, the others' far into theirs */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -630,6 +632,48 @@ static void coop_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=leave (in BOB, three consoles linked, n64/tools/link_test.sh; n64/tools/checks.py checks
+ * the logs): players leaving a game, as coopdx has them (src/pc/network/network.c's network_shutdown, the
+ * console's: n64/src/net.c). Steps that wait for what the others did, the consoles' frames being apart: the
+ * third player leaves once it sees all three; the host leaves 120 frames after it sees the third gone, which
+ * ends the second's game too. Each console, back in a game of its own, checks it's alone in it, on its own
+ * save, and that the first two saw the third leave. A console's part is its player's place when it first
+ * sees all three (in a game of its own, after, it's the first). */
+static void leave_steps(OSContPad *pad, u32 t) {
+    extern u8 *gOverrideEeprom; /* n64/src/net.c */
+    static bool sThreeSeen, sThirdGone, sLeft;
+    static u32 sThirdGoneAt;
+    static u8 sPlayer;
+    u8 count = network_player_connected_count();
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (!sLeft && !sThreeSeen && count == 3) {
+        sThreeSeen = TRUE;
+        sPlayer = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    }
+    if (!sLeft && sThreeSeen && count == 2 && !sThirdGone) {
+        sThirdGone = TRUE;
+        sThirdGoneAt = t;
+        printf("autoplay: leave: the third player gone, frame %u\n", gGlobalTimer);
+    }
+    if (!sLeft && sThreeSeen && ((sPlayer == 2 && t >= 300) || (sPlayer == 0 && sThirdGone && t >= sThirdGoneAt + 120))) {
+        printf("autoplay: leave: player %u leaves, frame %u\n", sPlayer, gGlobalTimer);
+        network_shutdown(true, false, false, false);
+        sLeft = TRUE;
+    }
+    if (t % 120 == 0) {
+        printf("autoplay: leave: frame %u: players %u, network type %d, level %d, joined save %d\n", gGlobalTimer, count,
+               gNetworkType, gCurrLevelNum, gOverrideEeprom != NULL);
+    }
+    if (t == 1400) {
+        check(sThreeSeen, "saw all three", 0);
+        check(gNetworkType == NT_SERVER && count == 1, "alone in a game of its own", count);
+        check(gOverrideEeprom == NULL, "on its own save", 0);
+        if (sPlayer != 2) { check(sThirdGone, "saw the third leave", 0); }
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
@@ -728,6 +772,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_coop
     if (t >= 240) { coop_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_leave
+    if (t >= 240) { leave_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_fps
     if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }
