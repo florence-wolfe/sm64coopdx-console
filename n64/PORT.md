@@ -368,8 +368,10 @@ Open:
   (each glyph is a tile load and a quad; the frame's gfx pool peaked at 126 KB with three players and the
   player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where
   they didn't (the player list's rows, the centered theme's panel width).
-- **Untriaged**: coopdx's audio heap logs a failed 1440-byte allocation at boot (`Tried to alloc 1440
-  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too.
+- coopdx logs its sound allocations that fail as errors (`Tried to alloc 1440 bytes ... (752 free)`,
+  `N64_NETLOG=1` builds), but these are vanilla's: its sample DMA buffers are allocated until the pool is
+  full (vanilla too gets 48 small and 7 of 16 large ones, 119,648 of 120,400 bytes, read from the decomp's
+  ROM in Ares), and a sequence or bank that the persistent pool hasn't room for goes to the temporary one.
 - **Speed with three players** (the target: as close to one player's as can be). The fps test
   (December 2026, Ares, `N64_AUTOPLAY_DO=fps`): alone, each of the ten heavy courses averages 29-30 fps;
   with three players 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21; THI and WF closest, 26-28),
