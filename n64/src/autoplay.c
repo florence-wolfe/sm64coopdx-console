@@ -185,6 +185,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_djui)
 #define COURSE_FRAMES 1400 /* its steps */
+#elif defined(N64_AUTOPLAY_DO_coop)
+#define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -528,6 +530,106 @@ static void djui_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=coop (in BOB, consoles linked, n64/tools/link_test.sh; n64/tools/checks.py checks the
+ * logs): what players share. The second player (global index 1) collects the yellow coin nearest the start
+ * and the third the red coin nearest it; then the host goes to King Bob-omb, which makes its console his
+ * owner (the nearest player's), beats him and collects his star, which takes it out of the course (the
+ * star's exit, the host's setting). At the course's end (the consoles' frames apart: the others join later),
+ * each console checks what it sees: both coins gone, the star in its save and its count, the host gone from
+ * BOB and the others still there; and logs its coin count, which every console's must equal (coopdx shares
+ * coins; checks.py compares them). A every 20 frames from the beating on, for dialogs. */
+static struct Object *nearest_object(const BehaviorScript *behavior, Vec3f pos) {
+    struct Object *nearest = NULL;
+    f32 best = 0;
+    for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+        struct ObjectNode *h = &gObjectLists[list];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            struct Object *o = (struct Object *) n;
+            if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || !obj_has_behavior(o, behavior)) { continue; }
+            f32 d = dist_between_object_and_point(o, pos[0], pos[1], pos[2]);
+            if (nearest == NULL || d < best) { nearest = o; best = d; }
+        }
+    }
+    return nearest;
+}
+
+/* whether an object of the behavior is still where one was */
+static bool object_at(const BehaviorScript *behavior, Vec3f pos) {
+    struct Object *o = nearest_object(behavior, pos);
+    return o != NULL && dist_between_object_and_point(o, pos[0], pos[1], pos[2]) < 50.0f;
+}
+
+static void check(bool ok, const char *what, s32 value) {
+    printf("autoplay: check %s: %s (%d)\n", what, ok ? "ok" : "FAIL", value);
+}
+
+/* a value every console's must equal (checks.py) */
+static void check_same(const char *what, s32 value) {
+    printf("autoplay: same %s: %d\n", what, value);
+}
+
+static void coop_steps(OSContPad *pad, u32 t) {
+    static Vec3f sStart, sCoin, sRedCoin;
+    static struct Object *sKing;
+    static bool sOnStar;
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    pad->button = t >= 420 && gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 250) {
+        vec3f_copy(sStart, m->pos);
+        struct Object *coin = nearest_object(bhvYellowCoin, sStart), *red = nearest_object(bhvRedCoin, sStart);
+        if (coin != NULL) { vec3f_set(sCoin, coin->oPosX, coin->oPosY, coin->oPosZ); }
+        if (red != NULL) { vec3f_set(sRedCoin, red->oPosX, red->oPosY, red->oPosZ); }
+        printf("autoplay: coop: player %u; yellow coin at %d %d %d, red coin at %d %d %d\n", player, (s32) sCoin[0],
+               (s32) sCoin[1], (s32) sCoin[2], (s32) sRedCoin[0], (s32) sRedCoin[1], (s32) sRedCoin[2]);
+    }
+    if ((t == 300 && player == 1) || (t == 320 && player == 2)) {
+        vec3f_copy(m->pos, player == 1 ? sCoin : sRedCoin);
+        set_mario_action(m, ACT_FREEFALL, 0);
+        printf("autoplay: coop: onto the %s coin, frame %u\n", player == 1 ? "yellow" : "red", gGlobalTimer);
+    }
+    if (player == 0 && t == 380) {
+        sKing = find_object(bhvKingBobomb);
+        if (sKing == NULL) { printf("autoplay: coop: no King Bob-omb\n"); }
+        if (sKing != NULL) {
+            vec3f_set(m->pos, sKing->oPosX + 200.0f, sKing->oPosY, sKing->oPosZ);
+            set_mario_action(m, ACT_IDLE, 0);
+        }
+    }
+    if (player == 0 && t == 420 && sKing != NULL) {
+        printf("autoplay: coop: King Bob-omb beaten, owned here %d, frame %u\n",
+               sync_object_is_owned_locally(sKing->oSyncID), gGlobalTimer);
+        sKing->oAction = 7;
+    }
+    struct Object *star = player == 0 && t > 420 && !sOnStar ? find_object(bhvStarSpawnCoordinates) : NULL;
+    if (star != NULL && star->oAction == 3 && star->oTimer > 20) {
+        vec3f_set(m->pos, star->oPosX, star->oPosY - 50.0f, star->oPosZ);
+        sOnStar = TRUE;
+        printf("autoplay: coop: onto the star, frame %u\n", gGlobalTimer);
+    }
+    if (t >= 380 && t % 60 == 0) {
+        printf("autoplay: coop: frame %u: level %d, play mode %d, action %08x, coins %d, stars %d\n", gGlobalTimer,
+               gCurrLevelNum, sCurrPlayMode, m->action, m->numCoins, m->numStars);
+    }
+    if (t == 1300) {
+        if (gCurrLevelNum == LEVEL_BOB) {
+            check(!object_at(bhvYellowCoin, sCoin), "yellow coin gone", 0);
+            check(!object_at(bhvRedCoin, sRedCoin), "red coin gone", 0);
+        }
+        check_same("coins", m->numCoins);
+        u32 flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
+        check(flags & 1, "star saved", flags);
+        check(m->numStars >= 1, "stars counted", m->numStars);
+        if (player == 0) {
+            check(gCurrLevelNum != LEVEL_BOB, "collector left the course", gCurrLevelNum);
+        } else {
+            check(gCurrLevelNum == LEVEL_BOB, "others stayed in it", gCurrLevelNum);
+        }
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
@@ -623,6 +725,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_coop
+    if (t >= 240) { coop_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_fps
     if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }

@@ -115,7 +115,12 @@ should see the others' once they leave the editor) and cap (in hand after Z, bac
 WDW, TTM, THI and RR, the tour's slowest) measures the frame rate in each course's heaviest views, its first
 seconds with the whole course in sight, the camera turned all around, every player running in circles in
 the host's sight; `n64/tools/fps_check.py OUTDIR` fails a run where a console's course averages under 27
-fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't measure a course. Ares's CPU
+fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't measure a course.
+`N64_AUTOPLAY_DO=coop` (in BOB, likewise) checks what players share: the second and third collect a yellow
+and a red coin, then the host beats King Bob-omb (from beside him, so its console owns him) and collects
+his star, which takes it out of the course; at the course's end each console checks the coins gone, the
+star in its save and its count, the host gone and the others still there, and logs its coin count, which
+`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish). Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
@@ -350,8 +355,7 @@ Open:
   on the console (`n64/src/link_sc64.c`, datagrams over USB; the app's half is written) and a console
   test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
-- **Untested**: leaving a game (a kick, the host gone: back to a game of one's own), stars and coins
-  collected with two players, one player changing level while the other stays, packet loss and latency
+- **Untested**: leaving a game (a kick, the host gone: back to a game of one's own), packet loss and latency
   (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
   memory).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
