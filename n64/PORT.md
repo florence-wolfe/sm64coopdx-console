@@ -105,22 +105,26 @@ of the other, count what each frame's display list gives the RSP (`n64/src/dlcou
 `n64/tools/dlsum.py OURS VANILLA` sets the courses side by side, `n64/tools/dltop.py LOG SYMS LEVEL` names a
 course's lists that change the most state. Counts don't depend on timing: Ares is enough.
 
-On a console, December 2026 (ms a frame, vanilla / this port):
+On a console, December 2026, the same path in both (ms a frame, vanilla / this port, after the fixes below):
 
 | Course | fps | Logic | Drawing | RSP | RSP + RDP | TMEM |
 |---|---|---|---|---|---|---|
-| BOB | 28.9 / 23.4 | 7.9 / 15.6 | 11.0 / 15.6 | 20.4 / 28.6 | 21.4 / 29.1 | 1.5 / 2.6 |
-| WF | 28.4 / 25.0 | 7.3 / 9.1 | 9.9 / 19.9 | 14.6 / 23.0 | 18.8 / 26.9 | 1.3 / 2.4 |
-| CCM | 29.1 / 25.8 | 6.0 / 7.7 | 10.0 / 18.0 | 18.1 / 25.2 | 20.7 / 26.2 | 1.2 / 2.2 |
-| LLL | 28.9 / 24.8 | 7.1 / 10.3 | 8.6 / 16.5 | 13.0 / 20.7 | 17.6 / 24.2 | 1.1 / 2.1 |
-| DDD | 28.6 / 22.2 | 5.1 / 11.9 | 9.6 / 20.7 | 13.9 / 26.0 | 20.4 / 34.4 | 1.4 / 3.6 |
-| TTM | 28.3 / 24.1 | 7.4 / 13.5 | 10.6 / 17.4 | 14.6 / 25.1 | 18.4 / 26.5 | 0.9 / 2.3 |
-| BitDW | 30.0 / 29.9 | 4.2 / 7.5 | 6.2 / 12.0 | 11.6 / 14.3 | 12.9 / 15.6 | 0.6 / 1.3 |
-| Castle | 30.0 / 30.0 | 4.0 / 4.2 | 7.5 / 6.9 | 11.7 / 13.0 | 18.5 / 21.0 | 0.6 / 0.7 |
+| BOB | 28.9 / 25.3 | 7.3 / 11.0 | 10.8 / 15.1 | 20.3 / 27.4 | 21.4 / 27.9 | 1.4 / 2.3 |
+| WF | 28.4 / 29.8 | 7.4 / 7.6 | 10.1 / 12.5 | 14.9 / 18.9 | 19.2 / 23.8 | 1.3 / 1.7 |
+| CCM | 29.1 / 29.2 | 5.6 / 5.8 | 11.6 / 13.5 | 18.6 / 22.7 | 21.2 / 24.8 | 1.3 / 1.7 |
+| LLL | 28.9 / 29.7 | 7.0 / 8.9 | 8.2 / 11.3 | 13.5 / 17.5 | 17.7 / 22.6 | 1.1 / 1.7 |
+| DDD | 28.6 / 24.5 | 4.9 / 10.0 | 8.3 / 16.8 | 14.3 / 20.5 | 21.1 / 27.1 | 1.3 / 2.5 |
+| TTM | 28.3 / 28.5 | 7.6 / 9.4 | 10.8 / 14.9 | 15.0 / 20.9 | 18.9 / 23.4 | 1.0 / 1.6 |
+| BitDW | 30.0 / 29.9 | 4.0 / 5.6 | 6.3 / 8.9 | 11.9 / 13.4 | 13.9 / 15.0 | 0.6 / 1.0 |
+| Castle | 30.0 / 29.9 | 3.6 / 4.3 | 8.3 / 6.2 | 11.9 / 13.2 | 19.4 / 20.0 | 0.6 / 0.7 |
 
-The castle is vanilla's; the courses, with their objects, cost more in all of it. In a BOB frame of the
-same triangles and vertices (1830 and 3058 against 1845 and 3094), this port's display list changes the
-RSP's and RDP's state two and a half times as often (combiner, texture, geometry and render mode).
+Before them (a slightly different path), this port ran BOB at 23.4 fps, WF 25.0, CCM 25.8, LLL 24.8, DDD 22.2,
+TTM 24.1. What closed most of it: the master list set its layer's render mode again before every display
+list, not only around those that change it; coopdx keeps every coin formation's coins from a level's start,
+where vanilla spawns them near a player; it runs every hidden object in full (InfiniteRenderDistance); and
+it draws every object's nearest level of detail at any distance (ProcessLODs). In display list calls and
+state changes a frame the courses are within half again of vanilla's now (from two to three times), in
+triangles still a quarter to three quarters more (DDD the most).
 
 ## How the console build works
 
