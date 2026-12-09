@@ -291,7 +291,8 @@ Open:
 
 In Ares, two and three consoles on one computer (December 2026): coopdx's network runs on the console over a
 link to a computer (`n64/src/link.h`; in Ares a mailbox in RAM that `n64/tools/relay.py` moves datagrams
-between, through Ares's debugger). A console hosts a game of its own until its computer has it join
+between, through Ares's debugger, which does a request of exactly 2, 4 or 8 bytes as aligned 2- or 4-byte
+accesses, so the relay and the app split those that aren't aligned). A console hosts a game of its own until its computer has it join
 another's: it sends coopdx's join request, gets the host's save and players, loads the host's level state
 (level, area, spawn info and sync valid), and plays. Both Marios show on both consoles; an object's owner
 (the nearer player's console) runs it and the other follows its packets, and its death reaches the other
@@ -349,9 +350,7 @@ Open:
   player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where
   they didn't (the player list's rows, the centered theme's panel width).
 - **Untriaged**: coopdx's audio heap logs a failed 1440-byte allocation at boot (`Tried to alloc 1440
-  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too. With two or three consoles linked, the
-  host logs packets failing coopdx's hash check (`invalid packet hash!`, tens a minute with three, and a
-  `Failed to decompress!`), and the joined consoles none; before DJUI too.
+  bytes ... (752 free)`, `N64_NETLOG=1` builds), before DJUI too.
 - **Speed with three players** (the target: as close to one player's as can be). In BOB's course
   stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
   heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some

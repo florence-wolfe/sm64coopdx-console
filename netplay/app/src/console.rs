@@ -37,6 +37,20 @@ pub fn mailbox_from_symbols(path: &str) -> std::result::Result<u32, String> {
         .ok_or_else(|| format!("No gN64LinkMailbox in {path}: is it the ROM's `nm -n`?"))
 }
 
+/// A write of `data` at `address` as Ares does it right. Ares does a request of exactly 2, 4 or 8 bytes
+/// as one access of 2 or 4 bytes (8 as two of 4), at the address aligned down to it, so a write of one
+/// that isn't aligned also writes the bytes from there to the address: such a write goes as its first
+/// byte and the rest. (The reads here are of the counters and of windows that start at the mailbox or
+/// end at a ring's end, so any of those sizes is aligned.)
+fn ares_pieces(address: u32, data: &[u8]) -> Vec<(u32, Vec<u8>)> {
+    match data.len() {
+        2 | 4 | 8 if !address.is_multiple_of((data.len() as u32).min(4)) => {
+            vec![(address, data[..1].to_vec()), (address + 1, data[1..].to_vec())]
+        }
+        _ => vec![(address, data.to_vec())],
+    }
+}
+
 pub struct Console {
     gdb: Gdb,
     mailbox: u32,
@@ -112,6 +126,7 @@ impl Console {
                 self.written_counters = counters;
             }
             writes.retain(|(_, data)| !data.is_empty());
+            writes = writes.iter().flat_map(|(a, d)| ares_pieces(*a, d)).collect();
         }
 
         let start = self.out_tail % RING;
@@ -197,6 +212,17 @@ mod tests {
         assert_eq!(mailbox_from_symbols(path.to_str().unwrap()), Ok(0xA02E_AD80));
         std::fs::write(&path, "802ead70 B gSomethingElse\n").unwrap();
         assert!(mailbox_from_symbols(path.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn ares_pieces_keep_unaligned_words_from_ares() {
+        let d: Vec<u8> = (1..=8).collect();
+        assert_eq!(ares_pieces(0x1001, &d), vec![(0x1001, vec![1]), (0x1002, (2..=8).collect())]);
+        assert_eq!(ares_pieces(0x1006, &d[..4]), vec![(0x1006, vec![1]), (0x1007, vec![2, 3, 4])]);
+        assert_eq!(ares_pieces(0x1003, &d[..2]), vec![(0x1003, vec![1]), (0x1004, vec![2])]);
+        assert_eq!(ares_pieces(0x1004, &d), vec![(0x1004, d.clone())]);
+        assert_eq!(ares_pieces(0x1002, &d[..2]), vec![(0x1002, vec![1, 2])]);
+        assert_eq!(ares_pieces(0x1001, &d[..5]), vec![(0x1001, d[..5].to_vec())]);
     }
 
     #[test]

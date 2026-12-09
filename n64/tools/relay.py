@@ -88,18 +88,29 @@ class Gdb:
                 return reply
             self.stopped = True  # the console halted: the answer to 'c', resumed after this request
 
-    def read(self, addr, n):
-        out = b""
-        while len(out) < n:
-            k = min(CHUNK, n - len(out))
-            out += bytes.fromhex(self.request(f"m{addr + len(out):x},{k:x}"))
+    @staticmethod
+    def pieces(addr, n):
+        """The (address, length) requests for n bytes at addr. Ares does a request of exactly 2, 4 or 8 bytes
+        as one access of 2 or 4 bytes (8 as two of 4), at the address aligned down to it: a read of one that
+        isn't aligned gets the bytes from there, and a write also writes the bytes from there to the
+        address. So such a request goes as its first byte and the rest."""
+        out = []
+        while n > 0:
+            k = min(CHUNK, n)
+            if k in (2, 4, 8) and addr % min(k, 4) != 0:
+                k = 1
+            out.append((addr, k))
+            addr, n = addr + k, n - k
         return out
 
+    def read(self, addr, n):
+        return b"".join(bytes.fromhex(self.request(f"m{a:x},{k:x}")) for a, k in self.pieces(addr, n))
+
     def write(self, addr, data):
-        for i in range(0, len(data), CHUNK):
-            part = data[i:i + CHUNK]
-            if self.request(f"M{addr + i:x},{len(part):x}:{part.hex()}") != "OK":
-                raise RuntimeError(f"write at {addr + i:08x} failed")
+        for a, k in self.pieces(addr, len(data)):
+            part = data[a - addr:a - addr + k]
+            if self.request(f"M{a:x},{k:x}:{part.hex()}") != "OK":
+                raise RuntimeError(f"write at {a:08x} failed")
 
 
 class Console:
@@ -169,6 +180,22 @@ class Console:
         return [(peer, d) for peer, d in sent if peer != PEER_COMPUTER]
 
 
+def now_s(start):
+    return f"{time.time() - start:6.1f}s"
+
+
+def hash_ok(d):
+    """coopdx's check of a packet (src/pc/network/packets/packet_read_write.c's packet_check_hash): its bytes
+    XORed into a u32, each at its place in the word (byte i at bits 8 * (i % 4)), equal to the u32 after
+    them, in the sender's order (big-endian, the console's)."""
+    if len(d) < 4:
+        return False
+    h = 0
+    for i, b in enumerate(d[:-4]):
+        h ^= b << (8 * (i % 4))
+    return h == int.from_bytes(d[-4:], "big")
+
+
 def main():
     syms, seconds, ports = sys.argv[1], float(sys.argv[2]), [int(a) for a in sys.argv[3:]]
     base = None
@@ -187,6 +214,9 @@ def main():
         try:
             for k, src in enumerate(consoles):
                 for peer, d in src.exchange():
+                    if not hash_ok(d):
+                        print(f"relay: {now_s(start)} {src.name}: bad hash, {len(d)} bytes to peer {peer}: "
+                              f"{d[:16].hex()}", flush=True)
                     if src is host:  # to the peer it names; the host is the others' peer 0
                         if 1 <= peer <= len(joins):
                             joins[peer - 1].to_console.append((0, d))
