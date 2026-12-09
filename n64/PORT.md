@@ -24,7 +24,11 @@ sync keeps the shared world close.
    then a course with enemies, coins and a star. Console to console
    only, every one running this build: no coopdx on PC in the same game, so the console may play by
    vanilla's rules where coopdx's cost too much (PORT.md's benchmark), as long as the consoles agree.
-4. **What else to bring over** (HORSE, whose stars, the HUD) from sm64-splitscreen-online.
+4. **Lobby, settings and mods** (the current work, December 2026): a 16 kbit EEPROM, with each player's
+   settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
+   the others watching; the room code on the player list; the host's settings and mods, built-in ones in C
+   on coopdx's hook points (Lua's too big for the console), synced to the others; then mods: a personal star
+   count (sm64-splitscreen-online's whose stars), HORSE.
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
 
@@ -142,7 +146,7 @@ and RSP times are a console's and its RDP takes none, so a console can only be s
 `N64_AUTOPLAY=1 N64_AUTOPLAY_LEVELS="9 24 5 22 23 36 17"` tours BOB, WF, CCM, LLL, DDD, TTM and BitDW, 600
 frames each, the same input each time. `n64/bench/vanilla.patch` gives the decomp (`build/decomp-check`, built
 with IDO as vanilla was: `make VERSION=us COMPARE=0`) the same log and tour, from the boot through the file
-select. On a console, `sc64deployer upload --save-type eeprom4k ROM`, reset, and `sc64deployer debug --isv
+select. On a console, `sc64deployer upload --save-type eeprom16k ROM` (vanilla's: `eeprom4k`), reset, and `sc64deployer debug --isv
 0x03FF0000 > LOG`; `python3 n64/tools/bench.py LOG` averages each course: fps, the CPU's logic and drawing, the
 RSP's time and the RSP and RDP's, and the RDP's counters (pipeline, TMEM loading, command buffer, on a console
 only). Ares's CPU times are close to a console's, its RDP takes no time. Its input counts from each course's start, so both builds
@@ -184,6 +188,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
 
 ## How the console build works
 
+- **Save**: a 16 kbit EEPROM, which the ROM's header asks for (the homebrew header's game ID `ED`, save type
+  2 in its version byte); libultra's EEPROM functions take one (SM64's knew 4 kbit only). Vanilla's save is
+  its blocks 0-63, as on a 4 kbit one; from 64, the console's own settings (`n64/src/settings.c`): the
+  player's character and colors, read at boot and written when the player's panels close. On a 4 kbit
+  EEPROM they last until power-off.
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
@@ -412,8 +421,6 @@ Open:
 Noted in December 2026, to come back to after milestone 3.
 
 Next to coopdx on PC:
-- The player's settings (character, colors) aren't kept across a power-off: coopdx's config file save is a
-  stub on the console (`n64/src/stubs.c`), and its EEPROM is vanilla's save.
 - No way to leave a game from the console: the pause panel has Player and Resume (`n64/src/djui_panels.c`);
   the computer's app joins and leaves, and names the player.
 - The host's settings are fixed in `n64/src/n64_main.c`, with no menu: solid player collisions, classic

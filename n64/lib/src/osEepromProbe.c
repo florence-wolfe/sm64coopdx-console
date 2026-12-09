@@ -20,6 +20,7 @@ s32 osEepromProbe(UNUSED OSMesgQueue *mq) {
 #else
     ret = __osEepStatus(mq, &status);
     ret = (ret == 0 && (status.type & CONT_EEPROM) != 0) ? EEPROM_TYPE_4K : 0;
+    if (ret != 0 && (status.type & CONT_EEP16K)) { ret = EEPROM_TYPE_16K; } // the console's: a 16 kbit one too
 #endif
     __osSiRelAccess();
     return ret;

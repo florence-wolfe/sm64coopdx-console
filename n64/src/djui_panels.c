@@ -201,8 +201,10 @@ static void djui_panel_player_update_preset_palette(UNUSED struct DjuiBase *call
 }
 
 static void djui_panel_player_destroy(UNUSED struct DjuiBase *caller) {
+    void n64_settings_save(void); /* n64/src/settings.c: the character and colors, if they changed */
     gDjuiInPlayerMenu = false;
     sPalettePresetSelection = NULL;
+    n64_settings_save();
 }
 
 void djui_panel_player_create(struct DjuiBase *caller) {

@@ -33,7 +33,13 @@
 #endif
 .word  0x00000000               /* Unknown */
 .word  0x0000004E               /* Cartridge */
+#ifdef VERSION_US
+/* the console's: the homebrew header's game ID, whose version byte's top nibble (below) asks flashcart menus,
+ * sc64deployer and emulators for a 16 kbit EEPROM (n64/src/settings.c) */
+.ascii "ED"
+#else
 .ascii "SM"                     /* Cartridge ID */
+#endif
 
 /* Region */
 #ifdef VERSION_EU
@@ -47,6 +53,8 @@
 
 #ifdef VERSION_SH
     .byte  0x03                 /* Version (Shindou) */
+#elif defined(VERSION_US)
+    .byte  0x20                 /* the save type: 2, a 16 kbit EEPROM (the homebrew header's) */
 #else
     .byte  0x00                 /* Version */
 #endif

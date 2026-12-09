@@ -40,14 +40,17 @@ s32 osEepromRead(OSMesgQueue *mq, u8 address, u8 *buffer) {
     OSContStatus sdata;
     __OSContEepromFormat eepromformat;
 
-    if (address > EEPROM_MAXBLOCKS) {
+    // the console's: a 16 kbit EEPROM's 256 blocks too (n64/src/settings.c), which a u8 can't pass
+    if (address > EEP16K_MAXBLOCKS) {
         return -1;
     }
 
     __osSiGetAccess();
     ret = __osEepStatus(mq, &sdata);
-    if (ret != 0 || sdata.type != CONT_EEPROM) {
-
+    // a 16 kbit EEPROM's type has CONT_EEP16K too: the console's takes both, and gives the SI back first
+    // (returning without it had the next controller read wait forever)
+    if (ret != 0 || !(sdata.type & CONT_EEPROM)) {
+        __osSiRelAccess();
         return CONT_NO_RESPONSE_ERROR;
     }
 

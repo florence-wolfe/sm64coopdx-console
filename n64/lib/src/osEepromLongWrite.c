@@ -10,7 +10,7 @@
 s32 osEepromLongWrite(OSMesgQueue *mq, u8 address, u8 *buffer, int nbytes) {
     s32 result = 0;
 #ifndef VERSION_CN
-    if (address > 0x40) {
+    if (address > EEP16K_MAXBLOCKS) { // the console's: a 16 kbit EEPROM's blocks too (vanilla's: 0x40)
         return -1;
     }
 #endif
