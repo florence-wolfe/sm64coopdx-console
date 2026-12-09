@@ -93,13 +93,14 @@ RSP's and RDP's status and every thread's place) or a fatal error (`n64_fatal`, 
 its big blocks). Each gives the return addresses found on the stack, innermost first (stale ones
 included); `mips-linux-gnu-nm -n` of the ELF names them.
 
-Two consoles, in Ares on one computer: `n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]` runs
-the same ROM in two Ares instances at real-time speed and links them with `n64/tools/relay.py`, which
-has the first host and the second join; SYMS is the build's `mips-linux-gnu-nm -n`, for the mailbox's
-address. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the console's,
-and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across the two: the
-joining console owns a goomba and squishes it, and the host, too far for its copy to run, logs it
-following the owner's and dying.
+Consoles in Ares on one computer: `[CONSOLES=3] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]`
+runs the same ROM in two (or more) Ares instances at real-time speed and links them with
+`n64/tools/relay.py`, which has the first host and the others join; SYMS is the build's
+`mips-linux-gnu-nm -n`, for the mailbox's address. Three instances run at a quarter to a half of real
+time on a laptop. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
+console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across them: the
+first to join owns a goomba and squishes it, and the host, too far for its copy to run, and the second to
+join, through the host, log it following the owner's and dying.
 
 ### The benchmark, against vanilla
 
@@ -268,14 +269,21 @@ Open:
 
 ## Milestone 2: where it is
 
-In Ares, two consoles on one computer (December 2026): coopdx's network runs on the console over a link
-to a computer (`n64/src/link.h`; in Ares a mailbox in RAM that `n64/tools/relay.py` moves datagrams
+In Ares, two and three consoles on one computer (December 2026): coopdx's network runs on the console over a
+link to a computer (`n64/src/link.h`; in Ares a mailbox in RAM that `n64/tools/relay.py` moves datagrams
 between, through Ares's debugger). A console hosts a game of its own until its computer has it join
-another's: it sends coopdx's join request, gets the host's save and players, loads the host's level
-state (level, area, spawn info and sync valid), and plays. Both Marios show on both consoles; an
-object's owner (the nearer player's console) runs it and the other follows its packets, and its death
-reaches the other (`N64_AUTOPLAY_DO=goomba`). Alone, a console plays as before: the same frames, at the
-same speed.
+another's: it sends coopdx's join request, gets the host's save and players, loads the host's level state
+(level, area, spawn info and sync valid), and plays. Both Marios show on both consoles; an object's owner
+(the nearer player's console) runs it and the other follows its packets, and its death reaches the other
+(`N64_AUTOPLAY_DO=goomba`). With three, as with coopdx's sockets, the clients send only to the host, which
+passes on what's for the others; the link gives each datagram a peer, the host's computer numbering its
+guests. Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
+0.1-0.25 ms more logic a frame).
+
+`MAX_PLAYERS` is 3. Each slot more is 4 KB of tables and, alone, another hidden Mario; a fourth player
+would need only the constant changed, but four Ares instances don't run near real time on a laptop to
+test it. A third player's Mario costs about 1.5 ms of logic and 4 ms of drawing in BOB's opening view:
+its frames there are 50 ms (20 fps) with three players, 36-50 ms with two.
 
 Found on the way, coopdx's code assuming a little-endian CPU that takes unaligned loads: byte fields
 written from wider variables (every packet's type and course, objects' extra field counts), now written
@@ -284,7 +292,8 @@ compile), and two casts into the packet buffer, now copies.
 
 Open:
 - **The app**: a fork of sm64-splitscreen-online's (rooms, NAT traversal, its window), relaying coopdx's
-  datagrams in place of its lockstep. Then the SummerCart64's USB in place of the mailbox (32 KB of RAM
+  datagrams in place of its lockstep, the host's taking more than one guest and numbering them as the
+  link's peers. Then the SummerCart64's USB in place of the mailbox (32 KB of RAM
   the console build won't need).
 - **Untested**: leaving a game (a kick, the host gone: back to a game of one's own), stars and coins
   collected with two players, one player changing level while the other stays, packet loss and latency
@@ -293,6 +302,6 @@ Open:
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
   of removed sync IDs, which the console's 240 objects would fit in 1 KB); the heap's headroom at the
   courses' peaks is 160 KB. A second player adds a few KB of packets.
-- **Speed**: a second player adds some 3 ms of logic to BOB's frames: the other Mario, and coopdx's
-  object update, which every frame measures each sync object's distance to each player (including those
-  whose behaviors never sync, which it then doesn't send).
+- **Speed**: a second player adds some 3 ms of logic to BOB's frames, a third 1.5 ms and 4 ms of drawing:
+  the other Marios, and coopdx's object update, which every frame measures each sync object's distance to
+  each player (including those whose behaviors never sync, which it then doesn't send).

@@ -1,15 +1,18 @@
 /* The console's network: coopdx's (src/pc/network), as its PC players have it, but over the console's link
  * (n64/src/link.h) to the computer that relays its packets, in place of a socket: in coopdx's socket
- * system's place (n64/override/pc/network/socket/socket.h), which coopdx's network uses. Two players, so
- * the one other console is the only address. Every console plays a game of its own (n64_network_host, as
+ * system's place (n64/override/pc/network/socket/socket.h), which coopdx's network uses. A player's address
+ * is its console's peer on the link: as with coopdx's sockets, clients send only to the host, which passes
+ * on what's for the others. Every console plays a game of its own (n64_network_host, as
  * coopdx's single player hosts one), until its computer has it join another's. Packets go only to other
  * consoles running the same build: uncompressed (src/pc/network/packets/packet.c), no mods. */
 #include <ultra64.h>
+#include <stdlib.h>
 #include "types.h"
 #include "pc/configfile.h"
 #include "pc/debuglog.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
+#include "pc/network/socket/socket.h"
 #include "game/hardcoded.h"
 #include "game/save_file.h"
 #include "link.h"
@@ -17,32 +20,61 @@
 u8 *gOverrideEeprom = NULL; /* a joined game's save, the host's (src/game/save_file.c) */
 u32 gN64NetDropped;         /* packets the link had no room for: lost, as datagrams can be */
 
+/* Each player's peer, by local index, as coopdx's socket system keeps each one's address
+ * (src/pc/network/socket/socket.c): [0] is the last packet's, which a player connecting from it gets. */
+static u8 sPeers[MAX_PLAYERS] = { [0 ... MAX_PLAYERS - 1] = LINK_PEER_NONE };
+
 static bool ns_initialize(UNUSED enum NetworkType type, UNUSED bool reconnecting) { return true; }
 static s64 ns_get_id(UNUSED u8 localIndex) { return 0; }
 static char *ns_get_id_str(UNUSED u8 localIndex) { return "console"; }
-static void ns_save_id(UNUSED u8 localIndex, UNUSED s64 networkId) {}
-static void ns_clear_id(UNUSED u8 localIndex) {}
-static void *ns_dup_addr(UNUSED u8 localIndex) { return NULL; }
-static bool ns_match_addr(UNUSED void *addr1, UNUSED void *addr2) { return true; }
+static void ns_save_id(u8 localIndex, UNUSED s64 networkId) {
+    if (localIndex > 0 && localIndex < MAX_PLAYERS) { sPeers[localIndex] = sPeers[0]; }
+}
+static void ns_clear_id(u8 localIndex) {
+    if (localIndex > 0 && localIndex < MAX_PLAYERS) { sPeers[localIndex] = LINK_PEER_NONE; }
+}
+static void *ns_dup_addr(u8 localIndex) {
+    u8 *peer = malloc(sizeof(u8));
+    if (peer != NULL) { *peer = sPeers[localIndex]; }
+    return peer;
+}
+static bool ns_match_addr(void *addr1, void *addr2) { return *(u8 *) addr1 == *(u8 *) addr2; }
 static void ns_get_lobby(char *destination, UNUSED u32 destLength) { destination[0] = '\0'; }
 static void ns_shutdown(UNUSED bool reconnecting) {}
 
-/* The other console's packets: from a player once it's connected (local index 1, the server's on a client
- * and the first client's on a server), from someone unknown before that (a join request, or the answer). */
+/* The other consoles' packets: from a connected player whose peer it is, or from someone unknown (a join
+ * request, or its answer). */
 static void ns_update(void) {
     static u8 sData[PACKET_LENGTH];
     u16 length;
-    while ((length = link_recv(sData, sizeof(sData))) != 0) {
+    u8 peer;
+    while ((length = link_recv(&peer, sData, sizeof(sData))) != 0) {
         if (length > sizeof(sData)) {
             LOG_ERROR("dropped a packet of %u bytes", length);
             continue;
         }
-        network_receive(gNetworkPlayers[1].connected ? 1 : UNKNOWN_LOCAL_INDEX, NULL, sData, length);
+        sPeers[0] = peer;
+        u8 localIndex = UNKNOWN_LOCAL_INDEX;
+        for (u8 i = 1; i < MAX_PLAYERS; i++) {
+            if (gNetworkPlayers[i].connected && sPeers[i] == peer) {
+                localIndex = i;
+                break;
+            }
+        }
+        network_receive(localIndex, &sPeers[0], sData, length);
     }
 }
 
-static int ns_send(UNUSED u8 localIndex, UNUSED void *addr, u8 *data, u16 dataLength) {
-    if (!link_send(data, dataLength)) { gN64NetDropped++; }
+/* To a player's peer; local index 0 is the packet's address (an answer to someone unknown). As coopdx's
+ * sockets, a host sends only to its clients, and a client only to its host. */
+static int ns_send(u8 localIndex, void *addr, u8 *data, u16 dataLength) {
+    if (localIndex != 0) {
+        if (gNetworkType == NT_SERVER && gNetworkPlayers[localIndex].type != NPT_CLIENT) { return SOCKET_ERROR; }
+        if (gNetworkType == NT_CLIENT && gNetworkPlayers[localIndex].type != NPT_SERVER) { return SOCKET_ERROR; }
+    }
+    u8 peer = (localIndex == 0 && addr != NULL) ? *(u8 *) addr : sPeers[localIndex];
+    if (peer == LINK_PEER_NONE) { return SOCKET_ERROR; }
+    if (!link_send(peer, data, dataLength)) { gN64NetDropped++; }
     return 0;
 }
 
@@ -74,6 +106,7 @@ void n64_network_host(void) {
 static void join(void) {
     network_forget_all_reliable();
     network_player_shutdown(false);
+    sPeers[0] = 0; /* the host, as coopdx's socket client starts with the host's address */
     gNetworkType = NT_CLIENT;
     network_send_join_request();
 }

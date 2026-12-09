@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""relay.py SYMS PORT_HOST PORT_JOIN [SECONDS]: two consoles' link in Ares, on one computer.
+"""relay.py SYMS SECONDS PORT_HOST PORT_JOIN...: consoles' links in Ares, on one computer.
 
 Each console is an Ares instance with its debug server on (DebugServer/Enabled, DebugServer/Port, and
-Input/Defocus=Allow so the one in the background keeps going). The relay finds each console's mailbox
+Input/Defocus=Allow so those in the background keep going). The relay finds each console's mailbox
 (n64/src/link_ares.c, its symbol gN64LinkMailbox in SYMS, the build's `nm -n`), tells the first console to
-host and the second to join once each has set its mailbox up, and moves every datagram one console sends
-into the other's incoming ring, through Ares's debugger, while both run. It prints what it moves every
-second: datagrams and bytes each way, and the packets by coopdx's type (src/pc/network/packets/packet.h),
-whose first byte the console's uncompressed packets are."""
+host and the others to join once each has set its mailbox up, and moves datagrams between the host and
+each of the others through Ares's debugger, while they run, as each player's computer would over the
+internet: the others' to the host, as from their peer numbers (1 on, in order), and the host's to the
+peer each names (n64/src/link.h). It prints what it moves every second: datagrams and bytes from each
+console, and the packets by coopdx's type (src/pc/network/packets/packet.h), whose first byte the
+console's uncompressed packets are."""
 import collections
 import socket
 import struct
@@ -17,6 +19,7 @@ import time
 MAGIC = 0x434C4E4B
 RING = 0x4000
 HEADER = 32  # magic, role, outHead, outTail, inHead, inTail, unused[2]
+FRAME = 3  # a datagram's length and peer
 ROLE_HOST, ROLE_JOIN = 1, 2
 CHUNK = 0x800  # bytes a debugger request reads or writes
 
@@ -131,22 +134,22 @@ class Console:
             self.to_console.clear()
             self.gdb.write(self.base + 4, struct.pack(">I", self.role))
             print(f"relay: {self.name}: ready, told to {'host' if self.role == ROLE_HOST else 'join'}", flush=True)
-        sent = []
+        sent = []  # (peer, datagram)
         if out_head != self.out_tail:
             data = self.ring_read(self.out, self.out_tail, (out_head - self.out_tail) % 2**32)
             i = 0
-            while i + 2 <= len(data):
+            while i + FRAME <= len(data):
                 n = data[i] << 8 | data[i + 1]
-                sent.append(data[i + 2:i + 2 + n])
-                i += 2 + n
+                sent.append((data[i + 2], data[i + FRAME:i + FRAME + n]))
+                i += FRAME + n
             self.out_tail = out_head
             self.gdb.write(self.base + 12, struct.pack(">I", self.out_tail))
         written = b""
         while self.to_console:
-            d = self.to_console[0]
-            if RING - ((self.in_head - in_tail) % 2**32) - len(written) < 2 + len(d):
+            peer, d = self.to_console[0]
+            if RING - ((self.in_head - in_tail) % 2**32) - len(written) < FRAME + len(d):
                 break
-            written += struct.pack(">H", len(d)) + d
+            written += struct.pack(">HB", len(d), peer) + d
             self.to_console.popleft()
         if written:
             self.ring_write(self.inn, self.in_head, written)
@@ -156,8 +159,7 @@ class Console:
 
 
 def main():
-    syms, port_host, port_join = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-    seconds = float(sys.argv[4]) if len(sys.argv) > 4 else float("inf")
+    syms, seconds, ports = sys.argv[1], float(sys.argv[2]), [int(a) for a in sys.argv[3:]]
     base = None
     for line in open(syms):
         p = line.split()
@@ -165,16 +167,20 @@ def main():
             base = (int(p[0], 16) & 0x1FFFFFFF) | 0xA0000000  # uncached, as the console writes it
     if base is None:
         sys.exit(f"relay: no gN64LinkMailbox in {syms}")
-    host = Console("host", port_host, base, ROLE_HOST)
-    join = Console("join", port_join, base, ROLE_JOIN)
-    pairs = ((host, join), (join, host))
-    counts = {c.name: [0, 0, collections.Counter()] for c in (host, join)}
+    host = Console("host", ports[0], base, ROLE_HOST)
+    joins = [Console(f"join{k}", port, base, ROLE_JOIN) for k, port in enumerate(ports[1:], 1)]
+    consoles = [host] + joins
+    counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
     start = last = time.time()
     while time.time() - start < seconds:
         try:
-            for src, dst in pairs:
-                for d in src.exchange():
-                    dst.to_console.append(d)
+            for k, src in enumerate(consoles):
+                for peer, d in src.exchange():
+                    if src is host:  # to the peer it names; the host is the others' peer 0
+                        if 1 <= peer <= len(joins):
+                            joins[peer - 1].to_console.append((0, d))
+                    else:  # to the host, as from this console's peer number
+                        host.to_console.append((k, d))
                     c = counts[src.name]
                     c[0] += 1
                     c[1] += len(d)
@@ -188,7 +194,7 @@ def main():
                 if n:
                     kinds = " ".join(f"{t}:{k}" for t, k in sorted(types.items()))
                     print(f"relay: {now - start:6.1f}s {name} sent {n} ({b} bytes): {kinds}", flush=True)
-            counts = {c.name: [0, 0, collections.Counter()] for c in (host, join)}
+            counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
             last = now
         time.sleep(0.002)
 

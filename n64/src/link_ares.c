@@ -2,11 +2,11 @@
  * writes through Ares's debugger, as sm64-splitscreen-online's (its src/link_ares.c).
  *
  * Two rings of bytes, each with a free-running head (bytes written) and tail (bytes taken): "out" written
- * here and emptied by the relay, "in" the other way round. A datagram is its length (2 bytes) and its
- * bytes. Each side writes the bytes before the head that publishes them, and reads the head before the
- * bytes. The relay reads and writes RAM, not the CPU's data cache: the counters are read and written
- * uncached, and the rings' bytes written back from the cache after they're written and invalidated in it
- * before they're read. */
+ * here and emptied by the relay, "in" the other way round. A datagram is its length (2 bytes), its peer
+ * (n64/src/link.h) and its bytes. Each side writes the bytes before the head that publishes them, and reads
+ * the head before the bytes. The relay reads and writes RAM, not the CPU's data cache: the counters are read
+ * and written uncached, and the rings' bytes written back from the cache after they're written and
+ * invalidated in it before they're read. */
 #include "link.h"
 
 #define LINK_MAGIC 0x434C4E4B /* "CLNK": written last, so the relay knows the rings are reset */
@@ -48,26 +48,30 @@ enum LinkRole link_role(void) {
     return MAILBOX->role;
 }
 
-bool link_send(const u8 *data, u16 length) {
+#define FRAME 3 /* a datagram's length and peer */
+
+bool link_send(u8 peer, const u8 *data, u16 length) {
     u32 head = MAILBOX->outHead;
-    if (RING - (head - MAILBOX->outTail) < 2u + length) { return false; }
+    if (RING - (head - MAILBOX->outTail) < FRAME + length) { return false; }
     u8 *out = gN64LinkMailbox.out;
     out[head % RING] = length >> 8;
     out[(head + 1) % RING] = length;
-    for (u32 i = 0; i < length; i++) { out[(head + 2 + i) % RING] = data[i]; }
-    ring_range(out, head, 2 + length, osWritebackDCache);
-    MAILBOX->outHead = head + 2 + length;
+    out[(head + 2) % RING] = peer;
+    for (u32 i = 0; i < length; i++) { out[(head + FRAME + i) % RING] = data[i]; }
+    ring_range(out, head, FRAME + length, osWritebackDCache);
+    MAILBOX->outHead = head + FRAME + length;
     return true;
 }
 
-u16 link_recv(u8 *data, u16 max) {
+u16 link_recv(u8 *peer, u8 *data, u16 max) {
     u32 tail = MAILBOX->inTail;
     u32 waiting = MAILBOX->inHead - tail;
-    if (waiting < 2) { return 0; }
+    if (waiting < FRAME) { return 0; }
     u8 *in = gN64LinkMailbox.in;
     ring_range(in, tail, waiting, osInvalDCache);
     u16 length = in[tail % RING] << 8 | in[(tail + 1) % RING];
-    for (u32 i = 0; i < length && i < max; i++) { data[i] = in[(tail + 2 + i) % RING]; }
-    MAILBOX->inTail = tail + 2 + length;
+    *peer = in[(tail + 2) % RING];
+    for (u32 i = 0; i < length && i < max; i++) { data[i] = in[(tail + FRAME + i) % RING]; }
+    MAILBOX->inTail = tail + FRAME + length;
     return length;
 }

@@ -370,12 +370,13 @@ static void test_coin_formation(OSContPad *pad, u32 t) {
     }
 }
 
-/* N64_AUTOPLAY_DO=goomba (in BOB, two consoles linked, n64/tools/link_test.sh): a goomba's owner's moves
- * show on the other console, and when it's squished there, it dies on the other. The goomba is the one with
- * the lowest sync ID, the same on both. The joining console's Mario stands 400 units from it, so that console
- * owns it (the nearer player's does) and, 80 frames later, squishes it as a stomp would (its attack status).
- * The host's Mario stays at the start, nearly 4000 units away: its copy of the goomba is too far to run
- * (vanilla's rule), so only the network moves it or ends it. Both log the goomba as their console has it
+/* N64_AUTOPLAY_DO=goomba (in BOB, consoles linked, n64/tools/link_test.sh): a goomba's owner's moves show
+ * on the other consoles, and when it's squished there, it dies on the others. The goomba is the one with the
+ * lowest sync ID, the same on all. Player 1's Mario (the first to join) stands 400 units from it, player
+ * 2's 600 units on the other side, so player 1's console owns it (the nearest player's does) and, 80 frames
+ * later, squishes it as a stomp would (its attack status). The host's Mario stays at the start, nearly 4000
+ * units away: its copy of the goomba is too far to run (vanilla's rule), so only the network moves it or
+ * ends it; player 2's gets player 1's packets through the host. Each logs the goomba as its console has it
  * (by its sync ID) every 30 frames. */
 static struct Object *goomba_by_sync_id(u32 syncId) {
     struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvGoomba))];
@@ -392,16 +393,15 @@ static void squish_goomba(OSContPad *pad, u32 t) {
     static u32 sSyncId;
     static bool sGone;
     struct MarioState *m = &gMarioStates[0];
-    struct MarioState *other = &gMarioStates[1];
-    bool host = gNetworkType == NT_SERVER;
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 250) {
         struct Object *g = goomba_by_sync_id(0);
         if (g == NULL) { printf("autoplay: goomba: none\n"); return; }
         sSyncId = g->oSyncID;
-        if (!host) {
-            vec3f_set(m->pos, g->oPosX + 400.0f, g->oPosY + 100.0f, g->oPosZ);
+        if (player != 0) {
+            vec3f_set(m->pos, g->oPosX + (player == 1 ? 400.0f : -600.0f), g->oPosY + 100.0f, g->oPosZ);
             set_mario_action(m, ACT_FREEFALL, 0);
         }
     }
@@ -412,14 +412,20 @@ static void squish_goomba(OSContPad *pad, u32 t) {
         sGone = TRUE;
         return;
     }
-    if (!host && t == 330) {
+    if (player == 1 && t == 330) {
         g->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED | ATTACK_FROM_ABOVE;
         printf("autoplay: goomba %u: frame %u (t %u): squished\n", sSyncId, gGlobalTimer, t);
     }
     if (t % 30 == 0) {
-        printf("autoplay: goomba %u: frame %u (t %u): action %d, at %d %d %d, owned %d; Marios %d and %d away\n",
-               sSyncId, gGlobalTimer, t, g->oAction, (s32) g->oPosX, (s32) g->oPosY, (s32) g->oPosZ,
-               sync_object_is_owned_locally(sSyncId), (s32) player_distance(m, g), (s32) player_distance(other, g));
+        char away[40] = ""; /* each connected player's Mario's distance, by local index (0 is this console's) */
+        for (s32 i = 0, n = 0; i < MAX_PLAYERS; i++) {
+            if (gNetworkPlayers[i].connected && gMarioStates[i].marioObj != NULL) {
+                n += snprintf(away + n, sizeof(away) - n, " %d", (s32) player_distance(&gMarioStates[i], g));
+            }
+        }
+        printf("autoplay: goomba %u: frame %u (t %u): action %d, at %d %d %d, owned %d; Marios away:%s\n", sSyncId,
+               gGlobalTimer, t, g->oAction, (s32) g->oPosX, (s32) g->oPosY, (s32) g->oPosZ,
+               sync_object_is_owned_locally(sSyncId), away);
     }
 }
 
