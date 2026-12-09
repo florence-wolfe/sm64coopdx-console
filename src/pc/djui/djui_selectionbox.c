@@ -89,6 +89,21 @@ static void djui_selectionbox_on_cursor_down_begin(struct DjuiBase* base, UNUSED
     }
 }
 
+#ifdef TARGET_N64
+// The console's controller's left and right (djui_interactable.c): the previous or next choice, as a click on
+// the box's left or right half on PC; false for anything but a selection box.
+bool djui_selectionbox_step(struct DjuiBase* base, s8 direction) {
+    if (base == NULL || base->interactable == NULL) { return false; }
+    if (base->interactable->on_cursor_down_begin != djui_selectionbox_on_cursor_down_begin) { return false; }
+    struct DjuiSelectionbox* selectionbox = (struct DjuiSelectionbox*)base;
+    *selectionbox->value = (*selectionbox->value + selectionbox->choiceCount + direction) % selectionbox->choiceCount;
+    djui_selectionbox_update_value(base);
+    if (base->interactable->on_value_change != NULL) {
+        base->interactable->on_value_change(base);
+    }
+    return true;
+}
+#endif
 
 static void djui_selectionbox_destroy(struct DjuiBase* base) {
     struct DjuiSelectionbox* selectionbox = (struct DjuiSelectionbox*)base;

@@ -409,8 +409,13 @@ void djui_interactable_update_pad(void) {
         switch (padHoldDirection) {
             case PAD_HOLD_DIR_UP:    djui_cursor_move( 0, -1); break;
             case PAD_HOLD_DIR_DOWN:  djui_cursor_move( 0,  1); break;
+#ifdef TARGET_N64 // left and right step a box's choices: the console has no mouse to click its left half with
+            case PAD_HOLD_DIR_LEFT:  if (!djui_selectionbox_step(gDjuiHovered, -1)) { djui_cursor_move(-1, 0); } break;
+            case PAD_HOLD_DIR_RIGHT: if (!djui_selectionbox_step(gDjuiHovered,  1)) { djui_cursor_move( 1, 0); } break;
+#else
             case PAD_HOLD_DIR_LEFT:  djui_cursor_move(-1,  0); break;
             case PAD_HOLD_DIR_RIGHT: djui_cursor_move( 1,  0); break;
+#endif
             default: break;
         }
     }

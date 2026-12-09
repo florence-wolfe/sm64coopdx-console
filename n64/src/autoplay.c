@@ -437,8 +437,8 @@ static void squish_goomba(OSContPad *pad, u32 t) {
  * (DJUI). Each player's Mario stands 250 units further than the last's ahead and to the right of the
  * start, so the host sees the others, nametags over them; their arrivals show as popups. Then the player
  * list (L held), the game paused, the pause panel (R), the player panel (A on its first button), the next
- * character (A on the player panel's first box), the palette editor (down twice, A), its next part (the
- * shirt), its green slider (down twice, A) moved up for 40 frames more for each player than the last's (the
+ * character (right on the player panel's first box), the palette editor (down twice, A), its part box left
+ * (to its last, the emblem) and right twice (the shirt), its green slider (down twice, A) moved up for 40 frames more for each player than the last's (the
  * stick held right) and let go (B), the cap toggled (Z), and back to the game (B twice, then START, which
  * closes the panels and unpauses, as on PC). Each step logs its frame, for screenshots, and the heap; the
  * panels' state and the players' characters every 20 frames after, and from the editor on, their shirts
@@ -449,13 +449,15 @@ static void djui_steps(OSContPad *pad, u32 t) {
         { 500, 503, START_BUTTON, "paused" },
         { 560, 563, R_TRIG, "pause panel" },
         { 620, 623, A_BUTTON, "player panel" },
-        { 680, 683, A_BUTTON, "next character" },
+        { 680, 683, R_JPAD, "next character" },
         { 720, 723, D_JPAD, "to the palette preset" },
         { 740, 743, D_JPAD, "to edit palette" },
         { 760, 763, A_BUTTON, "palette editor" },
-        { 800, 803, A_BUTTON, "next part (the shirt)" },
-        { 820, 823, D_JPAD, "to red" },
-        { 840, 843, D_JPAD, "to green" },
+        { 800, 803, L_JPAD, "previous part (the emblem)" },
+        { 810, 813, R_JPAD, "next part (the overalls)" },
+        { 820, 823, R_JPAD, "next part (the shirt)" },
+        { 830, 833, D_JPAD, "to red" },
+        { 845, 848, D_JPAD, "to green" },
         { 860, 863, A_BUTTON, "green focused" },
         { 1020, 1023, B_BUTTON, "green let go" },
         { 1060, 1063, Z_TRIG, "cap toggled" },

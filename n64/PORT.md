@@ -102,8 +102,9 @@ console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an
 first to join owns a goomba and squishes it, and the host, too far for its copy to run, and the second to
 join, through the host, log it following the owner's and dying. `N64_AUTOPLAY_DO=djui` (likewise) checks
 coopdx's menus and HUD text: the players stand in sight of the host's camera (nametags), then each holds L
-(the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi, opens the
-palette editor, raises the shirt's green for 40 frames more for each player than the last's, toggles the
+(the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi (right on
+the box: left and right step a box's choices on the console), opens the palette editor, picks the shirt
+(left, wrapping to the last part, then right twice), raises its green for 40 frames more for each player than the last's, toggles the
 cap (Z) and closes them; it logs the panels' state, every player's character and shirt (each console
 should see the others' once they leave the editor) and cap (in hand after Z, back on after the panels).
 
