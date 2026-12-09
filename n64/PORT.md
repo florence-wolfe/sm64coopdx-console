@@ -280,10 +280,23 @@ passes on what's for the others; the link gives each datagram a peer, the host's
 guests. Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
 0.1-0.25 ms more logic a frame).
 
-`MAX_PLAYERS` is 3. Each slot more is 4 KB of tables and, alone, another hidden Mario; a fourth player
-would need only the constant changed, but four Ares instances don't run near real time on a laptop to
-test it. A third player's Mario costs about 1.5 ms of logic and 4 ms of drawing in BOB's opening view:
-its frames there are 50 ms (20 fps) with three players, 36-50 ms with two.
+`MAX_PLAYERS` is 4, tested with three consoles at most: four Ares instances don't run near real time on a
+laptop. Each slot is 4 KB of tables and, while empty, a hidden Mario (coopdx spawns one for every slot):
+alone, four slots' frames take up to 0.3 ms more logic than two's (BOB), the same frames otherwise.
+
+What players cost, in BOB's opening stretch (the Marios running circles in sight of one another), with
+the log's `net` (coopdx's network update, before each frame's logic): a second player some 3.5 ms of
+logic, mostly the bigger world that's running (the objects near the other player, its Mario's physics
+and collisions), and 1.4-1.6 ms of network update (alone 0.6); a third 1 ms more of each, and its
+Mario's drawing. Two players' frames there are 33-40 ms, three players' 34-48 ms. Made cheaper for them
+(December 2026), all giving the same results: coopdx's ownership test gets what it needs of the players
+once a frame instead of for each object, compares squared distances, and skips objects whose behaviors
+never sync; the console's map remembers its last lookup (sending an object looks it up a dozen times);
+the link copies datagrams in runs; objects' collisions with each other and the nearest player compare
+squared distances; each player's color lights are made again only when they change (three times a
+frame for each Mario before). With two players the network update went from 2.2-3.7 ms to 1.4-1.6 and
+the heaviest frames from 41-46 ms to 35-40; with three, from 2.4-4.4 ms to 1.6-2.1, and frames from
+45-50 ms to 34-48. Alone they save up to 0.2 ms of logic and 0.3-0.8 ms of drawing a frame.
 
 Found on the way, coopdx's code assuming a little-endian CPU that takes unaligned loads: byte fields
 written from wider variables (every packet's type and course, objects' extra field counts), now written
@@ -302,6 +315,7 @@ Open:
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
   of removed sync IDs, which the console's 240 objects would fit in 1 KB); the heap's headroom at the
   courses' peaks is 160 KB. A second player adds a few KB of packets.
-- **Speed**: a second player adds some 3 ms of logic to BOB's frames, a third 1.5 ms and 4 ms of drawing:
-  the other Marios, and coopdx's object update, which every frame measures each sync object's distance to
-  each player (including those whose behaviors never sync, which it then doesn't send).
+- **Speed**: what's left is mostly the general work of a bigger running world (object updates, floor
+  and wall searches, the scene graph and matrices for more Marios: the CPU items above). Not done:
+  deciding each object's owner every few frames instead of every frame (some 0.4 ms with two players,
+  but ownership would change up to a few frames late).
