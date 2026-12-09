@@ -238,7 +238,11 @@ void start_sptask(s32 taskType) {
 }
 
 void interrupt_gfx_sptask(void) {
-    if (gActiveSPTask->task.t.type == M_GFXTASK) {
+    // Once: a task asked again (a vblank more before the RSP's stop is handled) after the RSP's boot code
+    // stopped it before Fast3D ran (which it does, clearing the request, when asked that early) is taken for
+    // one Fast3D yielded (osSpTaskYielded sees the request), and resumed from the yield buffer's state, an
+    // earlier frame's: Fast3D sent that frame's commands again and waited forever (n64/PORT.md).
+    if (gActiveSPTask->task.t.type == M_GFXTASK && gActiveSPTask->state != SPTASK_STATE_INTERRUPTED) {
         gActiveSPTask->state = SPTASK_STATE_INTERRUPTED;
         osSpTaskYield();
     }

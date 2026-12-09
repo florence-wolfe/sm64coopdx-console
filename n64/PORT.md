@@ -283,18 +283,15 @@ Open:
   need coopdx's network spawning for.
 - **The freeze after King Bob-omb's star, and the flash of the hang report, on a console**: not seen
   since the sound's DMAs were fixed. A level's load is 0.5-0.6 seconds on a console.
-- **Sound hangs Ares now and then.** Rare in the tour, but each of three profiler tours (`N64_PROFILE=1`,
-  Mario, Luigi and Toad, December 2026) hung, at frames 193 to 16,374, and a ROM hangs at the same frame
-  each run. Always the same: the RSP in the graphics task with a yield asked for, and the RDP 8 bytes past
-  its end, having run the frame's last commands, a scissor and the full sync, with its end at that full
-  sync. Fast3D (`rsp/fast3d.s` in the decomp) sends each RDP command as it comes and waits to send one
-  until the RDP isn't reading where it goes, and Ares runs the RDP's commands within the write of their
-  end (its `rdp/io.cpp`), so the frame's end ran, and then Fast3D sent the scissor again (its end back to
-  the full sync) and waits forever to send the full sync again: as if resumed from a yield's saved state
-  older than where it was. Why isn't known. Not it: the game thread's stack (6.8 of 8 KB at most, now in
-  the log and the hang report), the RDP's counters cleared at each task's start, the yield buffer's cache
-  lines (shared with nothing), the scheduler (vanilla's). Whether a console does it isn't known either.
-  Not yielding (audio after graphics) would avoid it, at the risk of late audio in the heaviest views.
+- **The hang with sound, fixed** (December 2026): in Ares one tour in two to four, and every profiler tour
+  (`N64_PROFILE=1`), a ROM at the same frame each run. The graphics task, asked to yield before Fast3D ran,
+  is stopped by the RSP's boot code (`rsp/rspboot.s`), which clears the request; asked again at a later
+  vblank before the scheduler had handled the stop, libultra's `osSpTaskYielded` saw a request and took it
+  for one Fast3D had saved, and the task was resumed from the yield buffer, an earlier frame's state: Fast3D
+  sent that frame's commands again, behind the RDP, and waited forever for room. The scheduler now asks a
+  task once (`src/game/main.c`'s `interrupt_gfx_sptask`), which vanilla's didn't. It needs the scheduler's
+  thread a vblank late (in the profiler build, behind the profiler's thread), so a console could hang the
+  same way. Found by reading Fast3D's state from the yield buffer and the RSP's DMEM at each yield.
 - **The courses' frame rate.** Alone, the fps test (December 2026) has the ten slowest courses' opening
   views at 29-30 fps. Before the fixes below, in the tour, in Ares, with sound: the castle 29 fps on
   average; BOB, WF, CCM, DDD and TTM 24, JRB, LLL, WDW, THI and RR 25-26, the rest 28-30. The heavy views are each
