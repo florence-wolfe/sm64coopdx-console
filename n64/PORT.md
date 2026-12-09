@@ -18,7 +18,10 @@ sync keeps the shared world close.
 2. **The link**: coopdx's packets over the cart's USB through a computer app (a fork of
    sm64-splitscreen-online's, with rooms), replacing sockets and coopnet. First in Ares, two consoles on
    one computer through a relay (done: [Milestone 2](#milestone-2-where-it-is)); then the app, then USB.
-3. **Two consoles**: the castle first, then a course with enemies, coins and a star. Console to console
+   Paused from December 2026 (the USB link, a console test, the room server, releases) until taken up
+   again; multiplayer is tested in Ares meanwhile.
+3. **Two consoles** (the current work, December 2026, in Ares, with the sound's bugs): the castle first,
+   then a course with enemies, coins and a star. Console to console
    only, every one running this build: no coopdx on PC in the same game, so the console may play by
    vanilla's rules where coopdx's cost too much (PORT.md's benchmark), as long as the consoles agree.
 4. **What else to bring over** (HORSE, whose stars, the HUD) from sm64-splitscreen-online.
@@ -280,8 +283,9 @@ Open:
   here, so it yields at nearly every vblank, where vanilla's rarely do; whether a console does this
   too isn't known. Not yielding (audio after graphics) would avoid it, at the risk of late audio in
   the heaviest views.
-- **The courses' frame rate.** In the tour, in Ares, with sound: the castle 29 fps on average; BOB,
-  WF, CCM, DDD and TTM 24, JRB, LLL, WDW, THI and RR 25-26, the rest 28-30. The heavy views are each
+- **The courses' frame rate.** Alone, the fps test (December 2026) has the ten slowest courses' opening
+  views at 29-30 fps. Before the fixes below, in the tour, in Ares, with sound: the castle 29 fps on
+  average; BOB, WF, CCM, DDD and TTM 24, JRB, LLL, WDW, THI and RR 25-26, the rest 28-30. The heavy views are each
   course's first seconds, the whole course in sight (230-440 objects' and parts' matrices, 50 ms a
   frame); the rest is mostly 30 fps. There the CPU's drawing takes 22-28 ms and its logic 13-24, and the
   RSP 30-40 ms (it ends within tens of microseconds of the RDP, so the RSP is what takes the time).
@@ -351,13 +355,12 @@ Open:
   (the relay loses nothing and adds a few ms), the joined console's saving (to the host's save in
   memory).
 - **Memory**: the network takes 109 KB before the heap (60 KB of code, the mailbox, coopdx's 16 KB table
-  of removed sync IDs, which the console's 240 objects would fit in 1 KB); DJUI 75 KB (61 KB of code, the
+  of removed sync IDs, which the console's 300 objects would fit in 1 KB); DJUI 75 KB (61 KB of code, the
   fonts 14 KB), and its panels 3-10 KB of heap while open. The heap's headroom at the courses' peaks was
   160 KB before DJUI; the link now leaves out the code and data nothing uses (`--gc-sections`, 42 KB:
   coopdx's for its PC menus and Lua mods, vanilla's unused) and the course and act names mods replace
-  aren't kept (a 112 KB table), 154 KB more heap, of which 98 KB went to 60 more objects. A second player adds a few KB of packets. Left: the
-  removed sync IDs, and the audio's 151 sequence channels (coopdx's; vanilla's 48 for its three sequence
-  players), 31 KB.
+  aren't kept (a 112 KB table), 154 KB more heap, of which 98 KB went to 60 more objects. A second player adds a few KB of packets. What's left is
+  in [Later](#later).
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
   editor, coopdx's left-side panels (532 units wide, of the screen's 640), are 352 on the console, and the
   editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: popups for leaving, nametags' health
@@ -382,3 +385,25 @@ Open:
   of every frame (some 0.4 ms, but ownership would change up to a few frames late). The general CPU
   items above (vanilla's BOB frames take 3 ms less drawing and 2.7 ms less logic) would help every
   player count.
+
+## Later
+
+Noted in December 2026, to come back to after milestone 3.
+
+Next to coopdx on PC:
+- The player's settings (character, colors) aren't kept across a power-off: coopdx's config file save is a
+  stub on the console (`n64/src/stubs.c`), and its EEPROM is vanilla's save.
+- No way to leave a game from the console: the pause panel has Player and Resume (`n64/src/djui_panels.c`);
+  the computer's app joins and leaves, and names the player.
+- The host's settings are fixed in `n64/src/n64_main.c`, with no menu: solid player collisions, classic
+  PvP and knockback 25, leaving the level after a star, the bubble on death, nametags and the player list
+  on, nametags' health meters off (stubbed).
+- The game starts in save file 1: no file select, copy or erase.
+- coopdx's five palette presets only (no saved ones), no chat (no keyboard); the popup for a player
+  leaving and the Rumble Pak untested.
+- Not coming: Lua mods, DynOS's model packs, Discord, coopnet.
+
+Small:
+- Memory: coopdx's 16 KB table of removed sync IDs (`packet_area.c`), which the console's objects would
+  fit in 1 KB; the audio's 151 sequence channels (coopdx's; vanilla's 48 for its three sequence players),
+  some 31 KB.
