@@ -310,7 +310,11 @@ $(BUILD_DIR)/actors/%.halfw.rgba16.inc.c: $(BUILD_DIR)/actors/%.rgba16.inc.c $(T
 	$(V)$(PYTHON) $(TOOLS_DIR)/halve_texture.py $< $@ w 64 32
 $(BUILD_DIR)/actors/%.halfh.rgba16.inc.c: $(BUILD_DIR)/actors/%.rgba16.inc.c $(TOOLS_DIR)/halve_texture.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/halve_texture.py $< $@ h 32 64
-$(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $(METAL_HALVES)
+# coopdx's Toad's 32-bit face textures 16-bit, to fit TMEM together (rdp_models.py).
+FACES_16B := $(patsubst actors/%.rgba32.png,$(BUILD_DIR)/actors/%.rgba16.inc.c,$(wildcard actors/toad_player/*.rgba32.png))
+$(FACES_16B): $(BUILD_DIR)/actors/%.rgba16.inc.c: $(BUILD_DIR)/actors/%.rgba32.inc.c $(TOOLS_DIR)/rgba16_texture.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/rgba16_texture.py $< $@
+$(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $(METAL_HALVES) $(FACES_16B)
 $(RDP_GROUP_O_FILES): GAME_INC += -Iactors
 $(RDP_GROUP_O_FILES): $(BUILD_DIR)/actors/%.o: $(BUILD_DIR)/n64gen/actors/%.c
 	$(compile_game)

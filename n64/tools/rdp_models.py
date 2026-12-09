@@ -28,6 +28,10 @@ halves each along its long side (32x32, 2 KB: halve_texture.py makes them), load
 out the light texture's term (a few faint highlights: its texels average 4% of white): with it, the
 combine needs two cycles, which the next parts' display lists, inheriting the combine, aren't in.
 
+Toad's face. coopdx's Toad draws its face as two 32-bit textures, its eyes over its face, each 32x32 (4 KB,
+all of TMEM), the second loaded past TMEM's end. This loads 16-bit ones (rgba16_texture.py makes them), at
+TMEM's 0 and 256.
+
 Vertex loads. coopdx's Toad loads up to 63 vertices at once (its PC renderer's buffer holds 64); Fast3D's
 holds 16. This draws a load's triangles in batches using at most 16 of its vertices, each batch loading
 those it uses, as runs of consecutive ones. The RSP lights and scales a vertex when it's loaded, so this
@@ -72,6 +76,23 @@ def metal(text):
         body = re.sub(r"gsSPTexture\((\w+), (\w+),(?=[^)]*, 1\))", scale, body)
         return m.group(1) + body + m.group(4)
     return LIST.sub(one, text)
+
+def faces(text):
+    """text with coopdx's 32-bit face textures 16-bit, both within TMEM (the module's comment)."""
+    text = re.sub(r'(#include "actors/\w+/\w+)\.rgba32\.inc\.c"', r'\1.rgba16.inc.c"', text)
+    def one(m):
+        body = m.group(3)
+        if "G_IM_SIZ_32b" not in body:
+            return m.group(0)
+        body = body.replace("G_IM_SIZ_32b_LOAD_BLOCK, 0, 512,", "G_IM_SIZ_32b_LOAD_BLOCK, 0, 256,")
+        body = body.replace("G_IM_SIZ_32b_LOAD_BLOCK", "G_IM_SIZ_16b_LOAD_BLOCK")
+        body = re.sub(r"gsDPLoadBlock\((\d), 0, 0, 1023, 128\)", r"gsDPLoadBlock(\1, 0, 0, 1023, 256)", body)
+        body = re.sub(r"G_IM_SIZ_32b, 8, (0|512),", lambda t: f"G_IM_SIZ_16b, 8, {int(t.group(1)) // 2},", body)
+        if "32b" in body:
+            sys.exit(f"{sys.argv[1]}: {m.group(2)} loads a 32-bit texture another way")
+        return m.group(1) + body + m.group(4)
+    return LIST.sub(one, text)
+
 
 LERP = re.compile(r"^(\s*)gsDPSetCombineLERP\((.*)\),\s*$")
 PASS = ["0", "0", "0", "COMBINED", "0", "0", "0", "COMBINED"]
@@ -133,7 +154,7 @@ def main():
     out = []
     cycles, forced = 1, False
     load, triangles = None, []  # a load past Fast3D's buffer, and its triangles so far
-    text = metal(vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read()))
+    text = faces(metal(vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read())))
     for line in text.splitlines(keepends=True):
         indent = re.match(r"\s*", line).group(0)
         if load:
