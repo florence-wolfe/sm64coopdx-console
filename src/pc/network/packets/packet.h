@@ -173,6 +173,13 @@ void packet_set_destination(struct Packet* packet, u8 destGlobalId);
 void packet_write(struct Packet* packet, void* data, u16 length);
 u8 packet_initial_read(struct Packet* packet);
 void packet_read(struct Packet* packet, void* data, u16 length);
+#ifdef TARGET_N64
+// A write or read of fewer bytes than its variable has: on the big-endian console those are the variable's
+// high bytes, not its low ones as on a PC, so a u8 written from an int would always be 0. A compile error
+// where the length is a constant.
+#define packet_write(p, d, l) ((void) sizeof(char[(sizeof(*(d)) <= (l)) ? 1 : -1]), packet_write(p, d, l))
+#define packet_read(p, d, l) ((void) sizeof(char[(sizeof(*(d)) <= (l)) ? 1 : -1]), packet_read(p, d, l))
+#endif
 u32 packet_hash(struct Packet* packet);
 bool packet_check_hash(struct Packet* packet);
 void packet_ordered_begin(void);

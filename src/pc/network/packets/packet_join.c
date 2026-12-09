@@ -48,7 +48,8 @@ void network_send_join_request(void) {
     snprintf(version, MAX_VERSION_LENGTH, "%s", get_version());
     packet_write(&p, &version, sizeof(u8) * MAX_VERSION_LENGTH);
 
-    packet_write(&p, &configPlayerModel,   sizeof(u8));
+    u8 playerModel = configPlayerModel;
+    packet_write(&p, &playerModel,         sizeof(u8));
     packet_write(&p, &configPlayerPalette, sizeof(struct PlayerPalette));
     packet_write(&p, &configPlayerName,    sizeof(u8) * MAX_CONFIG_STRING);
 
@@ -115,17 +116,22 @@ void network_send_join(struct Packet* joinRequestPacket) {
     packet_write(&p, &version, sizeof(u8) * MAX_VERSION_LENGTH);
     packet_write(&p, &globalIndex, sizeof(u8));
     packet_write(&p, &gCurrSaveFileNum, sizeof(s16));
-    packet_write(&p, &gServerSettings.playerInteractions, sizeof(u8));
-    packet_write(&p, &gServerSettings.bouncyLevelBounds, sizeof(u8));
+    // the enums a byte each, whichever end the platform's int has its low byte at
+    u8 playerInteractions = gServerSettings.playerInteractions;
+    u8 bouncyLevelBounds = gServerSettings.bouncyLevelBounds;
+    u8 stayInLevelAfterStar = gServerSettings.stayInLevelAfterStar;
+    u8 pvpType = gServerSettings.pvpType;
+    packet_write(&p, &playerInteractions, sizeof(u8));
+    packet_write(&p, &bouncyLevelBounds, sizeof(u8));
     packet_write(&p, &gServerSettings.playerKnockbackStrength, sizeof(u8));
-    packet_write(&p, &gServerSettings.stayInLevelAfterStar, sizeof(u8));
+    packet_write(&p, &stayInLevelAfterStar, sizeof(u8));
     packet_write(&p, &gServerSettings.skipIntro, sizeof(u8));
     packet_write(&p, &gServerSettings.bubbleDeath, sizeof(u8));
     packet_write(&p, &gServerSettings.headlessServer, sizeof(u8));
     packet_write(&p, &gServerSettings.nametags, sizeof(u8));
     packet_write(&p, &gServerSettings.maxPlayers, sizeof(u8));
     packet_write(&p, &gServerSettings.pauseAnywhere, sizeof(u8));
-    packet_write(&p, &gServerSettings.pvpType, sizeof(u8));
+    packet_write(&p, &pvpType, sizeof(u8));
     packet_write(&p, eeprom, sizeof(u8) * 512);
 
     network_send_to(globalIndex, &p);
@@ -168,17 +174,22 @@ void network_receive_join(struct Packet* p) {
 
     packet_read(p, &myGlobalIndex, sizeof(u8));
     packet_read(p, &gCurrSaveFileNum, sizeof(s16));
-    packet_read(p, &gServerSettings.playerInteractions, sizeof(u8));
-    packet_read(p, &gServerSettings.bouncyLevelBounds, sizeof(u8));
+    u8 playerInteractions, bouncyLevelBounds, stayInLevelAfterStar, pvpType;
+    packet_read(p, &playerInteractions, sizeof(u8));
+    packet_read(p, &bouncyLevelBounds, sizeof(u8));
     packet_read(p, &gServerSettings.playerKnockbackStrength, sizeof(u8));
-    packet_read(p, &gServerSettings.stayInLevelAfterStar, sizeof(u8));
+    packet_read(p, &stayInLevelAfterStar, sizeof(u8));
     packet_read(p, &gServerSettings.skipIntro, sizeof(u8));
     packet_read(p, &gServerSettings.bubbleDeath, sizeof(u8));
     packet_read(p, &gServerSettings.headlessServer, sizeof(u8));
     packet_read(p, &gServerSettings.nametags, sizeof(u8));
     packet_read(p, &gServerSettings.maxPlayers, sizeof(u8));
     packet_read(p, &gServerSettings.pauseAnywhere, sizeof(u8));
-    packet_read(p, &gServerSettings.pvpType, sizeof(u8));
+    packet_read(p, &pvpType, sizeof(u8));
+    gServerSettings.playerInteractions = playerInteractions;
+    gServerSettings.bouncyLevelBounds = bouncyLevelBounds;
+    gServerSettings.stayInLevelAfterStar = stayInLevelAfterStar;
+    gServerSettings.pvpType = pvpType;
     packet_read(p, eeprom, sizeof(u8) * 512);
 
     network_player_connected(NPT_SERVER, 0, 0, &DEFAULT_MARIO_PALETTE, "Player", "0");

@@ -226,7 +226,8 @@ static void packet_write_object_extra_fields(struct Packet* p, struct Object* o)
     if (so->maxSyncDistance == SYNC_DISTANCE_ONLY_DEATH) { return; }
 
     // write the count
-    packet_write(p, &so->extraFieldCount, sizeof(u8));
+    u8 extraFieldCount = so->extraFieldCount;
+    packet_write(p, &extraFieldCount, sizeof(u8));
 
     // write the extra field
     for (u8 i = 0; i < so->extraFieldCount; i++) {

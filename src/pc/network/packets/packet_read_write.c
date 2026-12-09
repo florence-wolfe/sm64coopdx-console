@@ -29,7 +29,8 @@ void packet_init(struct Packet* packet, enum PacketType packetType, bool reliabl
     packet->orderedSeqId        = 0;
     packet->keepSendingAfterDisconnect = false;
 
-    packet_write(packet, &packetType, sizeof(u8));
+    u8 type = packetType; // a byte of it, whichever end the platform's int has its low byte at
+    packet_write(packet, &type, sizeof(u8));
 
     // write seq number
     if (reliable) {
@@ -59,18 +60,19 @@ void packet_init(struct Packet* packet, enum PacketType packetType, bool reliabl
     }
 
     // write location
+    u8 courseNum = gCurrCourseNum, actNum = gCurrActStarNum, areaIndex = gCurrAreaIndex;
     if (packet->levelAreaMustMatch) {
-        packet_write(packet, &gCurrCourseNum,  sizeof(u8));
-        packet_write(packet, &gCurrActStarNum, sizeof(u8));
+        packet_write(packet, &courseNum,       sizeof(u8));
+        packet_write(packet, &actNum,          sizeof(u8));
         packet_write(packet, &gCurrLevelNum,   sizeof(s16));
-        packet_write(packet, &gCurrAreaIndex,  sizeof(u8));
+        packet_write(packet, &areaIndex,       sizeof(u8));
         packet->courseNum = gCurrCourseNum;
         packet->actNum    = gCurrActStarNum;
         packet->levelNum  = gCurrLevelNum;
         packet->areaIndex = gCurrAreaIndex;
     } else if (packet->levelMustMatch) {
-        packet_write(packet, &gCurrCourseNum,  sizeof(u8));
-        packet_write(packet, &gCurrActStarNum, sizeof(u8));
+        packet_write(packet, &courseNum,       sizeof(u8));
+        packet_write(packet, &actNum,          sizeof(u8));
         packet_write(packet, &gCurrLevelNum,   sizeof(s16));
         packet->courseNum = gCurrCourseNum;
         packet->actNum    = gCurrActStarNum;
@@ -129,6 +131,10 @@ void packet_set_destination(struct Packet* packet, u8 destGlobalId) {
     packet->buffer[PACKET_DESTINATION_BUFFER_OFFSET] = destGlobalId;
 }
 
+#ifdef TARGET_N64
+#undef packet_write // the functions themselves (packet.h)
+#undef packet_read
+#endif
 void packet_write(struct Packet* packet, void* data, u16 length) {
     if (data == NULL) { packet->error = true; return; }
 #ifdef DEBUG
@@ -226,6 +232,6 @@ void packet_set_ordered_data(struct Packet* packet) {
     if (packet->orderedGroupId == 0) { return; }
     if (packet->orderedSeqId != 0) { return; }
     packet->orderedSeqId = sCurrentOrderedSeqId++;
-    u16* seqId = (u16*)&packet->buffer[PACKET_ORDERED_SEQ_ID_OFFSET];
-    *seqId = packet->orderedSeqId;
+    // copied: the buffer's bytes needn't be aligned for a u16, which the console's CPU needs
+    memcpy(&packet->buffer[PACKET_ORDERED_SEQ_ID_OFFSET], &packet->orderedSeqId, sizeof(u16));
 }

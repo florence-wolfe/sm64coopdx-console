@@ -249,7 +249,9 @@ void network_receive_player(struct Packet* p) {
     struct MarioState* m = &gMarioStates[np->localIndex];
     if (m == NULL || m->marioObj == NULL) { return; }
 
-    if (gNetworkType == NT_SERVER && *((u32*)(p->buffer + p->cursor + offsetof(struct PacketPlayerData, action))) == ACT_DEBUG_FREE_MOVE) {
+    u32 action; // copied: the buffer's bytes needn't be aligned for a u32, which the console's CPU needs
+    memcpy(&action, p->buffer + p->cursor + offsetof(struct PacketPlayerData, action), sizeof(u32));
+    if (gNetworkType == NT_SERVER && action == ACT_DEBUG_FREE_MOVE) {
 #ifdef DEVELOPMENT
         if (m->action != ACT_DEBUG_FREE_MOVE) {
             construct_player_popup(np, DLANG(NOTIF, DEBUG_FLY), NULL);
