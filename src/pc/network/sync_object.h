@@ -88,6 +88,9 @@ void sync_object_override_object(u32 syncId, struct Object* o);
 
 float player_distance(struct MarioState* marioState, struct Object* o);
 bool sync_object_should_own(u32 syncId);
+// for the network update's pass over every object (network_update_objects): the players' part once
+void sync_object_ownership_pass_begin(void);
+bool sync_object_should_own_in_pass(struct SyncObject* so);
 bool sync_object_set_id(struct Object* o);
 
 #endif

@@ -11,6 +11,11 @@ struct HMap {
     struct Entry *entries;
     u32 count, capacity;
     u32 iterator;
+    /* The last key looked up and its value (NULL if none), until an entry changes: coopdx looks the same
+     * sync object up over and over (sending one is a dozen sync_object_get). */
+    bool lastValid;
+    int64_t lastKey;
+    void *lastValue;
 };
 
 void *hmap_create(UNUSED bool useUnordered) {
@@ -30,13 +35,18 @@ static u32 find(struct HMap *m, int64_t key) {
 void *hmap_get(void *map, int64_t key) {
     struct HMap *m = map;
     if (!m) { return NULL; }
+    if (m->lastValid && m->lastKey == key) { return m->lastValue; }
     u32 i = find(m, key);
-    return i < m->count && m->entries[i].key == key ? m->entries[i].value : NULL;
+    m->lastValid = TRUE;
+    m->lastKey = key;
+    m->lastValue = i < m->count && m->entries[i].key == key ? m->entries[i].value : NULL;
+    return m->lastValue;
 }
 
 void hmap_put(void *map, int64_t key, void *value) {
     struct HMap *m = map;
     if (!m) { return; }
+    m->lastValid = FALSE;
     u32 i = find(m, key);
     if (i < m->count && m->entries[i].key == key) {
         m->entries[i].value = value;
@@ -58,6 +68,7 @@ void hmap_put(void *map, int64_t key, void *value) {
 void hmap_del(void *map, int64_t key) {
     struct HMap *m = map;
     if (!m) { return; }
+    m->lastValid = FALSE;
     u32 i = find(m, key);
     if (i < m->count && m->entries[i].key == key) {
         memmove(&m->entries[i], &m->entries[i + 1], (m->count - i - 1) * sizeof(struct Entry));
@@ -67,7 +78,7 @@ void hmap_del(void *map, int64_t key) {
 
 void hmap_clear(void *map) {
     struct HMap *m = map;
-    if (m) { m->count = 0; }
+    if (m) { m->count = 0; m->lastValid = FALSE; }
 }
 
 void hmap_destroy(void *map) {

@@ -7,6 +7,7 @@
  * the head before the bytes. The relay reads and writes RAM, not the CPU's data cache: the counters are read
  * and written uncached, and the rings' bytes written back from the cache after they're written and
  * invalidated in it before they're read. */
+#include <string.h>
 #include "link.h"
 
 #define LINK_MAGIC 0x434C4E4B /* "CLNK": written last, so the relay knows the rings are reset */
@@ -50,6 +51,19 @@ enum LinkRole link_role(void) {
 
 #define FRAME 3 /* a datagram's length and peer */
 
+/* length bytes between the ring at position start and data, in one or two runs (where the ring wraps) */
+static void ring_copy(u8 *ring, u32 start, u8 *data, u32 length, bool toRing) {
+    u32 at = start % RING;
+    u32 first = length < RING - at ? length : RING - at;
+    if (toRing) {
+        memcpy(ring + at, data, first);
+        memcpy(ring, data + first, length - first);
+    } else {
+        memcpy(data, ring + at, first);
+        memcpy(data + first, ring, length - first);
+    }
+}
+
 bool link_send(u8 peer, const u8 *data, u16 length) {
     u32 head = MAILBOX->outHead;
     if (RING - (head - MAILBOX->outTail) < FRAME + length) { return false; }
@@ -57,7 +71,7 @@ bool link_send(u8 peer, const u8 *data, u16 length) {
     out[head % RING] = length >> 8;
     out[(head + 1) % RING] = length;
     out[(head + 2) % RING] = peer;
-    for (u32 i = 0; i < length; i++) { out[(head + FRAME + i) % RING] = data[i]; }
+    ring_copy(out, head + FRAME, (u8 *) data, length, TRUE);
     ring_range(out, head, FRAME + length, osWritebackDCache);
     MAILBOX->outHead = head + FRAME + length;
     return true;
@@ -71,7 +85,7 @@ u16 link_recv(u8 *peer, u8 *data, u16 max) {
     ring_range(in, tail, waiting, osInvalDCache);
     u16 length = in[tail % RING] << 8 | in[(tail + 1) % RING];
     *peer = in[(tail + 2) % RING];
-    for (u32 i = 0; i < length && i < max; i++) { data[i] = in[(tail + FRAME + i) % RING]; }
+    ring_copy(in, tail + FRAME, data, length < max ? length : max, FALSE);
     MAILBOX->inTail = tail + FRAME + length;
     return length;
 }

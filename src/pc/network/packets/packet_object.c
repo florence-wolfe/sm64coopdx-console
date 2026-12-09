@@ -504,6 +504,7 @@ void network_update_objects(void) {
     }
 #endif
 
+    sync_object_ownership_pass_begin();
     for (struct SyncObject* so = sync_object_get_first(); so != NULL; so = sync_object_get_next()) {
         if (!so || !so->o) { continue; }
 
@@ -522,8 +523,12 @@ void network_update_objects(void) {
         }
 
         // check if we should be the one syncing this object
-        so->owned = sync_object_should_own(so->id);
+        so->owned = sync_object_should_own_in_pass(so);
         if (!so->owned) { continue; }
+
+        // one whose behavior doesn't sync it (it has a sync ID from the level's start) isn't sent
+        // (network_send_object): owned or not, as behaviors may ask, but nothing more to do
+        if (!(so->o->coopFlags & COOP_OBJ_FLAG_INITIALIZED)) { continue; }
 
         // check for 'only death' event
         if (so->maxSyncDistance == SYNC_DISTANCE_ONLY_DEATH) {

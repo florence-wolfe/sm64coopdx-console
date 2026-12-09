@@ -8,6 +8,7 @@
 #include "game/object_list_processor.h"
 #include "game/obj_behaviors.h"
 #include "game/object_helpers.h"
+#include "engine/math_util.h"
 #include "pc/debuglog.h"
 #include "pc/utils/misc.h"
 #include "data/dynos_cmap.cpp.h"
@@ -302,6 +303,42 @@ void sync_object_override_object(u32 syncId, struct Object* o) {
  // utils //
 ///////////
 
+/* What deciding an object's owner needs of the players, the same for every object at a time: the network
+ * update's pass over every object (network_update_objects) gets it once, instead of from each player for
+ * each object. */
+struct OwnershipPlayers {
+    struct Object* localHeldBy;
+    struct Object* othersHeldBy[MAX_PLAYERS];
+    Vec3f localPos;
+    bool localHasObject;
+    Vec3f inAreaPos[MAX_PLAYERS]; // the other players in this area with Mario objects
+    s32 inAreaCount;
+    bool inAreaWithoutObject;     // one without, whose distance to anything is 0 (player_distance)
+};
+static struct OwnershipPlayers sPassPlayers;
+
+static void ownership_players(struct OwnershipPlayers* p) {
+    p->localHeldBy = gMarioStates[0].heldByObj;
+    p->localHasObject = gMarioStates[0].marioObj != NULL;
+    if (p->localHasObject) { vec3f_copy(p->localPos, gMarioStates[0].marioObj->header.gfx.pos); }
+    p->inAreaCount = 0;
+    p->inAreaWithoutObject = false;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        p->othersHeldBy[i] = gMarioStates[i].heldByObj;
+        if (!is_player_in_local_area(&gMarioStates[i])) { continue; }
+        if (gMarioStates[i].marioObj == NULL) {
+            p->inAreaWithoutObject = true;
+        } else {
+            vec3f_copy(p->inAreaPos[p->inAreaCount++], gMarioStates[i].marioObj->header.gfx.pos);
+        }
+    }
+}
+
+static f32 distance_squared(Vec3f pos, struct Object* o) {
+    f32 dx = pos[0] - o->oPosX, dy = pos[1] - o->oPosY, dz = pos[2] - o->oPosZ;
+    return dx * dx + dy * dy + dz * dz;
+}
+
 // todo: move this to somewhere more general
 float player_distance(struct MarioState* marioState, struct Object* o) {
     if (marioState->marioObj == NULL) { return 0; }
@@ -314,10 +351,7 @@ float player_distance(struct MarioState* marioState, struct Object* o) {
     return sqrt(mx + my + mz);
 }
 
-bool sync_object_should_own(u32 syncId) {
-    struct SyncObject* so = sync_object_get(syncId);
-    if (!so) { return false; }
-
+static bool should_own(struct SyncObject* so, struct OwnershipPlayers* p) {
     // always own objects in credit sequence
     if (gCurrActStarNum == 99) { return true; }
 
@@ -334,24 +368,42 @@ bool sync_object_should_own(u32 syncId) {
     }
 
     // own held objects
-    if (gMarioStates[0].heldByObj == so->o) { return true; }
+    if (p->localHeldBy == so->o) { return true; }
 
     // don't own other held objects
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
-        if (gMarioStates[i].heldByObj == so->o) { return false; }
+        if (p->othersHeldBy[i] == so->o) { return false; }
     }
 
     if (so->o->oHeldState == HELD_HELD && so->o->heldByPlayerIndex == 0) { return true; }
 
-    // check distance
-    for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (i != 0 && !is_player_in_local_area(&gMarioStates[i])) { continue; }
-        if (player_distance(&gMarioStates[0], so->o) > player_distance(&gMarioStates[i], so->o)) { return false; }
+    // check distance: squared, which orders them the same without the square roots
+    // (a player with no Mario object is at distance 0, as player_distance has it)
+    f32 localDist = p->localHasObject ? distance_squared(p->localPos, so->o) : 0;
+    if (p->inAreaWithoutObject && localDist > 0) { return false; }
+    for (s32 i = 0; i < p->inAreaCount; i++) {
+        if (localDist > distance_squared(p->inAreaPos[i], so->o)) { return false; }
     }
 
     if (so->o->oHeldState == HELD_HELD && so->o->heldByPlayerIndex != 0) { return false; }
 
     return true;
+}
+
+bool sync_object_should_own(u32 syncId) {
+    struct SyncObject* so = sync_object_get(syncId);
+    if (!so) { return false; }
+    struct OwnershipPlayers p;
+    ownership_players(&p);
+    return should_own(so, &p);
+}
+
+void sync_object_ownership_pass_begin(void) {
+    ownership_players(&sPassPlayers);
+}
+
+bool sync_object_should_own_in_pass(struct SyncObject* so) {
+    return should_own(so, &sPassPlayers);
 }
 
 u32 sync_object_get_available_local_id(void) {
