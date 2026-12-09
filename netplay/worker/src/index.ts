@@ -1,7 +1,8 @@
-// The room server for sm64-online (netplay/app/src/rooms.rs). The host's app opens a room and gets a
-// short code with no address in it; the guest's app asks to join with the code; the host accepts or
-// declines; then each app gets the other's addresses (public, from STUN, and on its home network) and
-// a session number, and the two connect directly. Game traffic never comes here.
+// The room server for sm64coopdx console online (netplay/app/src/rooms.rs): a lobby. The host's app opens
+// a room and gets a short code with no address in it; each guest's app asks to join with the code, now
+// or while the host plays; the host accepts or declines each (its app declines when the game is full);
+// then the guest's app and the host's get each other's addresses (public, from STUN, and on its home
+// network) and a session number, and the two connect directly. Game traffic never comes here.
 //
 // Requests and answers are URL-encoded forms:
 //   POST /rooms                 name, public, lan     -> code, owner
@@ -20,7 +21,10 @@ const HOST_SILENCE_MS = 30_000;
 /** How often the host's knocks are saved, so a room survives its object being restarted. */
 const SAVE_SEEN_MS = 10_000;
 const MAX_NAME = 32;
-const MAX_GUESTS = 8;
+/** Guests waiting for the host's answer at most. */
+const MAX_WAITING = 8;
+/** How long an answered guest is kept, for its app to read the answer. */
+const ANSWERED_KEPT_MS = 5 * 60_000;
 const ADDRESS = /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/;
 
 interface Env {
@@ -36,6 +40,8 @@ interface Player {
 interface Guest extends Player {
   join: string;
   accept?: boolean;
+  /** When the host answered. */
+  answered?: number;
 }
 
 interface Stored {
@@ -98,6 +104,10 @@ export class Room extends DurableObject<Env> {
       this.room = null;
       await this.ctx.storage.deleteAll();
     }
+    if (this.room) {
+      const now = Date.now();
+      this.room.guests = this.room.guests.filter((g) => g.answered === undefined || now - g.answered < ANSWERED_KEPT_MS);
+    }
     return this.room;
   }
 
@@ -129,13 +139,14 @@ export class Room extends DurableObject<Env> {
     const guest = room?.owner === owner ? room.guests.find((g) => g.join === join) : undefined;
     if (!room || !guest) return false;
     guest.accept = accept;
+    guest.answered = Date.now();
     await this.save(room);
     return true;
   }
 
   async join(guest: Player): Promise<string | null> {
     const room = await this.load();
-    if (!room || room.guests.length >= MAX_GUESTS) return null;
+    if (!room || room.guests.filter((g) => g.accept === undefined).length >= MAX_WAITING) return null;
     const join = randomHex(8);
     room.guests.push({ ...guest, join });
     await this.save(room);

@@ -1,6 +1,6 @@
 // The room server (src/index.ts). `npx wrangler dev` runs it locally, `npx wrangler deploy` publishes it.
 {
-  "name": "sm64-online-rooms",
+  "name": "sm64coopdx-online-rooms",
   "main": "src/index.ts",
   "compatibility_date": "2025-06-01",
   "durable_objects": {
