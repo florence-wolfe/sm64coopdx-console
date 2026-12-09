@@ -9,6 +9,10 @@
 #include "types.h"
 #include "game/area.h"
 #include "game/game_init.h"
+#include "object_constants.h"
+#include "engine/graph_node.h"
+#include "game/object_list_processor.h"
+#include "game/memory.h"
 #ifdef DLCOUNT_VANILLA
 void bench_printf(const char *fmt, ...);
 #define dl_printf bench_printf
@@ -133,6 +137,27 @@ static void walk(u32 phys, s32 depth, struct TopList *top) {
     }
 }
 
+/* the level's lists with the most triangles, 30 of them */
+static void report_tris(void) {
+    u32 shown, best, i;
+    static u8 sShown[TOP_SIZE];
+    bzero(sShown, sizeof(sShown));
+    for (shown = 0; shown < 30; shown++) {
+        best = TOP_SIZE;
+        for (i = 0; i < TOP_SIZE; i++) {
+            if (sTop[i].dl != 0 && !sShown[i] && (best == TOP_SIZE || sTop[i].tris > sTop[best].tris)) {
+                best = i;
+            }
+        }
+        if (best == TOP_SIZE || sTop[best].tris == 0) {
+            break;
+        }
+        dl_printf("dl tris: list %u: tris %u, calls %u, state %u, loads %u\n", sTop[best].dl, sTop[best].tris,
+                  sTop[best].calls, sTop[best].state, sTop[best].loads);
+        sShown[best] = TRUE;
+    }
+}
+
 /* the level's lists that changed the most state: 20 of them, the rest summed */
 static void report_top(void) {
     u32 shown, best, i, restState = 0, restCalls = 0;
@@ -140,6 +165,7 @@ static void report_top(void) {
         return;
     }
     dl_printf("dl top: level %d, %u frames counted\n", sTopLevel, sTopFrames);
+    report_tris();
     for (shown = 0; shown < 20; shown++) {
         best = TOP_SIZE;
         for (i = 0; i < TOP_SIZE; i++) {
@@ -164,6 +190,42 @@ static void report_top(void) {
     dl_printf("dl top: the rest: state %u, calls %u\n", restState, restCalls);
 }
 
+/* The level's objects about 300 frames in, by behavior: how many, how many drawn (GRAPH_RENDER_ACTIVE), and
+ * how many far away (ACTIVE_FLAG_FAR_AWAY), so the builds' objects compare ("objs:" lines; vanilla's behaviors
+ * are segment 0x13's, whose base the first line gives). */
+#define CENSUS_SIZE 128
+static void census(void) {
+    static u32 sBehavior[CENSUS_SIZE], sCount[CENSUS_SIZE], sDrawn[CENSUS_SIZE], sFar[CENSUS_SIZE];
+    s32 list, i;
+    u32 kinds = 0;
+    struct ObjectNode *head, *node;
+    struct Object *obj;
+    for (list = 0; list < NUM_OBJ_LISTS; list++) {
+        head = &gObjectLists[list];
+        for (node = head->next; node != head; node = node->next) {
+            obj = (struct Object *) node;
+            for (i = 0; i < (s32) kinds && sBehavior[i] != (u32) obj->behavior; i++) {
+            }
+            if (i == (s32) kinds) {
+                if (kinds == CENSUS_SIZE) {
+                    continue;
+                }
+                sBehavior[kinds] = (u32) obj->behavior;
+                sCount[kinds] = sDrawn[kinds] = sFar[kinds] = 0;
+                kinds++;
+            }
+            sCount[i]++;
+            sDrawn[i] += (obj->header.gfx.node.flags & GRAPH_RENDER_ACTIVE) != 0;
+            sFar[i] += (obj->activeFlags & ACTIVE_FLAG_FAR_AWAY) != 0;
+        }
+    }
+    dl_printf("objs: level %d, frame %u, behaviors' segment base %u\n", gCurrLevelNum, gGlobalTimer,
+              (u32) segmented_to_virtual((const void *) 0x13000000));
+    for (i = 0; i < (s32) kinds; i++) {
+        dl_printf("objs: bhv %u: %u, drawn %u, far %u\n", sBehavior[i], sCount[i], sDrawn[i], sFar[i]);
+    }
+}
+
 /* Each frame, its display list done (gGfxPool's, from its start). */
 void dlcount_frame(void *root) {
     if (gCurrLevelNum != sTopLevel) {
@@ -180,6 +242,9 @@ void dlcount_frame(void *root) {
     walk((u32) root & 0x1FFFFFFF, 0, top_entry(1));
     sWindowFrames++;
     sTopFrames++;
+    if (sTopFrames == 75) {
+        census();
+    }
 }
 
 /* Every 60 frames (n64/src/frame.c), the counted frames' averages. */
