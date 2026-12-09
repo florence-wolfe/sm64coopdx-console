@@ -66,14 +66,15 @@ s32 detect_object_hitbox_overlap(struct Object *a, struct Object *b) {
     f32 dx = a->oPosX - b->oPosX;
     f32 dz = a->oPosZ - b->oPosZ;
     f32 collisionRadius = a->hitboxRadius + b->hitboxRadius;
-    f32 distance = sqrtf(dx * dx + dz * dz);
 
     // do not check for player interactions here
     if ((a->oInteractType & INTERACT_PLAYER) && (b->oInteractType & INTERACT_PLAYER)) {
         return 0;
     }
 
-    if (collisionRadius > distance) {
+    // squared, the same comparison as with the distance (the radii aren't negative), without its square root:
+    // every object near each player is checked every frame
+    if (collisionRadius > 0 && collisionRadius * collisionRadius > dx * dx + dz * dz) {
         f32 sp20 = a->hitboxHeight + sp3C;
         f32 sp1C = b->hitboxHeight + sp38;
 

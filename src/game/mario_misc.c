@@ -805,6 +805,17 @@ static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette 
     struct PlayerColor color = { 0 };
     u8 index = geo_get_processing_object_index();
     struct MarioBodyState* bodyState = &gBodyStates[index];
+#ifdef TARGET_N64
+    // Made again only when the palette or the body's lighting (shadeR through lightingDirZ) changed: a Mario's
+    // layers ask three times a frame, 48 float divisions each.
+    static struct { bool valid; struct PlayerPalette palette; u8 lighting[24]; struct PlayerColor color; } sMade[MAX_PLAYERS];
+    _Static_assert(offsetof(struct MarioBodyState, lightingDirZ) + sizeof(f32) - offsetof(struct MarioBodyState, shadeR) == 24,
+                   "the body's lighting fields are together");
+    if (sMade[index].valid && memcmp(&sMade[index].palette, palette, sizeof(*palette)) == 0
+        && memcmp(sMade[index].lighting, &bodyState->shadeR, 24) == 0) {
+        return sMade[index].color;
+    }
+#endif
     for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
         color.parts[part] = (Lights1) gdSPDefLights1(
             // Shadow
@@ -818,6 +829,12 @@ static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette 
             0x28 + bodyState->lightingDirX * 127.0f, 0x28 + bodyState->lightingDirY * 127.0f, 0x28 + bodyState->lightingDirZ * 127.0f
         );
     }
+#ifdef TARGET_N64
+    sMade[index].valid = true;
+    sMade[index].palette = *palette;
+    memcpy(sMade[index].lighting, &bodyState->shadeR, 24);
+    sMade[index].color = color;
+#endif
     return color;
 }
 

@@ -587,6 +587,12 @@ u8 is_player_in_local_area(struct MarioState* m) {
 }
 
 /* |description|Gets the nearest active Mario who isn't bubbled to `obj`|descriptionEnd| */
+/* Squared: nearest compares them, the same order as the distances', without the square roots. */
+static f32 dist_squared_between_objects(struct Object *a, struct Object *b) {
+    f32 dx = a->oPosX - b->oPosX, dy = a->oPosY - b->oPosY, dz = a->oPosZ - b->oPosZ;
+    return dx * dx + dy * dy + dz * dz;
+}
+
 struct MarioState* nearest_mario_state_to_object(struct Object *obj) {
     if (!obj) { return NULL; }
     struct MarioState* nearest = NULL;
@@ -596,7 +602,7 @@ struct MarioState* nearest_mario_state_to_object(struct Object *obj) {
         if (gMarioStates[i].marioObj == obj) { continue; }
         if (!gMarioStates[i].visibleToObjects) { continue; }
         if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_between_objects(obj, gMarioStates[i].marioObj);
+        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj);
         if (nearest == NULL || dist < nearestDist) {
             nearest = &gMarioStates[i];
             nearestDist = dist;
@@ -615,7 +621,7 @@ struct MarioState* nearest_possible_mario_state_to_object(struct Object *obj) {
         if (!gMarioStates[i].marioObj) { continue; }
         if (gMarioStates[i].marioObj == obj) { continue; }
         if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_between_objects(obj, gMarioStates[i].marioObj);
+        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj);
         if (nearest == NULL || dist < nearestDist) {
             nearest = &gMarioStates[i];
             nearestDist = dist;
