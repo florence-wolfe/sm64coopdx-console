@@ -1,10 +1,25 @@
 //! The link between this app and its console: Ares's debug server (console.rs) or a SummerCart64's
-//! USB (sc64.rs). Either way, 16-byte messages in order (src/link.h in the ROM).
+//! USB (sc64.rs). Either way, the console's datagrams (n64/src/link.h in this repository), each with its
+//! peer: on a host's console, the guest it's from or for (a number this app gives each); on a guest's,
+//! the host, 0; and PEER_COMPUTER for the control messages between the console and this app.
 
-use crate::console::Msg;
 use crate::gdb::GdbError;
 use std::fmt;
 use std::time::Duration;
+
+pub const PEER_COMPUTER: u8 = 0xFE;
+/// The control messages' and the datagrams' version: the console's must be the same (its hello).
+pub const LINK_PROTOCOL: u32 = 1;
+/// Control messages, by their first byte (n64/src/link.h's enum LinkControl).
+pub const HELLO: u8 = 1;
+pub const HOST: u8 = 2;
+pub const JOIN: u8 = 3;
+pub const PEER_GONE: u8 = 4;
+/// The longest name the console takes in a role message.
+pub const ROLE_NAME_MAX: usize = 31;
+
+/// A datagram and its peer.
+pub type Datagram = (u8, Vec<u8>);
 
 pub enum LinkError {
     /// The console was reset or powered off: the game can't go on.
@@ -30,15 +45,91 @@ impl From<GdbError> for LinkError {
 }
 
 pub trait Link {
-    /// Queues a message for the console; it goes out in a later exchange.
-    fn send(&mut self, message: Msg);
-    /// One round with the console: sends what's queued, returns the console's new messages.
-    fn exchange(&mut self) -> Result<Vec<Msg>, LinkError>;
-    /// How long the last exchange took.
-    fn last_round_trip(&self) -> Duration;
+    /// Queues a datagram for the console; it goes out in a later exchange.
+    fn send(&mut self, peer: u8, datagram: Vec<u8>);
+    /// One round with the console: sends what's queued, returns the console's new datagrams.
+    fn exchange(&mut self) -> Result<Vec<Datagram>, LinkError>;
     fn average_round_trip(&self) -> Duration;
-    /// The console's "net:" log lines since the last call, where the app sees its log (SummerCart64).
+    /// The console's network log lines ("coopdx:") since the last call, where the app sees its log
+    /// (SummerCart64).
     fn console_lines(&mut self) -> Vec<String> {
         vec![]
+    }
+}
+
+/// The control message that has the console host a game, or join this app's, as the player named.
+pub fn role_message(host: bool, name: &str) -> Vec<u8> {
+    let mut end = name.len().min(ROLE_NAME_MAX);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut m = vec![if host { HOST } else { JOIN }];
+    m.extend_from_slice(&name.as_bytes()[..end]);
+    m
+}
+
+/// The protocol in the console's hello.
+pub fn hello_protocol(datagram: &[u8]) -> Option<u32> {
+    (datagram.len() == 5 && datagram[0] == HELLO).then(|| u32::from_be_bytes(datagram[1..5].try_into().unwrap()))
+}
+
+/// Packs datagrams as the console's link frames them: each its length (2 bytes), its peer, its bytes.
+pub fn frame(datagrams: impl IntoIterator<Item = Datagram>) -> Vec<u8> {
+    let mut out = vec![];
+    for (peer, d) in datagrams {
+        out.extend_from_slice(&(d.len() as u16).to_be_bytes());
+        out.push(peer);
+        out.extend_from_slice(&d);
+    }
+    out
+}
+
+/// Takes the complete framed datagrams off the front of `bytes`, leaving a partial one.
+pub fn unframe(bytes: &mut Vec<u8>) -> Vec<Datagram> {
+    let mut out = vec![];
+    let mut at = 0;
+    while bytes.len() - at >= 3 {
+        let len = usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+        if bytes.len() - at < 3 + len {
+            break;
+        }
+        out.push((bytes[at + 2], bytes[at + 3..at + 3 + len].to_vec()));
+        at += 3 + len;
+    }
+    bytes.drain(..at);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_split_anywhere() {
+        let datagrams = vec![(1, vec![9; 300]), (PEER_COMPUTER, vec![HELLO, 0, 0, 0, 1]), (0, vec![])];
+        let bytes = frame(datagrams.clone());
+        // Fed a byte at a time, the same datagrams come out, each once complete.
+        let mut buffer = vec![];
+        let mut got = vec![];
+        for &b in &bytes {
+            buffer.push(b);
+            got.extend(unframe(&mut buffer));
+        }
+        assert_eq!(got, datagrams);
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn role_names_fit_the_console() {
+        assert_eq!(role_message(true, "Flo"), b"\x02Flo");
+        let long = role_message(false, &"é".repeat(20)); // 40 bytes: cut to 30, at a character boundary
+        assert_eq!((long[0], long.len()), (JOIN, 1 + 30));
+    }
+
+    #[test]
+    fn hellos() {
+        assert_eq!(hello_protocol(&[HELLO, 0, 0, 0, 1]), Some(1));
+        assert_eq!(hello_protocol(&[HOST, 0, 0, 0, 1]), None);
+        assert_eq!(hello_protocol(&[HELLO, 0, 0]), None);
     }
 }

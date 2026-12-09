@@ -1,44 +1,42 @@
-//! sm64-online: online play for SM64 Splitscreen, on a real console with a SummerCart64 or, for tests,
-//! in Ares. The host plays player 1, the other player (join) player 2. They meet in a room on the room
-//! server (netplay/worker): the host gets a short code, the guest types it in, the host accepts. Or
-//! without a server: each app shows a player code (its addresses) and the players send each other
-//! theirs. Either way the apps then link their consoles directly.
+//! sm64coopdx console online: online play for sm64coopdx on the N64 (this repository's port), on real
+//! consoles with SummerCart64s or, for tests, in Ares. One player hosts: their app opens a room on the
+//! room server (netplay/worker) and gets a short code; the others type it in, the host accepts each, and
+//! each guest's app connects to the host's directly. Up to four players, a lobby: guests can join a game
+//! that's going on. The apps then relay the consoles' packets.
 //!
 //! With no arguments it opens its window, for a console on a SummerCart64. The command line links to
 //! Ares by default: start the ROM in Ares with its debug server on first:
 //!   --setting DebugServer/Enabled=true --setting DebugServer/Port=9123 --setting Input/Defocus=Allow
-//! Without --server it prints this app's player code, then reads the other player's from the terminal.
 //!
-//! usage: sm64-online host [--server URL [--yes]] [options]
-//!        sm64-online join [CODE --server URL] [options]
-//! options: --server URL (the room server; --yes: accept the first guest), --name NAME, --ares-port N (9123), --port N (UDP, 46464), --delay N (host: both players' input delay, kept all game,
-//! instead of following the connection), --sc64 (a real console on a SummerCart64, the ROM booted from its
-//! SD card, instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong;
-//! implies --sc64), --isv-log PATH (with --sc64: where the console's log goes); for
-//! tests: --sim-latency-ms N, --sim-jitter-ms N, --sim-loss P, --seed N
+//! usage: sm64coopdx-console-online host --server URL [--yes] [options]
+//!        sm64coopdx-console-online join CODE --server URL [options]
+//! options: --server URL (the room server), --yes (host: accept every guest), --name NAME,
+//! --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
+//! --port N (UDP, 46500), --sc64 (a real console on a SummerCart64, the ROM booted from its SD card,
+//! instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong; implies
+//! --sc64), --isv-log PATH (with --sc64: where the console's log goes); for tests: --sim-latency-ms N,
+//! --sim-jitter-ms N, --sim-loss P, --seed N
 
 mod console;
-mod delays;
 mod direct;
 mod gdb;
 mod gui;
 mod link;
 mod net;
 mod play;
+mod relay;
 mod rooms;
 mod sc64;
-mod session;
 mod stun;
-mod update;
 
 use net::Simulation;
 use play::{Event, Setup, Ui};
-use sm64_online_proto::{Code, DEFAULT_APP_PORT};
+use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
 use std::sync::mpsc;
 use std::time::Duration;
 
 fn usage(problem: &str) -> ! {
-    eprintln!("{problem}\nusage: sm64-online host [--server URL [--yes]] [options]\n       sm64-online join [CODE --server URL] [options]");
+    eprintln!("{problem}\nusage: sm64coopdx-console-online host --server URL [--yes] [options]\n       sm64coopdx-console-online join CODE --server URL [options]");
     std::process::exit(2);
 }
 
@@ -46,7 +44,7 @@ pub fn default_name() -> String {
     play::player_name(&std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "Player".into()))
 }
 
-fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
+fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
     let mut args = args.peekable();
     let code = match args.peek() {
         Some(text) if !host && !text.starts_with("--") => {
@@ -57,22 +55,22 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
     };
     let mut setup = Setup {
         host,
-        server: None,
+        server: String::new(),
         code,
         name: default_name(),
+        accept_all: false,
         ares_port: 9123,
+        ares_symbols: None,
         port: DEFAULT_APP_PORT,
-        delay: None,
         sim: Simulation::default(),
         sc64: false,
         sc64_port: None,
         isv_log: None,
     };
-    let mut yes = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--sc64" => setup.sc64 = true,
-            "--yes" => yes = true,
+            "--yes" => setup.accept_all = true,
             _ => {}
         }
         if flag == "--sc64" || flag == "--yes" {
@@ -81,11 +79,11 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
         let value = args.next().unwrap_or_else(|| usage(&format!("{flag} needs a value")));
         let number = || value.parse::<f64>().unwrap_or_else(|_| usage(&format!("{flag} {value}: not a number")));
         match flag.as_str() {
-            "--server" => setup.server = Some(value.clone()),
+            "--server" => setup.server = value.clone(),
             "--name" => setup.name = play::player_name(&value),
             "--ares-port" => setup.ares_port = number() as u16,
+            "--ares-symbols" => setup.ares_symbols = Some(value.clone()),
             "--port" => setup.port = number() as u16,
-            "--delay" => setup.delay = Some(number() as u32),
             "--sim-latency-ms" => setup.sim.latency = Duration::from_secs_f64(number() / 1000.0),
             "--sim-jitter-ms" => setup.sim.jitter = Duration::from_secs_f64(number() / 1000.0),
             "--sim-loss" => setup.sim.loss = number(),
@@ -98,19 +96,18 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> (Setup, bool) {
             _ => usage(&format!("unknown option {flag}")),
         }
     }
-    match (setup.host, &setup.server, setup.code) {
-        (false, Some(_), None) => usage("join which room? sm64-online join CODE --server URL"),
-        (false, None, Some(_)) => usage("a room code needs its room server: --server URL"),
-        _ => {}
+    if setup.server.is_empty() {
+        usage("which room server? --server URL");
     }
-    (setup, yes)
+    if !setup.host && setup.code.is_none() {
+        usage("join which room? sm64coopdx-console-online join CODE --server URL");
+    }
+    setup
 }
 
-/// The command line: prints, and reads the other player's code or the host's answer from the
-/// terminal (or accepts the first guest, with --yes).
+/// The command line: prints, and reads the host's answers from the terminal.
 #[derive(Default)]
 struct Terminal {
-    yes: bool,
     lines: Option<mpsc::Receiver<String>>,
 }
 
@@ -135,25 +132,29 @@ impl Terminal {
 impl Ui for Terminal {
     fn report(&mut self, event: Event) {
         match event {
-            Event::Log(line) | Event::Status(line) | Event::BadCode(line) => println!("{line}"),
-            Event::Room(code) => println!("Room code: {code}  (send it to the other player)"),
-            Event::Code(code) => println!("Your code: {code}\nSend it to the other player, then type theirs:"),
-            Event::Playing(name) => println!("Playing with {name}."),
+            Event::Log(line) | Event::Status(line) => println!("{line}"),
+            Event::Room(code) => println!("Room code: {code}  (send it to the other players)"),
+            Event::Playing(name) => println!("Playing in {name}'s game."),
+            Event::Players(players) => {
+                let list: Vec<String> = players
+                    .iter()
+                    .map(|p| match (p.connected, p.lost, p.ping_ms) {
+                        (false, _, _) => format!("{} (connecting)", p.name),
+                        (true, true, _) => format!("{} (lost)", p.name),
+                        (true, false, Some(ms)) => format!("{} ({ms:.0} ms)", p.name),
+                        (true, false, None) => p.name.clone(),
+                    })
+                    .collect();
+                println!("Players: you{}{}", if list.is_empty() { "" } else { ", " }, list.join(", "));
+            }
         }
     }
 
     fn ask(&mut self, guest: &str) {
-        if self.yes {
-            println!("{guest} wants to join: accepting.");
-        } else {
-            println!("{guest} wants to join. Accept? [y/n]");
-        }
+        println!("{guest} wants to join. Accept? [y/n]");
     }
 
     fn answer(&mut self) -> Option<bool> {
-        if self.yes {
-            return Some(true);
-        }
         match self.line()?.trim().to_lowercase().as_str() {
             "y" | "yes" => Some(true),
             "n" | "no" => Some(false),
@@ -166,10 +167,6 @@ impl Ui for Terminal {
 
     fn retry_code(&mut self, _why: &str) -> Option<Code> {
         None
-    }
-
-    fn their_code(&mut self) -> Option<String> {
-        self.line().filter(|line| !line.trim().is_empty())
     }
 
     fn stopped(&self) -> bool {
@@ -231,8 +228,8 @@ fn main() {
         Some("join") => false,
         _ => usage("host or join?"),
     };
-    let (setup, yes) = parse_args(args, host);
-    let mut terminal = Terminal { yes, lines: None };
+    let setup = parse_args(args, host);
+    let mut terminal = Terminal::default();
     match play::play(&setup, &mut terminal) {
         Ok(why) => println!("{why}"),
         Err(why) => {

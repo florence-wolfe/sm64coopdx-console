@@ -1,12 +1,10 @@
-//! Meeting the other player without a server of ours: this app asks public STUN servers for its public
-//! address and shows it, with its home-network address, as a code (`PlayerCode`); the two players send
-//! each other their codes; then each app knows where to send, and the session opens the path through
-//! both routers (session.rs). Rooms (rooms.rs) use the same public address.
+//! Where an app can be reached: its public address, from public STUN servers, and its address on its
+//! home network, which the room server passes to the other players' apps (rooms.rs); then the relay
+//! opens the path through both routers (relay.rs).
 
 use crate::net::Net;
-use crate::play::{Event, Ui, log};
+use crate::play::{Ui, log};
 use crate::stun;
-use sm64_online_proto::PlayerCode;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -17,12 +15,21 @@ const STUN_GIVE_UP: Duration = Duration::from_secs(3);
 /// While waiting for the other player, ask again this often: a router forgets an idle public address
 /// after a minute or so, and the other player couldn't reach it any more.
 const REFRESH_EVERY: Duration = Duration::from_secs(20);
-const BAD_CODE: &str = "That isn't a player code: it's 20 letters and digits. Copy and paste it if you can.";
 
-/// The other player, from their code or the room server.
+/// An app's addresses: public (0.0.0.0:0 if no STUN server answered) and on its home network.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Addresses {
+    pub public: SocketAddrV4,
+    pub lan: SocketAddrV4,
+}
+
+/// Another player's app, from the room server.
+#[derive(Clone, Debug)]
 pub struct Met {
-    /// The same number on both sides.
+    /// The same number on both sides: the guest's join id.
     pub session: u64,
+    /// Their player's name.
+    pub name: String,
     /// Every address the other app might have: public, then home network.
     pub candidates: Vec<SocketAddrV4>,
 }
@@ -41,7 +48,7 @@ pub fn lan_address(port: u16) -> SocketAddrV4 {
     probe().unwrap_or(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))
 }
 
-pub fn candidates(theirs: PlayerCode) -> Vec<SocketAddrV4> {
+pub fn candidates(theirs: Addresses) -> Vec<SocketAddrV4> {
     let mut all = vec![];
     for a in [theirs.public, theirs.lan] {
         if !a.ip().is_unspecified() && a.port() != 0 && !all.contains(&a) {
@@ -49,14 +56,6 @@ pub fn candidates(theirs: PlayerCode) -> Vec<SocketAddrV4> {
         }
     }
     all
-}
-
-/// The same number from the same two codes, whichever is whose.
-fn session(a: PlayerCode, b: PlayerCode) -> u64 {
-    let (a, b) = (a.to_bytes(), b.to_bytes());
-    let (first, second) = if a <= b { (a, b) } else { (b, a) };
-    // FNV-1a
-    first.iter().chain(&second).fold(0xCBF2_9CE4_8422_2325, |h, &byte| (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3))
 }
 
 /// This app's public address, from the first STUN server to answer, kept while the app waits.
@@ -122,17 +121,21 @@ impl Public {
         }
     }
 
-    /// While waiting: asks again when it's time and takes the answers, waiting up to 50 ms for them
-    /// (the caller's loop wait). Returns the new address if it changed. The other player's hellos can
-    /// come in meanwhile; the session takes them once it starts.
-    pub fn keep(&mut self, net: &mut Net, ui: &mut dyn Ui) -> Option<SocketAddrV4> {
+    /// Keeps the router's mapping of this app's address: asks again when it's time (a router forgets an
+    /// idle mapping after a minute or so). Returns the packets in `received` that aren't the STUN
+    /// servers' answers, which it takes; and the new address if it changed.
+    pub fn keep(&mut self, net: &mut Net, received: Vec<(Vec<u8>, SocketAddrV4)>, ui: &mut dyn Ui) -> (Vec<(Vec<u8>, SocketAddrV4)>, Option<SocketAddrV4>) {
         if Instant::now() >= self.next_refresh {
             self.ask(net);
             self.next_refresh += REFRESH_EVERY;
         }
         let mut changed = None;
-        for (data, from) in net.receive(Duration::from_millis(50)) {
-            let Some(a) = stun::mapped_address(&data, self.transaction) else { continue };
+        let mut others = vec![];
+        for (data, from) in received {
+            let Some(a) = stun::mapped_address(&data, self.transaction) else {
+                others.push((data, from));
+                continue;
+            };
             match self.found {
                 Some((current, server)) if from != server => {
                     if a != current && !self.warned {
@@ -147,31 +150,7 @@ impl Public {
                 }
             }
         }
-        changed
-    }
-}
-
-/// Shows this app's code and waits for the other player's; None if the person left.
-pub fn meet(net: &mut Net, port: u16, ui: &mut dyn Ui) -> Result<Option<Met>, String> {
-    let Some(mut public) = Public::find(net, ui) else { return Ok(None) };
-    let mut code = PlayerCode { public: public.address(), lan: lan_address(port) };
-    ui.report(Event::Code(code));
-    loop {
-        if ui.stopped() {
-            return Ok(None);
-        }
-        if let Some(text) = ui.their_code() {
-            match PlayerCode::parse(&text) {
-                None => ui.report(Event::BadCode(BAD_CODE.into())),
-                Some(theirs) if theirs == code => ui.report(Event::BadCode("That's your own code: type the other player's.".into())),
-                Some(theirs) => return Ok(Some(Met { session: session(code, theirs), candidates: candidates(theirs) })),
-            }
-        }
-        if let Some(a) = public.keep(net, ui) {
-            code.public = a;
-            log(ui, "Your public address changed: send the other player your new code.");
-            ui.report(Event::Code(code));
-        }
+        (others, changed)
     }
 }
 
@@ -179,15 +158,8 @@ pub fn meet(net: &mut Net, port: u16, ui: &mut dyn Ui) -> Result<Option<Met>, St
 mod tests {
     use super::*;
 
-    fn code(public: &str, lan: &str) -> PlayerCode {
-        PlayerCode { public: public.parse().unwrap(), lan: lan.parse().unwrap() }
-    }
-
-    #[test]
-    fn both_sides_make_the_same_session() {
-        let (a, b) = (code("203.0.113.5:61000", "192.168.1.28:46464"), code("198.51.100.9:4242", "10.0.0.2:46464"));
-        assert_eq!(session(a, b), session(b, a));
-        assert_ne!(session(a, b), session(a, code("198.51.100.9:4243", "10.0.0.2:46464")));
+    fn code(public: &str, lan: &str) -> Addresses {
+        Addresses { public: public.parse().unwrap(), lan: lan.parse().unwrap() }
     }
 
     #[test]

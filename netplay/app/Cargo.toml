@@ -1,6 +1,6 @@
 [package]
-name = "sm64-online"
-description = "Online play for SM64 Splitscreen: player codes, the console link and lockstep netplay"
+name = "sm64coopdx-console-online"
+description = "Online play for sm64coopdx on the N64: rooms on the room server, the console link, and relaying coopdx's packets"
 version.workspace = true
 edition.workspace = true
 
@@ -8,12 +8,6 @@ edition.workspace = true
 eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 getrandom = "0.4"
 serialport = "4.10.1"
-# Updates (update.rs): GitHub's release JSON, and the downloads' checksums.
-serde_json = "1"
-sha2 = "0.11"
-sm64-online-proto = { path = "../proto" }
+sm64coopdx-online-proto = { path = "../proto" }
+# The room server, over HTTPS (rooms.rs).
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
-
-# Embeds the icon and version information in the Windows executable (build.rs).
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1.34"

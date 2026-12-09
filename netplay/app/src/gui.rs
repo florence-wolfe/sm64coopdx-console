@@ -1,20 +1,20 @@
-//! The window: host or join; then the room code to share and the host's accept or decline, or, without
-//! a room server, this player's code to share and a field for the other's; the game's status and log. It plays the game (play.rs) on another thread, which reports here through channels, with
-//! the console on a SummerCart64 (Ares is for testing, from the command line).
+//! The window: host or join; then, for the host, the room code to share, the players in the game and an
+//! accept or decline for each who asks to join; for a guest, the host's game; the game's status and log.
+//! It plays the game (play.rs) on another thread, which reports here through channels, with the console
+//! on a SummerCart64 (Ares is for testing, from the command line).
 
 use crate::net::Simulation;
-use crate::play::{self, Event, NAME_MAX, Setup, Ui};
-use crate::update::{self, Release};
+use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
+use crate::relay::MAX_GUESTS;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
-use sm64_online_proto::{Code, DEFAULT_APP_PORT, PlayerCode};
-use std::path::PathBuf;
+use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-const TITLE: &str = "SM64 Splitscreen Online";
-/// The window's icon (its title bar, and the taskbar on Windows and Linux): packaging/icon.png at
-/// 128x128 as raw RGBA, from `magick packaging/icon.png -resize 128x128 -depth 8 rgba:packaging/icon-128.rgba`.
+const TITLE: &str = "sm64coopdx console online";
+/// The window's icon (its title bar, and the taskbar on Windows and Linux): sm64-splitscreen-online's
+/// for now, 128x128 as raw RGBA.
 const ICON: &[u8] = include_bytes!("../../packaging/icon-128.rgba");
 const ICON_SIZE: u32 = 128;
 const LOG_LINES: usize = 500;
@@ -22,8 +22,8 @@ const LOG_LINES: usize = 500;
 const WIDTH: f32 = 440.0;
 const MARGIN: i8 = 24;
 const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
-/// The room server (netplay/worker) new installs use; empty in Settings means swapping player codes.
-const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
+/// The room server (netplay/worker) new installs use: none is deployed yet, so it's set in Settings.
+const DEFAULT_SERVER: &str = "";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
@@ -148,16 +148,10 @@ fn fit_height(ctx: &egui::Context, height: f32) {
 struct Settings {
     name: String,
     port: String,
-    /// The room server's address; empty to swap player codes.
+    /// The room server's address.
     server: String,
     /// The SummerCart64's serial port; empty to find it.
     sc64_port: String,
-}
-
-impl Settings {
-    fn rooms(&self) -> bool {
-        !self.server.trim().is_empty()
-    }
 }
 
 impl Settings {
@@ -191,8 +185,6 @@ struct Window {
     to_app: mpsc::Sender<FromGame>,
     answers: mpsc::Receiver<bool>,
     room_codes: mpsc::Receiver<Code>,
-    /// The other player's code, as typed.
-    codes: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 }
@@ -229,10 +221,6 @@ impl Ui for Window {
         None
     }
 
-    fn their_code(&mut self) -> Option<String> {
-        self.codes.try_recv().ok()
-    }
-
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -244,133 +232,30 @@ struct Game {
     from_game: mpsc::Receiver<FromGame>,
     answers: mpsc::Sender<bool>,
     room_codes: mpsc::Sender<Code>,
-    codes: mpsc::Sender<String>,
     stop: Arc<AtomicBool>,
     room: Option<Code>,
+    /// Host: the guests.
+    players: Vec<Player>,
     knock: Option<String>,
     code_rejected: Option<String>,
-    /// This app's code, once it has one.
-    my_code: Option<PlayerCode>,
-    /// The other player's code went to the game, which hasn't said it's wrong.
-    code_sent: bool,
-    bad_code: Option<String>,
+    /// Guest: the host's name, once connected.
     playing: Option<String>,
     status: Option<String>,
     ended: Option<Result<String, String>>,
 }
 
-/// A newer release (update.rs).
-enum Update {
-    Available(Release),
-    Downloading(Release),
-    /// Downloaded and checked; installs when the app quits.
-    Ready(Release, PathBuf),
-}
-
-/// From the threads that check for and download updates.
-enum FromUpdate {
-    Found(Release),
-    Downloaded(Release, Result<PathBuf, String>),
-}
-
 struct App {
     settings: Settings,
-    /// The room code to join, or the other player's code, as typed.
+    /// The room code to join, as typed.
     code: String,
     game: Option<Game>,
     log: Vec<String>,
     problem: Option<String>,
-    update: Option<Update>,
-    update_to_app: mpsc::Sender<FromUpdate>,
-    from_update: mpsc::Receiver<FromUpdate>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> App {
-        let (update_to_app, from_update) = mpsc::channel();
-        // Only installed builds update (not ones run from cargo's target folder).
-        if update::install_path().is_some() {
-            let (to_app, ctx) = (update_to_app.clone(), cc.egui_ctx.clone());
-            std::thread::spawn(move || {
-                if let Ok(Some(release)) = update::check() {
-                    let _ = to_app.send(FromUpdate::Found(release));
-                    ctx.request_repaint();
-                }
-            });
-        }
-        // Left by the install script if the last update couldn't be installed.
-        let problem = update::take_failure_notice().map(|why| format!("The last update failed: {why}"));
-        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem, update: None, update_to_app, from_update }
-    }
-
-    fn receive_update(&mut self) {
-        while let Ok(message) = self.from_update.try_recv() {
-            self.update = Some(match message {
-                FromUpdate::Found(release) => Update::Available(release),
-                FromUpdate::Downloaded(release, Ok(path)) => Update::Ready(release, path),
-                FromUpdate::Downloaded(release, Err(why)) => {
-                    self.problem = Some(format!("Update failed: {why}"));
-                    Update::Available(release)
-                }
-            });
-        }
-    }
-
-    /// The update button: download (and check) an available update, or install a downloaded one by
-    /// quitting.
-    fn update_clicked(&mut self, ctx: &egui::Context) {
-        match self.update.take() {
-            Some(Update::Available(release)) => {
-                self.update = Some(Update::Downloading(release.clone()));
-                let (to_app, ctx) = (self.update_to_app.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let result = update::download(&release, &std::env::temp_dir().join("sm64-online-update"));
-                    let _ = to_app.send(FromUpdate::Downloaded(release, result));
-                    ctx.request_repaint();
-                });
-            }
-            Some(Update::Ready(release, path)) => {
-                let installed = update::install_path()
-                    .ok_or_else(|| "this build can't update itself".to_string())
-                    .and_then(|install| update::install_after_exit(&path, &install, true));
-                match installed {
-                    // The script waits for the app to quit.
-                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                    Err(why) => {
-                        self.problem = Some(format!("Update failed: {why}"));
-                        self.update = Some(Update::Ready(release, path));
-                    }
-                }
-            }
-            other => self.update = other,
-        }
-    }
-
-    /// A newer release, on the menu only: installing it quits the app, which would end a game.
-    fn update_offer(&mut self, ui: &mut egui::Ui) {
-        let (text, button) = match &self.update {
-            None => return,
-            Some(Update::Available(r)) => (format!("Version {} is out.", r.version), Some(("Update", FIELD))),
-            Some(Update::Downloading(r)) => (format!("Downloading version {}...", r.version), None),
-            Some(Update::Ready(r, _)) => (format!("Version {} is ready.", r.version), Some(("Restart to update", GREEN))),
-        };
-        let mut clicked = false;
-        let height = 36.0;
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_height(height); // the button's, so the text centers beside it
-                ui.label(RichText::new(text).color(TEXT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match button {
-                    Some((label, fill)) => clicked = solid(ui, label, fill, Vec2::new(0.0, height)),
-                    None => {
-                        ui.spinner();
-                    }
-                });
-            });
-        });
-        if clicked {
-            self.update_clicked(ui.ctx());
-        }
+        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem: None }
     }
 
     fn log(&mut self, line: String) {
@@ -387,8 +272,14 @@ impl App {
             self.problem = Some("Type your name first.".into());
             return;
         }
-        let rooms = self.settings.rooms();
-        let code = if rooms && !host {
+        let server = self.settings.server.trim().to_string();
+        if server.is_empty() {
+            self.problem = Some("Set the room server in Settings first.".into());
+            return;
+        }
+        let code = if host {
+            None
+        } else {
             match Code::parse(&self.code) {
                 Some(code) => Some(code),
                 None => {
@@ -396,8 +287,6 @@ impl App {
                     return;
                 }
             }
-        } else {
-            None
         };
         let Ok(port) = self.settings.port.trim().parse() else {
             self.problem = Some("Check the UDP port in Settings.".into());
@@ -409,12 +298,13 @@ impl App {
 
         let setup = Setup {
             host,
-            server: rooms.then(|| self.settings.server.trim().to_string()),
+            server,
             code,
             name,
+            accept_all: false,
             ares_port: 0, // not used with the SummerCart64
+            ares_symbols: None,
             port,
-            delay: None,
             sim: Simulation::default(),
             sc64: true,
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
@@ -423,30 +313,23 @@ impl App {
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();
         let (room_codes, room_codes_in) = mpsc::channel();
-        let (codes, codes_in) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut window = Window { to_app, answers: answers_in, room_codes: room_codes_in, codes: codes_in, stop: stop.clone(), ctx: ctx.clone() };
+        let mut window = Window { to_app, answers: answers_in, room_codes: room_codes_in, stop: stop.clone(), ctx: ctx.clone() };
         std::thread::spawn(move || {
             let end = play::play(&setup, &mut window);
             window.send(FromGame::Ended(end));
         });
         self.log.clear();
-        if !rooms {
-            self.code.clear(); // for the other player's code
-        }
         self.game = Some(Game {
             host,
             from_game,
             answers,
             room_codes,
-            codes,
             stop,
             room: None,
+            players: vec![],
             knock: None,
             code_rejected: None,
-            my_code: None,
-            code_sent: false,
-            bad_code: None,
             playing: None,
             status: None,
             ended: None,
@@ -461,14 +344,9 @@ impl App {
             match message {
                 FromGame::Event(Event::Log(line)) => lines.push(line),
                 FromGame::Event(Event::Room(code)) => game.room = Some(code),
-                FromGame::Event(Event::Code(code)) => game.my_code = Some(code),
-                FromGame::Event(Event::BadCode(why)) => {
-                    lines.push(why.clone());
-                    game.bad_code = Some(why);
-                    game.code_sent = false;
-                }
+                FromGame::Event(Event::Players(players)) => game.players = players,
                 FromGame::Event(Event::Playing(name)) => {
-                    lines.push(format!("Playing with {name}."));
+                    lines.push(format!("Playing in {name}'s game."));
                     game.playing = Some(name);
                 }
                 FromGame::Event(Event::Status(line)) => game.status = Some(line),
@@ -494,7 +372,6 @@ impl App {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
-        self.update_offer(ui);
         note(ui, "Start the game from your SummerCart64's SD card, with the cartridge's USB plugged into this computer.", MUTED);
         ui.add_space(4.0);
         caption(ui, "YOUR NAME");
@@ -503,13 +380,13 @@ impl App {
             if ui.add(field).changed() {
                 self.settings.name = play::player_name(&self.settings.name);
             }
-            ui.label(RichText::new(format!("Up to {NAME_MAX} letters or digits")).small().color(MUTED));
+            ui.label(RichText::new(format!("Up to {NAME_MAX} letters, digits, - or _")).small().color(MUTED));
         });
         ui.add_space(4.0);
         if solid(ui, "Host a game", RED, Vec2::new(ui.available_width(), 44.0)) {
             self.start(true, ui.ctx());
         }
-        if self.settings.rooms() {
+        {
             ui.add_space(4.0);
             ui.separator();
             caption(ui, "OR JOIN WITH A ROOM CODE");
@@ -525,11 +402,6 @@ impl App {
                     self.start(false, ui.ctx());
                 }
             });
-        } else {
-            if plain(ui, "Join a game", Vec2::new(ui.available_width(), 44.0)) {
-                self.start(false, ui.ctx());
-            }
-            note(ui, "One of you hosts (player 1), the other joins (player 2). Then you swap codes.", MUTED);
         }
         let ended = self.game.as_ref().and_then(|g| g.ended.as_ref());
         if let Some(why) = self.problem.as_ref().or(ended.and_then(|e| e.as_ref().err())) {
@@ -542,59 +414,45 @@ impl App {
     fn playing(&mut self, ui: &mut egui::Ui) {
         let step = self.log.last().cloned().unwrap_or_default();
         let Some(game) = &mut self.game else { return };
-        if let Some(name) = &game.playing {
+        if game.host {
+            if let Some(code) = game.room {
+                card(ui, |ui| {
+                    caption(ui, "ROOM CODE");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(code.to_string()).monospace().size(30.0).color(TEXT));
+                        if ui.button("Copy").clicked() {
+                            ui.ctx().copy_text(code.to_string());
+                        }
+                    });
+                    note(ui, "Send it to the others: they join with it, now or while you play.", MUTED);
+                    ui.add_space(4.0);
+                    caption(ui, &format!("PLAYERS · {} OF {}", game.players.len() + 1, MAX_GUESTS + 1));
+                    ui.label(RichText::new(format!("{} (you)", self.settings.name)).color(TEXT));
+                    for p in &game.players {
+                        let how = match (p.connected, p.lost, p.ping_ms) {
+                            (false, _, _) => "connecting...".to_string(),
+                            (true, true, _) => "connection lost".to_string(),
+                            (true, false, Some(ms)) => format!("{ms:.0} ms"),
+                            (true, false, None) => String::new(),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&p.name).color(TEXT));
+                            ui.label(RichText::new(how).small().color(if p.lost { WARN } else { MUTED }));
+                        });
+                    }
+                });
+            }
+        } else if let Some(name) = &game.playing {
             card(ui, |ui| {
-                caption(ui, "PLAYING WITH");
+                caption(ui, "PLAYING IN THE GAME OF");
                 ui.label(RichText::new(name).size(26.0).variation(*b"wght", BOLD).color(TEXT));
                 if let Some(status) = &game.status {
                     ui.label(RichText::new(status).small().color(MUTED));
                 }
             });
-        } else if let (true, Some(code)) = (game.host, game.room) {
-            card(ui, |ui| {
-                caption(ui, "ROOM CODE");
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(code.to_string()).monospace().size(30.0).color(TEXT));
-                    if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(code.to_string());
-                    }
-                });
-                note(ui, "Send it to the other player: they join with it.", MUTED);
-            });
-        } else if let Some(code) = game.my_code {
-            card(ui, |ui| {
-                caption(ui, if game.host { "YOUR CODE · PLAYER 1" } else { "YOUR CODE · PLAYER 2" });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(code.to_string()).monospace().size(20.0).color(TEXT));
-                    if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(code.to_string());
-                    }
-                });
-                note(ui, "Send it to the other player, and type theirs below.", MUTED);
-                ui.add_space(4.0);
-                caption(ui, "THEIR CODE");
-                ui.horizontal(|ui| {
-                    let field = egui::TextEdit::singleline(&mut self.code)
-                        .font(TextStyle::Monospace)
-                        .desired_width(ui.available_width() - 120.0)
-                        .margin(FIELD_MARGIN);
-                    let field = ui.add_enabled(!game.code_sent, field);
-                    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let size = Vec2::new(ui.available_width(), 0.0);
-                    let clicked = ui.add_enabled_ui(!game.code_sent, |ui| solid(ui, "Connect", GREEN, size)).inner;
-                    if (clicked || entered) && !game.code_sent && !self.code.trim().is_empty() {
-                        let _ = game.codes.send(self.code.clone());
-                        game.code_sent = true;
-                        game.bad_code = None;
-                    }
-                });
-                if let Some(why) = &game.bad_code {
-                    note(ui, why, WARN);
-                }
-            });
         }
-        // The latest step, so it doesn't look stuck while it waits (for the console, the other player).
-        if game.playing.is_none() {
+        // The latest step, so it doesn't look stuck while it waits (for the console, the other players).
+        if game.playing.is_none() && game.room.is_none() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 note(ui, step, MUTED);
@@ -646,7 +504,7 @@ impl App {
 
     fn settings(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(RichText::new("Settings").color(MUTED)).show(ui, |ui| {
-            caption(ui, "ROOM SERVER (EMPTY: SWAP PLAYER CODES INSTEAD)");
+            caption(ui, "ROOM SERVER");
             ui.add(egui::TextEdit::singleline(&mut self.settings.server).desired_width(f32::INFINITY).margin(FIELD_MARGIN));
             caption(ui, "UDP PORT");
             ui.add(egui::TextEdit::singleline(&mut self.settings.port).desired_width(120.0).margin(FIELD_MARGIN));
@@ -659,7 +517,7 @@ impl App {
                     ui.selectable_value(chosen, port.clone(), port);
                 }
             });
-            caption(ui, &format!("VERSION {}", update::VERSION));
+            caption(ui, &format!("VERSION {}", env!("CARGO_PKG_VERSION")));
         });
     }
 
@@ -680,7 +538,6 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.receive();
-        self.receive_update();
         let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
         let height = egui::CentralPanel::default()
             .frame(frame)

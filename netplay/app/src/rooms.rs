@@ -1,14 +1,18 @@
-//! Rooms on the room server (`netplay/worker`, a Cloudflare Worker), over HTTPS: the host's app opens a
-//! room and gets a short code with no address in it; the guest types the code in and asks to join; the
-//! host accepts or declines; then the server gives each app the other's addresses (public, from STUN,
-//! and on its home network) and a session number. Game traffic never goes through it.
+//! Rooms on the room server (`netplay/worker`, a Cloudflare Worker), over HTTPS: a lobby. The host's app
+//! opens a room and gets a short code with no address in it; each guest types the code in and asks to
+//! join; the host accepts or declines each (lobby, on its own thread, so the relay never waits on the
+//! server); then the server gives the guest's app the host's addresses (public, from STUN, and on its
+//! home network) and the host's app the guest's, and a session number, the guest's join id. The room stays
+//! open while the host plays, for guests joining later. Game traffic never goes through it.
 
-use crate::direct::{Met, Public, candidates, lan_address};
+use crate::direct::{Addresses, Met, Public, candidates};
 use crate::net::Net;
-use crate::play::{Event, Ui, log};
-use sm64_online_proto::{Code, PlayerCode};
+use crate::play::{Ui, log};
+use sm64coopdx_online_proto::Code;
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How often the host asks for guests (which also keeps the room open) and the guest for the answer.
@@ -47,12 +51,12 @@ fn address(form: &Form, key: &str) -> SocketAddrV4 {
     form.get(key).and_then(|a| a.parse().ok()).unwrap_or(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
 }
 
-/// The other player as the server describes them.
-fn other(form: &Form) -> PlayerCode {
-    PlayerCode { public: address(form, "public"), lan: address(form, "lan") }
+/// The other player's addresses as the server describes them.
+fn other(form: &Form) -> Addresses {
+    Addresses { public: address(form, "public"), lan: address(form, "lan") }
 }
 
-struct Server {
+pub struct Server {
     agent: ureq::Agent,
     url: String,
 }
@@ -109,76 +113,88 @@ fn session(join: &str) -> Result<u64, String> {
     u64::from_str_radix(join, 16).map_err(|_| format!("The room server sent a bad join id: {join}"))
 }
 
-fn address_changed(ui: &mut dyn Ui) {
-    log(ui, "Your public address changed. If the other player can't connect, start again.");
+/// What the host's lobby thread tells the relay.
+pub enum FromLobby {
+    /// A guest asks to join: answer with ToLobby::Answer.
+    Knock(Met),
+    /// The room closed (why): the room server stopped hearing from this app.
+    Closed(String),
 }
 
-/// A guest asking to join.
-struct Guest {
-    join: String,
-    name: String,
-    code: PlayerCode,
+pub enum ToLobby {
+    Answer { join: u64, accept: bool },
 }
 
-/// Opens a room and waits for a guest the host accepts; None if the person left.
-pub fn host(url: &str, net: &mut Net, port: u16, name: &str, ui: &mut dyn Ui) -> Result<Option<Met>, String> {
-    let Some(mut public) = Public::find(net, ui) else { return Ok(None) };
+/// Opens a room for this app's game: its code, and the secret that lets only this app answer for it.
+pub fn open(url: &str, name: &str, addresses: Addresses) -> Result<(Server, Code, String), String> {
     let server = Server::new(url);
-    let (public_text, lan_text) = (public.address().to_string(), lan_address(port).to_string());
-    let opened = server.post("/rooms", &[("name", name), ("public", &public_text), ("lan", &lan_text)])?;
+    let (public, lan) = (addresses.public.to_string(), addresses.lan.to_string());
+    let opened = server.post("/rooms", &[("name", name), ("public", &public), ("lan", &lan)])?;
     let opened = opened.ok_or_else(|| format!("{url} isn't a room server: check the address in Settings."))?;
     let (Some(code), Some(owner)) = (opened.get("code").and_then(|c| Code::parse(c)), opened.get("owner")) else {
         return Err(format!("{url} isn't a room server: check the address in Settings."));
     };
-    ui.report(Event::Room(code));
+    Ok((server, code, owner.clone()))
+}
 
-    let mut asked: Option<Guest> = None;
-    let mut next_poll = Instant::now();
+/// The host's lobby, on its own thread until `stop`: asks the server for guests every POLL_EVERY (which
+/// keeps the room open), passes each to the relay once, and takes the relay's answers to the server.
+pub fn lobby(server: Server, code: Code, owner: String, to_relay: mpsc::Sender<FromLobby>, answers: mpsc::Receiver<ToLobby>, stop: Arc<AtomicBool>) {
+    let mut asked: Option<String> = None; // the join id of the guest waiting for an answer
     let mut failures = Failures::default();
-    loop {
-        if ui.stopped() {
-            return Ok(None);
+    let mut next_poll = Instant::now();
+    while !stop.load(Ordering::Relaxed) {
+        while let Ok(ToLobby::Answer { join, accept }) = answers.try_recv() {
+            let join = format!("{join:016x}");
+            let answer = if accept { "yes" } else { "no" };
+            match server.post(&format!("/rooms/{code}/answer"), &[("owner", owner.as_str()), ("join", join.as_str()), ("accept", answer)]) {
+                Ok(_) => {}
+                Err(e) => {
+                    let _ = to_relay.send(FromLobby::Closed(e));
+                    return;
+                }
+            }
+            if asked.as_deref() == Some(join.as_str()) {
+                asked = None;
+            }
         }
         if Instant::now() >= next_poll {
             next_poll += POLL_EVERY;
-            match failures.check(server.get(&format!("/rooms/{code}/knock?owner={owner}")))? {
-                Some(None) => return Err("The room closed: the room server stopped hearing from this app.".into()),
-                Some(Some(knock)) if asked.is_none() => {
-                    if let Some(join) = knock.get("join") {
-                        let guest = Guest { join: join.clone(), name: knock.get("name").cloned().unwrap_or_default(), code: other(&knock) };
-                        ui.ask(&guest.name);
-                        asked = Some(guest);
+            match failures.check(server.get(&format!("/rooms/{code}/knock?owner={owner}"))) {
+                Err(e) => {
+                    let _ = to_relay.send(FromLobby::Closed(e));
+                    return;
+                }
+                Ok(Some(None)) => {
+                    let _ = to_relay.send(FromLobby::Closed("The room closed: the room server stopped hearing from this app.".into()));
+                    return;
+                }
+                Ok(Some(Some(knock))) => {
+                    if let Some(join) = knock.get("join")
+                        && asked.as_deref() != Some(join.as_str())
+                        && let Ok(session) = session(join)
+                    {
+                        asked = Some(join.clone());
+                        let name = knock.get("name").cloned().unwrap_or_default();
+                        let _ = to_relay.send(FromLobby::Knock(Met { session, name, candidates: candidates(other(&knock)) }));
                     }
                 }
-                _ => {}
+                Ok(None) => {} // a failed poll, not for long yet
             }
         }
-        if let Some(guest) = &asked
-            && let Some(accept) = ui.answer()
-        {
-            let answer = if accept { "yes" } else { "no" };
-            server.post(&format!("/rooms/{code}/answer"), &[("owner", owner.as_str()), ("join", guest.join.as_str()), ("accept", answer)])?;
-            if accept {
-                return Ok(Some(Met { session: session(&guest.join)?, candidates: candidates(guest.code) }));
-            }
-            log(ui, format!("Declined {}.", guest.name));
-            asked = None;
-        }
-        if public.keep(net, ui).is_some() {
-            address_changed(ui);
-        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// Asks to join a room and waits for the host's answer; None if the person left.
-pub fn join(url: &str, net: &mut Net, port: u16, name: &str, mut code: Code, ui: &mut dyn Ui) -> Result<Option<Met>, String> {
-    let Some(mut public) = Public::find(net, ui) else { return Ok(None) };
+/// Asks to join a room and waits for the host's answer, keeping this app's public address meanwhile;
+/// the host, or None if the person left.
+pub fn join(url: &str, net: &mut Net, public: &mut Public, addresses: Addresses, name: &str, mut code: Code, ui: &mut dyn Ui) -> Result<Option<Met>, String> {
     let server = Server::new(url);
-    let (public_text, lan_text) = (public.address().to_string(), lan_address(port).to_string());
+    let (public_text, lan_text) = (addresses.public.to_string(), addresses.lan.to_string());
     let join = loop {
         match server.post(&format!("/rooms/{code}/join"), &[("name", name), ("public", &public_text), ("lan", &lan_text)])? {
             Some(joined) => break joined.get("join").cloned().unwrap_or_default(),
-            None => match ui.retry_code(&format!("No room {code}: check the code (a room closes when the host's app stops).")) {
+            None => match ui.retry_code(&format!("No room {code}, or it's full: check the code (a room closes when the host's app stops).")) {
                 Some(retry) => code = retry,
                 None => return Ok(None),
             },
@@ -201,15 +217,17 @@ pub fn join(url: &str, net: &mut Net, port: u16, name: &str, mut code: Code, ui:
                 match status.get("status").map(String::as_str) {
                     Some("accepted") => {
                         log(ui, format!("{host} accepted."));
-                        return Ok(Some(Met { session, candidates: candidates(other(&status)) }));
+                        return Ok(Some(Met { session, name: host, candidates: candidates(other(&status)) }));
                     }
                     Some("declined") => return Err(format!("{host} declined.")),
                     _ => {}
                 }
             }
         }
-        if public.keep(net, ui).is_some() {
-            address_changed(ui);
+        // The host's hellos can come in meanwhile; the relay takes them once it starts.
+        let received = net.receive(Duration::from_millis(50));
+        if public.keep(net, received, ui).1.is_some() {
+            log(ui, "Your public address changed. If the host can't reach you, join again.");
         }
     }
 }

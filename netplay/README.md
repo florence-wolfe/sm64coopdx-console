@@ -1,0 +1,41 @@
+# sm64coopdx console online
+
+Online play for this repository's N64 port of sm64coopdx: the app each player runs next to their
+console, and the room server that introduces them. Forked from
+[sm64-splitscreen-online](../../sm64-splitscreen-online)'s `netplay/` (its 70186a1).
+
+One player hosts: their app opens a room and gets a short code; the others type it in, and the host
+accepts each. The room is a lobby: up to four players, and guests can join a game that's going on.
+Each guest's app connects to the host's directly (UDP, through both routers); the guests don't connect
+to each other, as coopdx's own sockets don't. The apps then relay the consoles' packets: coopdx's,
+unreliable and unordered as UDP is, since coopdx's network sends again what must arrive.
+
+- `app`: the program (`sm64coopdx-console-online`): its window, for a console on a SummerCart64, or its
+  command line, which links to Ares for tests.
+- `proto`: the UDP packets between apps (`proto/src/lib.rs`).
+- `worker`: the room server, a Cloudflare Worker (`worker/src/index.ts` documents its requests). Game
+  traffic never goes through it.
+
+## The console link
+
+The app and its console exchange datagrams, each with a peer: on the host's console, the guest it's
+from or for (a number the host's app gives each); on a guest's, the host (0); and 0xFE for the control
+messages between the console and its app: the console's hello (every second, with the link's protocol
+version, which the app checks), host or join (with the player's name), and a peer gone. The console's
+side is `n64/src/link.h` and `n64/src/net.c`; in Ares it's a mailbox in RAM (`n64/src/link_ares.c`)
+the app reads and writes through Ares's debug server, found by the ROM's symbols.
+
+The SummerCart64's side (USB, `app/src/sc64.rs`) is the app's half only: the console's
+(`n64/src/link_sc64.c`) is still to be written.
+
+## Building and testing
+
+Rust 1.92 or newer: `cargo build --release`. The program goes to `target/release/`.
+
+`n64/tools/online_test.sh ROM SYMS SECONDS OUTDIR` (from the repository's root) plays a game on one
+computer: the ROM in two Ares instances (`CONSOLES=3` for three), an app for each, and the room server
+running locally (`npx wrangler dev` in `worker`, which fetches Wrangler from npm the first time). The
+first app hosts and accepts everyone; the others join with its code.
+
+No room server is deployed yet: the window's Settings and the command line's `--server` take its
+address.

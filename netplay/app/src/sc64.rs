@@ -1,15 +1,14 @@
 //! The console link on a SummerCart64: the cartridge's USB serial protocol (SummerCart64 docs
-//! 03_usb_interface.md; the ROM's side is src/link_sc64.c).
+//! 03_usb_interface.md). The ROM's side, n64/src/link_sc64.c, is still to be written: this is its half
+//! of the design.
 //!
-//! Packets to the console are USB_WRITE commands of type 'N': the first message's number, then the
-//! messages. The cartridge drops one the console hasn't taken within a second and says so (DATA_FLUSHED),
-//! so messages stay here until the console acknowledges them, and everything unacknowledged goes again
-//! after a drop; the console skips what it already has. Packets from the console are DATA packets of
-//! type 'N': the number of the next message it expects (the acknowledgement), then one message.
-//! The console's IS-Viewer text (its log) comes as IS_VIEWER_64 packets.
+//! Packets both ways are framed datagrams (link.rs's frame): to the console, USB_WRITE commands of type
+//! 'N', as many datagrams as there are waiting, up to the console's buffer; from it, DATA packets of type
+//! 'N'. The cartridge drops a packet the console hasn't taken within a second (a level load comes close)
+//! and says so (DATA_FLUSHED): its datagrams are lost, as UDP's can be, and coopdx's network sends again
+//! what must arrive. The console's IS-Viewer text (its log) comes as IS_VIEWER_64 packets.
 
-use crate::console::Msg;
-use crate::link::{Link, LinkError};
+use crate::link::{Datagram, Link, LinkError, frame, unframe};
 use serialport::{SerialPort, SerialPortType};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -18,8 +17,8 @@ use std::time::{Duration, Instant};
 const VID: u16 = 0x0403;
 const PID: u16 = 0x6014;
 const USB_TYPE: u8 = b'N';
-/// Most messages in one packet to the console (src/link_sc64.c's RX_MAX).
-const MAX_PER_PACKET: usize = 64;
+/// Most bytes in one packet to the console: its buffer, half the cartridge's 8 KiB.
+const MAX_PACKET: usize = 0x1000;
 /// Config option ROM_WRITE_ENABLE: lets the console write the cartridge's memory, which its IS-Viewer
 /// log needs (the cartridge reads the text from there; sc64deployer turns both on together).
 const CONFIG_ROM_WRITE_ENABLE: u32 = 1;
@@ -128,13 +127,11 @@ pub fn usb_ports() -> Vec<String> {
 pub struct Sc64 {
     port: Box<dyn SerialPort>,
     incoming: Vec<u8>,
-    next_seq: u32,
-    /// Sent to the console, not acknowledged yet.
-    unacked: VecDeque<(u32, Msg)>,
-    to_console: VecDeque<Msg>,
-    resend: bool,
-    /// The console's log, a line at a time: written here and, for its "net:" lines, returned by
-    /// `console_lines`.
+    to_console: VecDeque<Datagram>,
+    /// Packets to the console the cartridge dropped.
+    pub dropped: u32,
+    /// The console's log, a line at a time: written here and, for its network lines ("coopdx:"),
+    /// returned by `console_lines`.
     isv: Option<Box<dyn Write + Send>>,
     isv_partial: Vec<u8>,
     net_lines: Vec<String>,
@@ -182,10 +179,8 @@ impl Sc64 {
         let mut sc64 = Sc64 {
             port,
             incoming: vec![],
-            next_seq: 0,
-            unacked: VecDeque::new(),
             to_console: VecDeque::new(),
-            resend: false,
+            dropped: 0,
             isv,
             isv_partial: vec![],
             net_lines: vec![],
@@ -245,7 +240,7 @@ impl Sc64 {
         self.port.flush().map_err(io)
     }
 
-    /// Runs a command and waits for its response. Only used while opening: console messages that come
+    /// Runs a command and waits for its response. Only used while opening: console datagrams that come
     /// in meanwhile are dropped, which is fine before the game, as the console repeats its hello.
     fn command(&mut self, id: u8, arg0: u32, arg1: u32, data: &[u8]) -> Result<Vec<u8>, String> {
         self.write_command(id, arg0, arg1, data)?;
@@ -287,22 +282,15 @@ impl Sc64 {
         parse_packets(&mut self.incoming)
     }
 
-    /// An asynchronous packet; returns the console's messages in it.
-    fn handle_async(&mut self, id: u8, data: &[u8]) -> Vec<Msg> {
+    /// An asynchronous packet; returns the console's datagrams in it.
+    fn handle_async(&mut self, id: u8, data: &[u8]) -> Vec<Datagram> {
         match id {
             b'U' if data.len() >= 4 && data[0] == USB_TYPE => {
-                let payload = &data[4..];
-                if payload.len() < 4 || !(payload.len() - 4).is_multiple_of(16) {
-                    return vec![];
-                }
-                let ack = u32::from_be_bytes(payload[..4].try_into().unwrap());
-                while self.unacked.front().is_some_and(|(seq, _)| (seq.wrapping_sub(ack) as i32) < 0) {
-                    self.unacked.pop_front();
-                }
-                payload[4..].chunks(16).map(|m| m.try_into().unwrap()).collect()
+                let mut payload = data[4..].to_vec();
+                unframe(&mut payload)
             }
             b'G' => {
-                self.resend = true; // a packet to the console was dropped
+                self.dropped += 1; // a packet to the console, which the console didn't take in time
                 vec![]
             }
             b'I' => {
@@ -323,62 +311,49 @@ impl Sc64 {
         while let Some(end) = self.isv_partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = self.isv_partial.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line).trim_end().to_string();
-            if line.starts_with("net:") {
+            if line.starts_with("coopdx:") {
                 self.net_lines.push(line);
             }
         }
     }
 
-    fn send_packet(&mut self, messages: &[(u32, Msg)]) -> Result<(), String> {
-        let Some(&(first, _)) = messages.first() else { return Ok(()) };
-        let mut data = first.to_be_bytes().to_vec();
-        for (_, m) in messages {
-            data.extend_from_slice(m);
+    /// The datagrams waiting, as many whole ones as a packet takes, in one packet.
+    fn send_waiting(&mut self) -> Result<(), String> {
+        let mut size = 0;
+        let mut batch = vec![];
+        while let Some((_, d)) = self.to_console.front() {
+            if size + 3 + d.len() > MAX_PACKET {
+                break;
+            }
+            size += 3 + d.len();
+            batch.push(self.to_console.pop_front().unwrap());
         }
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let data = frame(batch);
         self.write_command(b'U', u32::from(USB_TYPE), data.len() as u32, &data)
     }
 }
 
 impl Link for Sc64 {
-    fn send(&mut self, message: Msg) {
-        self.to_console.push_back(message);
+    fn send(&mut self, peer: u8, datagram: Vec<u8>) {
+        self.to_console.push_back((peer, datagram));
     }
 
-    fn exchange(&mut self) -> Result<Vec<Msg>, LinkError> {
+    fn exchange(&mut self) -> Result<Vec<Datagram>, LinkError> {
         let start = Instant::now();
-        if self.resend {
-            self.resend = false;
-            let all: Vec<(u32, Msg)> = self.unacked.iter().take(MAX_PER_PACKET).copied().collect();
-            self.send_packet(&all).map_err(LinkError::Lost)?;
-        }
-        let count = self.to_console.len().min(MAX_PER_PACKET);
-        if count > 0 {
-            let new: Vec<(u32, Msg)> = self
-                .to_console
-                .drain(..count)
-                .map(|m| {
-                    let seq = self.next_seq;
-                    self.next_seq = self.next_seq.wrapping_add(1);
-                    (seq, m)
-                })
-                .collect();
-            self.unacked.extend(new.iter().copied());
-            self.send_packet(&new).map_err(LinkError::Lost)?;
-        }
-        let mut messages = vec![];
+        self.send_waiting().map_err(LinkError::Lost)?;
+        let mut datagrams = vec![];
         for packet in self.read_packets().map_err(LinkError::Lost)? {
             if let Packet::Async { id, data } = packet {
-                messages.extend(self.handle_async(id, &data));
+                datagrams.extend(self.handle_async(id, &data));
             }
         }
         self.last_round_trip = start.elapsed();
         self.round_trips += 1;
         self.round_trip_total += self.last_round_trip;
-        Ok(messages)
-    }
-
-    fn last_round_trip(&self) -> Duration {
-        self.last_round_trip
+        Ok(datagrams)
     }
 
     fn average_round_trip(&self) -> Duration {

@@ -1,44 +1,60 @@
-//! The console end of the link for a NET=1 build running in Ares: the mailbox in RAM
-//! (src/link_ares.c in the ROM), read and written through Ares's debug server.
+//! The console end of the link for a ROM running in Ares, for tests: the mailbox in RAM
+//! (n64/src/link_ares.c), read and written through Ares's debug server. Its address is the ROM's symbol
+//! gN64LinkMailbox, from the build's symbols (`mips-linux-gnu-nm -n` of its ELF).
 //!
-//! Ares answers a debug request only at certain points in its emulation loop, so each `exchange` is
-//! one batch: the messages waiting for the console (as far as its incoming ring has room) and the
-//! counters this side owns, then reads of the counters and the next few outgoing messages. Large
-//! reads slow the emulation down, hence the small window.
+//! Two rings of bytes, each with a free-running head (bytes written) and tail (bytes taken), carrying
+//! framed datagrams (link.rs's frame). Ares answers a debug request only at certain points in its
+//! emulation loop, so each `exchange` is one batch: the datagrams waiting for the console (as far as its
+//! incoming ring has room) and the counters this side owns, then reads of the counters and the next part
+//! of the outgoing ring. Large reads slow the emulation down, hence the window. Both sides use the
+//! mailbox's uncached address, so neither depends on the CPU's data cache.
 
 use crate::gdb::{Gdb, GdbError, Result, check_written, read_data, read_request, write_request};
-use crate::link::{Link, LinkError};
+use crate::link::{Datagram, Link, LinkError, frame, unframe};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-pub type Msg = [u8; 16];
-
-// src/link_ares.c
-const MAILBOX: u32 = 0xA0270000;
-const MAGIC: u32 = 0x4C4E4B31;
-const SLOTS: u32 = 64;
-const MSG: u32 = 16;
+// n64/src/link_ares.c
+const MAGIC: u32 = 0x434C4E4B; // "CLNK"
+const RING: u32 = 0x4000;
 const COUNTERS: usize = 20; // magic, out_head, out_tail, in_head, in_tail
 const OUT_TAIL: u32 = 8; // out_tail, then in_head: the two counters this side writes
 const OUT: u32 = 0x20;
-const IN: u32 = OUT + SLOTS * MSG;
-const WINDOW: u32 = 8; // outgoing slots read per exchange
+const IN: u32 = OUT + RING;
+/// Bytes of the outgoing ring read per exchange.
+const WINDOW: u32 = 0x800;
+
+/// The mailbox's uncached address, from the build's symbols.
+pub fn mailbox_from_symbols(path: &str) -> std::result::Result<u32, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Can't read {path}: {e}"))?;
+    text.lines()
+        .find_map(|line| {
+            let mut words = line.split_whitespace();
+            let (address, _, name) = (words.next()?, words.next()?, words.next()?);
+            (name == "gN64LinkMailbox").then(|| u64::from_str_radix(address, 16).ok())?
+        })
+        .map(|address| (address as u32 & 0x1FFF_FFFF) | 0xA000_0000)
+        .ok_or_else(|| format!("No gN64LinkMailbox in {path}: is it the ROM's `nm -n`?"))
+}
 
 pub struct Console {
     gdb: Gdb,
-    /// The console has reset the rings (link_init).
+    mailbox: u32,
+    /// The console has set its rings up (link_init).
     ready: bool,
     out_tail: u32,
     in_head: u32,
     in_tail: u32,
     written_counters: (u32, u32),
-    to_console: VecDeque<Msg>,
+    to_console: VecDeque<Datagram>,
+    /// The outgoing ring's bytes read so far that don't make a whole datagram yet.
+    partial: Vec<u8>,
 }
 
 impl Console {
     /// Connects to Ares's debug server, retrying until `wait` has passed (Ares may still be
     /// starting) or `stopped`, and lets the emulation run.
-    pub fn connect(port: u16, wait: Duration, stopped: &dyn Fn() -> bool) -> Result<Console> {
+    pub fn connect(port: u16, mailbox: u32, wait: Duration, stopped: &dyn Fn() -> bool) -> Result<Console> {
         let deadline = Instant::now() + wait;
         let mut gdb = loop {
             match Gdb::connect(port) {
@@ -50,43 +66,59 @@ impl Console {
         gdb.resume()?;
         Ok(Console {
             gdb,
+            mailbox,
             ready: false,
             out_tail: 0,
             in_head: 0,
             in_tail: 0,
             written_counters: (0, 0),
             to_console: VecDeque::new(),
+            partial: vec![],
         })
     }
 
-    /// One round trip with Ares. Returns the console's new outgoing messages.
-    fn exchange_gdb(&mut self) -> Result<Vec<Msg>> {
+    /// Writes of `data` at ring position `at`, in one or two runs (where the ring wraps).
+    fn ring_writes(ring: u32, at: u32, data: &[u8]) -> Vec<(u32, Vec<u8>)> {
+        let start = at % RING;
+        let first = data.len().min((RING - start) as usize);
+        let mut writes = vec![(ring + start, data[..first].to_vec())];
+        if data.len() > first {
+            writes.push((ring, data[first..].to_vec()));
+        }
+        writes
+    }
+
+    /// One round trip with Ares. Returns the console's new datagrams.
+    fn exchange_gdb(&mut self) -> Result<Vec<Datagram>> {
         let mut writes: Vec<(u32, Vec<u8>)> = vec![];
         if self.ready {
-            // Messages first, in at most two runs (the ring wraps), then the counters that publish them.
-            let space = SLOTS - self.in_head.wrapping_sub(self.in_tail);
-            let count = (space as usize).min(self.to_console.len());
-            let batch: Vec<Msg> = self.to_console.drain(..count).collect();
-            let mut i = 0;
-            while i < batch.len() {
-                let slot = (self.in_head + i as u32) % SLOTS;
-                let run = (batch.len() - i).min((SLOTS - slot) as usize);
-                writes.push((MAILBOX + IN + slot * MSG, batch[i..i + run].concat()));
-                i += run;
+            // Datagrams first, as many whole ones as the ring has room for, then the counters that
+            // publish them.
+            let mut space = (RING - self.in_head.wrapping_sub(self.in_tail)) as usize;
+            let mut batch = vec![];
+            while let Some((_, d)) = self.to_console.front() {
+                if 3 + d.len() > space {
+                    break;
+                }
+                space -= 3 + d.len();
+                batch.push(self.to_console.pop_front().unwrap());
             }
-            self.in_head = self.in_head.wrapping_add(batch.len() as u32);
+            let bytes = frame(batch);
+            writes.extend(Self::ring_writes(self.mailbox + IN, self.in_head, &bytes));
+            self.in_head = self.in_head.wrapping_add(bytes.len() as u32);
             let counters = (self.out_tail, self.in_head);
             if counters != self.written_counters {
-                writes.push((MAILBOX + OUT_TAIL, [counters.0.to_be_bytes(), counters.1.to_be_bytes()].concat()));
+                writes.push((self.mailbox + OUT_TAIL, [counters.0.to_be_bytes(), counters.1.to_be_bytes()].concat()));
                 self.written_counters = counters;
             }
+            writes.retain(|(_, data)| !data.is_empty());
         }
 
-        let first = self.out_tail % SLOTS;
-        let run = WINDOW.min(SLOTS - first);
-        let mut reads = vec![(MAILBOX, COUNTERS), (MAILBOX + OUT + first * MSG, (run * MSG) as usize)];
+        let start = self.out_tail % RING;
+        let run = WINDOW.min(RING - start);
+        let mut reads = vec![(self.mailbox, COUNTERS), (self.mailbox + OUT + start, run as usize)];
         if run < WINDOW {
-            reads.push((MAILBOX + OUT, ((WINDOW - run) * MSG) as usize));
+            reads.push((self.mailbox + OUT, (WINDOW - run) as usize));
         }
         let requests: Vec<String> = writes
             .iter()
@@ -94,7 +126,7 @@ impl Console {
             .chain(reads.iter().map(|(a, n)| read_request(*a, *n)))
             .collect();
         let replies = match self.gdb.batch(&requests) {
-            // Before the console's first message, this is the halt at power-on that follows
+            // Before the console has set its rings up, this is the halt at power-on that follows
             // attaching before it. There were no writes in this batch.
             Err(GdbError::Stopped(_)) if !self.ready => {
                 self.gdb.resume()?;
@@ -114,36 +146,63 @@ impl Console {
         if word(0) != MAGIC {
             return Ok(vec![]);
         }
-        self.ready = true;
+        if !self.ready {
+            // Its counters as it set them; this window was read before they were known.
+            self.ready = true;
+            self.out_tail = word(2);
+            self.in_head = word(3);
+            self.in_tail = word(4);
+            self.written_counters = (self.out_tail, self.in_head);
+            return Ok(vec![]);
+        }
         let out_head = word(1);
         self.in_tail = word(4);
-        // The counters were read before the slots, and the console writes a slot before the head
-        // that publishes it, so every slot below out_head is in the window.
+        // The counters were read before the ring, and the console writes its bytes before the head
+        // that publishes them, so every byte below out_head is in the window.
         let count = out_head.wrapping_sub(self.out_tail);
-        if count > SLOTS {
+        if count > RING {
             return Err(GdbError::Protocol(format!("console out ring head {out_head} tail {}", self.out_tail)));
         }
         let count = count.min(WINDOW) as usize;
-        let window = data[1..].concat();
+        self.partial.extend_from_slice(&data[1..].concat()[..count]);
         self.out_tail = self.out_tail.wrapping_add(count as u32);
-        Ok((0..count).map(|i| window[i * 16..(i + 1) * 16].try_into().unwrap()).collect())
+        Ok(unframe(&mut self.partial))
     }
 }
 
 impl Link for Console {
-    fn send(&mut self, message: Msg) {
-        self.to_console.push_back(message);
+    fn send(&mut self, peer: u8, datagram: Vec<u8>) {
+        self.to_console.push_back((peer, datagram));
     }
 
-    fn exchange(&mut self) -> std::result::Result<Vec<Msg>, LinkError> {
+    fn exchange(&mut self) -> std::result::Result<Vec<Datagram>, LinkError> {
         self.exchange_gdb().map_err(LinkError::from)
-    }
-
-    fn last_round_trip(&self) -> Duration {
-        self.gdb.last_round_trip
     }
 
     fn average_round_trip(&self) -> Duration {
         self.gdb.round_trip_total / self.gdb.round_trips.max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mailbox_comes_from_the_symbols() {
+        let dir = std::env::temp_dir().join(format!("sm64coopdx-online-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("syms.txt");
+        std::fs::write(&path, "802ead70 B gSomethingElse\nffffffff802ead80 B gN64LinkMailbox\n").unwrap();
+        assert_eq!(mailbox_from_symbols(path.to_str().unwrap()), Ok(0xA02E_AD80));
+        std::fs::write(&path, "802ead70 B gSomethingElse\n").unwrap();
+        assert!(mailbox_from_symbols(path.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn ring_writes_wrap() {
+        let writes = Console::ring_writes(0x1000, RING - 2, &[1, 2, 3, 4]);
+        assert_eq!(writes, vec![(0x1000 + RING - 2, vec![1, 2]), (0x1000, vec![3, 4])]);
+        assert_eq!(Console::ring_writes(0x1000, RING + 5, &[7]), vec![(0x1005, vec![7])]);
     }
 }
