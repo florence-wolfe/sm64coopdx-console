@@ -31,6 +31,13 @@
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
 
+/* whether the console boots into its title screen and file select (n64/src/n64_main.c): the lobby's test */
+#ifdef N64_AUTOPLAY_DO_lobby
+bool gN64AutoplayMenus = TRUE;
+#else
+bool gN64AutoplayMenus = FALSE;
+#endif
+
 static const struct { u32 until; u16 button; s8 x, y; } sScript[] = {
     { 3000, 0, 0, 0 },          /* the intro and its dialogs: A every 20 frames (below) */
     { 3030, 0, 0, -80 },        /* run toward the camera, then stand facing it */
@@ -907,7 +914,32 @@ static void test_save(void) {
     }
 }
 
+/* N64_AUTOPLAY_DO=lobby: the console's title screen and file select (levels/entry.c), alone (checks.py):
+ * Start once the Mario head has been up a while, Start again in the file select, on the file its cursor
+ * starts on (A), then the castle, on that file. */
+static void lobby_steps(OSContPad *pad) {
+    static bool sFileSelect, sDone;
+    static Vec3f sOrigin;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (sDone) { return; }
+    if (gCurrLevelNum == LEVEL_CASTLE_GROUNDS) {
+        check(sFileSelect, "went through the file select", sFileSelect);
+        check(gCurrSaveFileNum == 1, "on the file the cursor started on", gCurrSaveFileNum);
+        printf("autoplay: checks done\n");
+        sDone = TRUE;
+        return;
+    }
+    sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL; /* the object lists are set up with a level's area */
+    /* the timer starts again with the head (level_script.c's LOAD_MARIO_HEAD) */
+    if (gGlobalTimer > 150 && gGlobalTimer % 40 < 3) { pad->button = START_BUTTON; }
+}
+
 void n64_autoplay(OSContPad *pad) {
+#ifdef N64_AUTOPLAY_DO_lobby
+    lobby_steps(pad);
+    return;
+#endif
 #ifdef N64_AUTOPLAY_CHARACTER
     /* the character, as coopdx's player settings set it (its network update would apply it each frame) */
     gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;

@@ -2912,9 +2912,11 @@ s32 lvl_init_menu_values_and_cursor_pos(UNUSED s32 arg, UNUSED s32 unused) {
     }
 #endif
 
+#ifndef TARGET_N64 // the console's, its lobby (levels/entry.c): vanilla's, on the file being played
     // custom - center the cursor
     sCursorPos[0] = 0;
     sCursorPos[1] = 0;
+#endif
 
     //! no return value
 #ifdef AVOID_UB

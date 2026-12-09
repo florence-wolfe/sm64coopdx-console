@@ -138,7 +138,9 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 `RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these.
 `N64_AUTOPLAY_DO=bubble` (in RR, `N64_AUTOPLAY_LEVELS=15`, likewise) puts the others in coopdx's bubble,
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
-it, with its bubble. Ares's CPU
+it, with its bubble. `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
+file select, as a console not built for a test does, and checks that Start and Start start the game on file A
+(the others start in the castle grounds on file 1, as coopdx does after its own menu). Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
@@ -193,6 +195,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   its blocks 0-63, as on a 4 kbit one; from 64, the console's own settings (`n64/src/settings.c`): the
   player's character and colors, read at boot and written when the player's panels close. On a 4 kbit
   EEPROM they last until power-off.
+- **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
+  (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
+  head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
+  then; `src/engine/level_script.c`), not from the heap of 1.1 MB, and its display list comes as a
+  physical address, which `PHYSICAL_TO_VIRTUAL` takes back as vanilla's does (`include/macros.h`). No demo
+  on the title (it would take a room into a course); the file select's cursor starts on the file being
+  played, as vanilla's (coopdx centers it).
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
@@ -331,7 +340,7 @@ Open:
   formation's coins for any player near it), and coins went unspawned (some 246 wanted).
 - coopdx's `OSContPad` has PC fields, so libultra's controller reads land shifted for controllers 2-4:
   player 2 needs that fixed.
-- The Rumble Pak is untested, and the file select (the game starts in file 1).
+- The Rumble Pak is untested.
 
 ## Milestone 2: where it is
 
@@ -426,7 +435,6 @@ Next to coopdx on PC:
 - The host's settings are fixed in `n64/src/n64_main.c`, with no menu: solid player collisions, classic
   PvP and knockback 25, leaving the level after a star, the bubble on death, nametags and the player list
   on, nametags' health meters off (stubbed).
-- The game starts in save file 1: no file select, copy or erase.
 - coopdx's five palette presets only (no saved ones), no chat (no keyboard); the popup for a player
   leaving and the Rumble Pak untested.
 - Not coming: Lua mods, DynOS's model packs, Discord, coopnet.

@@ -57,7 +57,13 @@
 
 // no conversion for pc port other than cast
 #define VIRTUAL_TO_PHYSICAL(addr)   ((uintptr_t)(addr))
+#ifdef TARGET_N64
+// vanilla's: goddard's display list comes as a physical address (libultra's osVirtualToPhysical), which the
+// console's CPU reads (rendering_graph_node.c's blender mark)
+#define PHYSICAL_TO_VIRTUAL(addr)   ((uintptr_t)(addr) | 0x80000000)
+#else
 #define PHYSICAL_TO_VIRTUAL(addr)   ((uintptr_t)(addr))
+#endif
 #ifdef TARGET_N64
 // vanilla's: the audio microcode takes an address's whole top byte as its segment number (n64/rsp/audio.s),
 // so a virtual address's 0x80 read a word of audio data past the segment table as the base it added

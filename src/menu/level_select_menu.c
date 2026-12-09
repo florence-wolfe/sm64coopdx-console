@@ -55,7 +55,12 @@ static char* get_level_stage_names(s16 levelNum) {
 s32 run_press_start_demo_timer(s32 timer) {
     gCurrDemoInput = NULL;
 
+#ifdef TARGET_N64
+    // the console's title screen is its lobby (levels/entry.c): no demo, which would take the room into a course
+    if (FALSE) {
+#else
     if (timer == 0) {
+#endif
         if (!gPlayer1Controller->buttonDown && !gPlayer1Controller->stickMag) {
             if ((++gDemoCountdown) == PRESS_START_DEMO_TIMER) {
                 // start the demo. 800 frames has passed while

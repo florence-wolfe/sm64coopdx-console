@@ -159,6 +159,18 @@ void n64_crash_init(void) {
 #endif
 }
 
+/* levels/entry.c: whether the console boots into vanilla's title screen and file select, its lobby (1), or
+ * straight into the castle grounds on file 1, as coopdx after its own menu: the test builds' tours, which
+ * start there (n64/src/autoplay.c's gN64AutoplayMenus: the lobby's test has the menus). */
+s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
+#ifdef N64_AUTOPLAY
+    extern bool gN64AutoplayMenus;
+    return gN64AutoplayMenus;
+#else
+    return TRUE;
+#endif
+}
+
 void n64_game_init(void) {
     dialog_table_init();
     sync_objects_init_system();

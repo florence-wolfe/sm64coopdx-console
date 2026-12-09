@@ -33,6 +33,9 @@
 #include "game/hardcoded.h"
 #include "menu/intro_geo.h"
 #include "game/envfx_snow.h"
+#ifdef TARGET_N64
+#include "n64/regions.h"
+#endif
 
 #define CMD_GET(type, offset) (*(type *) (CMD_PROCESS_OFFSET(offset) + (u8 *) sCurrentCmd))
 
@@ -329,7 +332,15 @@ static void level_cmd_load_mario_head(void) {
     gGlobalTimer = 0;
     // TODO: Fix these hardcoded sizes
     static void* sMarioHead = NULL;
+#ifdef TARGET_N64
+    // the console's: the regions of the segments the game loads when it starts (levels/scripts.c), free
+    // until then, rather than 900 KB of its heap of 1.1 MB (n64/regions.h)
+    STATIC_ASSERT(REGION_07 - REGION_03 >= 0xE1000, "the Mario head fits in the regions free on the title screen");
+    sMarioHead = (void *) REGION_03;
+    bzero(sMarioHead, 0xE1000);
+#else
     if (!sMarioHead) { sMarioHead = calloc(1, DOUBLE_SIZE_ON_64_BIT(0xE1000)); }
+#endif
     if (sMarioHead != NULL) {
         gdm_init(sMarioHead, DOUBLE_SIZE_ON_64_BIT(0xE1000));
         gd_add_to_heap(gZBuffer, sizeof(gZBuffer)); // 0x25800
