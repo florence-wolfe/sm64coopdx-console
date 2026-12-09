@@ -16,6 +16,9 @@
 #include "sm64.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "menu/intro_geo.h"
+#ifdef TARGET_N64
+#include "n64/src/lobby.h"
+#endif
 
 #define STUB_LEVEL(textname, _1, _2, _3, _4, _5, _6, _7, _8) textname,
 #define DEFINE_LEVEL(textname, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10) textname,
@@ -240,6 +243,11 @@ s32 intro_play_its_a_me_mario(void) {
 s32 lvl_intro_update(s16 arg1, UNUSED s32 arg2) {
     s32 retVar = 0;
 
+#ifdef TARGET_N64
+    // the console's lobby (n64/src/lobby.c): a player in a host's game follows the host's menus, its own
+    // presses doing nothing there
+    if (arg1 != 3 && n64_lobby_watching()) { gPlayer1Controller->buttonPressed = 0; }
+#endif
     switch (arg1) {
         case 0:
             retVar = intro_play_its_a_me_mario();
@@ -254,5 +262,8 @@ s32 lvl_intro_update(s16 arg1, UNUSED s32 arg2) {
             retVar = level_select_input_loop();
             break;
     }
+#ifdef TARGET_N64
+    if (arg1 != 3) { retVar = n64_lobby_title(retVar); }
+#endif
     return retVar;
 }

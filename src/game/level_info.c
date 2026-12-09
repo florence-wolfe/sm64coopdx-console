@@ -382,6 +382,9 @@ const char *get_level_name_ascii(s16 courseNum, s16 levelNum, s16 areaIndex, s16
                     }
                 } break;
                 case LEVEL_CASTLE_GROUNDS: snprintf(output, 256, "Castle Grounds"); break;
+#ifdef TARGET_N64
+                case LEVEL_NONE: snprintf(output, 256, "Main Menu"); break; // the console's title screen and file select (n64/src/lobby.c)
+#endif
                 case LEVEL_CASTLE_COURTYARD: snprintf(output, 256, "Castle Courtyard"); break;
                 default: snprintf(output, 256, "Peach's Castle");
             }

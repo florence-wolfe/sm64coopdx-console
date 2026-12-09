@@ -210,6 +210,12 @@ void network_on_init_area(void) {
 void network_on_loaded_area(void) {
     area_remove_sync_ids_clear();
     struct NetworkPlayer* np = gNetworkPlayerLocal;
+#ifdef TARGET_N64
+    // the console's title screen and file select aren't a level to be in: its players' location there is
+    // the menus' (n64/src/lobby.c)
+    bool n64_lobby_in_menus(void);
+    if (n64_lobby_in_menus()) { np = NULL; }
+#endif
     if (np != NULL) {
         bool levelMatch = (np->currCourseNum == gCurrCourseNum
                            && np->currActNum == gCurrActStarNum
@@ -593,7 +599,14 @@ void network_update(void) {
     // send out update packets
     if (gNetworkType != NT_NONE) {
         network_player_update();
+#ifdef TARGET_N64
+        // the console's title screen and file select have no player or objects (n64/src/lobby.c), which
+        // coopdx's menu, over a level, does
+        bool n64_lobby_in_menus(void);
+        if ((sCurrPlayMode == PLAY_MODE_NORMAL || sCurrPlayMode == PLAY_MODE_PAUSED) && !n64_lobby_in_menus()) {
+#else
         if (sCurrPlayMode == PLAY_MODE_NORMAL || sCurrPlayMode == PLAY_MODE_PAUSED) {
+#endif
             network_update_player();
             network_update_objects();
         }

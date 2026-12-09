@@ -313,7 +313,17 @@ u8 network_player_connected(enum NetworkPlayerType type, u8 globalIndex, u8 mode
     np->currLevelSyncValid = false;
     np->currAreaSyncValid = false;
     np->currPositionValid = false;
+#ifdef TARGET_N64
+    // in the console's menus, where its players are at the "Main Menu" (n64/src/lobby.c)
+    bool n64_lobby_in_menus(void);
+    if (n64_lobby_in_menus()) {
+        network_player_update_course_level(np, 0, 0, LEVEL_NONE, 0);
+    } else {
+        network_player_update_course_level(np, 0, 0, gLevelValues.entryLevel, 1);
+    }
+#else
     network_player_update_course_level(np, 0, 0, gLevelValues.entryLevel, 1);
+#endif
 
     // update visuals
     np->fadeOpacity = 0;

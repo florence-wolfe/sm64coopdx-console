@@ -21,6 +21,9 @@
 #include "game/rumble_init.h"
 #include "sm64.h"
 #include "menu/ingame_text.h"
+#ifdef TARGET_N64
+#include "n64/src/lobby.h"
+#endif
 
 #include "eu_translation.h"
 
@@ -1634,9 +1637,15 @@ void handle_cursor_button_input(void) {
             sClickPos[0] = sCursorPos[0];
             sClickPos[1] = sCursorPos[1];
             sCursorClickingTimer = 1;
+#ifdef TARGET_N64 // the console's lobby: the host's presses, for its players (n64/src/lobby.c)
+            n64_lobby_file_select_press(FALSE, sClickPos[0], sClickPos[1]);
+#endif
         } else if (gPlayer1Controller->buttonPressed & A_BUTTON) {
             sScoreFileCoinScoreMode = 1 - sScoreFileCoinScoreMode;
             play_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource);
+#ifdef TARGET_N64
+            n64_lobby_file_select_press(TRUE, sCursorPos[0], sCursorPos[1]);
+#endif
         }
     } else { // If cursor is clicked
         if (gPlayer1Controller->buttonPressed
@@ -1648,6 +1657,9 @@ void handle_cursor_button_input(void) {
             sClickPos[0] = sCursorPos[0];
             sClickPos[1] = sCursorPos[1];
             sCursorClickingTimer = 1;
+#ifdef TARGET_N64
+            n64_lobby_file_select_press(FALSE, sClickPos[0], sClickPos[1]);
+#endif
         }
     }
 }
@@ -1656,6 +1668,23 @@ void handle_cursor_button_input(void) {
  * Cursor function that handles analog stick input and button presses with a function near the end.
  */
 void handle_controller_cursor_input(void) {
+#ifdef TARGET_N64
+    // the console's lobby (n64/src/lobby.c): a player in a host's game has the host's cursor and presses,
+    // its own doing nothing
+    s16 pressX, pressY;
+    u8 press = n64_lobby_file_select_frame(sCursorPos, &pressX, &pressY, sCursorClickingTimer == 0);
+    if (n64_lobby_watching()) {
+        if (press == LOBBY_PRESS_CLICK) {
+            sCursorPos[0] = sClickPos[0] = pressX;
+            sCursorPos[1] = sClickPos[1] = pressY;
+            sCursorClickingTimer = 1;
+        } else if (press == LOBBY_PRESS_COIN_MODE) {
+            sScoreFileCoinScoreMode = 1 - sScoreFileCoinScoreMode;
+            play_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource);
+        }
+        return;
+    }
+#endif
     s16 rawStickX = gPlayer1Controller->rawStickX;
     s16 rawStickY = gPlayer1Controller->rawStickY;
 
@@ -2899,6 +2928,9 @@ s32 lvl_init_menu_values_and_cursor_pos(UNUSED s32 arg, UNUSED s32 unused) {
     sMainMenuTimer = 0;
     sEraseYesNoHoverState = MENU_ERASE_HOVER_NONE;
     sSoundMode = save_file_get_sound_mode();
+#ifdef TARGET_N64
+    n64_lobby_file_select_start();
+#endif
 #ifdef VERSION_EU
     sLanguageMode = eu_get_language();
 
@@ -2931,5 +2963,10 @@ s32 lvl_init_menu_values_and_cursor_pos(UNUSED s32 arg, UNUSED s32 unused) {
  */
 s32 lvl_update_obj_and_load_file_selected(UNUSED s32 arg, UNUSED s32 unused) {
     area_update_objects();
+#ifdef TARGET_N64
+    // the console's lobby: the host's pick goes to its players, whose own is the host's (n64/src/lobby.c)
+    return n64_lobby_file_selected(sSelectedFileNum);
+#else
     return sSelectedFileNum;
+#endif
 }

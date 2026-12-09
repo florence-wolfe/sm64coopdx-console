@@ -26,7 +26,7 @@ sync keeps the shared world close.
    vanilla's rules where coopdx's cost too much (PORT.md's benchmark), as long as the consoles agree.
 4. **Lobby, settings and mods** (the current work, December 2026): a 16 kbit EEPROM, with each player's
    settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
-   the others watching; the room code on the player list; the host's settings and mods, built-in ones in C
+   the others watching (done); the room code on the player list; the host's settings and mods, built-in ones in C
    on coopdx's hook points (Lua's too big for the console), synced to the others; then mods: a personal star
    count (sm64-splitscreen-online's whose stars), HORSE.
 
@@ -107,8 +107,9 @@ runs the same ROM in two (or more) Ares instances at real-time speed and links t
 `mips-linux-gnu-nm -n`, for the mailbox's address. Three instances run at a quarter to a half of real
 time on a laptop. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
 console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across them: the
-first to join owns a goomba and squishes it, and the host, too far for its copy to run, and the second to
-join, through the host, log it following the owner's and dying. `N64_AUTOPLAY_DO=djui` (likewise) checks
+two that joined stand by a goomba, the console owning it (the nearest player's) squishes it, and the
+others (the host too far for its copy to run, the other through the host) log it following the owner's and
+dying. `N64_AUTOPLAY_DO=djui` (likewise) checks
 coopdx's menus and HUD text: the players stand in sight of the host's camera (nametags), then each holds L
 (the player list), pauses, opens the pause panel (R) and the player panel, switches to Luigi (right on
 the box: left and right step a box's choices on the console), opens the palette editor, picks the shirt
@@ -140,7 +141,14 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
 it, with its bubble. `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
 file select, as a console not built for a test does, and checks that Start and Start start the game on file A
-(the others start in the castle grounds on file 1, as coopdx does after its own menu). Ares's CPU
+(the single console tours start in the castle grounds on file 1, as coopdx does after its own menu).
+The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
+menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
+guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
+checked to be the host's), and each holds L a while (the player list shows, everyone in it at the "Main
+Menu"); then everyone goes through the castle's intro, A through Peach's letter and Lakitu, until Mario has
+stood a second, and on to the course. That takes about a minute; `checks.py` checks it in any of these
+runs (the goomba's and DJUI's own results are their logs'). Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
 ### The benchmark, against vanilla
@@ -202,6 +210,19 @@ near a player would need coopdx's network spawning, so their ids agree between c
   physical address, which `PHYSICAL_TO_VIRTUAL` takes back as vanilla's does (`include/macros.h`). No demo
   on the title (it would take a room into a course); the file select's cursor starts on the file being
   played, as vanilla's (coopdx centers it).
+- **Lobby** (`n64/src/lobby.c`): a game's host uses the menus as it would alone, and its players watch.
+  The host sends its screen (when it leaves the title, so the players' transitions start with its own),
+  its file select's cursor each frame, and each press its file select took, with the frames since the
+  last; a player's menus take each press once as many frames have gone by, so the buttons' animations,
+  which take a click only when done, are as far along as the host's were. The host's pick comes with its
+  save, which the players start on whatever their menus did; a player's own presses do nothing there,
+  but for L, the player list. One joining a host that's playing goes through its menus to the host's
+  file. In the menus a player's location is the "Main Menu" (`LEVEL_NONE`, `src/game/level_info.c`); an
+  area loaded there isn't a level to announce (`network_on_loaded_area`), and there's no player, object
+  or nametag to send or draw. coopdx takes the first level pool's models for the permanent ones; on the
+  console those are `level_main_scripts_entry`'s, after the menus' (`src/engine/level_script.c`), or
+  Mario's model would go with the castle's level. Each player still reads Peach's letter at their own
+  pace, so their pipes open apart.
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are

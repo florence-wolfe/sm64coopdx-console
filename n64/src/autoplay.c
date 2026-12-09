@@ -3,6 +3,7 @@
 #ifdef N64_AUTOPLAY
 #include <ultra64.h>
 #include <stdio.h>
+#include <string.h>
 #include "types.h"
 #include "level_table.h"
 #include "object_fields.h"
@@ -25,14 +26,27 @@
 #include "pc/network/network.h"
 #include "link.h"
 #include "pc/djui/djui.h"
+#include "pc/djui/djui_panel_playerlist.h"
+#include "game/level_info.h"
+#include "dialog_ids.h"
+#include "lobby.h"
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
 
-/* whether the console boots into its title screen and file select (n64/src/n64_main.c): the lobby's test */
-#ifdef N64_AUTOPLAY_DO_lobby
+/* the tests of linked consoles (n64/tools/link_test.sh), which start in the menus, as a room does
+ * (lobby_phase) */
+#if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
+    || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
+    || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble)
+#define N64_AUTOPLAY_LINKED 1
+#endif
+
+/* whether the console boots into its title screen and file select (n64/src/n64_main.c): the lobby's test
+ * and the linked consoles' */
+#if defined(N64_AUTOPLAY_DO_lobby) || defined(N64_AUTOPLAY_LINKED)
 bool gN64AutoplayMenus = TRUE;
 #else
 bool gN64AutoplayMenus = FALSE;
@@ -228,9 +242,9 @@ static void log_marios(const char *when) {
     for (struct ObjectNode *n = head->next; n != head; n = n->next) {
         struct Object *o = (struct Object *) n;
         if (!obj_has_behavior(o, bhvMario)) { continue; }
-        printf("autoplay: %s: Mario object %08x at %d %d %d, %s, state %d\n", when, (u32) o, (s32) o->oPosX,
-               (s32) o->oPosY, (s32) o->oPosZ, (o->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE) ? "hidden" : "drawn",
-               o->oBehParams - 1);
+        bool drawn = (o->header.gfx.node.flags & GRAPH_RENDER_ACTIVE) && !(o->header.gfx.node.flags & GRAPH_RENDER_INVISIBLE);
+        printf("autoplay: %s: Mario object %08x at %d %d %d, %s (flags %04x), state %d\n", when, (u32) o, (s32) o->oPosX,
+               (s32) o->oPosY, (s32) o->oPosZ, drawn ? "drawn" : "hidden", o->header.gfx.node.flags, o->oBehParams - 1);
     }
 }
 
@@ -395,10 +409,10 @@ static void test_coin_formation(OSContPad *pad, u32 t) {
 /* N64_AUTOPLAY_DO=goomba (in BOB, consoles linked, n64/tools/link_test.sh): a goomba's owner's moves show
  * on the other consoles, and when it's squished there, it dies on the others. The goomba is the one with the
  * lowest sync ID, the same on all. Player 1's Mario (the first to join) stands 400 units from it, player
- * 2's 600 units on the other side, so player 1's console owns it (the nearest player's does) and, 80 frames
- * later, squishes it as a stomp would (its attack status). The host's Mario stays at the start, nearly 4000
- * units away: its copy of the goomba is too far to run (vanilla's rule), so only the network moves it or
- * ends it; player 2's gets player 1's packets through the host. Each logs the goomba as its console has it
+ * 2's 600 units on the other side; the nearest player's console owns it, which its walk can change, and 80
+ * frames later the console owning it squishes it as a stomp would (its attack status). The host's Mario
+ * stays at the start, nearly 4000 units away: its copy of the goomba is too far to run (vanilla's rule), so
+ * only the network moves it or ends it; the other player's gets the owner's packets through the host. Each logs the goomba as its console has it
  * (by its sync ID) every 30 frames. */
 static struct Object *goomba_by_sync_id(u32 syncId) {
     struct ObjectNode *h = &gObjectLists[get_object_list_from_behavior(segmented_to_virtual(bhvGoomba))];
@@ -413,7 +427,7 @@ static struct Object *goomba_by_sync_id(u32 syncId) {
 
 static void squish_goomba(OSContPad *pad, u32 t) {
     static u32 sSyncId;
-    static bool sGone;
+    static bool sGone, sSquished;
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
     pad->button = 0;
@@ -431,11 +445,13 @@ static void squish_goomba(OSContPad *pad, u32 t) {
     struct Object *g = goomba_by_sync_id(sSyncId);
     if (g == NULL) {
         printf("autoplay: goomba %u: frame %u (t %u): gone\n", sSyncId, gGlobalTimer, t);
+        printf("autoplay: checks done\n"); /* its own results are the log's (checks.py: the lobby's, and no hang) */
         sGone = TRUE;
         return;
     }
-    if (player == 1 && t == 330) {
+    if (t >= 330 && !sSquished && sync_object_is_owned_locally(sSyncId)) {
         g->oInteractStatus = INT_STATUS_INTERACTED | INT_STATUS_WAS_ATTACKED | ATTACK_FROM_ABOVE;
+        sSquished = TRUE;
         printf("autoplay: goomba %u: frame %u (t %u): squished\n", sSyncId, gGlobalTimer, t);
     }
     if (t % 30 == 0) {
@@ -475,6 +491,8 @@ static void place_in_view(struct MarioState *m, u8 player) {
  * panels' state and the players' characters every 20 frames after, and from the editor on, their shirts
  * and caps. */
 static void djui_steps(OSContPad *pad, u32 t) {
+    /* its own results are the log's (checks.py: the lobby's, and no hang), the shirts there by now */
+    if (t == 1340) { printf("autoplay: checks done\n"); }
     static const struct { u16 from, to, button; const char *what; } sSteps[] = {
         { 400, 460, L_TRIG, "player list" },
         { 500, 503, START_BUTTON, "paused" },
@@ -592,7 +610,9 @@ static void coop_steps(OSContPad *pad, u32 t) {
     pad->button = t >= 420 && gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 250) {
-        vec3f_copy(sStart, m->pos);
+        /* the coins nearest BOB's entry, the same on every console (the players land some 100 apart, and two red
+         * coins are nearly as near) */
+        vec3f_set(sStart, -6558, 1000, 6464);
         struct Object *coin = nearest_object(bhvYellowCoin, sStart), *red = nearest_object(bhvRedCoin, sStart);
         if (coin != NULL) { vec3f_set(sCoin, coin->oPosX, coin->oPosY, coin->oPosZ); }
         if (red != NULL) { vec3f_set(sRedCoin, red->oPosX, red->oPosY, red->oPosZ); }
@@ -935,6 +955,94 @@ static void lobby_steps(OSContPad *pad) {
     if (gGlobalTimer > 150 && gGlobalTimer % 40 < 3) { pad->button = START_BUTTON; }
 }
 
+#ifdef N64_AUTOPLAY_LINKED
+/* Every player listed at the menus' location (src/game/level_info.c); how many are. */
+static u8 players_at_main_menu(u8 *listed) {
+    u8 at = 0;
+    *listed = 0;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (!np->connected) { continue; }
+        (*listed)++;
+        at += strcmp(get_level_name(np->currCourseNum, np->currLevelNum, np->currAreaIndex), "Main Menu") == 0;
+    }
+    return at;
+}
+
+/* The linked consoles' start, as a room's (n64/src/lobby.c; checks.py): each boots into its menus; the host
+ * waits on the title for the others (until none has joined for 5 seconds), then Start, and Start in the file
+ * select, on file A, where its cursor starts. A guest presses Start and A and pushes the stick all along,
+ * which must do nothing: its file, and its cursor when the file select ends, are the host's. Two seconds
+ * after joining, a guest holds L for two: the player list, every player in it at the "Main Menu". Then the
+ * castle grounds' intro, Peach's letter and Lakitu: A through its dialogs, until Mario has stood a second.
+ * Whether it's done. */
+static bool lobby_phase(OSContPad *pad) {
+    extern f32 sCursorPos[2]; /* src/menu/file_select.c */
+    static u32 sFrames, sLastChange, sJoinedAt, sStood;
+    static u8 sPlayers;
+    static bool sSawMenus, sFileSelect, sHostChecked, sMenusChecked, sDone;
+    static Vec3f sOrigin;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (sDone) { return TRUE; }
+    sFrames++;
+    sSawMenus |= n64_lobby_in_menus();
+    if (!sSawMenus) { return FALSE; } /* the boot, before its level script chose the menus */
+    if (n64_lobby_in_menus()) {
+        u8 players = network_player_connected_count(), listed;
+        if (players != sPlayers) {
+            printf("autoplay: lobby: %u players, frame %u\n", players, sFrames);
+            sPlayers = players;
+            sLastChange = sFrames;
+        }
+        sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL;
+        if (!n64_lobby_watching()) {
+            if (players > 1 && sFrames - sLastChange > 150) {
+                if (!sHostChecked) {
+                    u8 at = players_at_main_menu(&listed);
+                    check(at == listed, "every player at the Main Menu", at);
+                    sHostChecked = TRUE;
+                }
+                if (sFrames % 40 < 3) { pad->button = START_BUTTON; }
+            }
+            return FALSE;
+        }
+        if (gNetworkPlayerLocal == NULL) { return FALSE; } /* joining */
+        if (sJoinedAt == 0) { sJoinedAt = sFrames; }
+        pad->button = sFrames % 30 < 3 ? (sFrames % 60 < 30 ? START_BUTTON : A_BUTTON) : 0;
+        pad->stick_x = 80;
+        pad->stick_y = -80;
+        u32 t = sFrames - sJoinedAt;
+        if (t >= 60 && t < 120) { pad->button |= L_TRIG; }
+        if (t == 110) {
+            bool shown = gDjuiPlayerList != NULL && gDjuiPlayerList->base.visible;
+            check(shown, "the player list shows while L is held in the menus", shown);
+            u8 at = players_at_main_menu(&listed);
+            check(at == listed, "every player listed at the Main Menu", at);
+        }
+        return FALSE;
+    }
+    if (!sMenusChecked) {
+        check(sFileSelect, "went through the file select", sFileSelect);
+        check_same("save file", gCurrSaveFileNum);
+        check_same("cursor x when the file select ended", (s32) sCursorPos[0]);
+        check_same("cursor y when the file select ended", (s32) sCursorPos[1]);
+        sMenusChecked = TRUE;
+    }
+    struct MarioState *m = &gMarioStates[0];
+    bool stands = m->marioObj != NULL && gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL
+                  && m->action == ACT_IDLE && get_dialog_id() == DIALOG_NONE;
+    sStood = stands ? sStood + 1 : 0;
+    if (!stands && sFrames % 20 < 3) { pad->button = A_BUTTON; }
+    if (sStood == 30) {
+        printf("autoplay: lobby: through the castle's intro, frame %u\n", sFrames);
+        log_marios("through the intro");
+        sDone = TRUE;
+    }
+    return sDone;
+}
+#endif
+
 void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_lobby
     lobby_steps(pad);
@@ -946,9 +1054,15 @@ void n64_autoplay(OSContPad *pad) {
     network_player_update_model(0);
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
+#ifdef N64_AUTOPLAY_LINKED
+    if (!lobby_phase(pad)) { return; }
+    sTourDone = TRUE;
+#endif
     pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
     pad->stick_x = pad->stick_y = 0;
+#ifndef N64_AUTOPLAY_LINKED
     if (gGlobalTimer == LEVELS_START) { sTourDone = TRUE; }
+#endif
     tour_courses(pad);
     return;
 #endif

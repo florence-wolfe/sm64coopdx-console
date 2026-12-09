@@ -60,7 +60,14 @@ static const LevelScript script_L5[4];
 #undef DEFINE_LEVEL
 #undef STUB_LEVEL
 
+#ifdef TARGET_N64
+s32 lvl_n64_game_begin(s16 arg, s32 level); // n64/src/lobby.c
+#endif
 const LevelScript level_main_scripts_entry[] = {
+#ifdef TARGET_N64
+    // the console's menus left (n64/src/lobby.c): the models below are the game's permanent ones
+    CALL(/*arg*/ 0, /*func*/ lvl_n64_game_begin),
+#endif
     LOAD_MIO0(/*seg*/ 0x04, _group0_mio0SegmentRomStart, _group0_mio0SegmentRomEnd),
     LOAD_MIO0(/*seg*/ 0x03, _common1_mio0SegmentRomStart, _common1_mio0SegmentRomEnd),
 #ifdef TARGET_N64

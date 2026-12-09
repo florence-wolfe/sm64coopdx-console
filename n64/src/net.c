@@ -174,6 +174,8 @@ void n64_network_update(void) {
         link_send(LINK_PEER_COMPUTER, hello, sizeof(hello));
     }
     if (sRoleAsked != 0) { take_role(); }
+    void n64_lobby_update(void); /* n64/src/lobby.c */
+    n64_lobby_update();
     for (u32 peer = 0; peer < 256; peer++) {
         if (sPeersGone[peer / 32] & (1u << (peer % 32))) {
             sPeersGone[peer / 32] &= ~(1u << (peer % 32));

@@ -111,6 +111,9 @@ void packet_process(struct Packet* p) {
         case PACKET_KICK:                    network_receive_kick(p);                    break;
         case PACKET_COMMAND:                 network_receive_chat_command(p);            break;
         case PACKET_MODERATOR:               network_receive_moderator(p);               break;
+#ifdef TARGET_N64
+        case PACKET_N64_LOBBY:               network_receive_n64_lobby(p);               break;
+#endif
         case PACKET_KEEP_ALIVE:              network_receive_keep_alive(p);              break;
         case PACKET_LEAVING:                 network_receive_leaving(p);                 break;
         case PACKET_SAVE_FILE:               network_receive_save_file(p);               break;

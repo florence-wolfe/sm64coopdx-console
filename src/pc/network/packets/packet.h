@@ -83,6 +83,9 @@ enum PacketType {
 
     PACKET_COMMAND,
     PACKET_MODERATOR,
+#ifdef TARGET_N64
+    PACKET_N64_LOBBY, // the console's lobby, its menus (n64/src/lobby.c)
+#endif
 
     ///
     PACKET_CUSTOM = 255,
@@ -260,6 +263,9 @@ void network_receive_chat_command(struct Packet* p);
 // packet_moderator.c
 void network_send_moderator(u8 localIndex);
 void network_receive_moderator(struct Packet* p);
+#ifdef TARGET_N64
+void network_receive_n64_lobby(struct Packet* p); // n64/src/lobby.c
+#endif
 
 // packet_keep_alive.c
 void network_send_keep_alive(u8 localIndex);

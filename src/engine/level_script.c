@@ -69,6 +69,14 @@ static s32 sRegister;
 static struct LevelCommand *sCurrentCmd;
 
 static u8 sFinishedLoadingPerm = false;
+#ifdef TARGET_N64
+// coopdx starts in the game, so the first level pool's models are the permanent ones (level_main_scripts_entry's:
+// Mario's, the common ones); the console starts in its menus (levels/entry.c), whose models are their levels'
+bool n64_lobby_in_menus(void);
+#define LOADING_PERM_MODELS (!sFinishedLoadingPerm && !n64_lobby_in_menus())
+#else
+#define LOADING_PERM_MODELS (!sFinishedLoadingPerm)
+#endif
 
 static s32 eval_script_area(s32 arg) {
     return (sWarpDest.areaIdx == arg);
@@ -428,7 +436,7 @@ static void level_cmd_free_level_pool(void) {
     }
 
 
-    if (!sFinishedLoadingPerm) {
+    if (LOADING_PERM_MODELS) {
         sFinishedLoadingPerm = true;
         // make sure we don't free the pool with the permanent models
         gLevelPool = NULL;
@@ -481,7 +489,7 @@ static void level_cmd_load_model_from_dl(void) {
     void *val3 = CMD_GET(void *, 4);
 
     u32 id = val1;
-    dynos_model_load_dl(&id, sFinishedLoadingPerm ? MODEL_POOL_LEVEL : MODEL_POOL_PERMANENT, val2, val3);
+    dynos_model_load_dl(&id, LOADING_PERM_MODELS ? MODEL_POOL_PERMANENT : MODEL_POOL_LEVEL, val2, val3);
 
     sCurrentCmd = CMD_NEXT;
 }
@@ -491,7 +499,7 @@ static void level_cmd_load_model_from_geo(void) {
     void *arg1 = CMD_GET(void *, 4);
 
     u32 id = arg0;
-    dynos_model_load_geo(&id, sFinishedLoadingPerm ? MODEL_POOL_LEVEL : MODEL_POOL_PERMANENT, arg1, true);
+    dynos_model_load_geo(&id, LOADING_PERM_MODELS ? MODEL_POOL_PERMANENT : MODEL_POOL_LEVEL, arg1, true);
 
     sCurrentCmd = CMD_NEXT;
 }

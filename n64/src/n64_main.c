@@ -165,10 +165,13 @@ void n64_crash_init(void) {
 s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
 #ifdef N64_AUTOPLAY
     extern bool gN64AutoplayMenus;
-    return gN64AutoplayMenus;
+    bool menus = gN64AutoplayMenus;
 #else
-    return TRUE;
+    bool menus = TRUE;
 #endif
+    void n64_lobby_menus_begin(void); /* n64/src/lobby.c */
+    if (menus) { n64_lobby_menus_begin(); }
+    return menus;
 }
 
 void n64_game_init(void) {

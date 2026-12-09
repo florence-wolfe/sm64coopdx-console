@@ -8,6 +8,9 @@
 #include "game/camera.h"
 #include "pc/lua/utils/smlua_misc_utils.h"
 #include "pc/lua/smlua_hooks.h"
+#ifdef TARGET_N64
+#include "n64/src/lobby.h"
+#endif
 
 #define FADE_SCALE 4.f
 
@@ -43,6 +46,9 @@ void djui_hud_print_outlined_text_interpolated(const char* text, f32 prevX, f32 
 void nametags_render(void) {
     if (gNetworkType == NT_NONE ||
         gNetworkPlayerLocal == NULL || // joining: the console plays on while the host answers
+#ifdef TARGET_N64
+        n64_lobby_in_menus() || // the console's title screen and file select: no players to tag (n64/src/lobby.c)
+#endif
         (!gNametagsSettings.showSelfTag && network_player_connected_count() == 1) ||
         !gNetworkPlayerLocal->currAreaSyncValid ||
         find_object_with_behavior(bhvActSelector) != NULL) {
