@@ -609,6 +609,98 @@ u8 gInterpolatingSurfaces;
 /**
  * Iterate through the list of floors and find the first floor under a given point.
  */
+#ifdef TARGET_N64
+/* The console's: vanilla's bounds test in integers, where coopdx's, in floats, took twice the time on the
+ * VR4300 (BOB: floor searches 5.9% of the CPU, vanilla's 2.7%), first; coopdx's checks otherwise, but its
+ * interpolation, which only its PC renderer's frames between game frames do (gInterpolatingSurfaces). */
+static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
+    struct Surface *floor = NULL;
+
+    // set pheight to lowest value
+    if (gLevelValues.fixCollisionBugs) {
+        *pheight = gLevelValues.floorLowerLimit;
+    }
+
+    while (surfaceNode != NULL) {
+        struct Surface *surf = surfaceNode->surface;
+        if (surf == NULL) { break; }
+        surfaceNode = surfaceNode->next;
+
+        s32 x1 = surf->vertex1[0], z1 = surf->vertex1[2];
+        s32 x2 = surf->vertex2[0], z2 = surf->vertex2[2];
+        if ((z1 - z) * (x2 - x1) - (x1 - x) * (z2 - z1) < 0) { continue; }
+        s32 x3 = surf->vertex3[0], z3 = surf->vertex3[2];
+        if ((z2 - z) * (x3 - x2) - (x2 - x) * (z3 - z2) < 0) { continue; }
+        if ((z3 - z) * (x1 - x3) - (x3 - x) * (z1 - z3) < 0) { continue; }
+
+        if (surf->flags & SURFACE_FLAG_INTANGIBLE) { continue; }
+        if (gCheckingSurfaceCollisionsForObject != NULL && surf->object != gCheckingSurfaceCollisionsForObject) {
+            continue;
+        }
+
+        // Determine if we are checking for the camera or not.
+        if (gCheckingSurfaceCollisionsForCamera != 0) {
+            if (surf->flags & SURFACE_FLAG_NO_CAM_COLLISION) {
+                continue;
+            }
+        } else {
+            // If we are not checking for the camera, ignore camera only floors.
+            if (surf->type == SURFACE_CAMERA_BOUNDARY || surf->type == SURFACE_RAYCAST) {
+                continue;
+            }
+
+            // If an object can pass through a vanish cap surface, pass through.
+            if (gLevelValues.fixVanishFloors && surf->type == SURFACE_VANISH_CAP_WALLS) {
+                if (gCurrentObject != NULL && (gCurrentObject->activeFlags & ACTIVE_FLAG_MOVE_THROUGH_GRATE)) {
+                    continue;
+                }
+
+                // If Mario has a vanish cap, pass through the vanish cap surface.
+                u8 passThrough = FALSE;
+                for (s32 i = 0; i < MAX_PLAYERS; i++) {
+                    if (gCurrentObject != NULL && gCurrentObject == gMarioStates[i].marioObj
+                        && (gMarioStates[i].flags & MARIO_VANISH_CAP)) {
+                        passThrough = TRUE;
+                        break;
+                    }
+                }
+                if (passThrough) { continue; }
+            }
+        }
+
+        f32 nx = surf->normal.x, ny = surf->normal.y, nz = surf->normal.z, oo = surf->originOffset;
+
+        // If a wall, ignore it. Likely a remnant, should never occur.
+        if (ny == 0.0f) {
+            continue;
+        }
+
+        // Find the height of the floor at a given location.
+        f32 height = -(x * nx + nz * z + oo) / ny;
+
+        // Find highest floor
+        if (gLevelValues.fixCollisionBugs && (height < *pheight)) {
+            continue;
+        }
+
+        // Checks for floor interaction with a 78 unit buffer.
+        if (y - (height + -78.0f) < 0.0f) {
+            continue;
+        }
+
+        if (pheight != NULL) {
+            *pheight = height;
+        }
+
+        floor = surf;
+
+        if (!gLevelValues.fixCollisionBugs) {
+            break;
+        }
+    }
+    return floor;
+}
+#else
 static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
     register struct Surface *surf;
     register f32 x1, z1, x2, z2, x3, z3;
@@ -776,6 +868,7 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
     //  <Fixed when gLevelValues.fixCollisionBugs != 0>
     return floor;
 }
+#endif
 
 /**
  * Find the height of the highest floor below a point.
