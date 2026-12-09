@@ -5,7 +5,8 @@
 # everyone (--yes); the others join with its room code. Logs go to OUTDIR/host, OUTDIR/join1 and on
 # (ares.log, app.log, screenshots at the SHOT seconds) and OUTDIR/rooms.log. Uses
 # sm64-splitscreen-online's Ares launcher (ARES_RUN, tools/run_ares.sh). APP_OPTIONS adds options to
-# every app (say "--sim-latency-ms 40 --sim-loss 0.02").
+# every app (say "--sim-latency-ms 40 --sim-loss 0.02"); JOIN_AFTER=N starts the guests' apps N seconds
+# after the host's, to join a game that's going on.
 # usage: [CONSOLES=3] n64/tools/online_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
 set -euo pipefail
 
@@ -64,6 +65,7 @@ if [[ -z $code ]]; then
     echo "online_test.sh: no room code: $(tail -1 "$out/host/app.log")" >&2
     exit 1
 fi
+sleep "${JOIN_AFTER:-0}"
 for ((k = 1; k < consoles; k++)); do
     # shellcheck disable=SC2086
     "$app" join "$code" "${common[@]}" --name join$k --ares-port $((9301 + k)) --port $((46501 + k)) ${APP_OPTIONS:-} \
