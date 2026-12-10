@@ -34,6 +34,9 @@
 #include "game/obj_behaviors.h"
 #include "mods.h"
 #include "host_settings.h"
+#include "behavior_table.h"
+#include "pc/lua/smlua.h"
+#include "pc/lua/utils/smlua_obj_utils.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -42,7 +45,8 @@ extern u32 gHeapUsed;
  * (lobby_phase) */
 #if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
-    || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods)
+    || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
+    || defined(N64_AUTOPLAY_DO_stars)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 
@@ -210,6 +214,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_hostmods)
 #define COURSE_FRAMES 1400 /* its steps */
+#elif defined(N64_AUTOPLAY_DO_stars)
+#define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_kick)
@@ -686,20 +692,21 @@ static void swim_steps(OSContPad *pad, u32 t) {
 
 /* N64_AUTOPLAY_DO=hostmods (in BOB, consoles linked; checks.py): the game's settings and mods, the host's
  * (n64/src/host_settings.c). Before anyone joins, the host has Faster Swimming on and nametags off as its
- * own (hostmods_before_joins); the players check they have them, from the join. Each player opens its Mods
+ * own (host_before_joins); the players check they have them, from the join. Each player opens its Mods
  * panel and presses A on Faster Swimming, which must change nothing. The host then switches Faster Swimming
  * off in its Mods panel and nametags on in its Settings panel, through the pause menu; everyone checks the
  * mods are off and nametags on. */
-static void hostmods_before_joins(void) {
+/* the host's own choices, once the computer has made it the host, before anyone joins */
+static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
     static bool sDone;
     extern char gN64RoomCode[]; /* n64/src/net.c: set once the computer gave this console its role */
     if (sDone || gN64RoomCode[0] == '\0' || gNetworkType != NT_SERVER) { return; }
     u8 mod = 0;
-    while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+    while (gBuiltinMods[mod] != on) { mod++; }
     gBuiltinModsEnabled = 1u << mod;
-    gServerSettings.nametags = FALSE;
+    gServerSettings.nametags = nametags;
     n64_host_settings_keep();
-    printf("autoplay: hostmods: the host's own: mods %x, nametags %d, with %u players, frame %u\n",
+    printf("autoplay: the host's own: mods %x, nametags %d, with %u players, frame %u\n",
            gBuiltinModsEnabled, gServerSettings.nametags, network_player_connected_count(), gGlobalTimer);
     sDone = TRUE;
 }
@@ -984,6 +991,49 @@ static void do_in_course(void) {
 #endif
 }
 
+/* N64_AUTOPLAY_DO=stars (in BOB, consoles linked; checks.py): the Personal Star Count mod
+ * (n64/src/mods/personal_star_count.c), which the host has on before anyone joins. Player 1 gets BOB's third
+ * star (one put on Mario: the same each run); after its dance, every console's player list counts it as
+ * player 1's, and no one else's (the list held up a while). Then everyone goes to the castle and back into
+ * BOB, where the act selector shows player 1's head over star 3 (to see: run with SHOT_ON='stars: the
+ * player list|act selector', which run_ares.sh shoots on). */
+static void stars_steps(OSContPad *pad, u32 t) {
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 300 && player == 1) {
+        struct Object *star = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
+        star->oBehParams = 2 << 24;
+        vec3f_set(&star->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
+        printf("autoplay: stars: BOB's star 3 on player 1, frame %u\n", gGlobalTimer);
+    }
+    if (player == 1 && t > 300 && t < 900 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* its dialogs */
+    if (t >= 870 && t < 960) { pad->button = L_TRIG; } /* the player list, for a screenshot */
+    if (t == 930) { printf("autoplay: stars: the player list held\n"); }
+    if (t == 900) {
+        bool right = TRUE;
+        for (s32 i = 0; i < MAX_PLAYERS; i++) {
+            struct NetworkPlayer *np = &gNetworkPlayers[i];
+            if (!np->connected) { continue; }
+            const char *expected = np->globalIndex == 1 ? "Stars: 1" : "Stars: 0";
+            printf("autoplay: stars: player %u's description: %s\n", np->globalIndex, np->description);
+            right &= strcmp(np->description, expected) == 0;
+        }
+        check(right, "the player list counts player 1's star, and no one else's", network_player_connected_count());
+    }
+    if (t == 1000) { warp_to(LEVEL_CASTLE, 1, 0); }
+    if (t > 1040 && t < 1140 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* the castle's welcome */
+    if (t == 1150) { warp_to(LEVEL_BOB, 1, 0x0A); }
+    if (t == 1300) {
+        bool selecting = obj_get_first_with_behavior_id(id_bhvActSelector) != NULL;
+        u32 flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
+        check(selecting && (flags & 4), "in BOB's act selector, star 3 collected", flags);
+    }
+    if (t >= 1340 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* on into the course */
+    if (t == 1400) { printf("autoplay: checks done\n"); }
+}
+
 static void tour_courses(OSContPad *pad) {
     extern u32 gN64GfxPeak; /* n64/src/frame.c */
     extern u32 gN64ObjectsUnloadedForRoom, gN64ObjectsNotSpawned; /* src/game/spawn_object.c */
@@ -1034,6 +1084,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_hostmods
     if (t >= 240) { hostmods_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_stars
+    if (t >= 240) { stars_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }
@@ -1256,7 +1309,10 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
 #ifdef N64_AUTOPLAY_DO_hostmods
-    hostmods_before_joins();
+    host_before_joins(&gModFasterSwimming, FALSE);
+#endif
+#ifdef N64_AUTOPLAY_DO_stars
+    host_before_joins(&gModPersonalStarCount, TRUE);
 #endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }

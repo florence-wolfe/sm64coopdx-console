@@ -28,8 +28,8 @@ sync keeps the shared world close.
    settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
    the others watching (done); the room code on the player list (done); the host's settings and mods, built-in ones in C
    on coopdx's hook points (Lua's too big for the console; the hooks, Faster Swimming, and the host's
-   Settings and Mods panels, synced to the others, done); mods' synced values and storage; then mods: a personal star
-   count (sm64-splitscreen-online's whose stars), HORSE.
+   Settings and Mods panels, synced to the others, done; mods' shared values, messages and storage, done);
+   then mods: a personal star count (sm64-splitscreen-online's whose stars, done), HORSE.
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
 
@@ -153,6 +153,10 @@ swims the same 60 frames from the same deep water with it off and then on, and g
 on and nametags off before anyone joins, and the players check they joined with those; each player presses
 A on the mod in its own Mods panel, which changes nothing; the host switches the mod off and nametags on in
 its panels, through the pause menu, and everyone checks it has the change.
+`N64_AUTOPLAY_DO=stars` (in BOB, consoles linked) checks Personal Star Count: the host has it on before anyone
+joins; player 1 gets BOB's third star (put on Mario), and every console's player list counts it as player 1's
+and no one else's; then everyone goes back into BOB through the act selector, which shows player 1's head over
+star 3 (its screenshots are to see).
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -240,9 +244,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`src/pc/lua/smlua_hook_events.inl`), with the game's own C signature, in a struct the same list
   declares; the game's calls to the hooks, where PC coopdx calls its Lua mods', go to dispatchers generated
   from that list (`n64/tools/mod_hooks.py`) that call the enabled mods' in turn, by coopdx's rules (all of
-  them, or up to the first that sets its outputs). The hooks coopdx dispatches by hand (the HUD's, nametags'
-  and collision's) call none yet (`n64/src/mods.c`). Which mods are on is a bit each in
-  `gBuiltinModsEnabled`.
+  them, or up to the first that sets its outputs). Of the hooks coopdx dispatches by hand, the HUD's call the
+  mods' (`n64/src/mods.c`; the console's DJUI render calls `HOOK_ON_HUD_RENDER`, its network update
+  `HOOK_UPDATE`, where PC coopdx's code the console doesn't build does), and nametags' and collision's none
+  yet. Which mods are on is a bit each in `gBuiltinModsEnabled`. As a Lua mod has gGlobalSyncTable,
+  network_send and mod_storage, a built-in mod can have values the host shares (its players' copies are the
+  host's, sent when they change and to anyone joining, `PACKET_N64_MOD`), messages to the host's copy, and
+  storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
+  written by the 8-byte block, only those that changed). The player list shows coopdx's description column
+  (which only mods set) when a player has one, the names, locations and acts narrower to make room.
+- **Personal Star Count** (`n64/src/mods/personal_star_count.c`): sm64-splitscreen-online's whose stars for
+  up to four: each save file remembers, by its players' names (up to 8), who first got each star. A console
+  collecting a star tells the host, which gives it to that player's name if no one has it; the owners go
+  with the save, so they're the host's, on its EEPROM, shared with its players for the file played. The L
+  player list shows each player's "Stars: N" (as grubshine's Lite Personal Starcount does) and the act
+  selector the owner's head over each collected star's number. A file's stars from before the host first
+  played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
+  file keeps the owners its place had.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

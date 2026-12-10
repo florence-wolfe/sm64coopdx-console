@@ -196,6 +196,8 @@ void n64_network_update(void) {
         }
     }
     network_update();
+    void n64_mods_update(void); /* n64/src/mods.c */
+    n64_mods_update();
 }
 
 /* Leaving a game (a kick, the host gone, the link lost): coopdx's PC players go back to its menu, a console

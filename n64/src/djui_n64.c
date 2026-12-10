@@ -12,6 +12,7 @@
 #include "pc/djui/djui_popup.h"
 #include "pc/djui/djui_unicode.h"
 #include "pc/network/network.h"
+#include "pc/lua/smlua_hooks.h"
 #include "game/game_init.h"
 #include "game/ingame_menu.h"
 #include "game/level_update.h"
@@ -61,6 +62,9 @@ void djui_render(void) {
     if (sCurrPlayMode == PLAY_MODE_PAUSED && !gDjuiPanelPauseCreated) {
         djui_base_render(&sDjuiRootBehind->base);
     }
+
+    /* the mods' HUD (n64/src/mods.c), as coopdx's djui_render has it */
+    smlua_call_event_hooks(HOOK_ON_HUD_RENDER, djui_reset_hud_params);
 
     /* The player list while L is held, as PC coopdx's while its key is (src/pc/djui/djui_interactable.c). */
     bool playerList = (gPlayer1Controller->buttonDown & L_TRIG) && !gDjuiPanelPauseCreated;

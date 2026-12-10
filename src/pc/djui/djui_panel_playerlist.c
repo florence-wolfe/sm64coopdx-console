@@ -34,7 +34,8 @@ static struct DjuiText* djuiTextRoomCode = NULL;
 extern char gN64RoomCode[]; // n64/src/net.c
 #endif
 
-#ifdef TARGET_N64 // in the console's 640 units: its players' rows, without descriptions (which only mods set)
+#ifdef TARGET_N64 // in the console's 640 units: its players' rows; descriptions, which only mods set, take room from the names, locations and acts
+static bool sDescribed;
 const u8 sPlayerListSize = MAX_PLAYERS;
 #define PLAYER_LIST_WIDTH 600
 #else
@@ -92,6 +93,13 @@ static void playerlist_update_row(u8 i, struct NetworkPlayer *np) {
     );
     djui_text_set_text(djuiTextAct[i], sActNum);
     djui_base_set_size(&djuiTextAct[i]->base, configShowPing ? 65 : 100, 32.0f);
+#ifdef TARGET_N64
+    djui_base_set_visible(&djuiTextDescriptions[i]->base, sDescribed);
+    djui_base_set_size(&djuiTextDescriptions[i]->base, 110, 32.0f);
+    djui_base_set_size(&djuiTextNames[i]->base, sDescribed ? 130 : 180, 32.0f);
+    djui_base_set_size(&djuiTextLocations[i]->base, sDescribed ? 190 : 200, 32.0f);
+    if (sDescribed) { djui_base_set_size(&djuiTextAct[i]->base, 60, 32.0f); }
+#endif
 }
 
 void djui_panel_playerlist_on_render_pre(UNUSED struct DjuiBase* base, UNUSED bool* skipRender) {
@@ -107,6 +115,12 @@ void djui_panel_playerlist_on_render_pre(UNUSED struct DjuiBase* base, UNUSED bo
 
     s32 j = 0;
     sPlayer = 0;
+#ifdef TARGET_N64
+    sDescribed = false;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        sDescribed |= gNetworkPlayers[i].connected && gNetworkPlayers[i].description[0] != '\0';
+    }
+#endif
 
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         struct NetworkPlayer *np = &gNetworkPlayers[i];

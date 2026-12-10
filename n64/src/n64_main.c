@@ -202,6 +202,8 @@ void n64_game_init(void) {
     link_init();
     n64_host_settings_keep(); /* the defaults, unless the EEPROM has the console's own */
     n64_settings_load();
+    void n64_mods_init(void); /* n64/src/mods.c: their storage */
+    n64_mods_init();
     gCurrSaveFileNum = 1;
     n64_network_host();
 }
