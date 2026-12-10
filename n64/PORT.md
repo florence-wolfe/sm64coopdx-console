@@ -169,6 +169,11 @@ makes MARIO's first letter an N in its HORSE Word panel, and everyone gets NARIO
 then its file select's HORSE button: everyone in a game on file A on HORSE's save (every cap switch pressed,
 no stars); its Return to Menu again: everyone in the menus on the save from before (a new one's, no cap
 switch pressed), which none of it reached.
+`N64_AUTOPLAY_DO=horsegame` (consoles linked) plays a game of HORSE with the word A (one letter out), from the
+file select's HORSE button: each setter picks BOB's third star in its panel, and each run's star is put on its
+runner at a time of the run (another star for the host's second). Round one: the host sets, player 1 beats
+it (the next setter), player 2 is slower (out); round two: the host gets another star (out); player 1 wins
+and everyone is back in the menus on the save from before.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -280,13 +285,24 @@ near a player would need coopdx's network spawning, so their ids agree between c
   selector the owner's head over each collected star's number. A file's stars from before the host first
   played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
   file keeps the owners its place had. While the host isn't on its own save (HORSE's), it keeps no owners.
-- **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players; so far its word
-  and its game's start. The word is the host's (MARIO unless it picks another, up to 8 letters A to Z, a box
-  each in the Mods panel's HORSE Word), kept on its EEPROM and shared. With the mod on, the file select's
-  sound button is HORSE's: it starts a game for the room on a save of HORSE's own in file A's place, in
-  memory only (no stars, every cap switch pressed). The host makes it just before its start, which sends it
-  to the players as it sends its save for a file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the
-  host's save it had. Back in the menus each console's save from before comes back.
+- **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players. The word is the
+  host's (MARIO unless it picks another, up to 8 letters A to Z, a box each in the Mods panel's HORSE Word),
+  kept on its EEPROM and shared. With the mod on, the file select's sound button is HORSE's: it starts a game
+  for the room on a save of HORSE's own in file A's place, in memory only (no stars, every cap switch
+  pressed). The host makes it just before its start, which sends it to the players as it sends its save for a
+  file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the host's save it had. Back in the menus each
+  console's save from before comes back. The game is the host's (its shared values: the turns, the star, the
+  times and letters); the setter's pick and each run's result come to it as messages. The setter picks a
+  course and star (its six and the 100 coins) in a panel (B closes it for 3 seconds, time to pause); the
+  runner goes straight into the star's act (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the
+  course has loaded to the star's grab, which doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no
+  save dialog); another star, a death or leaving the course fails. If the setter fails, the next player sets;
+  otherwise each other player runs it in turn, and one slower or failing gets the word's next letter (matching
+  it gets none); the round's fastest sets next. The word's letters put a player out, and the last one in wins,
+  after which the room goes back to the menus. The others wait in the castle and its grounds, where a run
+  ends; a player who leaves is out. The HUD says who picks or runs what, the time to beat and the run's time,
+  and each run's result; the player list shows each player's letters. So far the turns go in the players'
+  order, the host first.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

@@ -163,6 +163,7 @@ void network_receive_n64_lobby(struct Packet *p) {
         /* the host's on its way to the title: a player's title waits there for its next screen, even if it
          * gets there before the host's word that it has */
         sHostScreen = LOBBY_TITLE;
+        printf("lobby: the host's Return to Menu%s\n", sScreen == LOBBY_GAME ? "" : ", not in a game");
         if (sScreen == LOBBY_GAME) { return_to_menus(); }
     } else if (message == MSG_HAND) {
         packet_read(p, &sHostPad.button, sizeof(u16));

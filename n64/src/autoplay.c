@@ -50,7 +50,7 @@ extern u32 gHeapUsed;
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
-    || defined(N64_AUTOPLAY_DO_horse)
+    || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 
@@ -227,7 +227,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_menus)
 #define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_horse)
-#define COURSE_FRAMES 2000 /* its steps */
+#define COURSE_FRAMES 2400 /* its steps, and its checks' last deadline */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -1030,6 +1030,7 @@ static void horse_steps(OSContPad *pad, u32 t) {
         { 840, 843, A_BUTTON, "Return to Menu" },
         { 1050, 1053, START_BUTTON, "past the title" },
         { 1200, 1203, A_BUTTON, "HORSE" },
+        { 1480, 1483, B_BUTTON, "the pick panel closed a while" },
         { 1500, 1503, START_BUTTON, "paused" },
         { 1540, 1543, R_TRIG, "pause panel" },
         { 1570, 1573, D_JPAD, "to Settings" },
@@ -1050,24 +1051,124 @@ static void horse_steps(OSContPad *pad, u32 t) {
         sCursorPos[0] = 97;
         sCursorPos[1] = -53;
     }
-    if (t == 650) {
+    /* Each check as its console gets there, or at a deadline: the consoles' frames don't keep together (each
+     * as fast as it draws), so a player's are well ahead of the host's, or behind, a while in. */
+    static u8 sStage;
+    static u32 sSince;
+    bool menus = n64_lobby_in_menus();
+    if (sStage == 0 && t >= 600 && (n64_horse_word()[0] == 'N' || t == 1100)) {
         check_same("HORSE word's first letters", horse_word_part(0));
         check_same("HORSE word's last letters", horse_word_part(1));
         if (host) { check(strncmp(n64_horse_word(), "NARIO", 8) == 0, "its word NARIO", horse_word_part(0)); }
+        sStage = 1;
     }
-    if (t == 1000) { check(n64_lobby_in_menus(), "back in the menus", gCurrLevelNum); }
-    if (t == 1450) {
-        check(!n64_lobby_in_menus(), "in HORSE's game", gCurrLevelNum);
+    if (sStage == 1 && t > 840 && (menus || t == 1150)) {
+        check(menus, "back in the menus", gCurrLevelNum);
+        sStage = 2;
+    }
+    sSince = sStage == 2 && !menus ? sSince + 1 : 0; /* in HORSE's game a second */
+    if (sStage == 2 && (sSince == 30 || t == 1800)) {
+        check(!menus, "in HORSE's game", gCurrLevelNum);
         check((save_file_get_flags() & caps) == caps, "on HORSE's save: every cap switch pressed", save_file_get_flags());
         check(save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1) == 0, "on HORSE's save: no stars",
               save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1));
         check_same("file in HORSE's game", gCurrSaveFileNum);
+        sStage = 3;
     }
-    if (t == 1850) {
-        check(n64_lobby_in_menus(), "back in the menus after HORSE", gCurrLevelNum);
+    if (sStage == 3 && (menus || t == 2300)) {
+        check(menus, "back in the menus after HORSE", gCurrLevelNum);
         check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE: no cap switch pressed",
               save_file_get_flags());
         check_same("file A's flags after HORSE", save_file_get_flags());
+        printf("autoplay: checks done\n");
+        sStage = 4;
+    }
+}
+
+/* N64_AUTOPLAY_DO=horsegame (three consoles linked, the host with HORSE on and the word A before anyone
+ * joins): a game of HORSE from its file select button, where one letter puts a player out. The setter picks
+ * its star (BOB's third: down, right twice, down, A); each run's star is put on the runner (that star, at a
+ * time of the run: the setter's at 60 frames, player 1's at 30, player 2's at 120). Round one: the host sets,
+ * player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two: player 1 sets, the
+ * host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on its saves from
+ * before. Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to HORSE). */
+static void horsegame_steps(OSContPad *pad) {
+    bool djui_panel_is_active(void);
+    static const struct { u16 at; u16 button; const char *what; } sPick[] = {
+        { 20, D_JPAD, "to Star" }, { 40, R_JPAD, "star 2" }, { 55, R_JPAD, "star 3" },
+        { 70, D_JPAD, "to Go" }, { 90, A_BUTTON, "Go" },
+    };
+    static u32 sT, sPanelAt, sOverAt;
+    static s16 sGrabTurn = -1;
+    static u8 sResults;
+    static bool sRoundChecked, sOverChecked;
+    const struct HorseShared *h = n64_horse_shared();
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    sT++;
+
+    bool picking = h->phase == PHASE_PICK && h->setter == player && djui_panel_is_active();
+    if (!picking) {
+        sPanelAt = 0;
+    } else {
+        if (sPanelAt == 0) { sPanelAt = sT; }
+        for (u32 i = 0; i < ARRAY_COUNT(sPick); i++) {
+            u32 u = sT - sPanelAt;
+            if (u < sPick[i].at || u >= sPick[i].at + 3u) { continue; }
+            pad->button = sPick[i].button;
+            if (u == sPick[i].at) { printf("autoplay: horsegame: pick: %s, frame %u\n", sPick[i].what, gGlobalTimer); }
+        }
+    }
+    s32 time = n64_horse_run_time();
+    if (h->phase == PHASE_RUN && h->runner == player && time >= 0 && sGrabTurn != h->turn) {
+        bool setting = h->runner == h->setter;
+        if (time == (setting ? 60 : player == 1 ? 30 : 120)) {
+            u8 star = !setting && player == 0 ? (h->star + 1) % 6 : h->star; /* the host, matching: another */
+            struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
+            obj->oBehParams = star << 24;
+            vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
+            sGrabTurn = h->turn;
+            printf("autoplay: horsegame: player %u on star %u of course %u at %d, frame %u\n", player, star + 1,
+                   h->course, time, gGlobalTimer);
+        }
+    }
+    if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
+    if (sT % 60 == 0) {
+        printf("autoplay: horsegame: frame %u: phase %u, turn %u, setter %u, runner %u, panel %d, level %d, "
+               "play mode %d, action %08x, run time %d\n", gGlobalTimer, h->phase, h->turn, h->setter, h->runner,
+               djui_panel_is_active(), gCurrLevelNum, sCurrPlayMode, m->action, time);
+    }
+    if (h->results != sResults) {
+        sResults = h->results;
+        printf("autoplay: horsegame: run %u: player %u %s in %u, letters %u %u %u, in %x, frame %u\n", h->results,
+               h->lastRunner, h->lastOk ? "got it" : "missed", h->lastTime, h->letters[0], h->letters[1],
+               h->letters[2], h->in, gGlobalTimer);
+    }
+    if (!sRoundChecked && h->phase == PHASE_PICK && h->results == 3) {
+        check_same("letters after round one: the host's", h->letters[0]);
+        check_same("letters after round one: player 1's", h->letters[1]);
+        check_same("letters after round one: player 2's", h->letters[2]);
+        check_same("players in after round one", h->in);
+        check_same("setter after round one", h->setter);
+        if (player == 0) {
+            check(h->letters[0] == 0 && h->letters[1] == 0 && h->letters[2] == 1 && h->in == 3 && h->setter == 1,
+                  "round one: player 2 out, player 1 sets next", h->in);
+        }
+        sRoundChecked = TRUE;
+    }
+    if (!sOverChecked && h->phase == PHASE_OVER) {
+        check_same("HORSE's winner", h->winner);
+        check_same("players in at the end", h->in);
+        if (player == 0) { check(h->winner == 1 && h->in == 2, "player 1 won", h->winner); }
+        sOverChecked = TRUE;
+        sOverAt = sT;
+    }
+    if (sOverChecked && sT == sOverAt + 400) {
+        u32 caps = SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP;
+        check(n64_lobby_in_menus(), "back in the menus after HORSE", gCurrLevelNum);
+        check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE", save_file_get_flags());
         printf("autoplay: checks done\n");
     }
 }
@@ -1222,7 +1323,7 @@ static void tour_courses(OSContPad *pad) {
 #endif
         }
         if (++sCourse == ARRAY_COUNT(sCourses)) {
-            warp_to(LEVEL_CASTLE, 1, 0);
+            if (!n64_lobby_in_menus()) { warp_to(LEVEL_CASTLE, 1, 0); } /* from the menus it would never end */
             sCoursesDone = TRUE;
             return;
         }
@@ -1445,6 +1546,12 @@ static bool lobby_phase(OSContPad *pad) {
                     sHostChecked = TRUE;
                 }
                 if (sFrames % 40 < 3) { pad->button = START_BUTTON; }
+#ifdef N64_AUTOPLAY_DO_horsegame
+                if (sFileSelect) { /* on HORSE's button, not file A (check_clicked_button's place for it) */
+                    sCursorPos[0] = 97;
+                    sCursorPos[1] = -53;
+                }
+#endif
             }
             return FALSE;
         }
@@ -1471,6 +1578,10 @@ static bool lobby_phase(OSContPad *pad) {
         check_same("cursor y when the file select ended", (s32) sCursorPos[1]);
         sMenusChecked = TRUE;
     }
+#ifdef N64_AUTOPLAY_DO_horsegame
+    sDone = TRUE; /* HORSE's save has no intro: horsegame_steps from here, as the game may soon want this player */
+    return TRUE;
+#endif
     struct MarioState *m = &gMarioStates[0];
     bool stands = m->marioObj != NULL && gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL
                   && m->action == ACT_IDLE && get_dialog_id() == DIALOG_NONE;
@@ -1505,9 +1616,17 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_horse
     host_before_joins(&gModHorse, FALSE);
 #endif
+#ifdef N64_AUTOPLAY_DO_horsegame
+    if (gNetworkType == NT_SERVER) { memcpy(gModHorse.storage, "A\0\0\0\0\0\0", WORD_MAX); } /* one letter out */
+    host_before_joins(&gModHorse, FALSE);
+#endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }
     sTourDone = TRUE;
+#endif
+#ifdef N64_AUTOPLAY_DO_horsegame
+    horsegame_steps(pad);
+    return;
 #endif
     pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
     pad->stick_x = pad->stick_y = 0;
