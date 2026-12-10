@@ -599,6 +599,19 @@ static void check_same(const char *what, s32 value) {
     printf("autoplay: same %s: %d\n", what, value);
 }
 
+/* The room code the player list shows (its header's text, src/pc/djui/djui_panel_playerlist.c), as last drawn. */
+static const char *player_list_room_code(void) {
+    struct DjuiText *code = (struct DjuiText *) djui_three_panel_get_header(gDjuiPlayerList)->child->base;
+    return code->message != NULL ? code->message : "";
+}
+
+/* that the player list shows the game's room code, the same on every console (checks.py) */
+static void check_room_code(void) {
+    const char *code = player_list_room_code();
+    check(code[0] != '\0', "the player list shows a room code", strlen(code));
+    printf("autoplay: same room code in the player list: %s\n", code);
+}
+
 static void coop_steps(OSContPad *pad, u32 t) {
     static Vec3f sStart, sCoin, sRedCoin;
     static struct Object *sKing;
@@ -758,15 +771,19 @@ static void kick_steps(OSContPad *pad, u32 t) {
         printf("autoplay: kick: frame %u: players %u, network type %d, level %d, joined save %d\n", gGlobalTimer,
                count, gNetworkType, gCurrLevelNum, gOverrideEeprom != NULL);
     }
+    if (t >= 1380) { pad->button = L_TRIG; } /* the player list */
     if (t == 1400) {
+        u32 code = strlen(player_list_room_code());
         check(sThreeSeen, "saw all three", 0);
         if (sPlayer == 2) {
             check(gNetworkType == NT_SERVER && count == 1, "kicked: alone in a game of its own", count);
             check(gOverrideEeprom == NULL, "kicked: on its own save", 0);
+            check(code == 0, "kicked: no room code in the player list", code);
         } else {
             check(count == 2, "the other two still together", count);
             check(gNetworkType == (sPlayer == 0 ? NT_SERVER : NT_CLIENT), "still host or guest", gNetworkType);
             check(sThirdGone, "saw the third go", 0);
+            check(code != 0, "the player list still shows the room code", code);
         }
         printf("autoplay: checks done\n");
     }
@@ -973,14 +990,15 @@ static u8 players_at_main_menu(u8 *listed) {
  * waits on the title for the others (until none has joined for 5 seconds), then Start, and Start in the file
  * select, on file A, where its cursor starts. A guest presses Start and A and pushes the stick all along,
  * which must do nothing: its file, and its cursor when the file select ends, are the host's. Two seconds
- * after joining, a guest holds L for two: the player list, every player in it at the "Main Menu". Then the
+ * after joining, a guest holds L for two: the player list, every player in it at the "Main Menu", and the
+ * room's code (n64/tools/relay.py's), which the host's shows too, held while it waits. Then the
  * castle grounds' intro, Peach's letter and Lakitu: A through its dialogs, until Mario has stood a second.
  * Whether it's done. */
 static bool lobby_phase(OSContPad *pad) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
     static u32 sFrames, sLastChange, sJoinedAt, sStood;
     static u8 sPlayers;
-    static bool sSawMenus, sFileSelect, sHostChecked, sMenusChecked, sDone;
+    static bool sSawMenus, sFileSelect, sHostChecked, sCodeChecked, sMenusChecked, sDone;
     static Vec3f sOrigin;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
@@ -997,6 +1015,11 @@ static bool lobby_phase(OSContPad *pad) {
         }
         sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL;
         if (!n64_lobby_watching()) {
+            if (players > 1 && sFrames - sLastChange >= 60 && sFrames - sLastChange < 120) { pad->button = L_TRIG; }
+            if (players > 1 && sFrames - sLastChange == 110 && !sCodeChecked) {
+                check_room_code();
+                sCodeChecked = TRUE;
+            }
             if (players > 1 && sFrames - sLastChange > 150) {
                 if (!sHostChecked) {
                     u8 at = players_at_main_menu(&listed);
@@ -1019,6 +1042,7 @@ static bool lobby_phase(OSContPad *pad) {
             check(shown, "the player list shows while L is held in the menus", shown);
             u8 at = players_at_main_menu(&listed);
             check(at == listed, "every player listed at the Main Menu", at);
+            check_room_code();
         }
         return FALSE;
     }

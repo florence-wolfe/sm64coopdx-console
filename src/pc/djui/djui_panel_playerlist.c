@@ -29,6 +29,10 @@ static struct DjuiText* djuiTextNames[MAX_PLAYERS] = { 0 };
 static struct DjuiText* djuiTextDescriptions[MAX_PLAYERS] = { 0 };
 static struct DjuiText* djuiTextLocations[MAX_PLAYERS] = { 0 };
 static struct DjuiText* djuiTextAct[MAX_PLAYERS] = { 0 };
+#ifdef TARGET_N64
+static struct DjuiText* djuiTextRoomCode = NULL;
+extern char gN64RoomCode[]; // n64/src/net.c
+#endif
 
 #ifdef TARGET_N64 // in the console's 640 units: its players' rows, without descriptions (which only mods set)
 const u8 sPlayerListSize = MAX_PLAYERS;
@@ -114,6 +118,9 @@ void djui_panel_playerlist_on_render_pre(UNUSED struct DjuiBase* base, UNUSED bo
         djui_base_set_visible(&djuiRow[j]->base, false);
         j++;
     }
+#ifdef TARGET_N64
+    djui_text_set_text(djuiTextRoomCode, gN64RoomCode);
+#endif
 }
 
 void djui_panel_playerlist_create(UNUSED struct DjuiBase* caller) {
@@ -133,6 +140,15 @@ void djui_panel_playerlist_create(UNUSED struct DjuiBase* caller) {
     djui_base_set_size_type(&panel->base, DJUI_SVT_ABSOLUTE, DJUI_SVT_ABSOLUTE);
     djui_base_set_size(&panel->base, PLAYER_LIST_WIDTH, bodyHeight + (32 + 16) + 32 + 32);
     djui_base_set_visible(&panel->base, false);
+#ifdef TARGET_N64 // the console's room code, which others join with, at the header's right
+    struct DjuiText* code = djui_text_create(djui_three_panel_get_header(panel), "");
+    djui_base_set_size_type(&code->base, DJUI_SVT_ABSOLUTE, DJUI_SVT_RELATIVE);
+    djui_base_set_size(&code->base, 200, 1.0f);
+    djui_base_set_alignment(&code->base, DJUI_HALIGN_RIGHT, DJUI_VALIGN_TOP);
+    djui_base_set_color(&code->base, 220, 220, 220, 255);
+    djui_text_set_alignment(code, DJUI_HALIGN_RIGHT, DJUI_VALIGN_BOTTOM);
+    djuiTextRoomCode = code;
+#endif
     struct DjuiBase* body = djui_three_panel_get_body(panel);
     djui_flow_layout_set_margin((struct DjuiFlowLayout*)body, 4);
 

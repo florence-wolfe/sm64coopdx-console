@@ -20,6 +20,7 @@
 #include "link.h"
 
 u8 *gOverrideEeprom = NULL; /* a joined game's save, the host's (src/game/save_file.c) */
+char gN64RoomCode[16];      /* its game's room code, from its computer, for the player list; empty for none */
 u32 gN64NetDropped;         /* packets the link had no room for: lost, as datagrams can be */
 
 /* Each player's peer, by local index, as coopdx's socket system keeps each one's address
@@ -123,6 +124,8 @@ static void join(void) {
 static u8 sRoleAsked;            /* LINK_HOST or LINK_JOIN, 0 for none */
 static char sRoleName[32];
 static u32 sPeersGone[256 / 32]; /* a bit for each peer */
+static bool sRoomAsked;          /* taken after the role asked before it, whose leaving a game clears the code */
+static char sRoomCode[sizeof(gN64RoomCode)];
 
 static void control(const u8 *data, u16 length) {
     if (length >= 1 && (data[0] == LINK_HOST || data[0] == LINK_JOIN)) {
@@ -132,6 +135,11 @@ static void control(const u8 *data, u16 length) {
         sRoleName[n] = '\0';
     } else if (length >= 2 && data[0] == LINK_PEER_GONE) {
         sPeersGone[data[1] / 32] |= 1u << (data[1] % 32);
+    } else if (length >= 1 && data[0] == LINK_ROOM) {
+        u16 n = length - 1 < sizeof(sRoomCode) - 1 ? length - 1 : sizeof(sRoomCode) - 1;
+        memcpy(sRoomCode, data + 1, n);
+        sRoomCode[n] = '\0';
+        sRoomAsked = true;
     }
 }
 
@@ -174,6 +182,10 @@ void n64_network_update(void) {
         link_send(LINK_PEER_COMPUTER, hello, sizeof(hello));
     }
     if (sRoleAsked != 0) { take_role(); }
+    if (sRoomAsked) {
+        memcpy(gN64RoomCode, sRoomCode, sizeof(gN64RoomCode));
+        sRoomAsked = false;
+    }
     void n64_lobby_update(void); /* n64/src/lobby.c */
     n64_lobby_update();
     for (u32 peer = 0; peer < 256; peer++) {
@@ -187,8 +199,9 @@ void n64_network_update(void) {
 
 /* Leaving a game (a kick, the host gone, the link lost): coopdx's PC players go back to its menu, a console
  * to a game of its own, on its own save, from the start. */
-void network_shutdown(bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, UNUSED bool reconnecting) {
+void network_shutdown(bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, bool reconnecting) {
     network_forget_all_reliable();
+    if (!reconnecting) { gN64RoomCode[0] = '\0'; } /* not in the room's game any more */
     if (gNetworkPlayerLocal != NULL && sendLeaving) { network_send_leaving(gNetworkPlayerLocal->globalIndex); }
     network_player_shutdown(false);
     packet_ordered_clear_all();

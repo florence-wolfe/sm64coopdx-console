@@ -4,6 +4,7 @@
 //! the host, 0; and PEER_COMPUTER for the control messages between the console and this app.
 
 use crate::gdb::GdbError;
+use sm64coopdx_online_proto::Code;
 use std::fmt;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ pub const HELLO: u8 = 1;
 pub const HOST: u8 = 2;
 pub const JOIN: u8 = 3;
 pub const PEER_GONE: u8 = 4;
+pub const ROOM: u8 = 6;
 /// The longest name the console takes in a role message.
 pub const ROLE_NAME_MAX: usize = 31;
 
@@ -65,6 +67,16 @@ pub fn role_message(host: bool, name: &str) -> Vec<u8> {
     }
     let mut m = vec![if host { HOST } else { JOIN }];
     m.extend_from_slice(&name.as_bytes()[..end]);
+    m
+}
+
+/// The control message that tells the console its game's room code, which its player list shows; None: no
+/// room.
+pub fn room_message(code: Option<Code>) -> Vec<u8> {
+    let mut m = vec![ROOM];
+    if let Some(code) = code {
+        m.extend_from_slice(code.to_string().as_bytes());
+    }
     m
 }
 
@@ -124,6 +136,13 @@ mod tests {
         assert_eq!(role_message(true, "Flo"), b"\x02Flo");
         let long = role_message(false, &"é".repeat(20)); // 40 bytes: cut to 30, at a character boundary
         assert_eq!((long[0], long.len()), (JOIN, 1 + 30));
+    }
+
+    #[test]
+    fn room_codes_as_the_console_shows_them() {
+        let code = Code::parse("k7qx 2m4p").unwrap();
+        assert_eq!(room_message(Some(code)), b"\x06K7QX-2M4P");
+        assert_eq!(room_message(None), vec![ROOM]);
     }
 
     #[test]

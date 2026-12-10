@@ -187,8 +187,8 @@ pub fn lobby(server: Server, code: Code, owner: String, to_relay: mpsc::Sender<F
 }
 
 /// Asks to join a room and waits for the host's answer, keeping this app's public address meanwhile;
-/// the host, or None if the person left.
-pub fn join(url: &str, net: &mut Net, public: &mut Public, addresses: Addresses, name: &str, mut code: Code, ui: &mut dyn Ui) -> Result<Option<Met>, String> {
+/// the host and the room's code (another if the person gave one), or None if the person left.
+pub fn join(url: &str, net: &mut Net, public: &mut Public, addresses: Addresses, name: &str, mut code: Code, ui: &mut dyn Ui) -> Result<Option<(Met, Code)>, String> {
     let server = Server::new(url);
     let (public_text, lan_text) = (addresses.public.to_string(), addresses.lan.to_string());
     let join = loop {
@@ -217,7 +217,7 @@ pub fn join(url: &str, net: &mut Net, public: &mut Public, addresses: Addresses,
                 match status.get("status").map(String::as_str) {
                     Some("accepted") => {
                         log(ui, format!("{host} accepted."));
-                        return Ok(Some(Met { session, name: host, candidates: candidates(other(&status)) }));
+                        return Ok(Some((Met { session, name: host, candidates: candidates(other(&status)) }, code)));
                     }
                     Some("declined") => return Err(format!("{host} declined.")),
                     _ => {}

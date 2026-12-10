@@ -9,7 +9,7 @@ import re
 import sys
 
 CHECK = re.compile(r"^autoplay: check (.+): (ok|FAIL) \((-?\d+)\)")
-SAME = re.compile(r"^autoplay: same (.+): (-?\d+)")
+SAME = re.compile(r"^autoplay: same (.+): (\S+)")
 STOPPED = re.compile(r"^(HANG|FAULT|FATAL)", re.I)
 
 
@@ -28,7 +28,7 @@ def main():
                 failed |= m.group(2) == "FAIL"
             m = SAME.match(line)
             if m:
-                same.setdefault(m.group(1), {})[name] = int(m.group(2))
+                same.setdefault(m.group(1), {})[name] = m.group(2)
             done |= line.startswith("autoplay: checks done")
             if STOPPED.match(line) and stopped is None:
                 stopped = line.strip()

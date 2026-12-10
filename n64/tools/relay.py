@@ -4,7 +4,8 @@
 Each console is an Ares instance with its debug server on (DebugServer/Enabled, DebugServer/Port, and
 Input/Defocus=Allow so those in the background keep going). The relay finds each console's mailbox
 (n64/src/link_ares.c, its symbol gN64LinkMailbox in SYMS, the build's `nm -n`), tells the first console to
-host and the others to join (n64/src/link.h's control messages) once each has set its mailbox up, and
+host and the others to join (n64/src/link.h's control messages), each in the room ROOM_CODE (a room server's,
+as each player's app tells its console), once each has set its mailbox up, and
 moves datagrams between the host and
 each of the others through Ares's debugger, while they run, as each player's computer would over the
 internet: the others' to the host, as from their peer numbers (1 on, in order), and the host's to the
@@ -30,7 +31,8 @@ HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
 PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
 LINK_PROTOCOL = 1
-LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH = 1, 2, 3, 4, 5
+LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM = 1, 2, 3, 4, 5, 6
+ROOM_CODE = b"K7QX-2M4P"
 CHUNK = 0x800  # bytes a debugger request reads or writes
 
 
@@ -156,6 +158,7 @@ class Console:
             self.out_tail, self.in_head = out_tail, in_head
             self.to_console.clear()
             self.to_console.append((PEER_COMPUTER, bytes([self.role]) + self.name.encode()))
+            self.to_console.append((PEER_COMPUTER, bytes([LINK_ROOM]) + ROOM_CODE))
             print(f"relay: {self.name}: ready, told to {'host' if self.role == LINK_HOST else 'join'}", flush=True)
         sent = []  # (peer, datagram)
         if out_head != self.out_tail:

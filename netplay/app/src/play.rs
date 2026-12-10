@@ -3,7 +3,7 @@
 
 use crate::console::{Console, mailbox_from_symbols};
 use crate::direct::{Addresses, Public, lan_address};
-use crate::link::{LINK_PROTOCOL, Link, PEER_COMPUTER, hello_protocol, role_message};
+use crate::link::{LINK_PROTOCOL, Link, PEER_COMPUTER, hello_protocol, role_message, room_message};
 use crate::net::{Net, Simulation};
 use crate::relay::{self, Side};
 use crate::rooms::{self, lobby};
@@ -132,6 +132,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         ui.report(Event::Room(code));
         log(ui, format!("Room {code} is open: the others join with its code."));
         console.send(PEER_COMPUTER, role_message(true, &setup.name));
+        console.send(PEER_COMPUTER, room_message(Some(code)));
         let (to_relay, from_lobby) = mpsc::channel();
         let (to_lobby, answers) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -141,13 +142,16 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         let end = relay::run(console.as_mut(), &mut net, &mut public, side, &setup.name, ui);
         stop.store(true, Ordering::Relaxed);
         let _ = lobby_thread.join();
+        // the room is closed: the console, which plays on, no longer shows its code
+        console.send(PEER_COMPUTER, room_message(None));
+        let _ = console.exchange();
         end
     } else {
         let code = setup.code.ok_or("Join which room?")?;
-        let Some(host) = rooms::join(&setup.server, &mut net, &mut public, addresses, &setup.name, code, ui)? else {
+        let Some((host, code)) = rooms::join(&setup.server, &mut net, &mut public, addresses, &setup.name, code, ui)? else {
             return Ok("Left.".into());
         };
-        relay::run(console.as_mut(), &mut net, &mut public, Side::Guest { host }, &setup.name, ui)
+        relay::run(console.as_mut(), &mut net, &mut public, Side::Guest { host, code }, &setup.name, ui)
     }
 }
 

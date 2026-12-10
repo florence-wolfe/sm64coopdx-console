@@ -10,11 +10,11 @@
 //! (LINK_PEER_GONE): on a host, that player leaves the game; on a guest, the game ends.
 
 use crate::direct::{Met, Public};
-use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, role_message};
+use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, role_message, room_message};
 use crate::net::Net;
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
-use sm64coopdx_online_proto::{DecodeError, Peer, VERSION, decode, encode};
+use sm64coopdx_online_proto::{Code, DecodeError, Peer, VERSION, decode, encode};
 use std::collections::VecDeque;
 use std::net::SocketAddrV4;
 use std::sync::mpsc;
@@ -85,8 +85,8 @@ impl Connection {
 pub enum Side {
     /// Hosting: the lobby's thread's channels, and whether to accept every guest without asking (tests).
     Host { from_lobby: mpsc::Receiver<FromLobby>, to_lobby: mpsc::Sender<ToLobby>, accept_all: bool },
-    /// A guest, connecting to the host.
-    Guest { host: Met },
+    /// A guest, connecting to the host, in the room with the code.
+    Guest { host: Met, code: Code },
 }
 
 /// Relays until the game ends. Ok says how it ended normally (left, or the host left), Err why it
@@ -99,7 +99,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
     let mut asking: Option<Met> = None;
     let mut next_status = Instant::now() + STATUS_EVERY;
     let host = matches!(side, Side::Host { .. });
-    if let Side::Guest { host } = &side {
+    if let Side::Guest { host, .. } = &side {
         connections.push(Connection::new(0, host.clone()));
         log(ui, format!("Connecting to {}...", host.name));
     }
@@ -293,9 +293,10 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 c.announced = true;
                 changed = true;
                 log(ui, format!("Connected to {} at {from}.", c.name));
-                if !host {
+                if let Side::Guest { code, .. } = &side {
                     // the guest's console joins the host's game now there's a way to it
                     console.send(PEER_COMPUTER, role_message(false, name));
+                    console.send(PEER_COMPUTER, room_message(Some(*code)));
                     ui.report(Event::Playing(c.name.clone()));
                 }
             }

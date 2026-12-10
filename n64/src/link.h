@@ -23,6 +23,8 @@ enum LinkControl {
     LINK_PEER_GONE = 4, /* computer to console: the connection to a peer (1 byte) is gone */
     LINK_TEST_VANISH = 5, /* console to computer, test builds' (n64/tools/relay.py): drop this console's
                              connections, as if it went offline: each side told its peers are gone */
+    LINK_ROOM = 6,      /* computer to console: its game's room code, the rest (up to 15 bytes), which the player
+                           list shows; none: no room */
 };
 
 void link_init(void);
