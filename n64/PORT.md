@@ -563,8 +563,13 @@ Open:
   Bob-omb doesn't spawn. Ares's debug server stops for each FPU exception the game handles (S08, many in a long
   run), which the app resumes. The console runs at full speed and Ares, with other Ares instances going, at about
   half, so a console hosting leaves BOB before the guest collects the coin and `same coins` fails (host 0, guest 2:
-  the packet is level-scoped); with the console as the guest it passes. Still to do: level loads and throughput
-  on the console (the cartridge drops what it isn't read within a second), then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
+  the packet is level-scoped); with the console as the guest it passes. Level loads: the `fps` test's three courses
+  (BOB, JRB, LLL), the console hosting and joining, lost nothing (its loads 533-832 ms). The cartridge drops what
+  the console doesn't read within a second (the app logs each): `N64_AUTOPLAY_STALL=1` stops the game's thread for
+  2.5 seconds every 180 frames (the console's watchdog calls 3 a hang), and in the `coop` test, the console hosting,
+  17 stalls lost 15 packets, which coopdx's resends brought back: every check passed (but the red coin, a third
+  player's), the coins too. Still to do: the link's cost on the console (its `net`, 0.5-1.4 ms a frame in these
+  tests, which print coopdx's log; for the performance work), then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going

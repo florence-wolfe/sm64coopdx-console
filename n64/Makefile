@@ -27,7 +27,8 @@ endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
 # N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=105); bubble: coopdx's bubble in RR, likewise; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
-# 3 Waluigi, 4 Wario).
+# 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
+# long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
   comma := ,
@@ -35,7 +36,8 @@ ifeq ($(N64_AUTOPLAY),1)
   space := $(empty) $(empty)
   AUTOPLAY_CFLAGS := $(if $(N64_AUTOPLAY_LEVELS),-DN64_AUTOPLAY_LEVELS=$(subst $(space),$(comma),$(strip $(N64_AUTOPLAY_LEVELS)))) \
                      $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1) \
-                     $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER))
+                     $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER)) \
+                     $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1)
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).

@@ -2187,7 +2187,24 @@ static bool lobby_phase(OSContPad *pad) {
 }
 #endif
 
+#ifdef N64_AUTOPLAY_STALL
+/* N64_AUTOPLAY_STALL=1: every 180 frames from frame 1000 the game's thread does nothing for 2.5 seconds, like a long
+ * level load: the console reads nothing from the link meanwhile (a SummerCart64 drops what the console doesn't take
+ * within a second, n64/src/link_sc64.c), and coopdx's resends have to bring the game back. Under the 3 seconds
+ * after which n64/src/report.c's watchdog calls it a hang. */
+static void stall(void) {
+    if (gGlobalTimer < 1000 || gGlobalTimer % 180 != 0) { return; }
+    printf("autoplay: stall: 2.5 s from frame %u\n", gGlobalTimer);
+    u32 start = osGetCount();
+    while (osGetCount() - start < 46875000 / 2 * 5) {}
+    printf("autoplay: stall: done\n");
+}
+#endif
+
 void n64_autoplay(OSContPad *pad) {
+#ifdef N64_AUTOPLAY_STALL
+    stall();
+#endif
 #ifdef N64_AUTOPLAY_CHARACTER
     /* the character, as coopdx's player settings set it (its network update would apply it each frame) */
     gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;
