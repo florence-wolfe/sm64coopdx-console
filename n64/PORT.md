@@ -499,7 +499,9 @@ link to a computer (`n64/src/link.h`; in Ares a mailbox in RAM that `n64/tools/r
 between, through Ares's debugger, which does a request of exactly 2, 4 or 8 bytes as aligned 2- or 4-byte
 accesses, so the relay and the app split those that aren't aligned). A console hosts a game of its own until its computer has it join
 another's: it sends coopdx's join request, gets the host's save and players, loads the host's level state
-(level, area, spawn info and sync valid), and plays. Both Marios show on both consoles; an object's owner
+(level, area, spawn info and sync valid), and plays; its host gone, it's back in a game of its own, "Disconnected:
+Server closed" shown once that's up (its load and fade in would have taken the popup's six seconds). Both Marios
+show on both consoles; an object's owner
 (the nearer player's console) runs it and the other follows its packets, and its death reaches the other
 (`N64_AUTOPLAY_DO=goomba`). With three, as with coopdx's sockets, the clients send only to the host, which
 passes on what's for the others; the link gives each datagram a peer, the host's computer numbering its

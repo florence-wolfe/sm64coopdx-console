@@ -15,8 +15,12 @@
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/socket/socket.h"
+#include "game/area.h"
 #include "game/hardcoded.h"
+#include "game/level_update.h"
 #include "game/save_file.h"
+#include "pc/djui/djui_language.h"
+#include "pc/djui/djui_popup.h"
 #include "link.h"
 #include "host_settings.h"
 
@@ -128,6 +132,10 @@ static u32 sPeersGone[256 / 32]; /* a bit for each peer */
 static bool sRoomAsked;          /* taken after the role asked before it, whose leaving a game clears the code */
 static char sRoomCode[sizeof(gN64RoomCode)];
 
+/* The host gone: its popup, once this console's own game is up (n64_network_update). Its game starts over, a
+ * level's loading and fade in, which would have taken the popup's whole lifetime. */
+static u8 sHostGonePopup; /* 0 none; else 1 + the frames of normal play since */
+
 static void control(const u8 *data, u16 length) {
     if (length >= 1 && (data[0] == LINK_HOST || data[0] == LINK_JOIN)) {
         sRoleAsked = data[0];
@@ -164,7 +172,7 @@ static void take_role(void) {
  * it (coopdx would find out from its timeouts, 15 seconds later). */
 static void peer_gone(u8 peer) {
     if (gNetworkType == NT_CLIENT) {
-        if (peer == 0) { network_shutdown(false, false, false, false); }
+        if (peer == 0) { network_shutdown(false, false, true, false); } /* its popup, as a timeout's */
         return;
     }
     for (u8 i = 1; i < MAX_PLAYERS; i++) {
@@ -183,6 +191,14 @@ void n64_network_update(void) {
         link_send(LINK_PEER_COMPUTER, hello, sizeof(hello));
     }
     if (sRoleAsked != 0) { take_role(); }
+    if (sHostGonePopup != 0) { /* a second of the new game's normal play, past its fade in */
+        bool playing = sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive;
+        sHostGonePopup = playing ? sHostGonePopup + 1 : 1;
+        if (sHostGonePopup > 30) {
+            djui_popup_create(DLANG(NOTIF, SERVER_CLOSED), 1);
+            sHostGonePopup = 0;
+        }
+    }
     if (sRoomAsked) {
         memcpy(gN64RoomCode, sRoomCode, sizeof(gN64RoomCode));
         sRoomAsked = false;
@@ -202,11 +218,12 @@ void n64_network_update(void) {
 
 /* Leaving a game (a kick, the host gone, the link lost): coopdx's PC players go back to its menu, a console
  * to a game of its own, on its own save and settings, from the start. */
-void network_shutdown(bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, bool reconnecting) {
+void network_shutdown(bool sendLeaving, UNUSED bool exiting, bool popup, bool reconnecting) {
     network_forget_all_reliable();
     if (!reconnecting) { gN64RoomCode[0] = '\0'; } /* not in the room's game any more */
     if (gNetworkPlayerLocal != NULL && sendLeaving) { network_send_leaving(gNetworkPlayerLocal->globalIndex); }
     network_player_shutdown(false);
+    sHostGonePopup = popup ? 1 : 0; /* the host gone: "Disconnected: Server closed", as on PC, once it shows */
     packet_ordered_clear_all();
     gNetworkSentJoin = false;
     gNetworkPlayerServer = NULL;
