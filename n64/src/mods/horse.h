@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include "types.h"
+#include "course_table.h"
 #include "game/save_file.h"
 
 /* The file the file select's HORSE button starts, as the lobby passes it on (n64/src/lobby.c): a HORSE game,
@@ -9,11 +10,14 @@
 #define N64_HORSE_FILE (NUM_SAVE_FILES + 1)
 
 #define WORD_MAX 8
+#define HORSE_COURSES COURSE_SA /* the 15 courses, the Bowser courses and the secret ones */
+#define STAR_100_COINS 6
+#define STAR_ROUTE 7            /* a Bowser course's route: to its pipe, without the star */
 
 enum HorsePhase { PHASE_NONE, PHASE_PICK, PHASE_RUN, PHASE_OVER };
-/* a run's: everyone out of its course (it loads fresh), everyone into it, its star's dance or the runner's
- * death, everyone out again */
-enum HorseStage { STAGE_WAIT, STAGE_GO, STAGE_END, STAGE_LEAVE };
+/* a run's: everyone out of its course (it loads fresh), its runner getting ready (its Start), everyone into
+ * it, its star's dance or the runner's death, everyone out again */
+enum HorseStage { STAGE_WAIT, STAGE_READY, STAGE_GO, STAGE_END, STAGE_LEAVE };
 
 /* the game, the host's (its shared values) */
 struct HorseShared {
@@ -24,15 +28,19 @@ struct HorseShared {
     u8 turn;                   /* new with each pick and run, so a message is for the one it was sent in */
     u8 in;                     /* the players in the game, a bit each by global index */
     u8 setter, runner, winner; /* global indices */
-    u8 course, star;           /* the star: its course, and 0-5 an act's, 6 the 100 coins' */
+    u8 course, star;           /* the star: its course, and its star's (STAR_ROUTE: to the pipe, no star) */
     u8 act, setting;           /* the act the course loads as (1-6), and its setting (horse.c's sCourseSettings) */
-    u8 pickCourse, pickStar, pickAct, pickSetting; /* the setter's choice so far, which every pick panel shows */
+    u8 then;                   /* after the 100 coins' star, another (1 + its star), or none (0) */
+    u8 pickCourse, pickStar, pickAct, pickSetting, pickThen; /* the setter's choice so far, which every pick
+                                                                  panel shows */
     u8 letters[MAX_PLAYERS];   /* by global index */
     u8 ran;                    /* the round's runners so far */
     u8 best;                   /* the round's fastest so far: the next setter */
     u8 results;                /* the runs over so far: a new one's message shows a while */
     u8 lastRunner, lastOk;     /* the last run, for its message */
     u8 runTiming;              /* the runner's run timed so far (runTime, sent every half second) */
+    u8 runArea, runNode;       /* the runner's last warp in its course: its area and the node it came in by (0: none
+                                  yet), for its watchers to follow */
     u16 runTime;
     u16 setTime, bestTime, lastTime; /* frames */
 };

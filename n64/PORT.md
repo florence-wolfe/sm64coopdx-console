@@ -175,9 +175,17 @@ file select's HORSE button: the setters pick in their panels, the host BOB's thi
 with its clock random (each console checks its run's course is so), and each run's star is put on its
 runner at a time of the run (another star for the host's second). Everyone sees the setter's panel, its
 choice as it goes; everyone's in a run's course from its start and still for its star's dance; each console
-checks, watching a run, that it's in its course, hidden, its camera on the runner. Round one: the host sets,
+checks, watching a run, that it's in its course, hidden, its camera on the runner; each run starts from its
+runner's Start on its ready panel, no one in the course before. Round one: the host sets,
 player 1 beats it (the next setter), player 2 is slower (out); round two: the host gets another star (out);
 player 1 wins and everyone is back in the menus on the save from before.
+`N64_AUTOPLAY_DO=horseroutes` (two consoles linked) plays HORSE with the word AB: the host picks BITDW's route;
+each runner walks a circle from the start, is put by the pipe and then on it, which ends the run and keeps it in
+the course, player 1 slower (a letter), the watcher checking its camera's focus (`gLakituState`) is on the runner
+walking and a second after it's put by the pipe (and logging both, for `SHOT_ON` screenshots); then the host
+picks THI's 100 coins then star 1, each runner takes a pipe to the tiny island (the watcher follows it there, its
+camera on the runner a second after), the host gets both stars, and player 1, getting star 1 first, fails and is
+out.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -298,22 +306,31 @@ near a player would need coopdx's network spawning, so their ids agree between c
   to the players as it sends its save for a file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the
   host's save it had. Back in the menus each console's save from before comes back. The game is the host's
   (its shared values: the turns, the star, the times and letters); the setter's pick and each run's result
-  come to it as messages. The setter picks a course, a star (its six and the 100 coins), the act the course
-  loads as (Stage as: the star's own unless changed, WF as star 1 for its star 3 without the cannon, the bird
-  and the fortress) and, for TTC, WDW, THI and DDD, what entering through their paintings would have set
-  (TTC's clock, WDW's water, THI's island; whether DDD has Bowser's sub, which the save's Fire Sea key and
-  upstairs door take away), applied on every console before its warp in, in a panel, which everyone sees, the
-  setter's choice as it goes (B closes it for 3 seconds, time to pause); the runner goes straight into the
-  star's act (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has loaded to the star's
-  grab, which doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog); another star, a death
-  or leaving the course fails. If the setter fails, the next player sets; otherwise each other player runs it
-  in turn, and one slower or failing gets the word's next letter (matching it gets none); the round's fastest
-  sets next. The word's letters put a player out, and the last one in wins, after which the room goes back to
-  the menus. Everyone watches the runs: a run's course loads fresh for it (a new star; coopdx keeps a level's
-  state while anyone's in it), so the host waits for it to be empty and then everyone goes into it at once,
-  the others' Marios hidden on every console (`ACT_DISAPPEARED`, the graph node's invisible flag after each
-  update, as coopdx shows a player and fades one arriving in) and unseen by the objects (`visibleToObjects`),
-  their cameras and the room drawn the runner's (`gPlayerCameraState`, `set_room_override`); everyone stays
+  come to it as messages. The setter picks a course (the 15, the Bowser courses and the secret ones) and a
+  star (a main course's six and its 100 coins, with optionally another to get after them, which grabbed first
+  fails; a Bowser course's red coins, or its route, without them, to its pipe, BITFS's warp, which ends the
+  run and takes the runner nowhere; PSS's box and under-21-seconds star; a secret course's red coins), for a
+  main course the act it loads as (Stage as: the star's own unless changed, WF as star 1 for its star 3
+  without the cannon, the bird and the fortress) and, for TTC, WDW, THI and DDD, what entering through their
+  paintings would have set (TTC's clock, WDW's water, THI's island; whether DDD has Bowser's sub, which the
+  save's Fire Sea key and upstairs door take away), applied on every console before its warp in, in a panel,
+  which everyone sees, the setter's choice as it goes (B closes it for 3 seconds, time to pause); the runner
+  goes straight into the star's act (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has
+  loaded to the star's grab, which doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog);
+  another star (any, in a route), a death or leaving the course fails. If the setter fails, the next player
+  sets; otherwise each other player runs it in turn, and one slower or failing gets the word's next letter
+  (matching it gets none); the round's fastest sets next. The word's letters put a player out, and the last
+  one in wins, after which the room goes back to the menus. Everyone watches the runs: a run's course loads
+  fresh for it (a new star; coopdx keeps a level's state while anyone's in it), so the host waits for it to be
+  empty; then, everyone in the castle, the runner gets a ready panel (the star, the time to beat, and Start;
+  the others' shows whose run it is, and B closes it a while), and its Start takes everyone into the course at
+  once, for a fair start, the others' Marios hidden on every console (`ACT_DISAPPEARED`, the graph node's
+  invisible flag after each update, as coopdx shows a player and fades one arriving in) and unseen by the
+  objects (`visibleToObjects`), their cameras and the room drawn the runner's (`gPlayerCameraState`,
+  `set_room_override`), the camera moved with the runner's warps as the game moves the runner's own
+  (`warp_camera`, as the runner goes further in a frame than Mario does: approaching, its height takes
+  seconds); the watchers follow the runner into the course's other areas, by the node its warp took it to
+  (`HOOK_ON_WARP`, through the host), and their cameras are put on it under the warp's fade in; everyone stays
   for the star's dance (or the runner's death) and comes out together once the runner says it's done; between
   runs everyone's in the castle and its grounds, and players going in and out of courses make no popups. A
   player who leaves is out. The HUD is mostly in the game's fonts, as sm64-splitscreen-online's: a run's time

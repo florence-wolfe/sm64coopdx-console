@@ -48,7 +48,7 @@
 #define OVER_FRAMES 150     /* the winner's message, before the room goes back to the menus */
 #define MESSAGE_FRAMES 120  /* a run's result's message */
 
-enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME };
+enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, MSG_AREA };
 #define TIME_FRAMES 15 /* how often a runner sends its time, for the others' timers */
 
 static char sStorage[WORD_MAX] = "MARIO"; /* the host's word, on its EEPROM */
@@ -90,11 +90,54 @@ static void format_hud_time(char *out, size_t size, u16 frames) {
              (unsigned) (centis % 100));
 }
 
-static void format_star(char *out, size_t size, u8 course, u8 star) {
-    if (star == 6) {
-        snprintf(out, size, "%s: 100 Coins", get_level_name(course, get_level_num_from_course_num(course), 1));
-    } else {
+/* A course's stars, as the pick panel offers them, by its kind (as sm64-splitscreen-online's): a main
+ * course's six and its 100 coins; a Bowser course's red coins, or its route, to its pipe, without them;
+ * PSS's box and its under-21-seconds star (gLevelValues.pssSlideStarIndex); a secret one's red coins. */
+enum StarKind { KIND_MAIN, KIND_BOWSER, KIND_PSS, KIND_RED_COINS, KINDS };
+static const struct {
+    u8 count;
+    u8 stars[7];
+    char *names[7];
+} sKinds[KINDS] = {
+    { 7, { 0, 1, 2, 3, 4, 5, STAR_100_COINS }, { "1", "2", "3", "4", "5", "6", "100 Coins" } },
+    { 2, { 0, STAR_ROUTE }, { "Red Coins", "Route" } },
+    { 2, { 0, 1 }, { "Box", "Under 21 s" } },
+    { 1, { 0 }, { "Red Coins" } },
+};
+
+/* the courses' short names, as speedrunners (and sm64-splitscreen-online) have them */
+static char *sCourseShort[HORSE_COURSES] = {
+    "BOB", "WF", "JRB", "CCM", "BBH", "HMC", "LLL", "SSL", "DDD", "SL", "WDW", "TTM", "THI", "TTC", "RR",
+    "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA",
+};
+
+static u8 course_kind(u8 course) {
+    return course <= COURSE_STAGES_MAX ? KIND_MAIN
+         : course <= COURSE_BITS       ? KIND_BOWSER
+         : course == COURSE_PSS        ? KIND_PSS
+                                       : KIND_RED_COINS;
+}
+
+/* the star's place in its course's kind's list, -1 if it hasn't it */
+static s32 star_index(u8 course, u8 star) {
+    u8 kind = course_kind(course);
+    for (u8 i = 0; i < sKinds[kind].count; i++) {
+        if (sKinds[kind].stars[i] == star) { return i; }
+    }
+    return -1;
+}
+
+/* a star's name: a main course's own; the others' their kind's (the course's first, but where the course is
+ * shown already) */
+static void format_star(char *out, size_t size, u8 course, u8 star, bool withCourse) {
+    s32 i = star_index(course, star);
+    const char *name = i >= 0 ? sKinds[course_kind(course)].names[i] : "?";
+    if (course_kind(course) == KIND_MAIN && star < STAR_100_COINS) {
         snprintf(out, size, "%s", get_star_name(course, star + 1));
+    } else if (withCourse) {
+        snprintf(out, size, "%s: %s", sCourseShort[course - COURSE_MIN], name);
+    } else {
+        snprintf(out, size, "%s", name);
     }
 }
 
@@ -192,6 +235,7 @@ static void start_run(u8 runner) {
     sShared.runner = runner;
     sShared.runTiming = FALSE;
     sShared.runTime = 0;
+    sShared.runArea = sShared.runNode = 0;
     sShared.turn++;
 }
 
@@ -292,9 +336,10 @@ static void host_update(void) {
             if (!runner_connected()) {
                 host_result(false, 0);
             } else if (!anyoneIn) {
-                sShared.stage = STAGE_GO;
+                sShared.stage = STAGE_READY;
             }
             break;
+        case STAGE_READY: /* the runner's Start (MSG_READY), or gone */
         case STAGE_GO:
             if (!runner_connected()) { host_result(false, 0); }
             break;
@@ -307,13 +352,16 @@ static void host_update(void) {
     }
 }
 
-/* a setter's choice so far or its pick, a runner's result or its being done */
+/* a setter's choice so far or its pick, a runner's Start, its warps, its result or its being done */
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     if (length < 2 || data[1] != sShared.turn) { return; } /* for a turn that's over */
-    s32 settingIndex = length == 6 ? course_setting(data[2]) : -1;
-    bool star = length == 6 && data[2] >= COURSE_MIN && data[2] <= COURSE_STAGES_MAX && data[3] <= 6
-                && data[4] >= 1 && data[4] <= 6
-                && (settingIndex >= 0 ? data[5] < sCourseSettings[settingIndex].count : data[5] == 0);
+    /* a choice: course, star, act, setting and second star, each as its course has them */
+    s32 settingIndex = length == 7 ? course_setting(data[2]) : -1;
+    bool main = length == 7 && course_kind(data[2]) == KIND_MAIN;
+    bool star = length == 7 && data[2] >= COURSE_MIN && data[2] <= HORSE_COURSES && star_index(data[2], data[3]) >= 0
+                && (main ? data[4] >= 1 && data[4] <= 6 : data[4] == 1)
+                && (settingIndex >= 0 ? data[5] < sCourseSettings[settingIndex].count : data[5] == 0)
+                && (main && data[3] == STAR_100_COINS ? data[6] <= 6 : data[6] == 0);
     bool setter = sShared.phase == PHASE_PICK && fromGlobalIndex == sShared.setter;
     bool runner = sShared.phase == PHASE_RUN && fromGlobalIndex == sShared.runner;
     if (data[0] == MSG_CHOICE && setter && star) {
@@ -321,16 +369,24 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
         sShared.pickStar = data[3];
         sShared.pickAct = data[4];
         sShared.pickSetting = data[5];
+        sShared.pickThen = data[6];
     } else if (data[0] == MSG_PICK && setter && star) {
         sShared.course = sShared.pickCourse = data[2];
         sShared.star = sShared.pickStar = data[3];
         sShared.act = sShared.pickAct = data[4];
         sShared.setting = sShared.pickSetting = data[5];
+        sShared.then = sShared.pickThen = data[6];
         start_run(fromGlobalIndex);
+    } else if (data[0] == MSG_READY && length == 2 && runner && sShared.stage == STAGE_READY) {
+        sShared.stage = STAGE_GO;
     } else if (data[0] == MSG_RESULT && length == 5 && runner && sShared.stage == STAGE_GO) {
         host_result(data[2], data[3] << 8 | data[4]);
     } else if (data[0] == MSG_DONE && length == 2 && runner && sShared.stage == STAGE_END) {
         sShared.stage = STAGE_LEAVE;
+    } else if (data[0] == MSG_AREA && length == 4 && runner && sShared.stage == STAGE_GO && data[2] >= 1
+               && data[2] < MAX_AREAS) {
+        sShared.runArea = data[2];
+        sShared.runNode = data[3];
     } else if (data[0] == MSG_TIME && length == 4 && runner && sShared.stage == STAGE_GO) {
         sShared.runTiming = TRUE;
         sShared.runTime = data[2] << 8 | data[3];
@@ -342,7 +398,11 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
 static bool sPlaying;
 static s16 sEnterTurn = -1; /* the run this console went into the course for */
 static bool sWatching;      /* in the run's course, watching it */
+static Vec3f sRunnerWas;    /* the runner's place, the last frame the watcher's camera was on it */
+static bool sRunnerSeen;
+static u8 sFollowFrames;    /* after following the runner into another area, the camera to be put on it */
 static bool sTiming, sReported, sDone;
+static bool sGot100; /* the run's 100 coins' star, before its second */
 static u16 sTime;
 static u8 sMessageFrames, sResults;
 static void shown_time_update(void);
@@ -399,52 +459,81 @@ static void done(void) {
 }
 
 /* The pick panel, everyone's: the setter's to choose with, the others' showing its choice as it goes. The
- * course, the star, the act it loads as (the star's own unless changed), and the course's setting if it has
- * one (its box only shown for it). Closed (B), it stays closed a while: time to pause. */
+ * course; its star, from its kind's list (a box each kind, the course's shown); for the 100 coins, another
+ * star to get after it (or none); for a main course the act it loads as (the star's own unless changed);
+ * and the course's setting if it has one. Closed (B), it stays closed a while: time to pause. */
 #define PICK_CLOSED_FRAMES 90
-static unsigned int sPickCourse, sPickStar, sPickAct, sPickSettings[COURSE_SETTINGS];
+static unsigned int sPickCourse, sPickStars[KINDS], sPickThen, sPickAct, sPickSettings[COURSE_SETTINGS];
 static bool sPickOpen, sPickSetter, sPicked;
 static u8 sPickClosedFrames;
 static struct DjuiText *sPickName;
-static struct DjuiSelectionbox *sPickCourseBox, *sPickStarBox, *sPickActBox, *sPickSettingBoxes[COURSE_SETTINGS];
+static struct DjuiSelectionbox *sPickCourseBox, *sPickStarBoxes[KINDS], *sPickThenBox, *sPickActBox,
+                               *sPickSettingBoxes[COURSE_SETTINGS];
 
-/* the choice as the setter's message has it: course, star, act (1-6) and setting */
-static void pick_choice(u8 *data) {
-    s32 i = course_setting(sPickCourse + COURSE_MIN);
-    data[0] = sPickCourse + COURSE_MIN;
-    data[1] = sPickStar;
-    data[2] = sPickAct + 1;
-    data[3] = i >= 0 ? sPickSettings[i] : 0;
+static u8 pick_course(void) {
+    return sPickCourse + COURSE_MIN;
 }
 
-/* the star's name, and the one the course loads as if it isn't its own */
-static void pick_show(void) {
-    char name[64], act[64], text[140];
-    u8 course = sPickCourse + COURSE_MIN;
-    format_star(name, sizeof(name), course, sPickStar);
-    if (sPickAct + 1 == star_act(sPickStar)) {
-        snprintf(text, sizeof(text), "%s", name);
+static u8 pick_star(void) {
+    u8 kind = course_kind(pick_course());
+    return sKinds[kind].stars[sPickStars[kind]];
+}
+
+/* the choice as the setter's messages have it: course, star, act (1-6), setting and second star */
+static void pick_choice(u8 *data) {
+    u8 course = pick_course();
+    s32 i = course_setting(course);
+    bool main = course_kind(course) == KIND_MAIN;
+    data[0] = course;
+    data[1] = pick_star();
+    data[2] = main ? sPickAct + 1 : 1;
+    data[3] = i >= 0 ? sPickSettings[i] : 0;
+    data[4] = main && data[1] == STAR_100_COINS ? sPickThen : 0;
+}
+
+/* a star's name, and the act its course loads as (1-6) if it isn't the star's, or its second star */
+static void star_text(char *text, size_t size, u8 course, u8 star, u8 act, u8 then, bool withCourse) {
+    char name[64], second[64];
+    bool main = course_kind(course) == KIND_MAIN;
+    format_star(name, sizeof(name), course, star, withCourse);
+    if (main && star == STAR_100_COINS && then != 0) {
+        format_star(second, sizeof(second), course, then - 1, withCourse);
+        snprintf(text, size, "%s\nthen %s", name, second);
+    } else if (main && act != star_act(star)) {
+        format_star(second, sizeof(second), course, act - 1, withCourse);
+        snprintf(text, size, "%s\nas %s", name, second);
     } else {
-        format_star(act, sizeof(act), course, sPickAct);
-        snprintf(text, sizeof(text), "%s\nas %s", name, act);
+        snprintf(text, size, "%s", name);
     }
-    djui_text_set_text(sPickName, text);
+}
+
+/* the boxes the course has shown, and the star's text */
+static void pick_show(void) {
+    char text[140];
+    u8 course = pick_course(), star = pick_star(), kind = course_kind(course);
+    for (u8 k = 0; k < KINDS; k++) { djui_base_set_visible(&sPickStarBoxes[k]->base, k == kind); }
+    djui_base_set_visible(&sPickThenBox->base, kind == KIND_MAIN && star == STAR_100_COINS);
+    djui_base_set_visible(&sPickActBox->base, kind == KIND_MAIN);
     for (u32 i = 0; i < COURSE_SETTINGS; i++) {
         djui_base_set_visible(&sPickSettingBoxes[i]->base, sCourseSettings[i].course == course);
     }
+    star_text(text, sizeof(text), course, star, sPickAct + 1, sPickThen, FALSE); /* the Course box shows its course */
+    djui_text_set_text(sPickName, text);
 }
 
 static void pick_changed(UNUSED struct DjuiBase *caller) {
-    u8 data[6] = { MSG_CHOICE, sShared.turn };
+    u8 data[7] = { MSG_CHOICE, sShared.turn };
     pick_choice(data + 2);
     send(data, sizeof(data));
     pick_show();
 }
 
-/* a new course or star: its own act, and the course's usual setting */
+/* a new course or star: its own act, no second star, and the course's usual setting */
 static void pick_star_changed(struct DjuiBase *caller) {
-    sPickAct = star_act(sPickStar) - 1;
+    sPickAct = star_act(pick_star()) - 1;
+    sPickThen = 0;
     djui_selectionbox_update_value(&sPickActBox->base);
+    djui_selectionbox_update_value(&sPickThenBox->base);
     for (u32 i = 0; i < COURSE_SETTINGS; i++) {
         sPickSettings[i] = sCourseSettings[i].initial;
         djui_selectionbox_update_value(&sPickSettingBoxes[i]->base);
@@ -453,7 +542,7 @@ static void pick_star_changed(struct DjuiBase *caller) {
 }
 
 static void pick_go(UNUSED struct DjuiBase *caller) {
-    u8 data[6] = { MSG_PICK, sShared.turn };
+    u8 data[7] = { MSG_PICK, sShared.turn };
     pick_choice(data + 2);
     send(data, sizeof(data));
     sPicked = TRUE;
@@ -467,39 +556,39 @@ static void pick_destroy(UNUSED struct DjuiBase *caller) {
 
 /* the panel's values: the setter's choice so far, as the host has it */
 static void pick_from_shared(void) {
-    s32 i = course_setting(sShared.pickCourse);
-    sPickCourse = sShared.pickCourse - COURSE_MIN;
-    sPickStar = sShared.pickStar;
+    u8 course = sShared.pickCourse;
+    s32 star = star_index(course, sShared.pickStar), setting = course_setting(course);
+    sPickCourse = course - COURSE_MIN;
+    for (u8 k = 0; k < KINDS; k++) { sPickStars[k] = k == course_kind(course) && star >= 0 ? star : 0; }
+    sPickThen = sShared.pickThen;
     sPickAct = sShared.pickAct - 1;
     for (u32 j = 0; j < COURSE_SETTINGS; j++) {
-        sPickSettings[j] = (s32) j == i ? sShared.pickSetting : sCourseSettings[j].initial;
+        sPickSettings[j] = (s32) j == setting ? sShared.pickSetting : sCourseSettings[j].initial;
     }
 }
 
 static void pick_panel_create(bool setter) {
-    static char sCourseNames[COURSE_STAGES_COUNT][32];
-    static char *sCourseChoices[COURSE_STAGES_COUNT];
-    static char *sStarChoices[7] = { "1", "2", "3", "4", "5", "6", "100 Coins" };
+    static char *sThenChoices[7] = { "None", "1", "2", "3", "4", "5", "6" };
     static char *sActChoices[6] = { "Star 1", "Star 2", "Star 3", "Star 4", "Star 5", "Star 6" };
-    for (u8 i = 0; i < COURSE_STAGES_COUNT; i++) {
-        snprintf(sCourseNames[i], sizeof(sCourseNames[i]), "%s",
-                 get_level_name(i + COURSE_MIN, get_level_num_from_course_num(i + COURSE_MIN), 1));
-        sCourseChoices[i] = sCourseNames[i];
-    }
     static char sTitle[32];
     snprintf(sTitle, sizeof(sTitle), "%s PICKS", name_of(sShared.setter)); /* the others': who picks */
     for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
     pick_from_shared();
     struct DjuiThreePanel *panel = djui_panel_menu_create(setter ? "PICK A STAR" : sTitle, false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    sPickCourseBox = djui_selectionbox_create(body, "Course", sCourseChoices, COURSE_STAGES_COUNT, &sPickCourse,
-                                              setter ? pick_star_changed : NULL);
-    sPickStarBox = djui_selectionbox_create(body, "Star", sStarChoices, 7, &sPickStar, setter ? pick_star_changed : NULL);
-    sPickActBox = djui_selectionbox_create(body, "Stage as", sActChoices, 6, &sPickAct, setter ? pick_changed : NULL);
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for the most a course shows */
+    void (*starChanged)(struct DjuiBase *) = setter ? pick_star_changed : NULL;
+    void (*changed)(struct DjuiBase *) = setter ? pick_changed : NULL;
+    sPickCourseBox = djui_selectionbox_create(body, "Course", sCourseShort, HORSE_COURSES, &sPickCourse, starChanged);
+    for (u8 k = 0; k < KINDS; k++) {
+        sPickStarBoxes[k] = djui_selectionbox_create(body, "Star", (char **) sKinds[k].names, sKinds[k].count,
+                                                     &sPickStars[k], starChanged);
+    }
+    sPickThenBox = djui_selectionbox_create(body, "Then star", sThenChoices, 7, &sPickThen, changed);
+    sPickActBox = djui_selectionbox_create(body, "Stage as", sActChoices, 6, &sPickAct, changed);
     for (u32 i = 0; i < COURSE_SETTINGS; i++) {
         sPickSettingBoxes[i] = djui_selectionbox_create(body, sCourseSettings[i].name, (char **) sCourseSettings[i].values,
-                                                        sCourseSettings[i].count, &sPickSettings[i],
-                                                        setter ? pick_changed : NULL);
+                                                        sCourseSettings[i].count, &sPickSettings[i], changed);
     }
     sPickName = djui_text_create(body, "");
     djui_base_set_size_type(&sPickName->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
@@ -509,7 +598,8 @@ static void pick_panel_create(bool setter) {
     struct DjuiButton *go = djui_button_create(body, "Go", DJUI_BUTTON_STYLE_NORMAL, pick_go);
     if (!setter) {
         djui_base_set_enabled(&sPickCourseBox->base, false);
-        djui_base_set_enabled(&sPickStarBox->base, false);
+        for (u8 k = 0; k < KINDS; k++) { djui_base_set_enabled(&sPickStarBoxes[k]->base, false); }
+        djui_base_set_enabled(&sPickThenBox->base, false);
         djui_base_set_enabled(&sPickActBox->base, false);
         for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_base_set_enabled(&sPickSettingBoxes[i]->base, false); }
         djui_base_set_enabled(&go->base, false);
@@ -524,27 +614,82 @@ static void pick_panel_create(bool setter) {
 
 /* the others' panels: the setter's choice, as it changes */
 static void pick_follow(void) {
-    unsigned int course = sPickCourse, star = sPickStar, act = sPickAct, settings[COURSE_SETTINGS];
-    memcpy(settings, sPickSettings, sizeof(settings));
+    u8 before[5], after[5];
+    pick_choice(before);
     pick_from_shared();
-    if (course == sPickCourse && star == sPickStar && act == sPickAct
-        && memcmp(settings, sPickSettings, sizeof(settings)) == 0) {
-        return;
-    }
+    pick_choice(after);
+    if (memcmp(before, after, sizeof(before)) == 0) { return; }
     djui_selectionbox_update_value(&sPickCourseBox->base);
-    djui_selectionbox_update_value(&sPickStarBox->base);
+    for (u8 k = 0; k < KINDS; k++) { djui_selectionbox_update_value(&sPickStarBoxes[k]->base); }
+    djui_selectionbox_update_value(&sPickThenBox->base);
     djui_selectionbox_update_value(&sPickActBox->base);
     for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_selectionbox_update_value(&sPickSettingBoxes[i]->base); }
     pick_show();
 }
 
+/* The ready panel, everyone's while a run's runner gets ready, everyone in the castle: the star, and the
+ * time to beat. The runner's Start takes everyone into the course together; the others' only shows whose
+ * run's next. Closed (B), it stays closed a while, as the pick panel. */
+static bool sReadyOpen, sReadyRunner, sReadied;
+static u8 sReadyClosedFrames;
+static s16 sReadyTurn = -1; /* the turn this console's runner started, its panel not to open again */
+
+static void ready_start(UNUSED struct DjuiBase *caller) {
+    u8 data[2] = { MSG_READY, sShared.turn };
+    send(data, sizeof(data));
+    sReadied = TRUE;
+    sReadyTurn = sShared.turn;
+    djui_panel_shutdown();
+}
+
+static void ready_destroy(UNUSED struct DjuiBase *caller) {
+    if (!sReadied) { sReadyClosedFrames = PICK_CLOSED_FRAMES; }
+    sReadyOpen = sReadied = FALSE;
+}
+
+static void ready_panel_create(bool runner) {
+    static char sTitle[32], sText[180];
+    char star[140], time[16];
+    if (runner) {
+        snprintf(sTitle, sizeof(sTitle), "YOUR RUN");
+    } else {
+        snprintf(sTitle, sizeof(sTitle), "%s GETS READY", name_of(sShared.runner));
+        for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
+    }
+    star_text(star, sizeof(star), sShared.course, sShared.star, sShared.act, sShared.then, TRUE);
+    if (sShared.runner != sShared.setter) {
+        format_hud_time(time, sizeof(time), sShared.setTime);
+        snprintf(sText, sizeof(sText), "%s\n\nto beat %s", star, time);
+    } else {
+        snprintf(sText, sizeof(sText), "%s", star);
+    }
+    struct DjuiThreePanel *panel = djui_panel_menu_create(sTitle, false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    struct DjuiText *text = djui_text_create(body, sText);
+    djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+    djui_base_set_size(&text->base, 1.0f, 128);
+    djui_base_set_color(&text->base, 220, 220, 220, 255);
+    djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    struct DjuiButton *start = djui_button_create(body, "Start", DJUI_BUTTON_STYLE_NORMAL, ready_start);
+    djui_base_set_enabled(&start->base, runner);
+    struct DjuiPanel *p = djui_panel_add(NULL, panel, runner ? &start->base : NULL);
+    if (p) { p->on_panel_destroy = ready_destroy; }
+    gInteractableOverridePad = true;
+    sReadyOpen = TRUE;
+    sReadyRunner = runner;
+}
+
+#define FOLLOW_FRAMES 30
 static void player_update(void) {
     struct MarioState *m = &gMarioStates[0];
     static u16 sPickButtons;
     bool picking = sShared.phase == PHASE_PICK;
     bool setting = picking && sShared.setter == me();
+    bool readying = sShared.phase == PHASE_RUN && sShared.stage == STAGE_READY;
+    bool myRun = readying && sShared.runner == me();
     if (sPickOpen && (!picking || sPickSetter != setting)) { djui_panel_shutdown(); }
-    if (sPickOpen && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
+    if (sReadyOpen && (!readying || sReadyRunner != myRun)) { djui_panel_shutdown(); }
+    if ((sPickOpen || sReadyOpen) && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
         djui_panel_shutdown(); /* B: a root panel's back only closes the pause panel (djui_panel_back) */
     }
     sPickButtons = gInteractablePad.button;
@@ -553,6 +698,11 @@ static void player_update(void) {
         pick_panel_create(setting); /* not while paused (can_warp) */
     }
     if (sPickOpen && !sPickSetter) { pick_follow(); }
+    if (sReadyClosedFrames != 0) { sReadyClosedFrames--; }
+    if (readying && !sReadyOpen && sReadyClosedFrames == 0 && sReadyTurn != sShared.turn && in_hub() && can_warp()
+        && !djui_panel_is_active()) {
+        ready_panel_create(myRun);
+    }
 
     if (sShared.results != sResults) { /* a run's over: its message a while */
         sMessageFrames = MESSAGE_FRAMES;
@@ -567,7 +717,7 @@ static void player_update(void) {
         if (sEnterTurn != sShared.turn) { /* into the course, everyone at once */
             if (sShared.stage == STAGE_GO && can_warp()) {
                 sEnterTurn = sShared.turn;
-                sTiming = sReported = sDone = FALSE;
+                sTiming = sReported = sDone = sGot100 = FALSE;
                 gCurrActNum = sShared.act;
                 warp(level, apply_setting(), 0x0A);
             }
@@ -587,7 +737,12 @@ static void player_update(void) {
                 if (sReported && !sDone && can_warp()) { done(); } /* its star's dance over */
             } else {
                 sWatching = TRUE; /* hidden, the camera on the runner (mario_update) */
-                if (m->action != ACT_DISAPPEARED && sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive) {
+                /* not while its warp's pending: the area changes on the frame after the fade, in normal play */
+                if (sShared.runArea != 0 && gCurrAreaIndex != sShared.runArea && can_warp()
+                    && sWarpDest.type == WARP_TYPE_NOT_WARPING) {
+                    warp(level, sShared.runArea, sShared.runNode); /* after the runner, by its warp's node */
+                    sFollowFrames = FOLLOW_FRAMES;
+                } else if (m->action != ACT_DISAPPEARED && sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive) {
                     set_mario_action(m, ACT_DISAPPEARED, 0);
                 }
             }
@@ -614,7 +769,10 @@ static bool update(void) {
     if (sPlaying && n64_lobby_in_menus() == FALSE) { player_update(); }
     if (sPlaying) {
         shown_time_update();
-        if (!sWatching) { set_room_override(-1); }
+        if (!sWatching) {
+            set_room_override(-1);
+            sRunnerSeen = FALSE;
+        }
         for (u8 i = 0; i < MAX_PLAYERS; i++) { /* the letters, in the player list */
             struct NetworkPlayer *np = &gNetworkPlayers[i];
             if (!np->connected) { continue; }
@@ -632,10 +790,20 @@ static bool update(void) {
 }
 
 /* A run's star doesn't take its runner out of the course (nor to the save's dialog, a save HORSE drops): the
- * run's over as it's grabbed, and after the dance the runner goes back to the castle grounds. */
-static bool allow_interact(struct MarioState *m, struct Object *obj, u32 interactType, UNUSED bool *allowInteract) {
-    if (sTiming && m->playerIndex == 0 && interactType == INTERACT_STAR_OR_KEY) {
-        obj->oInteractionSubtype |= INT_SUBTYPE_NO_EXIT;
+ * run's over as it's grabbed, and after the dance the runner goes back to the castle grounds. A route's over
+ * at its course's warp to Bowser (BITDW's and BITS's pipes, BITFS's warp), which takes its runner nowhere: it
+ * stays, for everyone to leave together. */
+static bool allow_interact(struct MarioState *m, struct Object *obj, u32 interactType, bool *allowInteract) {
+    bool running = sShared.phase == PHASE_RUN && sShared.runner == me() && (sTiming || sReported);
+    if (!running || m->playerIndex != 0) { return false; }
+    if (sTiming && interactType == INTERACT_STAR_OR_KEY) { obj->oInteractionSubtype |= INT_SUBTYPE_NO_EXIT; }
+    if (sShared.star == STAR_ROUTE && interactType == INTERACT_WARP) {
+        struct ObjectWarpNode *node = area_get_warp_node_from_params(obj);
+        u8 level = node != NULL ? node->node.destLevel & 0x7F : 0;
+        if (level == LEVEL_BOWSER_1 || level == LEVEL_BOWSER_2 || level == LEVEL_BOWSER_3) {
+            *allowInteract = false;
+            if (sTiming) { report(TRUE); }
+        }
     }
     return false;
 }
@@ -657,6 +825,7 @@ static bool before_mario_update(struct MarioState *m) {
  * arriving). A watcher's camera, and the room drawn, the runner's: after both its own Mario's update (whose
  * camera state it overwrites, update_mario_info_for_cam) and the runner's, whichever's last in the objects'
  * order. */
+#define CAMERA_WARP 1000.0f
 static bool mario_update(struct MarioState *m) {
     if (in_run() && m->marioObj != NULL && gNetworkPlayers[m->playerIndex].globalIndex != sShared.runner) {
         m->marioObj->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
@@ -666,9 +835,27 @@ static bool mario_update(struct MarioState *m) {
     }
     struct MarioState *runner = NULL;
     for (u8 i = 1; i < MAX_PLAYERS; i++) {
-        if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == sShared.runner) { runner = &gMarioStates[i]; }
+        if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == sShared.runner
+            && gNetworkPlayers[i].currAreaIndex == gCurrAreaIndex) {
+            runner = &gMarioStates[i];
+        }
     }
-    if (runner == NULL) { return false; }
+    if (runner == NULL) { return false; } /* not in this area: the camera where it was, until this console follows */
+    /* The runner further than Mario goes in a frame (a warp): the camera moved with it, as the game moves the
+     * runner's own (level_update.c's instant warps); approaching, its height would take seconds. After
+     * following it into another area, the camera from where that area's warp put it onto the runner, its first
+     * second (as the camera's set up), under the warp's fade in. */
+    f32 dx = runner->pos[0] - sRunnerWas[0], dy = runner->pos[1] - sRunnerWas[1], dz = runner->pos[2] - sRunnerWas[2];
+    if (sRunnerSeen && sqr(dx) + sqr(dy) + sqr(dz) > sqr(CAMERA_WARP)) { warp_camera(dx, dy, dz); }
+    vec3f_copy(sRunnerWas, runner->pos);
+    sRunnerSeen = TRUE;
+    if (sFollowFrames != 0 && sCurrPlayMode == PLAY_MODE_NORMAL) {
+        if (m->playerIndex == 0) { sFollowFrames--; }
+        dx = runner->pos[0] - gLakituState.curFocus[0];
+        dy = runner->pos[1] - gLakituState.curFocus[1];
+        dz = runner->pos[2] - gLakituState.curFocus[2];
+        if (sqr(dx) + sqr(dy) + sqr(dz) > sqr(CAMERA_WARP)) { warp_camera(dx, dy, dz); }
+    }
     struct PlayerCameraState *cam = &gPlayerCameraState[0];
     vec3f_copy(cam->pos, runner->pos);
     vec3s_copy(cam->faceAngle, runner->faceAngle);
@@ -679,10 +866,32 @@ static bool mario_update(struct MarioState *m) {
     return false;
 }
 
-/* this console's runner's star: the one picked, or a fail */
+/* This console's runner's warps in its course (on arriving): where to, for its watchers to follow, their
+ * cameras on the runner's coordinates, which are only its area's */
+static bool on_warp(UNUSED u8 warpType, s16 levelNum, u8 areaIdx, u8 nodeId, UNUSED u32 warpArg) {
+    if (sTiming && levelNum == get_level_num_from_course_num(sShared.course)) {
+        u8 data[4] = { MSG_AREA, sShared.turn, areaIdx, nodeId };
+        send(data, sizeof(data));
+    }
+    return false;
+}
+
+/* This console's runner's star: the one picked, or a fail (a route's has none). With a second star after
+ * the 100 coins', the 100 coins' first, which goes on to the second. */
 static bool on_interact(struct MarioState *m, struct Object *obj, u32 interactType, bool interacted) {
-    if (sTiming && m->playerIndex == 0 && interactType == INTERACT_STAR_OR_KEY && interacted) {
-        report(gCurrCourseNum == sShared.course && ((obj->oBehParams >> 24) & 0x1F) == sShared.star);
+    if (!sTiming || m->playerIndex != 0 || interactType != INTERACT_STAR_OR_KEY || !interacted) { return false; }
+    u8 star = (obj->oBehParams >> 24) & 0x1F;
+    bool here = gCurrCourseNum == sShared.course;
+    if (sShared.star == STAR_ROUTE) {
+        report(FALSE);
+    } else if (sShared.star == STAR_100_COINS && sShared.then != 0) {
+        if (here && star == STAR_100_COINS && !sGot100) {
+            sGot100 = TRUE;
+        } else {
+            report(here && sGot100 && star == sShared.then - 1);
+        }
+    } else {
+        report(here && star == sShared.star);
     }
     return false;
 }
@@ -931,11 +1140,12 @@ void n64_horse_begin(void) {
         sShared.pickStar = 0;
         sShared.pickAct = star_act(0);
         sShared.pickSetting = default_setting(COURSE_MIN);
+        sShared.pickThen = 0;
         start_pick(me());
     } else if (gOverrideEeprom != NULL) {
         memcpy(sHostSave, gOverrideEeprom, sizeof(sHostSave));
     }
-    sEnterTurn = -1;
+    sEnterTurn = sReadyTurn = -1;
     sTiming = sReported = sDone = sWatching = FALSE;
     sMessageFrames = 0;
     sResults = sShared.results;
@@ -946,7 +1156,7 @@ void n64_horse_begin(void) {
 void n64_horse_end(void) {
     if (!sPlaying) { return; }
     sPlaying = FALSE;
-    if (sPickOpen) { djui_panel_shutdown(); }
+    if (sPickOpen || sReadyOpen) { djui_panel_shutdown(); }
     if (gNetworkType != NT_CLIENT) { sShared.phase = PHASE_NONE; }
     for (u8 i = 0; i < MAX_PLAYERS; i++) {
         network_player_set_description(&gNetworkPlayers[i], NULL, 0, 0, 0, 0);
@@ -966,7 +1176,7 @@ const struct BuiltinMod gModHorse = {
     .description = "A star's time as the shot: match the setter's, or earn a letter of the word.",
     .hooks = { .HOOK_UPDATE = update, .HOOK_BEFORE_MARIO_UPDATE = before_mario_update,
                .HOOK_MARIO_UPDATE = mario_update, .HOOK_ALLOW_INTERACT = allow_interact,
-               .HOOK_ON_INTERACT = on_interact,
+               .HOOK_ON_INTERACT = on_interact, .HOOK_ON_WARP = on_warp,
                .HOOK_ON_DEATH = on_death,
                .HOOK_USE_ACT_SELECT = use_act_select, .HOOK_ON_HUD_RENDER = hud_render },
     .shared = &sShared,

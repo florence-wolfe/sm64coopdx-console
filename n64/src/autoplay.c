@@ -50,8 +50,12 @@ extern u32 gHeapUsed;
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
-    || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame)
+    || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes)
 #define N64_AUTOPLAY_LINKED 1
+#endif
+/* the tests of a whole HORSE game, from its file select button and setup (lobby_phase) */
+#if defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes)
+#define N64_AUTOPLAY_HORSE_GAME 1
 #endif
 
 /* whether the console boots into its title screen and file select (n64/src/n64_main.c): the lobby's test
@@ -1089,6 +1093,29 @@ static void horse_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* A run's ready panel, everyone's while its runner gets ready: the runner's Start a second after it opens,
+ * which none of the consoles has gone into the course before; true once a console has seen another's. */
+static bool horse_ready(OSContPad *pad, const char *test) {
+    bool djui_panel_is_active(void);
+    static u16 sOpenFrames;
+    static bool sSeenOthers;
+    const struct HorseShared *h = n64_horse_shared();
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    bool open = h->phase == PHASE_RUN && h->stage == STAGE_READY && djui_panel_is_active();
+    sOpenFrames = open ? sOpenFrames + 1 : 0;
+    if (open && h->runner != player) { sSeenOthers = TRUE; }
+    if (sOpenFrames == 10) { printf("autoplay: %s: ready panel, runner %u, frame %u\n", test, h->runner, gGlobalTimer); }
+    if (sOpenFrames == 30 && h->runner == player) {
+        s16 level = get_level_num_from_course_num(h->course);
+        u8 in = 0;
+        for (s32 i = 0; i < MAX_PLAYERS; i++) { in += gNetworkPlayers[i].connected && gNetworkPlayers[i].currLevelNum == level; }
+        check(in == 0, "no one in a run's course before its runner's Start", in);
+        pad->button = A_BUTTON;
+        printf("autoplay: %s: ready: player %u's Start, frame %u\n", test, player, gGlobalTimer);
+    }
+    return sSeenOthers;
+}
+
 /* N64_AUTOPLAY_DO=horsegame (three consoles linked, the host with HORSE on and the word A before anyone
  * joins): a game of HORSE from its file select button and its setup's Start, where one letter puts a player
  * out. The setters pick in their panels: the host BOB's third star, player 1 TTC's as star 1 with its clock
@@ -1098,19 +1125,23 @@ static void horse_steps(OSContPad *pad, u32 t) {
  * course, hidden from its objects, its camera on the runner; a run's course is as its setter set it. Round
  * one: the host sets, player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two:
  * player 1 sets, the host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on
- * its saves from before. Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to
- * HORSE). */
+ * its saves from before. Each run starts from its runner's Start on its ready panel (horse_ready), everyone's.
+ * Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to HORSE). */
 static void horsegame_steps(OSContPad *pad) {
     bool djui_panel_is_active(void);
     /* a frame a press: DJUI repeats a direction held past a quarter second */
     static const struct { u16 at; u16 button; const char *what; } sPickHost[] = { /* BOB's third star */
         { 20, D_JPAD, "to Star" }, { 40, R_JPAD, "star 2" }, { 55, R_JPAD, "star 3" },
         { 70, D_JPAD, "to Stage as" }, { 85, D_JPAD, "to Go" }, { 100, A_BUTTON, "Go" },
-    }, sPickPlayer1[] = { /* TTC (from BOB, back to RR, back to TTC), as star 1, its clock random */
-        { 20, L_JPAD, "course RR" }, { 35, L_JPAD, "course TTC" }, { 50, D_JPAD, "to Star" },
-        { 65, D_JPAD, "to Stage as" }, { 80, L_JPAD, "as star 2" }, { 95, L_JPAD, "as star 1" },
-        { 110, D_JPAD, "to Clock" }, { 125, L_JPAD, "clock random" }, { 140, D_JPAD, "to Go" },
-        { 160, A_BUTTON, "Go" },
+    }, sPickPlayer1[] = { /* TTC (from BOB, back through the secret and Bowser courses and RR), as star 1, its
+                             * clock random */
+        { 20, L_JPAD, "course SA" }, { 35, L_JPAD, "course WMOTR" }, { 50, L_JPAD, "course VCUTM" },
+        { 65, L_JPAD, "course TOTWC" }, { 80, L_JPAD, "course COTMC" }, { 95, L_JPAD, "course PSS" },
+        { 110, L_JPAD, "course BITS" }, { 125, L_JPAD, "course BITFS" }, { 140, L_JPAD, "course BITDW" },
+        { 155, L_JPAD, "course RR" }, { 170, L_JPAD, "course TTC" }, { 190, D_JPAD, "to Star" },
+        { 205, D_JPAD, "to Stage as" }, { 220, L_JPAD, "as star 2" }, { 235, L_JPAD, "as star 1" },
+        { 250, D_JPAD, "to Clock" }, { 265, L_JPAD, "clock random" }, { 280, D_JPAD, "to Go" },
+        { 300, A_BUTTON, "Go" },
     };
     static u32 sT, sPanelAt, sOverAt;
     static s16 sGrabTurn = -1;
@@ -1139,6 +1170,7 @@ static void horsegame_steps(OSContPad *pad) {
                    gGlobalTimer);
         }
     }
+    bool sawReady = horse_ready(pad, "horsegame");
     /* in a run's course a second: as the setter set it */
     sCourseFrames = h->phase == PHASE_RUN && gCurrLevelNum == get_level_num_from_course_num(h->course)
                     && sCurrPlayMode == PLAY_MODE_NORMAL ? sCourseFrames + 1 : 0;
@@ -1240,6 +1272,217 @@ static void horsegame_steps(OSContPad *pad) {
         check(sPanelChecked, "saw a setter's pick panel", 0); /* players 1 and 2 the host's, the host player 1's */
         check(sBobChecked, "in BOB's run", 0);
         check(sTtcChecked, "in TTC's run", 0); /* player 2 out by then, but watching */
+        check(sawReady, "saw a runner's ready panel", 0);
+        printf("autoplay: checks done\n");
+    }
+}
+
+/* N64_AUTOPLAY_DO=horseroutes (two consoles linked, the host with HORSE on and the word AB before anyone
+ * joins): a game of HORSE through a Bowser course's route and a 100 coins' star with a second. Round one: the
+ * host picks BITDW's route (left nine courses, down, right, down, A); each runner walks a circle from its
+ * start (six seconds, from a second in), is put down by the pipe, and three seconds later on the pipe, which
+ * ends the run and keeps it in the course: the host at 300 frames, player 1 at 400 (slower: A). The watcher logs (and the launcher's SHOT_ON
+ * screenshots) the runner's place and its own camera's, the camera's focus to be on the runner as it walks
+ * and soon after it's put by the pipe. Round two: the host picks THI's 100 coins then star 1 (left three
+ * courses from BITDW), each runner put on one of the huge island's pipes at 60 frames, to the tiny island
+ * (area 2), where the watcher follows it, its camera on the runner a second after; the host gets the 100
+ * coins' star at 150 frames and star 1 at 400; player 1 gets star 1 first, at 250 (a fail: B, out). The
+ * host wins. Each run from its runner's Start (horse_ready). */
+#define ROUTE_FOCUS_NEAR 600.0f /* the camera's focus, on its runner: Mario's height above him, and some lag */
+static void horseroutes_steps(OSContPad *pad) {
+    bool djui_panel_is_active(void);
+    /* a frame a press: DJUI repeats a direction held past a quarter second */
+    static const struct { u16 at; u16 button; const char *what; } sPickRoute[] = {
+        { 20, L_JPAD, "course SA" }, { 35, L_JPAD, "course WMOTR" }, { 50, L_JPAD, "course VCUTM" },
+        { 65, L_JPAD, "course TOTWC" }, { 80, L_JPAD, "course COTMC" }, { 95, L_JPAD, "course PSS" },
+        { 110, L_JPAD, "course BITS" }, { 125, L_JPAD, "course BITFS" }, { 140, L_JPAD, "course BITDW" },
+        { 160, D_JPAD, "to Star" }, { 175, R_JPAD, "the route" }, { 190, D_JPAD, "to Go" }, { 210, A_BUTTON, "Go" },
+    }, sPick100[] = {
+        { 20, L_JPAD, "course RR" }, { 35, L_JPAD, "course TTC" }, { 50, L_JPAD, "course THI" },
+        { 70, D_JPAD, "to Star" }, { 85, L_JPAD, "100 coins" }, { 100, D_JPAD, "to Then star" },
+        { 115, R_JPAD, "then star 1" }, { 130, D_JPAD, "to Stage as" }, { 145, D_JPAD, "to Island" },
+        { 160, D_JPAD, "to Go" }, { 180, A_BUTTON, "Go" },
+    };
+    static u32 sT, sPanelAt, sOverAt, sWatchFrames, sJumpAt, sAreaFrames;
+    static s16 sGrabTurn = -1, sSecondTurn = -1, sNearTurn = -1, sPipeTurn = -1;
+    static u8 sResults;
+    static Vec3f sRunnerWas;
+    static bool sKeptChecked, sOverChecked, sWalkChecked, sJumpChecked, sAreaChecked;
+    const struct HorseShared *h = n64_horse_shared();
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    sT++;
+
+    bool picking = h->phase == PHASE_PICK && h->setter == player && djui_panel_is_active();
+    if (!picking) {
+        sPanelAt = 0;
+    } else {
+        if (sPanelAt == 0) { sPanelAt = sT; }
+        bool route = h->results == 0; /* the host's first pick; its second after round one */
+        u32 count = route ? ARRAY_COUNT(sPickRoute) : ARRAY_COUNT(sPick100);
+        for (u32 i = 0; i < count; i++) {
+            u16 at = route ? sPickRoute[i].at : sPick100[i].at;
+            if (sT - sPanelAt != at) { continue; }
+            pad->button = route ? sPickRoute[i].button : sPick100[i].button;
+            printf("autoplay: horseroutes: pick: %s, frame %u\n", route ? sPickRoute[i].what : sPick100[i].what,
+                   gGlobalTimer);
+        }
+    }
+    bool sawReady = horse_ready(pad, "horseroutes");
+    s32 time = n64_horse_run_time();
+    if (h->phase == PHASE_RUN && h->runner == player && time >= 0) {
+        if (h->star == STAR_ROUTE) {
+            s32 near = player == 0 ? 210 : 310; /* put by the pipe; on it 90 frames on */
+            if (time >= 30 && time < 210) { /* a circle from the start, the stick turning a full turn in 170 frames */
+                s16 toward = (s16) (time * 0x180) - m->area->camera->yaw;
+                pad->stick_x = 45 * sins(toward);
+                pad->stick_y = -45 * coss(toward);
+            }
+            struct Object *pipe = obj_get_first_with_behavior_id(id_bhvWarpPipe);
+            if (time == near && sNearTurn != h->turn && pipe != NULL) { /* on the floor, the first side with one */
+                static const s8 sSides[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+                for (s32 i = 0; i < 4; i++) {
+                    f32 x = pipe->oPosX + 400.0f * sSides[i][0], z = pipe->oPosZ + 400.0f * sSides[i][1];
+                    f32 y = find_floor_height(x, pipe->oPosY + 300.0f, z);
+                    if (y < pipe->oPosY - 300.0f) { continue; }
+                    vec3f_set(m->pos, x, y, z);
+                    vec3f_set(m->vel, 0, 0, 0);
+                    m->forwardVel = 0;
+                    break;
+                }
+                sNearTurn = h->turn;
+                printf("autoplay: horseroutes: player %u by the pipe at %.0f %.0f %.0f, time %d, frame %u\n", player,
+                       m->pos[0], m->pos[1], m->pos[2], time, gGlobalTimer);
+            }
+            if (time == near + 90 && sGrabTurn != h->turn) {
+                if (pipe != NULL) { vec3f_set(m->pos, pipe->oPosX, pipe->oPosY + 10.0f, pipe->oPosZ); }
+                sGrabTurn = h->turn;
+                printf("autoplay: horseroutes: player %u onto the pipe (%d) at %d, frame %u\n", player, pipe != NULL,
+                       time, gGlobalTimer);
+            }
+            if (time % 30 == 0) {
+                printf("autoplay: horseroutes: running at %.0f %.0f %.0f, action %08x, time %d\n", m->pos[0],
+                       m->pos[1], m->pos[2], m->action, time);
+            }
+        }
+        if (h->star == STAR_100_COINS) {
+            if (time == 60 && sPipeTurn != h->turn) { /* a pipe to the tiny island */
+                struct Object *pipe = obj_get_first_with_behavior_id(id_bhvWarpPipe);
+                if (pipe != NULL) { vec3f_set(m->pos, pipe->oPosX, pipe->oPosY + 10.0f, pipe->oPosZ); }
+                sPipeTurn = h->turn;
+                printf("autoplay: horseroutes: player %u into a pipe (%d) from area %d at %d, frame %u\n", player,
+                       pipe != NULL, gCurrAreaIndex, time, gGlobalTimer);
+            }
+            /* the host: the 100 coins' star at 150, then star 1 at 400; player 1: star 1 at 250, first */
+            u8 star = 0xFF;
+            if (player == 0 && time == 150 && sGrabTurn != h->turn) { star = STAR_100_COINS; sGrabTurn = h->turn; }
+            if (player == 0 && time == 400 && sSecondTurn != h->turn) { star = h->then - 1; sSecondTurn = h->turn; }
+            if (player != 0 && time == 250 && sGrabTurn != h->turn) { star = h->then - 1; sGrabTurn = h->turn; }
+            if (star != 0xFF) {
+                struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
+                obj->oBehParams = star << 24;
+                vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
+                printf("autoplay: horseroutes: player %u on star %u in area %d at %d, frame %u\n", player, star + 1,
+                       gCurrAreaIndex, time, gGlobalTimer);
+            }
+        }
+    }
+    /* watching a run, in its runner's area: the runner's place, and this console's camera's focus, a second
+     * apart; the focus on the runner as it walks, a second after it's put by the pipe, and a second after
+     * following it into another area */
+    struct MarioState *runner = NULL;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == h->runner
+            && gNetworkPlayers[i].currAreaIndex == gCurrAreaIndex) {
+            runner = &gMarioStates[i];
+        }
+    }
+    bool watching = h->phase == PHASE_RUN && h->stage == STAGE_GO && runner != NULL
+                    && gCurrLevelNum == get_level_num_from_course_num(h->course) && m->action == ACT_DISAPPEARED
+                    && sCurrPlayMode == PLAY_MODE_NORMAL;
+    sAreaFrames = watching && h->runArea != 0 && gCurrAreaIndex == h->runArea ? sAreaFrames + 1 : 0;
+    /* the area chain, on its changes: the runner's last warp (as the host has it), this console's area and play
+     * mode, the runner's area as this console sees it, and this console's Mario's action */
+    static u32 sAreaKey = 0xFFFFFFFF;
+    s32 runnerArea = -1;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == h->runner) {
+            runnerArea = gNetworkPlayers[i].currAreaIndex;
+        }
+    }
+    u32 key = (u32) h->runArea | (u32) h->runNode << 8 | (u32) (gCurrAreaIndex & 0xF) << 16
+              | (u32) (runnerArea & 0xF) << 20 | (u32) (sCurrPlayMode & 0xF) << 24;
+    if (h->phase == PHASE_RUN && h->star == STAR_100_COINS && key != sAreaKey) {
+        sAreaKey = key;
+        printf("autoplay: horseroutes: areas: the runner's warp %u node %02x, this console's area %d (play mode %d, "
+               "action %08x), the runner's %d, stage %u, frame %u\n", h->runArea, h->runNode, gCurrAreaIndex,
+               sCurrPlayMode, m->action, runnerArea, h->stage, gGlobalTimer);
+    }
+    sWatchFrames = watching ? sWatchFrames + 1 : 0;
+    if (watching) {
+        f32 off = sqrtf(sqr(gLakituState.curFocus[0] - runner->pos[0]) + sqr(gLakituState.curFocus[1] - runner->pos[1])
+                        + sqr(gLakituState.curFocus[2] - runner->pos[2]));
+        f32 moved = sqrtf(sqr(sRunnerWas[0] - runner->pos[0]) + sqr(sRunnerWas[2] - runner->pos[2]));
+        if (sWatchFrames > 1 && moved > 2000.0f) {
+            sJumpAt = sT;
+            printf("autoplay: horseroutes: watching: the runner jumped %.0f, the focus %.0f away, frame %u\n", moved,
+                   off, gGlobalTimer);
+        }
+        vec3f_copy(sRunnerWas, runner->pos);
+        if (sWatchFrames % 30 == 0) {
+            printf("autoplay: horseroutes: watching at %.0f %.0f %.0f (area %d), the focus %.0f away (%.0f %.0f %.0f), "
+                   "the camera at %.0f %.0f %.0f, frame %u\n", runner->pos[0], runner->pos[1], runner->pos[2],
+                   gCurrAreaIndex, off, gLakituState.curFocus[0], gLakituState.curFocus[1], gLakituState.curFocus[2],
+                   gLakituState.curPos[0], gLakituState.curPos[1], gLakituState.curPos[2], gGlobalTimer);
+        }
+        if (sAreaFrames == 30 && !sAreaChecked) {
+            check(off < ROUTE_FOCUS_NEAR, "a watcher's camera on its runner, a second after following it to its area",
+                  (s32) off);
+            sAreaChecked = TRUE;
+        }
+        if (sWatchFrames == 150 && !sWalkChecked) {
+            check(off < ROUTE_FOCUS_NEAR, "a watcher's camera on its runner, walking", (s32) off);
+            sWalkChecked = TRUE;
+        }
+        if (sJumpAt != 0 && sT == sJumpAt + 30 && !sJumpChecked) {
+            check(off < ROUTE_FOCUS_NEAR, "a watcher's camera on its runner, a second after it's put by the pipe",
+                  (s32) off);
+            sJumpChecked = TRUE;
+        }
+    }
+    if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
+    if (h->results != sResults) {
+        sResults = h->results;
+        printf("autoplay: horseroutes: run %u: player %u %s in %u, letters %u %u, in %x, frame %u\n", h->results,
+               h->lastRunner, h->lastOk ? "got it" : "missed", h->lastTime, h->letters[0], h->letters[1], h->in,
+               gGlobalTimer);
+        if (h->star == STAR_ROUTE && h->lastRunner == player) { /* the pipe took it nowhere */
+            check(gCurrLevelNum == LEVEL_BITDW && m->action != ACT_DISAPPEARED,
+                  "the route's runner kept in BITDW after its pipe", m->action);
+            sKeptChecked = TRUE;
+        }
+        if (sResults == 1) { check(h->lastOk && h->lastRunner == 0, "the host's route: done at its pipe", h->lastTime); }
+        if (sResults == 2) {
+            check(h->lastOk && h->letters[1] == 1, "player 1's route: done at its pipe, slower: a letter", h->letters[1]);
+        }
+        if (sResults == 3) { check(h->lastOk, "the host's 100 coins, then star 1: got it", h->lastTime); }
+        if (sResults == 4) { check(!h->lastOk, "player 1's star 1 before the 100 coins': missed", h->lastOk); }
+    }
+    if (!sOverChecked && h->phase == PHASE_OVER) {
+        check_same("HORSE's winner", h->winner);
+        check_same("player 1's letters at the end", h->letters[1]);
+        if (player == 0) { check(h->winner == 0 && h->letters[1] == 2, "the host won", h->winner); }
+        sOverChecked = TRUE;
+        sOverAt = sT;
+    }
+    if (sOverChecked && sT == sOverAt + 400) {
+        check(n64_lobby_in_menus(), "back in the menus after HORSE", gCurrLevelNum);
+        check(sKeptChecked, "ran the route", 0);
+        check(sWalkChecked && sJumpChecked, "watched a route", sWalkChecked + sJumpChecked);
+        check(sAreaChecked, "followed a runner to another area", 0);
+        check(sawReady, "saw a runner's ready panel", 0);
         printf("autoplay: checks done\n");
     }
 }
@@ -1617,7 +1860,7 @@ static bool lobby_phase(OSContPad *pad) {
                     sHostChecked = TRUE;
                 }
                 if (sFrames % 40 < 3) { pad->button = START_BUTTON; }
-#ifdef N64_AUTOPLAY_DO_horsegame
+#ifdef N64_AUTOPLAY_HORSE_GAME
                 if (sFileSelect) { /* on HORSE's button, not file A (check_clicked_button's place for it) */
                     sCursorPos[0] = 97;
                     sCursorPos[1] = -53;
@@ -1650,8 +1893,8 @@ static bool lobby_phase(OSContPad *pad) {
         check_same("cursor y when the file select ended", (s32) sCursorPos[1]);
         sMenusChecked = TRUE;
     }
-#ifdef N64_AUTOPLAY_DO_horsegame
-    sDone = TRUE; /* HORSE's save has no intro: horsegame_steps from here, as the game may soon want this player */
+#ifdef N64_AUTOPLAY_HORSE_GAME
+    sDone = TRUE; /* HORSE's save has no intro: the test's steps from here, as the game may soon want this player */
     return TRUE;
 #endif
     struct MarioState *m = &gMarioStates[0];
@@ -1692,12 +1935,20 @@ void n64_autoplay(OSContPad *pad) {
     if (gNetworkType == NT_SERVER) { memcpy(gModHorse.storage, "A\0\0\0\0\0\0", WORD_MAX); } /* one letter out */
     host_before_joins(&gModHorse, FALSE);
 #endif
+#ifdef N64_AUTOPLAY_DO_horseroutes
+    if (gNetworkType == NT_SERVER) { memcpy(gModHorse.storage, "AB\0\0\0\0\0", WORD_MAX); } /* two letters out */
+    host_before_joins(&gModHorse, FALSE);
+#endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }
     sTourDone = TRUE;
 #endif
 #ifdef N64_AUTOPLAY_DO_horsegame
     horsegame_steps(pad);
+    return;
+#endif
+#ifdef N64_AUTOPLAY_DO_horseroutes
+    horseroutes_steps(pad);
     return;
 #endif
     pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
