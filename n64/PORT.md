@@ -555,9 +555,16 @@ Open:
   is a lobby of up to four players, each guest's app connected to the host's, and the apps relay the
   consoles' datagrams (`netplay/README.md`). Two and three consoles play the goomba test through it in
   Ares (`n64/tools/online_test.sh`, the room server run locally). The SummerCart64's side on the
-  console is written (`n64/src/link_sc64.c`, datagrams over USB; `make LINK=sc64`, in `build/n64-sc64`; it
-  builds, from sm64-splitscreen-online's, whose USB code wasn't tried on a console either). Still to do:
-  a console test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
+  console is `n64/src/link_sc64.c` (datagrams over USB; `make LINK=sc64`, in `build/n64-sc64`; from
+  sm64-splitscreen-online's). Tried on a console in December 2026: `n64/tools/console_test.sh` has a console and an Ares
+  instance play the `coop` test through their apps and the room server (the console hosting, or with
+  `CONSOLE_ROLE=join` joining), and the lobby, file select, star and saves agree. The console keeps its save: start
+  it from a blank one (`sc64deployer upload --save` of 2048 bytes of 0xFF), or the star's already taken and King
+  Bob-omb doesn't spawn. Ares's debug server stops for each FPU exception the game handles (S08, many in a long
+  run), which the app resumes. The console runs at full speed and Ares, with other Ares instances going, at about
+  half, so a console hosting leaves BOB before the guest collects the coin and `same coins` fails (host 0, guest 2:
+  the packet is level-scoped); with the console as the guest it passes. Still to do: level loads and throughput
+  on the console (the cartridge drops what it isn't read within a second), then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
