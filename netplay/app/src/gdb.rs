@@ -10,6 +10,9 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// The stop for a floating point exception (SIGFPE). The console's FPU leaves NaNs and denormals to
+/// software (n64/src/fpu.c, which the game does itself); Ares tells the debugger of each.
+const STOP_FPU: &str = "S08";
 
 #[derive(Debug)]
 pub enum GdbError {
@@ -148,7 +151,10 @@ impl Gdb {
         self.round_trips += 1;
         self.round_trip_total += self.last_round_trip;
         if let Some(stop) = self.stop.take() {
-            return Err(GdbError::Stopped(stop));
+            if stop != STOP_FPU {
+                return Err(GdbError::Stopped(stop));
+            }
+            self.resume()?;
         }
         Ok(replies)
     }
@@ -183,6 +189,44 @@ mod tests {
         assert_eq!(read_request(0xA0270000, 0x14), "ma0270000,14");
         assert_eq!(write_request(0xA0270008, &[0, 1, 0xAB]), "Ma0270008,3:0001ab");
         assert_eq!(packet("c"), b"$c#63");
+    }
+
+    /// A stand-in for Ares: answers the opening, then each batch with the replies in `script` (raw
+    /// packets), and records the requests it got.
+    fn fake_ares(script: Vec<&'static str>) -> (u16, std::thread::JoinHandle<Vec<u8>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = vec![];
+            let mut buf = [0u8; 256];
+            for reply in script {
+                let n = stream.read(&mut buf).unwrap();
+                got.extend_from_slice(&buf[..n]);
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+            stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            while let Ok(n @ 1..) = stream.read(&mut buf) {
+                got.extend_from_slice(&buf[..n]);
+            }
+            got
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn a_floating_point_stop_is_resumed() {
+        // Ares halts for each exception the game's FPU emulation handles: the stop arrives among the
+        // replies, and the game goes on after a 'c'. Any other stop is a reset.
+        let (port, ares) = fake_ares(vec!["+$OK#9a", "$S08#b3$00ff#00"]);
+        let mut gdb = Gdb::connect(port).unwrap();
+        let replies = gdb.batch(&[read_request(0xA0270000, 2)]).unwrap();
+        assert_eq!(replies, ["00ff"]);
+        drop(gdb);
+        assert!(String::from_utf8(ares.join().unwrap()).unwrap().ends_with("$c#63"));
+        let (port, _ares) = fake_ares(vec!["+$OK#9a", "$S10#b8$00ff#00"]);
+        let mut gdb = Gdb::connect(port).unwrap();
+        assert!(matches!(gdb.batch(&[read_request(0xA0270000, 2)]), Err(GdbError::Stopped(s)) if s == "S10"));
     }
 
     #[test]
