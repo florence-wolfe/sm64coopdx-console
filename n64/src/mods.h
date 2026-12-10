@@ -7,7 +7,8 @@
  * As a Lua mod has gGlobalSyncTable, network_send and mod_storage, a mod can have: values the host shares
  * (`shared`: each player's copy is the host's, sent when it changes and when someone joins), messages to the
  * host's copy of the mod (n64_mod_send_to_host, `on_message`), and storage on the console's EEPROM
- * (`storage`, read at boot, written by n64_mod_storage_save). */
+ * (`storage`, read at boot, written by n64_mod_storage_save). A mod with settings of its own has a panel,
+ * which the Mods panel opens. */
 #pragma once
 #include <stdbool.h>
 #include "types.h"
@@ -21,6 +22,8 @@ struct ModHooks {
 #undef SMLUA_EVENT_HOOK
 #undef OUTPUT
 
+struct DjuiBase;
+
 struct BuiltinMod {
     const char *name;
     const char *description;
@@ -31,6 +34,8 @@ struct BuiltinMod {
     u16 storageSize;
     /* on the host: a player's message (n64_mod_send_to_host), from its global index */
     void (*on_message)(u8 fromGlobalIndex, const u8 *data, u16 length);
+    const char *panelName;
+    void (*panel)(struct DjuiBase *caller);
 };
 
 /* Every console's, in the same order (n64/src/mods.c): which are on is the host's choice. */
@@ -45,3 +50,4 @@ void n64_mod_storage_save(const struct BuiltinMod *mod);
 
 extern const struct BuiltinMod gModFasterSwimming;
 extern const struct BuiltinMod gModPersonalStarCount;
+extern const struct BuiltinMod gModHorse;

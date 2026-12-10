@@ -33,6 +33,7 @@
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
 #include "mods.h"
+#include "mods/horse.h"
 #include "host_settings.h"
 #include "behavior_table.h"
 #include "pc/lua/smlua.h"
@@ -48,7 +49,8 @@ extern u32 gHeapUsed;
 #if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
-    || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus)
+    || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
+    || defined(N64_AUTOPLAY_DO_horse)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 
@@ -224,6 +226,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1500 /* its steps, the others' far into theirs */
 #elif defined(N64_AUTOPLAY_DO_menus)
 #define COURSE_FRAMES 1500 /* its steps */
+#elif defined(N64_AUTOPLAY_DO_horse)
+#define COURSE_FRAMES 2000 /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -990,6 +994,84 @@ static void menus_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* the HORSE word's first four letters, and its last four, as numbers */
+static s32 horse_word_part(u8 part) {
+    const char *word = n64_horse_word();
+    return (s32) ((u32) (u8) word[part * 4] << 24 | (u32) (u8) word[part * 4 + 1] << 16
+                  | (u32) (u8) word[part * 4 + 2] << 8 | (u8) word[part * 4 + 3]);
+}
+
+/* N64_AUTOPLAY_DO=horse (consoles linked, the host with HORSE on before anyone joins, in BOB): the host's
+ * HORSE Word panel (from the Mods panel) makes MARIO's first letter an N, which everyone gets; the host's
+ * Return to Menu, then its title and the file select's HORSE button: everyone in a game on HORSE's save,
+ * file A's (every cap switch pressed, no stars); then Return to Menu again, and everyone back on the save
+ * from before (the host's, its EEPROM's: a new one, no cap switch pressed), which none of it reached. */
+static void horse_steps(OSContPad *pad, u32 t) {
+    extern f32 sCursorPos[2]; /* src/menu/file_select.c */
+    static const struct { u16 from, to, button; const char *what; } sSteps[] = {
+        { 260, 263, START_BUTTON, "paused" },
+        { 300, 303, R_TRIG, "pause panel" },
+        { 330, 333, D_JPAD, "to Settings" },
+        { 350, 353, D_JPAD, "to Mods" },
+        { 370, 373, A_BUTTON, "mods panel" },
+        { 400, 403, D_JPAD, "to Personal Star Count" },
+        { 420, 423, D_JPAD, "to HORSE" },
+        { 440, 443, D_JPAD, "to HORSE Word" },
+        { 470, 473, A_BUTTON, "word panel" },
+        { 500, 503, R_JPAD, "first letter N" },
+        { 530, 533, B_BUTTON, "back to the mods panel" },
+        { 560, 563, B_BUTTON, "back to the pause panel" },
+        { 590, 593, START_BUTTON, "panels closed and unpaused" },
+        { 700, 703, START_BUTTON, "paused" },
+        { 740, 743, R_TRIG, "pause panel" },
+        { 770, 773, D_JPAD, "to Settings" },
+        { 790, 793, D_JPAD, "to Mods" },
+        { 810, 813, D_JPAD, "to Return to Menu" },
+        { 840, 843, A_BUTTON, "Return to Menu" },
+        { 1050, 1053, START_BUTTON, "past the title" },
+        { 1200, 1203, A_BUTTON, "HORSE" },
+        { 1500, 1503, START_BUTTON, "paused" },
+        { 1540, 1543, R_TRIG, "pause panel" },
+        { 1570, 1573, D_JPAD, "to Settings" },
+        { 1590, 1593, D_JPAD, "to Mods" },
+        { 1610, 1613, D_JPAD, "to Return to Menu" },
+        { 1640, 1643, A_BUTTON, "Return to Menu" },
+    };
+    u32 caps = SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP;
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    for (u32 i = 0; host && i < ARRAY_COUNT(sSteps); i++) {
+        if (t < sSteps[i].from || t >= sSteps[i].to) { continue; }
+        pad->button = sSteps[i].button;
+        if (t == sSteps[i].from) { printf("autoplay: horse: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
+    }
+    if (host && t >= 1180 && t < 1203) { /* on the HORSE button (check_clicked_button's place for it) */
+        sCursorPos[0] = 97;
+        sCursorPos[1] = -53;
+    }
+    if (t == 650) {
+        check_same("HORSE word's first letters", horse_word_part(0));
+        check_same("HORSE word's last letters", horse_word_part(1));
+        if (host) { check(strncmp(n64_horse_word(), "NARIO", 8) == 0, "its word NARIO", horse_word_part(0)); }
+    }
+    if (t == 1000) { check(n64_lobby_in_menus(), "back in the menus", gCurrLevelNum); }
+    if (t == 1450) {
+        check(!n64_lobby_in_menus(), "in HORSE's game", gCurrLevelNum);
+        check((save_file_get_flags() & caps) == caps, "on HORSE's save: every cap switch pressed", save_file_get_flags());
+        check(save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1) == 0, "on HORSE's save: no stars",
+              save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1));
+        check_same("file in HORSE's game", gCurrSaveFileNum);
+    }
+    if (t == 1850) {
+        check(n64_lobby_in_menus(), "back in the menus after HORSE", gCurrLevelNum);
+        check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE: no cap switch pressed",
+              save_file_get_flags());
+        check_same("file A's flags after HORSE", save_file_get_flags());
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
@@ -1190,6 +1272,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_menus
     if (t >= 240) { menus_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_horse
+    if (t >= 240) { horse_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_bubble
     /* (consoles linked, in a level without the water bomb's group 3, whose model coopdx's bubble is: RR) the
@@ -1416,6 +1501,9 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     host_before_joins(&gModPersonalStarCount, TRUE);
+#endif
+#ifdef N64_AUTOPLAY_DO_horse
+    host_before_joins(&gModHorse, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }

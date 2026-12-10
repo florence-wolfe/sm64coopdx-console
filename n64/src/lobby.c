@@ -24,6 +24,7 @@
 #include "game/save_file.h"
 #include "goddard/gd_main.h"
 #undef printf /* gd_main.h's: Goddard's own, which logs nothing */
+#include "mods/horse.h"
 #include "pc/debuglog.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
@@ -102,6 +103,7 @@ static void send_screen(u8 localIndex) {
 
 static void set_screen(u8 screen) {
     if (sScreen == screen) { return; }
+    if (sScreen == LOBBY_GAME) { n64_horse_end(); } /* a HORSE game's save goes with it */
     sScreen = screen;
     if (gNetworkType == NT_SERVER && network_player_any_connected()) { send_screen(0); }
 }
@@ -340,11 +342,16 @@ u8 n64_lobby_file_select_frame(f32 *cursor, s16 *x, s16 *y, bool canClick) {
  * when this one joined), and the host's save with it. */
 s16 n64_lobby_file_selected(s16 file) {
     if (!n64_lobby_watching()) {
+        if (file == N64_HORSE_FILE) { n64_horse_begin(); } /* its save, the one the start sends */
         if (file != 0) { send_press(LOBBY_PRESS_START, 0, 0, file); }
-        return file;
+        return file == N64_HORSE_FILE ? 1 : file;
     }
     if (sStartFile != 0) {
         file = sStartFile;
+        if (file == N64_HORSE_FILE) { /* a HORSE game, in file A's place */
+            n64_horse_begin();
+            file = 1;
+        }
         if (gOverrideEeprom != NULL) {
             memcpy(gOverrideEeprom, sStartSave, sizeof(sStartSave));
             save_file_load_all(TRUE);

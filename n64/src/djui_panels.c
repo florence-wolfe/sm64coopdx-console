@@ -112,6 +112,9 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         sModOn[i] = (gBuiltinModsEnabled >> i) & 1;
         djui_panel_host_only(&djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed)->base);
+        if (gBuiltinMods[i]->panel != NULL) {
+            djui_button_create(body, gBuiltinMods[i]->panelName, DJUI_BUTTON_STYLE_NORMAL, gBuiltinMods[i]->panel);
+        }
     }
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 

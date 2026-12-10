@@ -164,6 +164,11 @@ star 3 (its screenshots are to see).
 host's, from its pause panel, takes everyone back to the menus, where R opens everyone's pause panel and
 Resume closes it; then the host starts its file again, and everyone is back in a game on it. The Mario head
 starts `gGlobalTimer` again (`src/engine/level_script.c`), so the tests count the tour's frames themselves.
+`N64_AUTOPLAY_DO=horse` (in BOB, consoles linked) checks HORSE's start: the host has it on before anyone joins,
+makes MARIO's first letter an N in its HORSE Word panel, and everyone gets NARIO; the host's Return to Menu,
+then its file select's HORSE button: everyone in a game on file A on HORSE's save (every cap switch pressed,
+no stars); its Return to Menu again: everyone in the menus on the save from before (a new one's, no cap
+switch pressed), which none of it reached.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -265,7 +270,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   host's, sent when they change and to anyone joining, `PACKET_N64_MOD`), messages to the host's copy, and
   storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
   written by the 8-byte block, only those that changed). The player list shows coopdx's description column
-  (which only mods set) when a player has one, the names, locations and acts narrower to make room.
+  (which only mods set) when a player has one, the names, locations and acts narrower to make room. A mod
+  with settings of its own has a panel, which a button under its box in the Mods panel opens.
 - **Personal Star Count** (`n64/src/mods/personal_star_count.c`): sm64-splitscreen-online's whose stars for
   up to four: each save file remembers, by its players' names (up to 8), who first got each star. A console
   collecting a star tells the host, which gives it to that player's name if no one has it; the owners go
@@ -273,7 +279,14 @@ near a player would need coopdx's network spawning, so their ids agree between c
   player list shows each player's "Stars: N" (as grubshine's Lite Personal Starcount does) and the act
   selector the owner's head over each collected star's number. A file's stars from before the host first
   played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
-  file keeps the owners its place had.
+  file keeps the owners its place had. While the host isn't on its own save (HORSE's), it keeps no owners.
+- **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players; so far its word
+  and its game's start. The word is the host's (MARIO unless it picks another, up to 8 letters A to Z, a box
+  each in the Mods panel's HORSE Word), kept on its EEPROM and shared. With the mod on, the file select's
+  sound button is HORSE's: it starts a game for the room on a save of HORSE's own in file A's place, in
+  memory only (no stars, every cap switch pressed). The host makes it just before its start, which sends it
+  to the players as it sends its save for a file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the
+  host's save it had. Back in the menus each console's save from before comes back.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

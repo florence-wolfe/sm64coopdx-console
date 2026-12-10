@@ -5,7 +5,7 @@
  * on its EEPROM (the mod's storage), shared with its players for the file it plays. A console collecting a
  * star tells the host, which gives it to that player's name if no one has it yet. A file's stars from before
  * the host first played it are the host's; starting a file that doesn't exist (new, or erased) forgets its
- * owners. */
+ * owners. The host's owners are its own saves': on another (HORSE's, n64/src/mods/horse.c) it keeps none. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +37,8 @@ struct FileOwners {
 
 static struct FileOwners sStorage[NUM_SAVE_FILES]; /* the console's own files' */
 static struct FileOwners sShared;                  /* the host's, for the file played */
+
+extern u8 *gOverrideEeprom; /* the save in use when it isn't the console's own (n64/src/net.c) */
 
 static u8 owner_of(const struct FileOwners *f, u16 slot) {
     return (f->owners[slot / 2] >> (slot % 2 * 4)) & 0xF;
@@ -107,7 +109,7 @@ static void host_update(s32 file) {
 static bool update(void) {
     s32 file = current_file();
     if (file < 0) { return false; }
-    if (gNetworkType != NT_CLIENT) { host_update(file); }
+    if (gNetworkType != NT_CLIENT && gOverrideEeprom == NULL) { host_update(file); }
     u16 counts[NAMES + 1] = { 0 }; /* by owner */
     for (u16 course = 0; course < SLOTS / 7; course++) {
         u8 flags = save_file_get_star_flags(file, course - 1);
@@ -143,7 +145,7 @@ static bool on_interact(struct MarioState *m, struct Object *obj, u32 interactTy
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     s32 file = current_file();
     struct NetworkPlayer *np = network_player_from_global_index(fromGlobalIndex);
-    if (file < 0 || np == NULL || length != 1 || data[0] >= SLOTS) { return; }
+    if (file < 0 || np == NULL || length != 1 || data[0] >= SLOTS || gOverrideEeprom != NULL) { return; }
     struct FileOwners *f = &sStorage[file];
     if (owner_of(f, data[0]) != 0) { return; }
     s32 i = name_index(f, file, np->name, TRUE);

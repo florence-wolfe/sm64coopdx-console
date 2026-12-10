@@ -23,6 +23,7 @@
 #include "menu/ingame_text.h"
 #ifdef TARGET_N64
 #include "n64/src/lobby.h"
+#include "n64/src/mods/horse.h"
 #endif
 
 #include "eu_translation.h"
@@ -1482,6 +1483,12 @@ void check_main_menu_clicked_buttons(void) {
                 render_erase_menu_buttons(sMainMenuButtons[MENU_BUTTON_ERASE]);
                 break;
             case MENU_BUTTON_SOUND_MODE:
+#ifdef TARGET_N64 // with HORSE on, its button: a game, started as a file's
+                if (n64_horse_button()) {
+                    play_sound(SAVE_FILE_SOUND, gGlobalSoundSource);
+                    break;
+                }
+#endif
                 play_sound(SOUND_MENU_CAMERA_ZOOM_IN, gGlobalSoundSource);
 #ifdef VERSION_SH
                 queue_rumble_data(5, 80);
@@ -1593,6 +1600,12 @@ void bhv_menu_button_manager_loop(void) {
             break;
 
         case MENU_BUTTON_SOUND_MODE:
+#ifdef TARGET_N64
+            if (n64_horse_button()) {
+                load_main_menu_save_file(sMainMenuButtons[MENU_BUTTON_SOUND_MODE], N64_HORSE_FILE);
+                break;
+            }
+#endif
             check_sound_mode_menu_clicked_buttons(sMainMenuButtons[MENU_BUTTON_SOUND_MODE]);
             break;
 
@@ -1873,10 +1886,15 @@ void print_main_menu_strings(void) {
     print_generic_string(SCORE_X, 39, textScore);
     print_generic_string(COPY_X, 39, textCopy);
     print_generic_string(ERASE_X, 39, textErase);
-#ifndef VERSION_JP
-    sSoundTextX = get_str_x_pos_from_center(254, textSoundModes[sSoundMode], 10.0f);
+    u8 *soundText = textSoundModes[sSoundMode];
+#ifdef TARGET_N64
+    static u8 sTextHorse[] = { 0x11, 0x18, 0x1B, 0x1C, 0x0E, 0xFF }; /* the game's text: A to Z from 0x0A */
+    if (n64_horse_button()) { soundText = sTextHorse; }
 #endif
-    print_generic_string(SOUNDMODE_X1, 39, textSoundModes[sSoundMode]);
+#ifndef VERSION_JP
+    sSoundTextX = get_str_x_pos_from_center(254, soundText, 10.0f);
+#endif
+    print_generic_string(SOUNDMODE_X1, 39, soundText);
     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
 #endif
     // Print file names
