@@ -25,6 +25,7 @@
 #include "game/interaction.h"
 #include "game/mario.h"
 #include "game/moving_texture.h"
+#include "engine/behavior_script.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/level_info.h"
@@ -45,10 +46,10 @@
 #include "n64/src/mods.h"
 #include "horse.h"
 
-#define OVER_FRAMES 150     /* the winner's message, before the room goes back to the menus */
+#define OVER_FRAMES 90      /* the winner's message (three seconds), before the room goes back to the menus */
 #define MESSAGE_FRAMES 120  /* a run's result's message */
 
-enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, MSG_AREA };
+enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, MSG_AREA, MSG_VOTE, MSG_PAUSE };
 #define TIME_FRAMES 15 /* how often a runner sends its time, for the others' timers */
 
 static char sStorage[WORD_MAX] = "MARIO"; /* the host's word, on its EEPROM */
@@ -236,7 +237,48 @@ static void start_run(u8 runner) {
     sShared.runTiming = FALSE;
     sShared.runTime = 0;
     sShared.runArea = sShared.runNode = 0;
+    sShared.runPaused = FALSE;
     sShared.turn++;
+}
+
+static u8 count_bits(u8 bits) {
+    u8 n = 0;
+    for (; bits != 0; bits &= bits - 1) { n++; }
+    return n;
+}
+
+/* The warm-up's star (sm64-splitscreen-online's): one of the 15 courses' six act stars at random, as its act
+ * loads and with the course's usual setting, but not the one just vetoed; everyone in votes on it. */
+static void start_vote(void) {
+    u8 course, star;
+    do {
+        course = COURSE_MIN + random_u16() % COURSE_STAGES_MAX;
+        star = random_u16() % 6;
+    } while (sShared.phase == PHASE_VOTE && course == sShared.course && star == sShared.star);
+    sShared.phase = PHASE_VOTE;
+    sShared.warmup = TRUE;
+    sShared.course = course;
+    sShared.star = star;
+    sShared.act = star_act(star);
+    sShared.setting = default_setting(course);
+    sShared.then = 0;
+    sShared.accepts = sShared.vetoes = 0;
+    sShared.turn++;
+}
+
+/* the warm-up's fastest in (a tie, or no one getting it: one of them at random), who sets the first star */
+static u8 warm_fastest(void) {
+    u8 tied[MAX_PLAYERS], n = 0;
+    u16 best = WARM_NONE;
+    for (u8 i = 0; i < MAX_PLAYERS; i++) {
+        if (!is_in(i)) { continue; }
+        if (sShared.warmTimes[i] < best) {
+            best = sShared.warmTimes[i];
+            n = 0;
+        }
+        if (sShared.warmTimes[i] == best) { tied[n++] = i; }
+    }
+    return n != 0 ? tied[random_u16() % n] : next_in(MAX_PLAYERS - 1);
 }
 
 static void game_over(void) {
@@ -256,8 +298,12 @@ static void host_result(bool ok, u16 time) {
     sShared.lastOk = ok;
     sShared.lastTime = time;
     sShared.runTiming = FALSE;
+    sShared.runPaused = FALSE;
     sShared.runTime = time;
-    if (r == sShared.setter) {
+    if (sShared.warmup) { /* no letters: its time, for who sets first */
+        sShared.warmTimes[r] = ok ? time : WARM_NONE;
+        sShared.ran |= 1 << r;
+    } else if (r == sShared.setter) {
         if (ok) {
             sShared.setTime = sShared.bestTime = time;
             sShared.best = r;
@@ -280,6 +326,17 @@ static void host_next(void) {
     u8 r = sShared.runner;
     if (count_in() <= 1) {
         game_over();
+        return;
+    }
+    if (sShared.warmup) { /* the warm-up's runs, in the players' order; then the fastest sets the first star */
+        for (u8 i = 0; i < MAX_PLAYERS; i++) {
+            if (is_in(i) && !((sShared.ran >> i) & 1)) {
+                start_run(i);
+                return;
+            }
+        }
+        sShared.warmup = FALSE;
+        start_pick(warm_fastest());
         return;
     }
     if (r == sShared.setter && !sShared.lastOk) { /* no star set: the next player sets one */
@@ -314,6 +371,19 @@ static void host_update(void) {
         } else if (!sReturning && can_warp()) {
             sReturning = TRUE;
             n64_lobby_return_to_menus();
+        }
+        return;
+    }
+    if (sShared.phase == PHASE_VOTE) { /* a majority of those in accepts the star; half or more vetoing, another */
+        u8 n = count_in(), accepts = count_bits(sShared.accepts & sShared.in);
+        if (n <= 1) {
+            game_over();
+        } else if (accepts * 2 > n) {
+            sShared.ran = 0;
+            for (u8 i = 0; i < MAX_PLAYERS; i++) { sShared.warmTimes[i] = WARM_NONE; }
+            start_run(next_in(MAX_PLAYERS - 1));
+        } else if (count_bits(sShared.vetoes & sShared.in) * 2 >= n) {
+            start_vote();
         }
         return;
     }
@@ -352,7 +422,8 @@ static void host_update(void) {
     }
 }
 
-/* a setter's choice so far or its pick, a runner's Start, its warps, its result or its being done */
+/* a vote on the warm-up's star, a setter's choice so far or its pick, a runner's Start, its warps, its result or
+ * its being done */
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     if (length < 2 || data[1] != sShared.turn) { return; } /* for a turn that's over */
     /* a choice: course, star, act, setting and second star, each as its course has them */
@@ -364,7 +435,11 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
                 && (main && data[3] == STAR_100_COINS ? data[6] <= 6 : data[6] == 0);
     bool setter = sShared.phase == PHASE_PICK && fromGlobalIndex == sShared.setter;
     bool runner = sShared.phase == PHASE_RUN && fromGlobalIndex == sShared.runner;
-    if (data[0] == MSG_CHOICE && setter && star) {
+    if (data[0] == MSG_VOTE && length == 3 && sShared.phase == PHASE_VOTE && is_in(fromGlobalIndex)) {
+        u8 bit = 1 << fromGlobalIndex; /* a player's last vote counts */
+        sShared.accepts = data[2] ? sShared.accepts | bit : sShared.accepts & ~bit;
+        sShared.vetoes = data[2] ? sShared.vetoes & ~bit : sShared.vetoes | bit;
+    } else if (data[0] == MSG_CHOICE && setter && star) {
         sShared.pickCourse = data[2];
         sShared.pickStar = data[3];
         sShared.pickAct = data[4];
@@ -387,6 +462,8 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
                && data[2] < MAX_AREAS) {
         sShared.runArea = data[2];
         sShared.runNode = data[3];
+    } else if (data[0] == MSG_PAUSE && length == 3 && runner && sShared.stage == STAGE_GO) {
+        sShared.runPaused = data[2] != 0;
     } else if (data[0] == MSG_TIME && length == 4 && runner && sShared.stage == STAGE_GO) {
         sShared.runTiming = TRUE;
         sShared.runTime = data[2] << 8 | data[3];
@@ -403,6 +480,7 @@ static bool sRunnerSeen;
 static u8 sFollowFrames;    /* after following the runner into another area, the camera to be put on it */
 static bool sTiming, sReported, sDone;
 static bool sGot100; /* the run's 100 coins' star, before its second */
+static bool sSentPaused; /* the run paused, as this console's runner last told the host */
 static u16 sTime;
 static u8 sMessageFrames, sResults;
 static void shown_time_update(void);
@@ -410,6 +488,7 @@ static void shown_time_update(void);
 s32 n64_horse_run_time(void) {
     return sTiming ? sTime : -1;
 }
+
 
 bool n64_horse_playing(void) {
     return sPlaying;
@@ -657,7 +736,9 @@ static void ready_panel_create(bool runner) {
         for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
     }
     star_text(star, sizeof(star), sShared.course, sShared.star, sShared.act, sShared.then, TRUE);
-    if (sShared.runner != sShared.setter) {
+    if (sShared.warmup) {
+        snprintf(sText, sizeof(sText), "%s: %s\n\nthe warm-up", sCourseShort[sShared.course - COURSE_MIN], star);
+    } else if (sShared.runner != sShared.setter) {
         format_hud_time(time, sizeof(time), sShared.setTime);
         snprintf(sText, sizeof(sText), "%s\n\nto beat %s", star, time);
     } else {
@@ -680,6 +761,70 @@ static void ready_panel_create(bool runner) {
 }
 
 #define FOLLOW_FRAMES 30
+/* The vote panel, everyone's while the warm-up's star is up: the star, the votes so far, and Accept and Veto
+ * for those in (a player's last vote counts). Closed (B), it stays closed a while, as the pick panel. */
+static bool sVoteOpen, sVoteVoter;
+static u8 sVoteClosedFrames;
+static u32 sVoteShown; /* what its text shows: the star and the votes */
+static struct DjuiText *sVoteText;
+static bool sVoteRenew; /* another star up: the panel opened again, Accept selected as it opens */
+
+static void vote(bool accept) {
+    u8 data[3] = { MSG_VOTE, sShared.turn, accept };
+    send(data, sizeof(data));
+}
+
+static void vote_accept(UNUSED struct DjuiBase *caller) {
+    vote(TRUE);
+}
+
+static void vote_veto(UNUSED struct DjuiBase *caller) {
+    vote(FALSE);
+}
+
+static void vote_destroy(UNUSED struct DjuiBase *caller) {
+    if (sShared.phase == PHASE_VOTE && !sVoteRenew) { sVoteClosedFrames = PICK_CLOSED_FRAMES; }
+    sVoteOpen = sVoteRenew = FALSE;
+}
+
+static void vote_show(void) {
+    u32 shown = sShared.course | sShared.star << 8 | (u32) sShared.accepts << 16 | (u32) sShared.vetoes << 24;
+    if (shown == sVoteShown) { return; }
+    /* another star: the panel again (player_update), its Accept selected as it opens, not the last vote's
+     * button, which A held through the stars would press for each */
+    if (sVoteShown != 0xFFFFFFFF && (shown & 0xFFFF) != (sVoteShown & 0xFFFF)) {
+        sVoteRenew = TRUE;
+        return;
+    }
+    sVoteShown = shown;
+    char name[64], text[160];
+    format_star(name, sizeof(name), sShared.course, sShared.star, FALSE);
+    snprintf(text, sizeof(text), "%s: %s\n\naccepted by %u, vetoed by %u, of %u", sCourseShort[sShared.course - COURSE_MIN],
+             name, count_bits(sShared.accepts & sShared.in), count_bits(sShared.vetoes & sShared.in), count_in());
+    djui_text_set_text(sVoteText, text);
+}
+
+static void vote_panel_create(bool voter) {
+    struct DjuiThreePanel *panel = djui_panel_menu_create("WARM-UP STAR", false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    sVoteText = djui_text_create(body, "");
+    djui_base_set_size_type(&sVoteText->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+    djui_base_set_size(&sVoteText->base, 1.0f, 128);
+    djui_base_set_color(&sVoteText->base, 220, 220, 220, 255);
+    djui_text_set_alignment(sVoteText, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    struct DjuiButton *accept = djui_button_create(body, "Accept", DJUI_BUTTON_STYLE_NORMAL, vote_accept);
+    struct DjuiButton *veto = djui_button_create(body, "Veto", DJUI_BUTTON_STYLE_NORMAL, vote_veto);
+    djui_base_set_enabled(&accept->base, voter);
+    djui_base_set_enabled(&veto->base, voter);
+    struct DjuiPanel *p = djui_panel_add(NULL, panel, voter ? &accept->base : NULL);
+    if (p) { p->on_panel_destroy = vote_destroy; }
+    gInteractableOverridePad = true;
+    sVoteOpen = TRUE;
+    sVoteVoter = voter;
+    sVoteShown = 0xFFFFFFFF;
+    vote_show();
+}
+
 static void player_update(void) {
     struct MarioState *m = &gMarioStates[0];
     static u16 sPickButtons;
@@ -687,9 +832,11 @@ static void player_update(void) {
     bool setting = picking && sShared.setter == me();
     bool readying = sShared.phase == PHASE_RUN && sShared.stage == STAGE_READY;
     bool myRun = readying && sShared.runner == me();
+    bool voting = sShared.phase == PHASE_VOTE;
     if (sPickOpen && (!picking || sPickSetter != setting)) { djui_panel_shutdown(); }
     if (sReadyOpen && (!readying || sReadyRunner != myRun)) { djui_panel_shutdown(); }
-    if ((sPickOpen || sReadyOpen) && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
+    if (sVoteOpen && (!voting || sVoteVoter != is_in(me()) || sVoteRenew)) { djui_panel_shutdown(); }
+    if ((sPickOpen || sReadyOpen || sVoteOpen) && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
         djui_panel_shutdown(); /* B: a root panel's back only closes the pause panel (djui_panel_back) */
     }
     sPickButtons = gInteractablePad.button;
@@ -698,6 +845,11 @@ static void player_update(void) {
         pick_panel_create(setting); /* not while paused (can_warp) */
     }
     if (sPickOpen && !sPickSetter) { pick_follow(); }
+    if (sVoteClosedFrames != 0) { sVoteClosedFrames--; }
+    if (voting && !sVoteOpen && sVoteClosedFrames == 0 && in_hub() && can_warp() && !djui_panel_is_active()) {
+        vote_panel_create(is_in(me()));
+    }
+    if (sVoteOpen) { vote_show(); }
     if (sReadyClosedFrames != 0) { sReadyClosedFrames--; }
     if (readying && !sReadyOpen && sReadyClosedFrames == 0 && sReadyTurn != sShared.turn && in_hub() && can_warp()
         && !djui_panel_is_active()) {
@@ -717,7 +869,7 @@ static void player_update(void) {
         if (sEnterTurn != sShared.turn) { /* into the course, everyone at once */
             if (sShared.stage == STAGE_GO && can_warp()) {
                 sEnterTurn = sShared.turn;
-                sTiming = sReported = sDone = sGot100 = FALSE;
+                sTiming = sReported = sDone = sGot100 = sSentPaused = FALSE;
                 gCurrActNum = sShared.act;
                 warp(level, apply_setting(), 0x0A);
             }
@@ -730,9 +882,15 @@ static void player_update(void) {
                     sTime = 0;
                     m->health = 0x880;
                     send_time();
-                } else if (sTiming && sTime != 0xFFFF) {
-                    sTime++;
+                } else if (sTiming && sTime != 0xFFFF && sCurrPlayMode != PLAY_MODE_PAUSED) {
+                    sTime++; /* not while paused, as the game's own course timer: some tricks buffer inputs in a pause */
                     if (sTime % TIME_FRAMES == 0) { send_time(); }
+                }
+                bool paused = sTiming && sCurrPlayMode == PLAY_MODE_PAUSED;
+                if (paused != sSentPaused) { /* the others' notice that the run's paused */
+                    u8 data[3] = { MSG_PAUSE, sShared.turn, paused };
+                    send(data, sizeof(data));
+                    sSentPaused = paused;
                 }
                 if (sReported && !sDone && can_warp()) { done(); } /* its star's dance over */
             } else {
@@ -766,6 +924,9 @@ static bool update(void) {
         host_update();
     }
     setup_update();
+    if (!sPlaying && gNetworkType == NT_CLIENT && sShared.phase != PHASE_NONE && !n64_lobby_in_menus()) {
+        n64_horse_begin(); /* joined a game under way: watching it, out of its turns (in), until the next game's */
+    }
     if (sPlaying && n64_lobby_in_menus() == FALSE) { player_update(); }
     if (sPlaying) {
         shown_time_update();
@@ -930,10 +1091,14 @@ static void shown_time_update(void) {
         sShownTime = sShared.runTime; /* the run's final, or none yet */
     } else if (!sWasTiming || sShared.runTime != sSent) {
         sShownTime = sSent = sShared.runTime;
-    } else if (sShownTime != 0xFFFF) {
-        sShownTime++;
+    } else if (sShownTime != 0xFFFF && sShownTime < sSent + TIME_FRAMES) {
+        sShownTime++; /* on, but not past the runner's next time: a paused runner's stops, and sends none */
     }
     sWasTiming = sShared.runTiming;
+}
+
+s32 n64_horse_shown_time(void) {
+    return sShownTime;
 }
 
 /* a line of the game's text, centered on a translucent box at the top */
@@ -983,8 +1148,11 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
         snprintf(line, sizeof(line), sShared.lastOk ? "%s got it in %s" : "%s didn't get it",
                  name_of(sShared.lastRunner), time);
         hud_message(line);
+    } else if (run && sShared.runPaused && sShared.runner != me()) { /* the runner's pause, which only it sees */
+        snprintf(line, sizeof(line), "%s paused", name_of(sShared.runner));
+        hud_message(line);
     }
-    if (run && sShared.runner != sShared.setter) { hud_to_beat(); }
+    if (run && !sShared.warmup && sShared.runner != sShared.setter) { hud_to_beat(); }
 
     /* the HUD font's labels, drawn now (render_text_labels: the game's own for this frame are drawn) */
     bool running = run && sShared.runner == me() && sTiming;
@@ -1141,7 +1309,7 @@ void n64_horse_begin(void) {
         sShared.pickAct = star_act(0);
         sShared.pickSetting = default_setting(COURSE_MIN);
         sShared.pickThen = 0;
-        start_pick(me());
+        start_vote();
     } else if (gOverrideEeprom != NULL) {
         memcpy(sHostSave, gOverrideEeprom, sizeof(sHostSave));
     }
@@ -1156,7 +1324,7 @@ void n64_horse_begin(void) {
 void n64_horse_end(void) {
     if (!sPlaying) { return; }
     sPlaying = FALSE;
-    if (sPickOpen || sReadyOpen) { djui_panel_shutdown(); }
+    if (sPickOpen || sReadyOpen || sVoteOpen) { djui_panel_shutdown(); }
     if (gNetworkType != NT_CLIENT) { sShared.phase = PHASE_NONE; }
     for (u8 i = 0; i < MAX_PLAYERS; i++) {
         network_player_set_description(&gNetworkPlayers[i], NULL, 0, 0, 0, 0);

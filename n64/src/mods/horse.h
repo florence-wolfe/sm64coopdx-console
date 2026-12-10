@@ -14,7 +14,7 @@
 #define STAR_100_COINS 6
 #define STAR_ROUTE 7            /* a Bowser course's route: to its pipe, without the star */
 
-enum HorsePhase { PHASE_NONE, PHASE_PICK, PHASE_RUN, PHASE_OVER };
+enum HorsePhase { PHASE_NONE, PHASE_PICK, PHASE_RUN, PHASE_OVER, PHASE_VOTE /* on the warm-up's star */ };
 /* a run's: everyone out of its course (it loads fresh), its runner getting ready (its Start), everyone into
  * it, its star's dance or the runner's death, everyone out again */
 enum HorseStage { STAGE_WAIT, STAGE_READY, STAGE_GO, STAGE_END, STAGE_LEAVE };
@@ -39,17 +39,24 @@ struct HorseShared {
     u8 results;                /* the runs over so far: a new one's message shows a while */
     u8 lastRunner, lastOk;     /* the last run, for its message */
     u8 runTiming;              /* the runner's run timed so far (runTime, sent every half second) */
+    u8 runPaused;              /* the runner's game paused (its clock stopped): the others' notice */
     u8 runArea, runNode;       /* the runner's last warp in its course: its area and the node it came in by (0: none
                                   yet), for its watchers to follow */
     u16 runTime;
     u16 setTime, bestTime, lastTime; /* frames */
+    u8 warmup;                 /* the warm-up: its star voted on (PHASE_VOTE), then everyone's run of it */
+    u8 accepts, vetoes;        /* the votes on the warm-up's star, a bit each by global index */
+    u16 warmTimes[MAX_PLAYERS]; /* the warm-up's runs' times (WARM_NONE: not got) */
 };
+#define WARM_NONE 0xFFFF
 
 const struct HorseShared *n64_horse_shared(void);
 /* in a HORSE game: its players' moves between courses aren't a player list's popups (network_player.c) */
 bool n64_horse_playing(void);
 /* this console's run's time so far, in frames, or -1 when it isn't timing one */
 s32 n64_horse_run_time(void);
+/* the run's time a console shows: the runner's last sent, counted on (frames; tests') */
+s32 n64_horse_shown_time(void);
 
 /* the host's word: A to Z, not terminated at its full length (8) */
 const char *n64_horse_word(void);

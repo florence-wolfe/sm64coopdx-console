@@ -10,6 +10,7 @@ enum LobbyPress { LOBBY_PRESS_CLICK, LOBBY_PRESS_COIN_MODE, LOBBY_PRESS_START, L
 bool n64_lobby_watching(void);
 bool n64_lobby_in_menus(void);
 bool n64_lobby_in_file_select(void);
+bool n64_lobby_host_in_game(void);     /* a player's: the host in a game, as its last screen message had it */
 s32 n64_lobby_title(s32 ret);
 OSContPad *n64_lobby_head_pad(OSContPad *own);
 void n64_lobby_return_to_menus(void);

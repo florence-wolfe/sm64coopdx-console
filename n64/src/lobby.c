@@ -86,6 +86,11 @@ bool n64_lobby_in_menus(void) {
     return sScreen != LOBBY_GAME;
 }
 
+/* a player's: the host in a game, as its last screen message had it */
+bool n64_lobby_host_in_game(void) {
+    return n64_lobby_watching() && sHostScreen == LOBBY_GAME;
+}
+
 bool n64_lobby_in_file_select(void) {
     return sScreen == LOBBY_FILE_SELECT;
 }
