@@ -1314,31 +1314,39 @@ s32 load_mario_head(void (*aniFn)(struct ObjAnimator *)) {
 
     f32 color[3];
     void get_player_color(u8 index, u8 part, f32 *out);
+#ifdef TARGET_N64
+    s32 player_color_is_mario_default(u8 index, u8 part);
+#endif
 
     struct ObjGroup *mtls = (struct ObjGroup *) d_use_obj("N224l"); // DYNOBJ_MARIO_FACE_MTL_GROUP
     for (struct ListNode *n = mtls->firstMember; n; n = n->next) {
         struct ObjMaterial *m = (struct ObjMaterial *)n->obj;
+        u8 part;
 
         switch (m->id) {
             // skin color
             case 1:
-                get_player_color(0, 5, color);
+                part = 5;
                 break;
 
             // hair color
             case 5:
-                get_player_color(0, 4, color);
+                part = 4;
                 break;
 
             // cap color
             case 7:
-                get_player_color(0, 6, color);
+                part = 6;
                 break;
 
             // skip this part
             default:
                 continue;
         }
+#ifdef TARGET_N64
+        if (player_color_is_mario_default(0, part)) { continue; } // the head's own colour, vanilla's
+#endif
+        get_player_color(0, part, color);
         m->Ka = (struct GdColour) { color[0], color[1], color[2] };
         m->Kd = (struct GdColour) { color[0], color[1], color[2] };
     }

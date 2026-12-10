@@ -225,7 +225,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
   then; `src/engine/level_script.c`), not from the heap of 1.1 MB, and its display list comes as a
-  physical address, which `PHYSICAL_TO_VIRTUAL` takes back as vanilla's does (`include/macros.h`). No demo
+  physical address, which `PHYSICAL_TO_VIRTUAL` takes back as vanilla's does (`include/macros.h`). The
+  head's skin, hair and cap are the player's palette's, as coopdx has them, but a part with Mario's default
+  color keeps the head's own, vanilla's (his model's are lighter and yellower). No demo
   on the title (it would take a room into a course); the file select's cursor starts on the file being
   played, as vanilla's (coopdx centers it).
 - **Lobby** (`n64/src/lobby.c`): a game's host uses the menus as it would alone, and its players watch.

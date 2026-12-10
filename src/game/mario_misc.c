@@ -845,6 +845,15 @@ void get_player_color(u8 index, u8 part, f32 *out) {
     out[2] = palette->parts[part][2] / 255.0f;
 }
 
+#ifdef TARGET_N64
+/* The palette's colors are Mario's model's: his default ones are lighter than the Mario head's own
+ * (src/goddard/dynlists/dynlist_mario_face.c), which the head keeps for them, as vanilla has it. */
+s32 player_color_is_mario_default(u8 index, u8 part) {
+    return memcmp(gNetworkPlayers[index].overridePalette.parts[part], DEFAULT_MARIO_PALETTE.parts[part],
+                  sizeof(Color)) == 0;
+}
+#endif
+
 static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
 #ifdef TARGET_N64
     /* The console's Fast3D has no light slots past the second and no command to copy lights, so the
