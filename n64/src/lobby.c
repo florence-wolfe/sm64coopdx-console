@@ -86,6 +86,10 @@ bool n64_lobby_in_menus(void) {
     return sScreen != LOBBY_GAME;
 }
 
+bool n64_lobby_in_file_select(void) {
+    return sScreen == LOBBY_FILE_SELECT;
+}
+
 static void send_screen(u8 localIndex) {
     struct Packet p = { 0 };
     u8 message = MSG_SCREEN;

@@ -1400,6 +1400,13 @@ void check_main_menu_clicked_buttons(void) {
         // is not grouped with the IDs of the other submenus.
         if (sMainMenuButtons[MENU_BUTTON_SOUND_MODE] && check_clicked_button(sMainMenuButtons[MENU_BUTTON_SOUND_MODE]->oPosX,
                                 sMainMenuButtons[MENU_BUTTON_SOUND_MODE]->oPosY, 200.0f) == TRUE) {
+#ifdef TARGET_N64 // with HORSE on, its button: its setup, whose start is a game's, started as a file's
+            if (n64_horse_button()) {
+                play_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource);
+                n64_horse_setup();
+                return;
+            }
+#endif
             sMainMenuButtons[MENU_BUTTON_SOUND_MODE]->oMenuButtonState = MENU_BUTTON_STATE_GROWING;
             sSelectedButtonID = MENU_BUTTON_SOUND_MODE;
         } else {
@@ -1483,12 +1490,6 @@ void check_main_menu_clicked_buttons(void) {
                 render_erase_menu_buttons(sMainMenuButtons[MENU_BUTTON_ERASE]);
                 break;
             case MENU_BUTTON_SOUND_MODE:
-#ifdef TARGET_N64 // with HORSE on, its button: a game, started as a file's
-                if (n64_horse_button()) {
-                    play_sound(SAVE_FILE_SOUND, gGlobalSoundSource);
-                    break;
-                }
-#endif
                 play_sound(SOUND_MENU_CAMERA_ZOOM_IN, gGlobalSoundSource);
 #ifdef VERSION_SH
                 queue_rumble_data(5, 80);
@@ -1600,12 +1601,6 @@ void bhv_menu_button_manager_loop(void) {
             break;
 
         case MENU_BUTTON_SOUND_MODE:
-#ifdef TARGET_N64
-            if (n64_horse_button()) {
-                load_main_menu_save_file(sMainMenuButtons[MENU_BUTTON_SOUND_MODE], N64_HORSE_FILE);
-                break;
-            }
-#endif
             check_sound_mode_menu_clicked_buttons(sMainMenuButtons[MENU_BUTTON_SOUND_MODE]);
             break;
 
@@ -2979,6 +2974,14 @@ s32 lvl_init_menu_values_and_cursor_pos(UNUSED s32 arg, UNUSED s32 unused) {
  * When a save file is selected, it returns fileNum value
  * defined in load_main_menu_save_file.
  */
+#ifdef TARGET_N64
+/* a game started from elsewhere than a file's button: HORSE's setup (n64/src/mods/horse.c) */
+void n64_file_select_start(s16 file) {
+    play_sound(SOUND_MENU_STAR_SOUND_OKEY_DOKEY, gGlobalSoundSource); /* a file's (SAVE_FILE_SOUND, US) */
+    sSelectedFileNum = file;
+}
+#endif
+
 s32 lvl_update_obj_and_load_file_selected(UNUSED s32 arg, UNUSED s32 unused) {
     area_update_objects();
 #ifdef TARGET_N64

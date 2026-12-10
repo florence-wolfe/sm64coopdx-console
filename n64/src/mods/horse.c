@@ -3,8 +3,8 @@
  * or who doesn't get it, earns a letter of the word, and the round's fastest sets the next star. The word's
  * letters (MARIO's five unless the host picks another word) put a player out; the last one in wins.
  * With the mod on, the file select's sound button is HORSE's, which takes the room into a game on a save of
- * its own, in file A's place in memory only (no stars, every cap switch pressed), dropped when the room is
- * back in the menus. The game is the host's: it keeps the turns (its shared values), the setter's pick and
+ * its own, in file A's place in memory only (120 stars, every cap switch pressed, every door open: no course
+ * intros nor most dialogs), dropped when the room is back in the menus. The game is the host's: it keeps the turns (its shared values), the setter's pick and
  * each run's result come to it as messages. A run goes straight into the star's act (no act selector) and
  * is timed from when the course has loaded to the star's grab; another star, a death or leaving the course
  * fails it. Everyone sees the setter's pick panel, and watches the runs: a run's course loads fresh for it (its
@@ -24,13 +24,16 @@
 #include "game/camera.h"
 #include "game/interaction.h"
 #include "game/mario.h"
+#include "game/moving_texture.h"
 #include "game/object_helpers.h"
+#include "game/object_list_processor.h"
 #include "game/level_info.h"
 #include "game/level_update.h"
 #include "game/ingame_menu.h"
 #include "game/print.h"
 #include "game/save_file.h"
 #include "game/segment2.h"
+#include "menu/file_select.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_hud_utils.h"
 #include "pc/djui/djui_panel.h"
@@ -93,6 +96,59 @@ static void format_star(char *out, size_t size, u8 course, u8 star) {
     } else {
         snprintf(out, size, "%s", get_star_name(course, star + 1));
     }
+}
+
+/* What entering a course through its painting sets, which the setter sets instead (sm64-splitscreen-online's):
+ * applied on every console before its warp into the run's course (apply_setting). */
+struct CourseSetting {
+    u8 course, count, initial;
+    char *name;
+    char *values[4];
+};
+static const struct CourseSetting sCourseSettings[] = {
+    { COURSE_TTC, 4, 3, "Clock", { "Slow", "Fast", "Random", "Stopped" } }, /* gTTCSpeedSetting's values */
+    { COURSE_WDW, 3, 0, "Water", { "Low", "Middle", "High" } },
+    { COURSE_THI, 2, 0, "Island", { "Huge", "Tiny" } },
+    { COURSE_DDD, 2, 0, "Sub", { "Yes", "No" } },
+};
+#define COURSE_SETTINGS (sizeof(sCourseSettings) / sizeof(sCourseSettings[0]))
+#define THI_TINY 1   /* the tiny island's painting leads to area 2 */
+#define DDD_NO_SUB 1
+/* WDW's water: low below 1382.4, high from 1600 (moving_texture.c's geo_wdw_set_initial_water_level) */
+static const f32 sWdwEntryHeights[] = { 0.0f, 1500.0f, 2000.0f };
+
+static s32 course_setting(u8 course) {
+    for (u32 i = 0; i < COURSE_SETTINGS; i++) {
+        if (sCourseSettings[i].course == course) { return i; }
+    }
+    return -1;
+}
+
+/* the act a star loads its course as unless the setter changes it: its own (act 1 for the 100 coins) */
+static u8 star_act(u8 star) {
+    return star < 6 ? star + 1 : 1;
+}
+
+static u8 default_setting(u8 course) {
+    s32 i = course_setting(course);
+    return i >= 0 ? sCourseSettings[i].initial : 0;
+}
+
+/* The run's setting, before a warp into its course: returns the area to go into. Bowser's sub deletes itself
+ * once the save has the Fire Sea's key or the upstairs door (bhv_bowsers_sub_loop), which HORSE's has. */
+static s16 apply_setting(void) {
+    extern struct SaveBuffer gSaveBuffer; /* src/game/save_file.c */
+    u8 course = sShared.course, setting = sShared.setting;
+    if (course == COURSE_TTC) { gTTCSpeedSetting = setting; }
+    if (course == COURSE_WDW) { gPaintingMarioYEntry = sWdwEntryHeights[setting]; }
+    if (course == COURSE_DDD) {
+        u32 sub = SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+        for (u8 slot = 0; slot < 2; slot++) {
+            u32 *flags = &gSaveBuffer.files[gCurrSaveFileNum - 1][slot].flags;
+            *flags = setting == DDD_NO_SUB ? *flags | sub : *flags & ~sub;
+        }
+    }
+    return course == COURSE_THI && setting == THI_TINY ? 2 : 1;
 }
 
 const char *n64_horse_word(void) {
@@ -254,15 +310,22 @@ static void host_update(void) {
 /* a setter's choice so far or its pick, a runner's result or its being done */
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     if (length < 2 || data[1] != sShared.turn) { return; } /* for a turn that's over */
-    bool star = length == 4 && data[2] >= COURSE_MIN && data[2] <= COURSE_STAGES_MAX && data[3] <= 6;
+    s32 settingIndex = length == 6 ? course_setting(data[2]) : -1;
+    bool star = length == 6 && data[2] >= COURSE_MIN && data[2] <= COURSE_STAGES_MAX && data[3] <= 6
+                && data[4] >= 1 && data[4] <= 6
+                && (settingIndex >= 0 ? data[5] < sCourseSettings[settingIndex].count : data[5] == 0);
     bool setter = sShared.phase == PHASE_PICK && fromGlobalIndex == sShared.setter;
     bool runner = sShared.phase == PHASE_RUN && fromGlobalIndex == sShared.runner;
     if (data[0] == MSG_CHOICE && setter && star) {
         sShared.pickCourse = data[2];
         sShared.pickStar = data[3];
+        sShared.pickAct = data[4];
+        sShared.pickSetting = data[5];
     } else if (data[0] == MSG_PICK && setter && star) {
         sShared.course = sShared.pickCourse = data[2];
         sShared.star = sShared.pickStar = data[3];
+        sShared.act = sShared.pickAct = data[4];
+        sShared.setting = sShared.pickSetting = data[5];
         start_run(fromGlobalIndex);
     } else if (data[0] == MSG_RESULT && length == 5 && runner && sShared.stage == STAGE_GO) {
         host_result(data[2], data[3] << 8 | data[4]);
@@ -308,8 +371,8 @@ static bool can_warp(void) {
                || m->action == ACT_DISAPPEARED);                   /* but a watcher's */
 }
 
-static void warp(s16 level, s16 node) {
-    initiate_warp(level, 1, node, 0);
+static void warp(s16 level, s16 area, s16 node) {
+    initiate_warp(level, area, node, 0);
     play_transition(WARP_TRANSITION_FADE_INTO_COLOR, 30, 0xFF, 0xFF, 0xFF);
     level_set_transition(30, NULL);
     set_play_mode(sWarpDest.type == WARP_TYPE_CHANGE_LEVEL ? PLAY_MODE_CHANGE_LEVEL : PLAY_MODE_CHANGE_AREA);
@@ -335,29 +398,63 @@ static void done(void) {
     send(data, sizeof(data));
 }
 
-/* The pick panel, everyone's: the setter's to choose with, the others' showing its choice as it goes.
- * Closed (B), it stays closed a while: time to pause. */
+/* The pick panel, everyone's: the setter's to choose with, the others' showing its choice as it goes. The
+ * course, the star, the act it loads as (the star's own unless changed), and the course's setting if it has
+ * one (its box only shown for it). Closed (B), it stays closed a while: time to pause. */
 #define PICK_CLOSED_FRAMES 90
-static unsigned int sPickCourse, sPickStar;
-static bool sPickOpen, sPickSetting, sPicked;
+static unsigned int sPickCourse, sPickStar, sPickAct, sPickSettings[COURSE_SETTINGS];
+static bool sPickOpen, sPickSetter, sPicked;
 static u8 sPickClosedFrames;
 static struct DjuiText *sPickName;
-static struct DjuiSelectionbox *sPickCourseBox, *sPickStarBox;
+static struct DjuiSelectionbox *sPickCourseBox, *sPickStarBox, *sPickActBox, *sPickSettingBoxes[COURSE_SETTINGS];
 
-static void pick_name(void) {
-    char name[64];
-    format_star(name, sizeof(name), sPickCourse + COURSE_MIN, sPickStar);
-    djui_text_set_text(sPickName, name);
+/* the choice as the setter's message has it: course, star, act (1-6) and setting */
+static void pick_choice(u8 *data) {
+    s32 i = course_setting(sPickCourse + COURSE_MIN);
+    data[0] = sPickCourse + COURSE_MIN;
+    data[1] = sPickStar;
+    data[2] = sPickAct + 1;
+    data[3] = i >= 0 ? sPickSettings[i] : 0;
+}
+
+/* the star's name, and the one the course loads as if it isn't its own */
+static void pick_show(void) {
+    char name[64], act[64], text[140];
+    u8 course = sPickCourse + COURSE_MIN;
+    format_star(name, sizeof(name), course, sPickStar);
+    if (sPickAct + 1 == star_act(sPickStar)) {
+        snprintf(text, sizeof(text), "%s", name);
+    } else {
+        format_star(act, sizeof(act), course, sPickAct);
+        snprintf(text, sizeof(text), "%s\nas %s", name, act);
+    }
+    djui_text_set_text(sPickName, text);
+    for (u32 i = 0; i < COURSE_SETTINGS; i++) {
+        djui_base_set_visible(&sPickSettingBoxes[i]->base, sCourseSettings[i].course == course);
+    }
 }
 
 static void pick_changed(UNUSED struct DjuiBase *caller) {
-    u8 data[4] = { MSG_CHOICE, sShared.turn, sPickCourse + COURSE_MIN, sPickStar };
+    u8 data[6] = { MSG_CHOICE, sShared.turn };
+    pick_choice(data + 2);
     send(data, sizeof(data));
-    pick_name();
+    pick_show();
+}
+
+/* a new course or star: its own act, and the course's usual setting */
+static void pick_star_changed(struct DjuiBase *caller) {
+    sPickAct = star_act(sPickStar) - 1;
+    djui_selectionbox_update_value(&sPickActBox->base);
+    for (u32 i = 0; i < COURSE_SETTINGS; i++) {
+        sPickSettings[i] = sCourseSettings[i].initial;
+        djui_selectionbox_update_value(&sPickSettingBoxes[i]->base);
+    }
+    pick_changed(caller);
 }
 
 static void pick_go(UNUSED struct DjuiBase *caller) {
-    u8 data[4] = { MSG_PICK, sShared.turn, sPickCourse + COURSE_MIN, sPickStar };
+    u8 data[6] = { MSG_PICK, sShared.turn };
+    pick_choice(data + 2);
     send(data, sizeof(data));
     sPicked = TRUE;
     djui_panel_shutdown();
@@ -368,10 +465,22 @@ static void pick_destroy(UNUSED struct DjuiBase *caller) {
     sPickOpen = sPicked = FALSE;
 }
 
-static void pick_panel_create(bool setting) {
+/* the panel's values: the setter's choice so far, as the host has it */
+static void pick_from_shared(void) {
+    s32 i = course_setting(sShared.pickCourse);
+    sPickCourse = sShared.pickCourse - COURSE_MIN;
+    sPickStar = sShared.pickStar;
+    sPickAct = sShared.pickAct - 1;
+    for (u32 j = 0; j < COURSE_SETTINGS; j++) {
+        sPickSettings[j] = (s32) j == i ? sShared.pickSetting : sCourseSettings[j].initial;
+    }
+}
+
+static void pick_panel_create(bool setter) {
     static char sCourseNames[COURSE_STAGES_COUNT][32];
     static char *sCourseChoices[COURSE_STAGES_COUNT];
     static char *sStarChoices[7] = { "1", "2", "3", "4", "5", "6", "100 Coins" };
+    static char *sActChoices[6] = { "Star 1", "Star 2", "Star 3", "Star 4", "Star 5", "Star 6" };
     for (u8 i = 0; i < COURSE_STAGES_COUNT; i++) {
         snprintf(sCourseNames[i], sizeof(sCourseNames[i]), "%s",
                  get_level_name(i + COURSE_MIN, get_level_num_from_course_num(i + COURSE_MIN), 1));
@@ -380,41 +489,53 @@ static void pick_panel_create(bool setting) {
     static char sTitle[32];
     snprintf(sTitle, sizeof(sTitle), "%s PICKS", name_of(sShared.setter)); /* the others': who picks */
     for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
-    sPickCourse = sShared.pickCourse - COURSE_MIN;
-    sPickStar = sShared.pickStar;
-    struct DjuiThreePanel *panel = djui_panel_menu_create(setting ? "PICK A STAR" : sTitle, false);
+    pick_from_shared();
+    struct DjuiThreePanel *panel = djui_panel_menu_create(setter ? "PICK A STAR" : sTitle, false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    void (*changed)(struct DjuiBase *) = setting ? pick_changed : NULL;
-    sPickCourseBox = djui_selectionbox_create(body, "Course", sCourseChoices, COURSE_STAGES_COUNT, &sPickCourse, changed);
-    sPickStarBox = djui_selectionbox_create(body, "Star", sStarChoices, 7, &sPickStar, changed);
+    sPickCourseBox = djui_selectionbox_create(body, "Course", sCourseChoices, COURSE_STAGES_COUNT, &sPickCourse,
+                                              setter ? pick_star_changed : NULL);
+    sPickStarBox = djui_selectionbox_create(body, "Star", sStarChoices, 7, &sPickStar, setter ? pick_star_changed : NULL);
+    sPickActBox = djui_selectionbox_create(body, "Stage as", sActChoices, 6, &sPickAct, setter ? pick_changed : NULL);
+    for (u32 i = 0; i < COURSE_SETTINGS; i++) {
+        sPickSettingBoxes[i] = djui_selectionbox_create(body, sCourseSettings[i].name, (char **) sCourseSettings[i].values,
+                                                        sCourseSettings[i].count, &sPickSettings[i],
+                                                        setter ? pick_changed : NULL);
+    }
     sPickName = djui_text_create(body, "");
     djui_base_set_size_type(&sPickName->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
     djui_base_set_size(&sPickName->base, 1.0f, 64);
     djui_base_set_color(&sPickName->base, 220, 220, 220, 255);
     djui_text_set_alignment(sPickName, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
     struct DjuiButton *go = djui_button_create(body, "Go", DJUI_BUTTON_STYLE_NORMAL, pick_go);
-    if (!setting) {
+    if (!setter) {
         djui_base_set_enabled(&sPickCourseBox->base, false);
         djui_base_set_enabled(&sPickStarBox->base, false);
+        djui_base_set_enabled(&sPickActBox->base, false);
+        for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_base_set_enabled(&sPickSettingBoxes[i]->base, false); }
         djui_base_set_enabled(&go->base, false);
     }
     struct DjuiPanel *p = djui_panel_add(NULL, panel, NULL);
     if (p) { p->on_panel_destroy = pick_destroy; }
     gInteractableOverridePad = true; /* the controller the panel's, not Mario's, as the pause panel has it */
     sPickOpen = TRUE;
-    sPickSetting = setting;
-    pick_name();
+    sPickSetter = setter;
+    pick_show();
 }
 
 /* the others' panels: the setter's choice, as it changes */
 static void pick_follow(void) {
-    unsigned int course = sShared.pickCourse - COURSE_MIN, star = sShared.pickStar;
-    if (course == sPickCourse && star == sPickStar) { return; }
-    sPickCourse = course;
-    sPickStar = star;
+    unsigned int course = sPickCourse, star = sPickStar, act = sPickAct, settings[COURSE_SETTINGS];
+    memcpy(settings, sPickSettings, sizeof(settings));
+    pick_from_shared();
+    if (course == sPickCourse && star == sPickStar && act == sPickAct
+        && memcmp(settings, sPickSettings, sizeof(settings)) == 0) {
+        return;
+    }
     djui_selectionbox_update_value(&sPickCourseBox->base);
     djui_selectionbox_update_value(&sPickStarBox->base);
-    pick_name();
+    djui_selectionbox_update_value(&sPickActBox->base);
+    for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_selectionbox_update_value(&sPickSettingBoxes[i]->base); }
+    pick_show();
 }
 
 static void player_update(void) {
@@ -422,7 +543,7 @@ static void player_update(void) {
     static u16 sPickButtons;
     bool picking = sShared.phase == PHASE_PICK;
     bool setting = picking && sShared.setter == me();
-    if (sPickOpen && (!picking || sPickSetting != setting)) { djui_panel_shutdown(); }
+    if (sPickOpen && (!picking || sPickSetter != setting)) { djui_panel_shutdown(); }
     if (sPickOpen && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
         djui_panel_shutdown(); /* B: a root panel's back only closes the pause panel (djui_panel_back) */
     }
@@ -431,7 +552,7 @@ static void player_update(void) {
     if (picking && !sPickOpen && sPickClosedFrames == 0 && in_hub() && can_warp() && !djui_panel_is_active()) {
         pick_panel_create(setting); /* not while paused (can_warp) */
     }
-    if (sPickOpen && !sPickSetting) { pick_follow(); }
+    if (sPickOpen && !sPickSetter) { pick_follow(); }
 
     if (sShared.results != sResults) { /* a run's over: its message a while */
         sMessageFrames = MESSAGE_FRAMES;
@@ -447,8 +568,8 @@ static void player_update(void) {
             if (sShared.stage == STAGE_GO && can_warp()) {
                 sEnterTurn = sShared.turn;
                 sTiming = sReported = sDone = FALSE;
-                gCurrActNum = sShared.star < 6 ? sShared.star + 1 : 1;
-                warp(level, 0x0A);
+                gCurrActNum = sShared.act;
+                warp(level, apply_setting(), 0x0A);
             }
             return;
         }
@@ -476,17 +597,20 @@ static void player_update(void) {
         if (running && sReported && !sDone) { done(); } /* out of it: a death's warp, or an exit */
     }
     if (sShared.phase != PHASE_OVER && !in_hub() && can_warp()) { /* back from a run (the game's start) */
-        warp(LEVEL_CASTLE_GROUNDS, 0x04);
+        warp(LEVEL_CASTLE_GROUNDS, 1, 0x04);
     }
 }
 
 /* ---- the hooks ---- */
+
+static void setup_update(void);
 
 static bool update(void) {
     if (gNetworkType != NT_CLIENT) {
         memcpy(sShared.word, sStorage, WORD_MAX);
         host_update();
     }
+    setup_update();
     if (sPlaying && n64_lobby_in_menus() == FALSE) { player_update(); }
     if (sPlaying) {
         shown_time_update();
@@ -670,9 +794,17 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
     return false;
 }
 
-/* ---- the word's panel, from the Mods panel: a letter each, the host's to change ---- */
+/* ---- the setup, which the file select's HORSE button opens (n64/src/menu/file_select.c): the host's to
+ * change, the others' showing it as it goes; its Start starts the game for everyone, B goes back to the file
+ * select. A letter each for the word. ---- */
 
 static unsigned int sLetters[WORD_MAX]; /* 0 none, else 1 + the letter's place in A to Z */
+static struct DjuiSelectionbox *sLetterBoxes[WORD_MAX];
+static bool sSetupOpen, sSetupHost, sSetupStarting, sSetupPending;
+
+static unsigned int letter_choice(char c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 1 : 0;
+}
 
 /* the letters chosen, the gaps closed up; a word has one at least */
 static void word_changed(UNUSED struct DjuiBase *caller) {
@@ -684,28 +816,76 @@ static void word_changed(UNUSED struct DjuiBase *caller) {
     if (n != 0) { memcpy(sStorage, word, WORD_MAX); }
 }
 
-static void word_panel_destroy(UNUSED struct DjuiBase *caller) {
-    if (gNetworkType != NT_CLIENT) { n64_mod_storage_save(&gModHorse); }
+static void setup_start(UNUSED struct DjuiBase *caller) {
+    sSetupStarting = TRUE;
+    djui_panel_shutdown();
 }
 
-static void word_panel_create(struct DjuiBase *caller) {
+static void setup_destroy(UNUSED struct DjuiBase *caller) {
+    if (sSetupHost) {
+        n64_mod_storage_save(&gModHorse);
+        if (sSetupStarting) { n64_file_select_start(N64_HORSE_FILE); }
+    }
+    sSetupOpen = sSetupStarting = FALSE;
+}
+
+static void setup_panel_create(bool host) {
     static char *sChoices[27] = { "-", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
                                   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
-    const char *word = gNetworkType != NT_CLIENT ? sStorage : sShared.word;
+    const char *word = host ? sStorage : sShared.word;
     struct DjuiThreePanel *panel = djui_panel_menu_create("HORSE", false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for the letters and Back */
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for the letters and Start */
     for (u8 i = 0; i < WORD_MAX; i++) {
         char label[16];
         snprintf(label, sizeof(label), "Letter %u", i + 1);
-        sLetters[i] = word[i] >= 'A' && word[i] <= 'Z' ? word[i] - 'A' + 1 : 0;
-        struct DjuiSelectionbox *box = djui_selectionbox_create(body, label, sChoices, 27, &sLetters[i], word_changed);
-        if (!n64_host_settings_editable()) { djui_base_set_enabled(&box->base, false); }
+        sLetters[i] = letter_choice(word[i]);
+        sLetterBoxes[i] = djui_selectionbox_create(body, label, sChoices, 27, &sLetters[i], host ? word_changed : NULL);
+        if (!host) { djui_base_set_enabled(&sLetterBoxes[i]->base, false); }
     }
-    djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
+    struct DjuiButton *start = djui_button_create(body, "Start", DJUI_BUTTON_STYLE_NORMAL, setup_start);
+    if (!host) { djui_base_set_enabled(&start->base, false); }
+    struct DjuiPanel *p = djui_panel_add(NULL, panel, host ? &start->base : NULL); /* A starts it straight away */
+    if (p) { p->on_panel_destroy = setup_destroy; }
+    gInteractableOverridePad = true; /* the controller the panel's, as the pause panel has it */
+    sSetupOpen = TRUE;
+    sSetupHost = host;
+}
 
-    struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);
-    if (p) { p->on_panel_destroy = word_panel_destroy; }
+/* The file select's HORSE button: the host's setup (a player's shows the host's, setup_update), once the
+ * click's button is up, or its Start, focused, would take it. */
+void n64_horse_setup(void) {
+    if (n64_lobby_watching() || sSetupOpen || djui_panel_is_active()) { return; }
+    sSetupPending = TRUE;
+}
+
+/* Each frame: the host's setup open for everyone, its word as it goes; B closes the host's (a root panel's
+ * back only closes the pause panel, djui_panel_back). */
+static void setup_update(void) {
+    static u16 sButtons;
+    bool fileSelect = n64_lobby_in_file_select();
+    if (gNetworkType != NT_CLIENT) {
+        if (sSetupPending && !(gPlayer1Controller->buttonDown & (A_BUTTON | B_BUTTON | START_BUTTON))) {
+            sSetupPending = FALSE;
+            if (fileSelect && !sSetupOpen && !djui_panel_is_active()) { setup_panel_create(true); }
+        }
+        if (sSetupOpen && (!fileSelect || ((gInteractablePad.button & B_BUTTON) && !(sButtons & B_BUTTON)))) {
+            djui_panel_shutdown();
+        }
+        sShared.setup = sSetupOpen;
+    } else if (!sSetupOpen && sShared.setup && fileSelect && !djui_panel_is_active()) {
+        setup_panel_create(false);
+    } else if (sSetupOpen && (!sShared.setup || !fileSelect)) {
+        djui_panel_shutdown();
+    } else if (sSetupOpen) {
+        for (u8 i = 0; i < WORD_MAX; i++) {
+            unsigned int letter = letter_choice(sShared.word[i]);
+            if (letter == sLetters[i]) { continue; }
+            sLetters[i] = letter;
+            djui_selectionbox_update_value(&sLetterBoxes[i]->base);
+        }
+    }
+    sButtons = gInteractablePad.button;
 }
 
 /* ---- the game's start and end, and its save ---- */
@@ -725,8 +905,20 @@ void n64_horse_begin(void) {
         bzero(sHorseSave, sizeof(sHorseSave));
         gOverrideEeprom = sHorseSave;
         save_file_load_all(TRUE);
-        gSaveBuffer.files[0][0].flags = SAVE_FLAG_FILE_EXISTS | SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP
-                                        | SAVE_FLAG_HAVE_VANISH_CAP;
+        struct SaveFile *file = &gSaveBuffer.files[0][0]; /* a 120 stars' save: no course intros, nor most dialogs */
+        file->flags = SAVE_FLAG_FILE_EXISTS | SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP
+                      | SAVE_FLAG_HAVE_KEY_1 | SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_BASEMENT_DOOR
+                      | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR | SAVE_FLAG_DDD_MOVED_BACK | SAVE_FLAG_MOAT_DRAINED
+                      | SAVE_FLAG_UNLOCKED_PSS_DOOR | SAVE_FLAG_UNLOCKED_WF_DOOR | SAVE_FLAG_UNLOCKED_CCM_DOOR
+                      | SAVE_FLAG_UNLOCKED_JRB_DOOR | SAVE_FLAG_UNLOCKED_BITDW_DOOR | SAVE_FLAG_UNLOCKED_BITFS_DOOR
+                      | SAVE_FLAG_UNLOCKED_50_STAR_DOOR | SAVE_FLAG_COLLECTED_TOAD_STAR_1 | SAVE_FLAG_COLLECTED_TOAD_STAR_2
+                      | SAVE_FLAG_COLLECTED_TOAD_STAR_3 | SAVE_FLAG_COLLECTED_MIPS_STAR_1 | SAVE_FLAG_COLLECTED_MIPS_STAR_2;
+        for (u8 course = COURSE_MIN; course <= COURSE_STAGES_MAX; course++) {
+            file->courseStars[course - 1] |= 0x7F; /* a main course's seven */
+            file->courseStars[course] |= 0x80;     /* its cannon open: the next byte's top bit */
+        }
+        for (u8 course = COURSE_BITDW; course <= COURSE_SA; course++) { file->courseStars[course - 1] |= 0x01; }
+        file->courseStars[COURSE_PSS - 1] |= 0x02; /* PSS's two */
         gSaveFileModified = TRUE;
         save_file_do_save(0, TRUE);
         sShared.in = 0;
@@ -737,6 +929,8 @@ void n64_horse_begin(void) {
         sShared.runner = MAX_PLAYERS;
         sShared.pickCourse = COURSE_MIN;
         sShared.pickStar = 0;
+        sShared.pickAct = star_act(0);
+        sShared.pickSetting = default_setting(COURSE_MIN);
         start_pick(me());
     } else if (gOverrideEeprom != NULL) {
         memcpy(sHostSave, gOverrideEeprom, sizeof(sHostSave));
@@ -780,6 +974,4 @@ const struct BuiltinMod gModHorse = {
     .storage = sStorage,
     .storageSize = sizeof(sStorage),
     .on_message = on_message,
-    .panelName = "HORSE Word",
-    .panel = word_panel_create,
 };

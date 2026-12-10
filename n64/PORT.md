@@ -164,13 +164,14 @@ star 3 (its screenshots are to see).
 host's, from its pause panel, takes everyone back to the menus, where R opens everyone's pause panel and
 Resume closes it; then the host starts its file again, and everyone is back in a game on it. The Mario head
 starts `gGlobalTimer` again (`src/engine/level_script.c`), so the tests count the tour's frames themselves.
-`N64_AUTOPLAY_DO=horse` (in BOB, consoles linked) checks HORSE's start: the host has it on before anyone joins,
-makes MARIO's first letter an N in its HORSE Word panel, and everyone gets NARIO; the host's Return to Menu,
-then its file select's HORSE button: everyone in a game on file A on HORSE's save (every cap switch pressed,
-no stars); its Return to Menu again: everyone in the menus on the save from before (a new one's, no cap
-switch pressed), which none of it reached.
+`N64_AUTOPLAY_DO=horse` (in BOB, consoles linked) checks HORSE's start: the host has it on before anyone joins;
+its Return to Menu, then its file select's HORSE button, whose setup every console shows; the host makes
+MARIO's first letter an N, and everyone gets NARIO; its Start: everyone in a game on file A on HORSE's save
+(every cap switch pressed, 120 stars); its Return to Menu again: everyone in the menus on the save from before
+(a new one's, no cap switch pressed), which none of it reached.
 `N64_AUTOPLAY_DO=horsegame` (consoles linked) plays a game of HORSE with the word A (one letter out), from the
-file select's HORSE button: each setter picks BOB's third star in its panel, and each run's star is put on its
+file select's HORSE button: the setters pick in their panels, the host BOB's third star, player 1 TTC's as star 1
+with its clock random (each console checks its run's course is so), and each run's star is put on its
 runner at a time of the run (another star for the host's second). Everyone sees the setter's panel, its
 choice as it goes; everyone's in a run's course from its start and still for its star's dance; each console
 checks, watching a run, that it's in its course, hidden, its camera on the runner. Round one: the host sets,
@@ -277,8 +278,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   host's, sent when they change and to anyone joining, `PACKET_N64_MOD`), messages to the host's copy, and
   storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
   written by the 8-byte block, only those that changed). The player list shows coopdx's description column
-  (which only mods set) when a player has one, the names, locations and acts narrower to make room. A mod
-  with settings of its own has a panel, which a button under its box in the Mods panel opens.
+  (which only mods set) when a player has one, the names, locations and acts narrower to make room.
 - **Personal Star Count** (`n64/src/mods/personal_star_count.c`): sm64-splitscreen-online's whose stars for
   up to four: each save file remembers, by its players' names (up to 8), who first got each star. A console
   collecting a star tells the host, which gives it to that player's name if no one has it; the owners go
@@ -287,22 +287,28 @@ near a player would need coopdx's network spawning, so their ids agree between c
   selector the owner's head over each collected star's number. A file's stars from before the host first
   played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
   file keeps the owners its place had. While the host isn't on its own save (HORSE's), it keeps no owners.
-- **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players. The word is the
-  host's (MARIO unless it picks another, up to 8 letters A to Z, a box each in the Mods panel's HORSE Word),
-  kept on its EEPROM and shared. With the mod on, the file select's sound button is HORSE's: it starts a game
-  for the room on a save of HORSE's own in file A's place, in memory only (no stars, every cap switch
-  pressed). The host makes it just before its start, which sends it to the players as it sends its save for a
-  file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the host's save it had. Back in the menus each
-  console's save from before comes back. The game is the host's (its shared values: the turns, the star, the
-  times and letters); the setter's pick and each run's result come to it as messages. The setter picks a
-  course and star (its six and the 100 coins) in a panel, which everyone sees, the setter's choice as it goes
-  (B closes it for 3 seconds, time to pause); the runner goes straight into the star's act
-  (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has loaded to the star's grab, which
-  doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog); another star, a death or leaving
-  the course fails. If the setter fails, the next player sets; otherwise each other player runs it in turn,
-  and one slower or failing gets the word's next letter (matching it gets none); the round's fastest sets
-  next. The word's letters put a player out, and the last one in wins, after which the room goes back to the
-  menus. Everyone watches the runs: a run's course loads fresh for it (a new star; coopdx keeps a level's
+- **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players. With the mod on,
+  the file select's sound button is HORSE's: it opens HORSE's setup, the host's to change and the others'
+  showing it as it goes, a box for each letter of the word (MARIO unless the host picks another, up to 8
+  letters A to Z, kept on its EEPROM and shared) and Start (focused, so A starts straight away; it opens once
+  the click's button is up, or that would; B goes back to the file select). Its Start starts a game for the
+  room on a save of HORSE's own in file A's place, in memory only (120 stars, every cap switch pressed, every
+  key and door: no course intros, nor most dialogs). The host makes it just before its start, which sends it
+  to the players as it sends its save for a file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the
+  host's save it had. Back in the menus each console's save from before comes back. The game is the host's
+  (its shared values: the turns, the star, the times and letters); the setter's pick and each run's result
+  come to it as messages. The setter picks a course, a star (its six and the 100 coins), the act the course
+  loads as (Stage as: the star's own unless changed, WF as star 1 for its star 3 without the cannon, the bird
+  and the fortress) and, for TTC, WDW, THI and DDD, what entering through their paintings would have set
+  (TTC's clock, WDW's water, THI's island; whether DDD has Bowser's sub, which the save's Fire Sea key and
+  upstairs door take away), applied on every console before its warp in, in a panel, which everyone sees, the
+  setter's choice as it goes (B closes it for 3 seconds, time to pause); the runner goes straight into the
+  star's act (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has loaded to the star's
+  grab, which doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog); another star, a death
+  or leaving the course fails. If the setter fails, the next player sets; otherwise each other player runs it
+  in turn, and one slower or failing gets the word's next letter (matching it gets none); the round's fastest
+  sets next. The word's letters put a player out, and the last one in wins, after which the room goes back to
+  the menus. Everyone watches the runs: a run's course loads fresh for it (a new star; coopdx keeps a level's
   state while anyone's in it), so the host waits for it to be empty and then everyone goes into it at once,
   the others' Marios hidden on every console (`ACT_DISAPPEARED`, the graph node's invisible flag after each
   update, as coopdx shows a player and fades one arriving in) and unseen by the objects (`visibleToObjects`),

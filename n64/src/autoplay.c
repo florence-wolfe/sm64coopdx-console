@@ -1002,34 +1002,34 @@ static s32 horse_word_part(u8 part) {
 }
 
 /* N64_AUTOPLAY_DO=horse (consoles linked, the host with HORSE on before anyone joins, in BOB): the host's
- * HORSE Word panel (from the Mods panel) makes MARIO's first letter an N, which everyone gets; the host's
- * Return to Menu, then its title and the file select's HORSE button: everyone in a game on HORSE's save,
- * file A's (every cap switch pressed, no stars); then Return to Menu again, and everyone back on the save
+ * Return to Menu, then its title and the file select's HORSE button, whose setup everyone sees; the host's
+ * makes MARIO's first letter an N, which everyone gets, and its Start puts everyone in a game on HORSE's save,
+ * file A's (every cap switch pressed, 120 stars); then Return to Menu again, and everyone back on the save
  * from before (the host's, its EEPROM's: a new one, no cap switch pressed), which none of it reached. */
 static void horse_steps(OSContPad *pad, u32 t) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
+    bool djui_panel_is_active(void);
+    /* the setup's presses a frame each: DJUI repeats a direction held past a quarter second, which three
+     * frames can be across a long one */
     static const struct { u16 from, to, button; const char *what; } sSteps[] = {
         { 260, 263, START_BUTTON, "paused" },
         { 300, 303, R_TRIG, "pause panel" },
         { 330, 333, D_JPAD, "to Settings" },
         { 350, 353, D_JPAD, "to Mods" },
-        { 370, 373, A_BUTTON, "mods panel" },
-        { 400, 403, D_JPAD, "to Personal Star Count" },
-        { 420, 423, D_JPAD, "to HORSE" },
-        { 440, 443, D_JPAD, "to HORSE Word" },
-        { 470, 473, A_BUTTON, "word panel" },
-        { 500, 503, R_JPAD, "first letter N" },
-        { 530, 533, B_BUTTON, "back to the mods panel" },
-        { 560, 563, B_BUTTON, "back to the pause panel" },
-        { 590, 593, START_BUTTON, "panels closed and unpaused" },
-        { 700, 703, START_BUTTON, "paused" },
-        { 740, 743, R_TRIG, "pause panel" },
-        { 770, 773, D_JPAD, "to Settings" },
-        { 790, 793, D_JPAD, "to Mods" },
-        { 810, 813, D_JPAD, "to Return to Menu" },
-        { 840, 843, A_BUTTON, "Return to Menu" },
-        { 1050, 1053, START_BUTTON, "past the title" },
-        { 1200, 1203, A_BUTTON, "HORSE" },
+        { 370, 373, D_JPAD, "to Return to Menu" },
+        { 400, 403, A_BUTTON, "Return to Menu" },
+        { 600, 603, START_BUTTON, "past the title" },
+        { 750, 753, A_BUTTON, "HORSE: its setup" },
+        { 800, 801, U_JPAD, "to letter 8" }, { 820, 821, U_JPAD, "to letter 7" },
+        { 840, 841, U_JPAD, "to letter 6" }, { 860, 861, U_JPAD, "to letter 5" },
+        { 880, 881, U_JPAD, "to letter 4" }, { 900, 901, U_JPAD, "to letter 3" },
+        { 920, 921, U_JPAD, "to letter 2" }, { 940, 941, U_JPAD, "to letter 1" },
+        { 970, 971, R_JPAD, "first letter N" },
+        { 1000, 1001, D_JPAD, "to letter 2" }, { 1020, 1021, D_JPAD, "to letter 3" },
+        { 1040, 1041, D_JPAD, "to letter 4" }, { 1060, 1061, D_JPAD, "to letter 5" },
+        { 1080, 1081, D_JPAD, "to letter 6" }, { 1100, 1101, D_JPAD, "to letter 7" },
+        { 1120, 1121, D_JPAD, "to letter 8" }, { 1140, 1141, D_JPAD, "to Start" },
+        { 1170, 1173, A_BUTTON, "Start" },
         { 1480, 1483, B_BUTTON, "the pick panel closed a while" },
         { 1500, 1503, START_BUTTON, "paused" },
         { 1540, 1543, R_TRIG, "pause panel" },
@@ -1047,7 +1047,7 @@ static void horse_steps(OSContPad *pad, u32 t) {
         pad->button = sSteps[i].button;
         if (t == sSteps[i].from) { printf("autoplay: horse: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
     }
-    if (host && t >= 1180 && t < 1203) { /* on the HORSE button (check_clicked_button's place for it) */
+    if (host && t >= 730 && t < 753) { /* on the HORSE button (check_clicked_button's place for it) */
         sCursorPos[0] = 97;
         sCursorPos[1] = -53;
     }
@@ -1056,56 +1056,67 @@ static void horse_steps(OSContPad *pad, u32 t) {
     static u8 sStage;
     static u32 sSince;
     bool menus = n64_lobby_in_menus();
-    if (sStage == 0 && t >= 600 && (n64_horse_word()[0] == 'N' || t == 1100)) {
+    if (sStage == 0 && t > 400 && (menus || t == 700)) {
+        check(menus, "back in the menus", gCurrLevelNum);
+        sStage = 1;
+    }
+    if (sStage == 1 && ((n64_horse_shared()->setup && djui_panel_is_active()) || t == 1000)) {
+        check(n64_horse_shared()->setup && djui_panel_is_active(), "the host's HORSE setup open", 0);
+        sStage = 2;
+    }
+    if (sStage == 2 && (n64_horse_word()[0] == 'N' || t == 1400)) {
         check_same("HORSE word's first letters", horse_word_part(0));
         check_same("HORSE word's last letters", horse_word_part(1));
         if (host) { check(strncmp(n64_horse_word(), "NARIO", 8) == 0, "its word NARIO", horse_word_part(0)); }
-        sStage = 1;
-    }
-    if (sStage == 1 && t > 840 && (menus || t == 1150)) {
-        check(menus, "back in the menus", gCurrLevelNum);
-        sStage = 2;
-    }
-    sSince = sStage == 2 && !menus ? sSince + 1 : 0; /* in HORSE's game a second */
-    if (sStage == 2 && (sSince == 30 || t == 1800)) {
-        check(!menus, "in HORSE's game", gCurrLevelNum);
-        check((save_file_get_flags() & caps) == caps, "on HORSE's save: every cap switch pressed", save_file_get_flags());
-        check(save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1) == 0, "on HORSE's save: no stars",
-              save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1));
-        check_same("file in HORSE's game", gCurrSaveFileNum);
         sStage = 3;
     }
-    if (sStage == 3 && (menus || t == 2300)) {
+    sSince = sStage == 3 && !menus ? sSince + 1 : 0; /* in HORSE's game a second */
+    if (sStage == 3 && (sSince == 30 || t == 1800)) {
+        check(!menus, "in HORSE's game", gCurrLevelNum);
+        check((save_file_get_flags() & caps) == caps, "on HORSE's save: every cap switch pressed", save_file_get_flags());
+        check(save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1) == 120, "on HORSE's save: 120 stars",
+              save_file_get_total_star_count(0, COURSE_MIN - 1, COURSE_MAX - 1));
+        check_same("file in HORSE's game", gCurrSaveFileNum);
+        sStage = 4;
+    }
+    if (sStage == 4 && (menus || t == 2300)) {
         check(menus, "back in the menus after HORSE", gCurrLevelNum);
         check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE: no cap switch pressed",
               save_file_get_flags());
         check_same("file A's flags after HORSE", save_file_get_flags());
         printf("autoplay: checks done\n");
-        sStage = 4;
+        sStage = 5;
     }
 }
 
 /* N64_AUTOPLAY_DO=horsegame (three consoles linked, the host with HORSE on and the word A before anyone
- * joins): a game of HORSE from its file select button, where one letter puts a player out. The setter picks
- * its star (BOB's third: down, right twice, down, A); each run's star is put on the runner (that star, at a
- * time of the run: the setter's at 300 frames, player 1's at 200, player 2's at 400). Everyone sees the
- * setter's panel, its choice as it goes; everyone's in a run's course from its start, and still for its
- * star's dance; each console, watching a run, is in its course, hidden from its objects, its camera on the
- * runner. Round one: the host sets,
- * player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two: player 1 sets, the
- * host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on its saves from
- * before. Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to HORSE). */
+ * joins): a game of HORSE from its file select button and its setup's Start, where one letter puts a player
+ * out. The setters pick in their panels: the host BOB's third star, player 1 TTC's as star 1 with its clock
+ * random; each run's star is put on the runner (that star, at a time of the run: the setter's at 300 frames,
+ * player 1's at 200, player 2's at 400). Everyone sees the setter's panel, its choice as it goes; everyone's
+ * in a run's course from its start, and still for its star's dance; each console, watching a run, is in its
+ * course, hidden from its objects, its camera on the runner; a run's course is as its setter set it. Round
+ * one: the host sets, player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two:
+ * player 1 sets, the host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on
+ * its saves from before. Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to
+ * HORSE). */
 static void horsegame_steps(OSContPad *pad) {
     bool djui_panel_is_active(void);
-    static const struct { u16 at; u16 button; const char *what; } sPick[] = {
+    /* a frame a press: DJUI repeats a direction held past a quarter second */
+    static const struct { u16 at; u16 button; const char *what; } sPickHost[] = { /* BOB's third star */
         { 20, D_JPAD, "to Star" }, { 40, R_JPAD, "star 2" }, { 55, R_JPAD, "star 3" },
-        { 70, D_JPAD, "to Go" }, { 90, A_BUTTON, "Go" },
+        { 70, D_JPAD, "to Stage as" }, { 85, D_JPAD, "to Go" }, { 100, A_BUTTON, "Go" },
+    }, sPickPlayer1[] = { /* TTC (from BOB, back to RR, back to TTC), as star 1, its clock random */
+        { 20, L_JPAD, "course RR" }, { 35, L_JPAD, "course TTC" }, { 50, D_JPAD, "to Star" },
+        { 65, D_JPAD, "to Stage as" }, { 80, L_JPAD, "as star 2" }, { 95, L_JPAD, "as star 1" },
+        { 110, D_JPAD, "to Clock" }, { 125, L_JPAD, "clock random" }, { 140, D_JPAD, "to Go" },
+        { 160, A_BUTTON, "Go" },
     };
     static u32 sT, sPanelAt, sOverAt;
     static s16 sGrabTurn = -1;
     static u8 sResults;
-    static u16 sWatchFrames;
-    static bool sRoundChecked, sOverChecked, sWatchChecked, sPanelChecked, sDanceChecked;
+    static u16 sWatchFrames, sCourseFrames;
+    static bool sRoundChecked, sOverChecked, sWatchChecked, sPanelChecked, sDanceChecked, sBobChecked, sTtcChecked;
     const struct HorseShared *h = n64_horse_shared();
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1118,12 +1129,27 @@ static void horsegame_steps(OSContPad *pad) {
         sPanelAt = 0;
     } else {
         if (sPanelAt == 0) { sPanelAt = sT; }
-        for (u32 i = 0; i < ARRAY_COUNT(sPick); i++) {
-            u32 u = sT - sPanelAt;
-            if (u < sPick[i].at || u >= sPick[i].at + 3u) { continue; }
-            pad->button = sPick[i].button;
-            if (u == sPick[i].at) { printf("autoplay: horsegame: pick: %s, frame %u\n", sPick[i].what, gGlobalTimer); }
+        bool host = player == 0;
+        u32 count = host ? ARRAY_COUNT(sPickHost) : ARRAY_COUNT(sPickPlayer1);
+        for (u32 i = 0; i < count; i++) {
+            u16 at = host ? sPickHost[i].at : sPickPlayer1[i].at;
+            if (sT - sPanelAt != at) { continue; }
+            pad->button = host ? sPickHost[i].button : sPickPlayer1[i].button;
+            printf("autoplay: horsegame: pick: %s, frame %u\n", host ? sPickHost[i].what : sPickPlayer1[i].what,
+                   gGlobalTimer);
         }
+    }
+    /* in a run's course a second: as the setter set it */
+    sCourseFrames = h->phase == PHASE_RUN && gCurrLevelNum == get_level_num_from_course_num(h->course)
+                    && sCurrPlayMode == PLAY_MODE_NORMAL ? sCourseFrames + 1 : 0;
+    if (sCourseFrames == 30 && h->course == COURSE_BOB && !sBobChecked) {
+        check(gCurrActNum == 3, "BOB's run: as star 3", gCurrActNum);
+        sBobChecked = TRUE;
+    }
+    if (sCourseFrames == 30 && h->course == COURSE_TTC && !sTtcChecked) {
+        check(gCurrActNum == 1 && gTTCSpeedSetting == 2, "TTC's run: as star 1, its clock random",
+              gCurrActNum * 10 + gTTCSpeedSetting);
+        sTtcChecked = TRUE;
     }
     s32 time = n64_horse_run_time();
     if (h->phase == PHASE_RUN && h->runner == player && time >= 0 && sGrabTurn != h->turn) {
@@ -1212,6 +1238,8 @@ static void horsegame_steps(OSContPad *pad) {
         check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE", save_file_get_flags());
         check(sWatchChecked, "watched a run", 0);
         check(sPanelChecked, "saw a setter's pick panel", 0); /* players 1 and 2 the host's, the host player 1's */
+        check(sBobChecked, "in BOB's run", 0);
+        check(sTtcChecked, "in TTC's run", 0); /* player 2 out by then, but watching */
         printf("autoplay: checks done\n");
     }
 }
@@ -1594,6 +1622,7 @@ static bool lobby_phase(OSContPad *pad) {
                     sCursorPos[0] = 97;
                     sCursorPos[1] = -53;
                 }
+                if (n64_horse_shared()->setup && sFrames % 40 < 3) { pad->button = A_BUTTON; } /* its Start */
 #endif
             }
             return FALSE;

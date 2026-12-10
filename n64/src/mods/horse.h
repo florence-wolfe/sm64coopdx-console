@@ -20,11 +20,13 @@ struct HorseShared {
     char word[WORD_MAX];       /* A to Z, not terminated at full length */
     u8 phase;
     u8 stage;                  /* a run's */
+    u8 setup;                  /* the host's setup open, in its file select */
     u8 turn;                   /* new with each pick and run, so a message is for the one it was sent in */
     u8 in;                     /* the players in the game, a bit each by global index */
     u8 setter, runner, winner; /* global indices */
     u8 course, star;           /* the star: its course, and 0-5 an act's, 6 the 100 coins' */
-    u8 pickCourse, pickStar;   /* the setter's choice so far, which everyone's pick panel shows */
+    u8 act, setting;           /* the act the course loads as (1-6), and its setting (horse.c's sCourseSettings) */
+    u8 pickCourse, pickStar, pickAct, pickSetting; /* the setter's choice so far, which every pick panel shows */
     u8 letters[MAX_PLAYERS];   /* by global index */
     u8 ran;                    /* the round's runners so far */
     u8 best;                   /* the round's fastest so far: the next setter */
@@ -44,5 +46,6 @@ s32 n64_horse_run_time(void);
 /* the host's word: A to Z, not terminated at its full length (8) */
 const char *n64_horse_word(void);
 bool n64_horse_button(void);
+void n64_horse_setup(void);
 void n64_horse_begin(void);
 void n64_horse_end(void);
