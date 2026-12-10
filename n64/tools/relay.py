@@ -17,7 +17,9 @@ A bad network, for tests, from the environment: RELAY_LOSS (a fraction of the co
 RELAY_DELAY_MS and RELAY_JITTER_MS (each held that long, give or take the jitter, so they may arrive out of
 order), RELAY_SEED (the random choices'; 1 by default). The computer's own messages come through as they
 are. An Ares that closes is gone for the others, as a player's app tells them when its player quits
-(netplay/app's LINK_PEER_GONE), and the rest carry on."""
+(netplay/app's LINK_PEER_GONE), and the rest carry on. RELAY_LATE (NAME=SECONDS, comma separated: join2=105)
+has a console told to join only that long after the relay starts, a player joining a game under way; till
+then it's in a game of its own."""
 import collections
 import os
 import random
@@ -132,6 +134,7 @@ class Console:
         self.ready = False
         self.vanished = False  # cut off (LINK_TEST_VANISH): only the computer's messages still reach it
         self.closed = False  # its Ares closed: nothing reaches it
+        self.join_at = 0.0  # when it's told its role (RELAY_LATE), as time.time() has it
         self.out_tail = self.in_head = 0
         self.to_console = collections.deque()  # datagrams for this console, waiting for room
 
@@ -156,6 +159,8 @@ class Console:
             self.ready = False
             return []
         if not self.ready:  # set up (again: a reset console starts its rings over)
+            if time.time() < self.join_at:  # a late one: in a game of its own till then
+                return []
             self.ready = True
             self.out_tail, self.in_head = out_tail, in_head
             self.to_console.clear()
@@ -224,6 +229,12 @@ def main():
     host = Console("host", ports[0], base, LINK_HOST)
     joins = [Console(f"join{k}", port, base, LINK_JOIN) for k, port in enumerate(ports[1:], 1)]
     consoles = [host] + joins
+    for item in filter(None, os.environ.get("RELAY_LATE", "").split(",")):
+        name, late = item.split("=")
+        for c in consoles:
+            if c.name == name:
+                c.join_at = time.time() + float(late)
+                print(f"relay: {name}: joins {float(late):.0f}s in", flush=True)
     counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
     loss = float(os.environ.get("RELAY_LOSS", 0))
     delay = float(os.environ.get("RELAY_DELAY_MS", 0)) / 1000

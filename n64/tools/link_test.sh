@@ -4,7 +4,8 @@
 # speed, stacked on the second display. Logs go to OUTDIR/host, OUTDIR/join1 and on (ares.log, screenshots
 # at the SHOT seconds) and OUTDIR/relay.log. Uses sm64-splitscreen-online's Ares launcher (ARES_RUN,
 # tools/run_ares.sh).
-# usage: [CONSOLES=3] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
+# usage: [CONSOLES=3] [LINK_PORT=9301] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
+# LINK_PORT: the first console's debug server port, the others' the next ones (runs at once need their own).
 set -euo pipefail
 
 rom=$1 syms=$2 seconds=$3 out=$4
@@ -12,6 +13,7 @@ shift 4
 here="$(cd "$(dirname "$0")" && pwd)"
 run=${ARES_RUN:-$HOME/projects/sm64-splitscreen-online/tools/run_ares.sh}
 consoles=${CONSOLES:-2}
+port=${LINK_PORT:-9301}
 
 rm -rf "$out"
 # Audio/Blocking: real time, as consoles play (unthrottled, Ares runs each as fast as it can); Input/Defocus:
@@ -25,8 +27,8 @@ for ((k = 0; k < consoles; k++)); do
     ((k > 0)) && name=join$k
     mkdir -p "$out/$name"
     cp "$rom" "$out/$name/rom.z64"
-    ports+=($((9301 + k)))
-    ARES_SETTINGS="$debug --setting DebugServer/Port=$((9301 + k))" ARES_WINDOW_SLOT=$k \
+    ports+=($((port + k)))
+    ARES_SETTINGS="$debug --setting DebugServer/Port=$((port + k))" ARES_WINDOW_SLOT=$k \
         "$run" "$out/$name/rom.z64" "$seconds" "$out/$name" "$@" > /dev/null 2>&1 &
     pids+=($!)
 done
