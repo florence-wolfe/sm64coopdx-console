@@ -137,13 +137,14 @@ static void fault_thread(UNUSED void *arg) {
 }
 
 /* coopdx's AT_STARTUP functions: C constructors, which run before main on PC (hardcoded.c's sets the
- * game's values). */
+ * game's values). The main segment aligns each file's table to 16 bytes (n64/sm64.ld's SUBALIGN), so
+ * zeros can come before and between them. */
 extern void (*__init_array_start[])(void);
 extern void (*__init_array_end[])(void);
 
 static void run_constructors(void) {
     for (void (**f)(void) = __init_array_start; f < __init_array_end; f++) {
-        (*f)();
+        if (*f != NULL) { (*f)(); }
     }
 }
 
