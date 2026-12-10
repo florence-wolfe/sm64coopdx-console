@@ -253,11 +253,19 @@ static void djui_text_render_single_char(struct DjuiText* text, char* c) {
         return;
     }
 
-    create_dl_translation_matrix(DJUI_MTX_NOPUSH, sTextRenderX - sTextRenderLastX, (sTextRenderY - sTextRenderLastY) * -1.0f, 0);
+    f32 x = sTextRenderX, y = sTextRenderY;
+#ifdef TARGET_N64
+    // a glyph at a whole pixel: the console draws a texel a pixel, so one on a half pixel samples its texels'
+    // edges, and the matrices' rounding moves some of a line's a pixel over, onto their neighbours
+    f32 k = text->fontScale * djui_gfx_get_scale();
+    x = (f32) (s32) (x * k + (x >= 0 ? 0.5f : -0.5f)) / k;
+    y = (f32) (s32) (y * k + (y >= 0 ? 0.5f : -0.5f)) / k;
+#endif
+    create_dl_translation_matrix(DJUI_MTX_NOPUSH, x - sTextRenderLastX, (y - sTextRenderLastY) * -1.0f, 0);
     text->font->render_char(c);
 
-    sTextRenderLastX = sTextRenderX;
-    sTextRenderLastY = sTextRenderY;
+    sTextRenderLastX = x;
+    sTextRenderLastY = y;
 }
 
 static void djui_text_render_char(struct DjuiText* text, char* c) {
@@ -476,6 +484,10 @@ static bool djui_text_render(struct DjuiBase* base) {
     f32 translatedX = comp->x;
     f32 translatedY = comp->y;
     djui_gfx_position_translate(&translatedX, &translatedY);
+#ifdef TARGET_N64
+    translatedX = (f32) (s32) (translatedX + 0.5f); // at a whole pixel, as its glyphs (djui_text_render_single_char)
+    translatedY = (f32) (s32) (translatedY + 0.5f);
+#endif
     create_dl_translation_matrix(DJUI_MTX_PUSH, translatedX, translatedY, 0);
 
     // compute size

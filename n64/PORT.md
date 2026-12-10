@@ -383,7 +383,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   in, palette files and the menus it doesn't have) and its drawing in Fast3D's commands
   (`n64/src/djui_gfx.c`). DJUI's units are half a pixel, so the normal font's 8x16 glyphs draw at their
   size; its quads are unit squares that matrices move and scale, the glyphs' in 1/32 units for their half
-  widths. The fonts are 4-bit intensity atlases of their ASCII glyphs (`n64/tools/djui_fonts.py`), the
+  widths, each glyph at a whole pixel (`src/pc/djui/djui_text.c`: on a half pixel one samples its texels'
+  edges, and the matrices' rounding moves some of a line's a pixel over, onto their neighbours). The fonts
+  are 4-bit intensity atlases of their ASCII glyphs (`n64/tools/djui_fonts.py`), the
   strings the code names are compiled in from `lang/English.ini` (`n64/tools/djui_lang.py`), and the text
   is ASCII (no tables of other characters' glyphs). Elements are clipped by the RDP's scissor; a rect draws
   at its clipped rectangle with the whole screen's. The pause screen opens the pause panel with R, as on
