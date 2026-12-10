@@ -160,6 +160,10 @@ head's pixels in the picture (without the fix, 12 in the upper left against 106)
 joins; player 1 gets BOB's third star (put on Mario), and every console's player list counts it as player 1's
 and no one else's; then everyone goes back into BOB through the act selector, which shows player 1's head over
 star 3 (its screenshots are to see).
+`N64_AUTOPLAY_DO=menus` (in BOB, consoles linked) checks Return to Menu: a player's own does nothing; the
+host's, from its pause panel, takes everyone back to the menus, where R opens everyone's pause panel and
+Resume closes it; then the host starts its file again, and everyone is back in a game on it. The Mario head
+starts `gGlobalTimer` again (`src/engine/level_script.c`), so the tests count the tour's frames themselves.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -243,7 +247,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   console those are `level_main_scripts_entry`'s, after the menus' (`src/engine/level_script.c`), or
   Mario's model would go with the castle's level. The player list shows the room's code at its top right
   (its header's), which each console's app sends it (`LINK_ROOM`, `n64/src/link.h`), until the console
-  leaves the game or the host's app closes the room.
+  leaves the game or the host's app closes the room. On the title the host also sends its controller and
+  the Mario head's hand each frame, which a player's head takes for its own, so everyone sees the host's
+  hand. In a game, the host's pause panel has Return to Menu, which takes the room back to the title (the
+  Mario head, as a game over does), the game's pause menu and any dialog closed; in the menus, R opens
+  the pause panel (the player's own, and the game's settings and mods).
 - **Built-in mods** (`n64/src/mods.h`, `n64/src/mods/`): coopdx's mods are Lua, which the console has no
   room for, so its mods are C, built in. A mod has a function for any of coopdx's hooks
   (`src/pc/lua/smlua_hook_events.inl`), with the game's own C signature, in a struct the same list

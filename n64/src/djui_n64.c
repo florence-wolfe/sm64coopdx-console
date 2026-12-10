@@ -13,6 +13,7 @@
 #include "pc/djui/djui_unicode.h"
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
+#include "lobby.h"
 #include "game/game_init.h"
 #include "game/ingame_menu.h"
 #include "game/level_update.h"
@@ -51,6 +52,17 @@ void djui_reset_hud_params(void) {
     djui_hud_reset_scissor();
 }
 
+/* In the menus (n64/src/lobby.c), R opens the pause panel (the player's and the game's settings), as R does in
+ * a game's pause menu (src/game/ingame_menu.c). */
+static void menus_panel(void) {
+    static u16 sButtons;
+    u16 buttons = gPlayer1Controller->controllerData != NULL ? gPlayer1Controller->controllerData->button : 0;
+    if (n64_lobby_in_menus() && !gDjuiPanelPauseCreated && (buttons & R_TRIG) && !(sButtons & R_TRIG)) {
+        djui_panel_pause_create(NULL);
+    }
+    sButtons = buttons;
+}
+
 /* At the end of each frame's display list (end_master_display_list), over everything. */
 void djui_render(void) {
     if (!sDjuiInited || gDjuiDisabled) { return; }
@@ -70,6 +82,7 @@ void djui_render(void) {
     bool playerList = (gPlayer1Controller->buttonDown & L_TRIG) && !gDjuiPanelPauseCreated;
     djui_base_set_visible(&gDjuiPlayerList->base, playerList && gNetworkType != NT_NONE);
 
+    menus_panel();
     djui_panel_update();
     djui_popup_update();
     djui_base_render(&gDjuiRoot->base);

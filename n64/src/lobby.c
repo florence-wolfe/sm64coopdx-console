@@ -17,6 +17,10 @@
 #include "macros.h"
 #include "level_table.h"
 #include "course_table.h"
+#include "dialog_ids.h"
+#include "game/area.h"
+#include "game/ingame_menu.h"
+#include "game/level_update.h"
 #include "game/save_file.h"
 #include "goddard/gd_main.h"
 #undef printf /* gd_main.h's: Goddard's own, which logs nothing */
@@ -33,6 +37,7 @@ enum LobbyMessage {
     MSG_CURSOR, /* host to players, each file select frame: its cursor */
     MSG_PRESS,  /* host to players: a press its file select took */
     MSG_HAND,   /* host to players, each title frame: its controller, and the Mario head's hand's place */
+    MSG_RETURN, /* host to players: back to the menus, from a game */
 };
 
 struct Press {
@@ -67,6 +72,7 @@ static s32 sHostHand[2];
 static bool sHostHandKnown;
 
 extern u8 *gOverrideEeprom;            /* a joined game's save, the host's (n64/src/net.c) */
+static void return_to_menus(void);
 extern s16 gChangeLevel;               /* src/game/level_update.c */
 extern struct SaveBuffer gSaveBuffer;  /* src/game/save_file.c */
 
@@ -151,6 +157,11 @@ void network_receive_n64_lobby(struct Packet *p) {
         packet_read(p, &sHostCursor[0], sizeof(s16));
         packet_read(p, &sHostCursor[1], sizeof(s16));
         sHostCursorKnown = TRUE;
+    } else if (message == MSG_RETURN) {
+        /* the host's on its way to the title: a player's title waits there for its next screen, even if it
+         * gets there before the host's word that it has */
+        sHostScreen = LOBBY_TITLE;
+        if (sScreen == LOBBY_GAME) { return_to_menus(); }
     } else if (message == MSG_HAND) {
         packet_read(p, &sHostPad.button, sizeof(u16));
         packet_read(p, &sHostPad.stick_x, sizeof(s8));
@@ -215,6 +226,31 @@ s32 n64_lobby_title(s32 ret) {
     }
     set_screen(LOBBY_TITLE);
     return sHostScreen == LOBBY_FILE_SELECT || sHostScreen == LOBBY_GAME ? 100 : 0;
+}
+
+/* From a game back to the title (levels/scripts.c's -2: the Mario head, as a game over's): the game's pause
+ * menu closed as when it leaves a course (src/game/ingame_menu.c), a dialog too. */
+static void return_to_menus(void) {
+    extern s32 gDialogID; /* src/game/ingame_menu.c */
+    level_set_transition(0, NULL);
+    gDialogBoxState = 0; /* ingame_menu.c's DIALOG_STATE_OPENING */
+    gMenuMode = -1;
+    gDialogID = DIALOG_NONE;
+    fade_into_special_warp(SPECIAL_WARP_GODDARD, 0);
+}
+
+/* The host's pause menu's "Return to Menu" (n64/src/djui_panels.c): the room back to the menus, its players
+ * following. */
+void n64_lobby_return_to_menus(void) {
+    if (n64_lobby_watching() || sScreen != LOBBY_GAME) { return; }
+    if (gNetworkType == NT_SERVER && network_player_any_connected()) {
+        struct Packet p = { 0 };
+        u8 message = MSG_RETURN;
+        packet_init(&p, PACKET_N64_LOBBY, true, PLMT_NONE);
+        packet_write(&p, &message, sizeof(u8));
+        network_send(&p);
+    }
+    return_to_menus();
 }
 
 /* The Mario head's controller, each title frame (src/game/mario_misc.c): the host's own, which it sends with

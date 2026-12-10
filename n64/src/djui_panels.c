@@ -19,6 +19,7 @@
 #include "game/level_update.h"
 #include "game/player_palette.h"
 #include "host_settings.h"
+#include "lobby.h"
 #include "mods.h"
 
 /* ---- pause ---- */
@@ -27,6 +28,11 @@ bool gDjuiPanelPauseCreated = false;
 
 static void djui_panel_pause_resume(UNUSED struct DjuiBase *caller) {
     djui_panel_shutdown();
+}
+
+static void djui_panel_pause_return_to_menus(UNUSED struct DjuiBase *caller) {
+    djui_panel_shutdown();
+    n64_lobby_return_to_menus();
 }
 
 /* ---- the game's settings and mods: the host's (n64/src/host_settings.c) ---- */
@@ -121,6 +127,9 @@ void djui_panel_pause_create(struct DjuiBase *caller) {
     djui_button_create(body, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);
     djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_game_settings_create);
     djui_button_create(body, "Mods", DJUI_BUTTON_STYLE_NORMAL, djui_panel_mods_create);
+    if (!n64_lobby_in_menus() && n64_host_settings_editable()) { /* a game's host: back to the menus, the room with it */
+        djui_button_create(body, "Return to Menu", DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_return_to_menus);
+    }
     djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
     djui_panel_add(caller, panel, NULL);
@@ -297,7 +306,7 @@ static void djui_panel_player_destroy(UNUSED struct DjuiBase *caller) {
 }
 
 void djui_panel_player_create(struct DjuiBase *caller) {
-    if (gCamera && gCamera->cutscene == 0) { gCamera->cutscene = CUTSCENE_PALETTE_EDITOR; }
+    if (!n64_lobby_in_menus() && gCamera && gCamera->cutscene == 0) { gCamera->cutscene = CUTSCENE_PALETTE_EDITOR; }
     gDjuiInPlayerMenu = true;
 
     struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(PLAYER, PLAYER_TITLE), true);

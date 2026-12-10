@@ -48,7 +48,7 @@ extern u32 gHeapUsed;
 #if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
-    || defined(N64_AUTOPLAY_DO_stars)
+    || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 
@@ -222,6 +222,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_kick)
 #define COURSE_FRAMES 1500 /* its steps, the others' far into theirs */
+#elif defined(N64_AUTOPLAY_DO_menus)
+#define COURSE_FRAMES 1500 /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -945,6 +947,49 @@ static void kick_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=menus (consoles linked, in BOB): a player's own Return to Menu does nothing; the host's,
+ * from its pause panel, takes the room back to the menus (n64/src/lobby.c), where R opens everyone's pause
+ * panel (n64/src/djui_n64.c), which Resume closes; then the host starts its file again, and everyone is back
+ * in a game, on it. */
+static void menus_steps(OSContPad *pad, u32 t) {
+    extern bool gDjuiPanelPauseCreated;
+    static const struct { u16 from, to, button; bool hostOnly; const char *what; } sSteps[] = {
+        { 260, 263, START_BUTTON, TRUE, "paused" },
+        { 300, 303, R_TRIG, TRUE, "pause panel" },
+        { 330, 333, D_JPAD, TRUE, "to Settings" },
+        { 350, 353, D_JPAD, TRUE, "to Mods" },
+        { 370, 373, D_JPAD, TRUE, "to Return to Menu" },
+        { 400, 403, A_BUTTON, TRUE, "Return to Menu" },
+        { 650, 653, R_TRIG, FALSE, "pause panel in the menus" },
+        { 700, 703, D_JPAD, FALSE, "to Settings" },
+        { 720, 723, D_JPAD, FALSE, "to Mods" },
+        { 740, 743, D_JPAD, FALSE, "to Resume" },
+        { 760, 763, A_BUTTON, FALSE, "Resume" },
+        { 850, 853, START_BUTTON, TRUE, "past the title" },
+        { 1000, 1003, START_BUTTON, TRUE, "the file" },
+    };
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
+        if (t < sSteps[i].from || t >= sSteps[i].to || (sSteps[i].hostOnly && !host)) { continue; }
+        pad->button = sSteps[i].button;
+        if (t == sSteps[i].from) { printf("autoplay: menus: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
+    }
+    if (t == 300 && !host) { n64_lobby_return_to_menus(); }
+    if (t == 380 && !host) { check(!n64_lobby_in_menus(), "its own Return to Menu did nothing", 0); }
+    if (t == 600) { check(n64_lobby_in_menus(), "back in the menus with the host", gCurrLevelNum); }
+    if (t == 680) { check(gDjuiPanelPauseCreated, "R in the menus opened the pause panel", 0); }
+    if (t == 800) { check(!gDjuiPanelPauseCreated, "Resume closed it", 0); }
+    if (t >= 1060 && t < 1300 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* the castle's intro */
+    if (t == 1400) {
+        check(!n64_lobby_in_menus(), "back in a game", gCurrLevelNum);
+        check_same("save file when back in a game", gCurrSaveFileNum);
+        check_same("level when back in a game", gCurrLevelNum);
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
@@ -1077,11 +1122,13 @@ static void tour_courses(OSContPad *pad) {
     extern u32 gN64ObjectsUnloadedForRoom, gN64ObjectsNotSpawned; /* src/game/spawn_object.c */
     static s32 sCourse = -1;
     static u32 sWarped, sHeapPeak, sObjectsPeak;
+    static u32 sFrames; /* the tour's own: gGlobalTimer starts again at the Mario head (src/engine/level_script.c) */
     if (!sTourDone || sCoursesDone) { return; }
+    sFrames++;
     if (gHeapUsed > sHeapPeak) { sHeapPeak = gHeapUsed; }
     u32 objects = count_objects();
     if (objects > sObjectsPeak) { sObjectsPeak = objects; }
-    if (sCourse < 0 || gGlobalTimer - sWarped == COURSE_FRAMES) {
+    if (sCourse < 0 || sFrames - sWarped == COURSE_FRAMES) {
         if (sCourse >= 0) {
             printf("autoplay: course level %d: gfx peak %u, heap peak %u, lives %d, objects peak %u of %u, "
                    "unimportant ones unloaded for room %u, objects not spawned %u\n", sCourses[sCourse], gN64GfxPeak,
@@ -1098,11 +1145,11 @@ static void tour_courses(OSContPad *pad) {
             return;
         }
         warp_to(sCourses[sCourse], 1, 0x0A);
-        sWarped = gGlobalTimer;
+        sWarped = sFrames;
         gN64GfxPeak = sHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
         printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
     }
-    u32 t = gGlobalTimer - sWarped;
+    u32 t = sFrames - sWarped;
     if (t == 240) { log_marios("arrived"); }
     if (t == 300) { do_in_course(); }
 #ifdef N64_AUTOPLAY_DO_star
@@ -1140,6 +1187,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_kick
     if (t >= 240) { kick_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_menus
+    if (t >= 240) { menus_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_bubble
     /* (consoles linked, in a level without the water bomb's group 3, whose model coopdx's bubble is: RR) the
