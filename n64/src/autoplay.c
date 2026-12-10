@@ -37,6 +37,8 @@
 #include "behavior_table.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
+#include "goddard/gd_main.h"
+#undef printf /* gd_main.h's: Goddard's own, which logs nothing */
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -1257,8 +1259,9 @@ static u8 players_at_main_menu(u8 *listed) {
 
 /* The linked consoles' start, as a room's (n64/src/lobby.c; checks.py): each boots into its menus; the host
  * waits on the title for the others (until none has joined for 5 seconds), then Start, and Start in the file
- * select, on file A, where its cursor starts. A guest presses Start and A and pushes the stick all along,
- * which must do nothing: its file, and its cursor when the file select ends, are the host's. Two seconds
+ * select, on file A, where its cursor starts; while it waits, it moves the Mario head's hand up and left,
+ * grabbing a while. A guest presses Start and A and pushes the stick all along, which must do nothing: its
+ * hand when the title ends, its file, and its cursor when the file select ends, are the host's. Two seconds
  * after joining, a guest holds L for two: the player list, every player in it at the "Main Menu", and the
  * room's code (n64/tools/relay.py's), which the host's shows too, held while it waits. Then the
  * castle grounds' intro, Peach's letter and Lakitu: A through its dialogs, until Mario has stood a second.
@@ -1267,7 +1270,7 @@ static bool lobby_phase(OSContPad *pad) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
     static u32 sFrames, sLastChange, sJoinedAt, sStood;
     static u8 sPlayers;
-    static bool sSawMenus, sFileSelect, sHostChecked, sCodeChecked, sMenusChecked, sDone;
+    static bool sSawMenus, sFileSelect, sHostChecked, sCodeChecked, sHandChecked, sMenusChecked, sDone;
     static Vec3f sOrigin;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
@@ -1283,7 +1286,18 @@ static bool lobby_phase(OSContPad *pad) {
             sLastChange = sFrames;
         }
         sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL;
+        if (sFileSelect && !sHandChecked) { /* the title's done: its hand where it was left */
+            check_same("Mario head's hand x when the title ended", gGdCtrl.csrX);
+            check_same("Mario head's hand y when the title ended", gGdCtrl.csrY);
+            sHandChecked = TRUE;
+        }
         if (!n64_lobby_watching()) {
+            /* the Mario head's hand, up and left, grabbing a while: the players' hands are the host's */
+            if (players > 1 && sFrames - sLastChange >= 20 && sFrames - sLastChange < 80) {
+                pad->stick_x = -80;
+                pad->stick_y = 80;
+            }
+            if (players > 1 && sFrames - sLastChange >= 30 && sFrames - sLastChange < 70) { pad->button |= A_BUTTON; }
             if (players > 1 && sFrames - sLastChange >= 60 && sFrames - sLastChange < 120) { pad->button = L_TRIG; }
             if (players > 1 && sFrames - sLastChange == 110 && !sCodeChecked) {
                 check_room_code();

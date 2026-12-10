@@ -27,6 +27,9 @@
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/mods/mods.h"
+#ifdef TARGET_N64
+#include "n64/src/lobby.h"
+#endif
 
 #define TOAD_STAR_1_REQUIREMENT gBehaviorValues.ToadStar1Requirement
 #define TOAD_STAR_2_REQUIREMENT gBehaviorValues.ToadStar2Requirement
@@ -98,7 +101,11 @@ Gfx *geo_draw_mario_head_goddard(s32 callContext, struct GraphNode *node, Mat4 *
 
     if (callContext == GEO_CONTEXT_RENDER) {
         if (gPlayer1Controller->controllerData != NULL && !gWarpTransition.isActive) {
+#ifdef TARGET_N64 // a game's players' heads have its host's controller and hand (n64/src/lobby.c)
+            gd_copy_p1_contpad(n64_lobby_head_pad(gPlayer1Controller->controllerData));
+#else
             gd_copy_p1_contpad(gPlayer1Controller->controllerData);
+#endif
         }
         gfx = (Gfx *) PHYSICAL_TO_VIRTUAL(gdm_gettestdl(asGenerated->parameter));
         gGoddardVblankCallback = gd_vblank;

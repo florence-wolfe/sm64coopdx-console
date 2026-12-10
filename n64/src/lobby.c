@@ -7,6 +7,9 @@
  * the host's save, which the players start on, whatever their menus did. A player's own presses do nothing
  * there. One who joins a host already playing goes through its menus to the host's file; one joining a
  * host in its menus starts on the file select's first screen, with the host's cursor.
+ * On the title, the host also sends its controller and the Mario head's hand's place each frame: a player's
+ * head gets the host's controller, its hand put where the host's is, so everyone sees the host's hand
+ * stretching Mario.
  * In the menus, a player's location is the "Main Menu" (src/game/level_info.c). */
 #include <ultra64.h>
 #include <string.h>
@@ -15,6 +18,8 @@
 #include "level_table.h"
 #include "course_table.h"
 #include "game/save_file.h"
+#include "goddard/gd_main.h"
+#undef printf /* gd_main.h's: Goddard's own, which logs nothing */
 #include "pc/debuglog.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
@@ -27,6 +32,7 @@ enum LobbyMessage {
     MSG_SCREEN, /* host to players: its screen, file and next press's number */
     MSG_CURSOR, /* host to players, each file select frame: its cursor */
     MSG_PRESS,  /* host to players: a press its file select took */
+    MSG_HAND,   /* host to players, each title frame: its controller, and the Mario head's hand's place */
 };
 
 struct Press {
@@ -56,6 +62,9 @@ static bool sHostCursorKnown;
 static u16 sFramesSinceApplied;
 static bool sAppliedInSession;
 static s16 sStartFile;
+static OSContPad sHostPad;
+static s32 sHostHand[2];
+static bool sHostHandKnown;
 
 extern u8 *gOverrideEeprom;            /* a joined game's save, the host's (n64/src/net.c) */
 extern s16 gChangeLevel;               /* src/game/level_update.c */
@@ -142,6 +151,13 @@ void network_receive_n64_lobby(struct Packet *p) {
         packet_read(p, &sHostCursor[0], sizeof(s16));
         packet_read(p, &sHostCursor[1], sizeof(s16));
         sHostCursorKnown = TRUE;
+    } else if (message == MSG_HAND) {
+        packet_read(p, &sHostPad.button, sizeof(u16));
+        packet_read(p, &sHostPad.stick_x, sizeof(s8));
+        packet_read(p, &sHostPad.stick_y, sizeof(s8));
+        packet_read(p, &sHostHand[0], sizeof(s32));
+        packet_read(p, &sHostHand[1], sizeof(s32));
+        sHostHandKnown = TRUE;
     } else if (message == MSG_PRESS) {
         struct Press press = { 0 };
         packet_read(p, &press.seq, sizeof(u16));
@@ -168,6 +184,7 @@ void n64_lobby_update(void) {
         sAsked = FALSE;
         sHostScreen = LOBBY_UNKNOWN;
         sHostCursorKnown = FALSE;
+        sHostHandKnown = FALSE;
         memset(sQueue, 0, sizeof(sQueue));
     } else if (!sAsked && gNetworkPlayerLocal != NULL && gNetworkPlayerServer != NULL) {
         struct Packet p = { 0 };
@@ -198,6 +215,34 @@ s32 n64_lobby_title(s32 ret) {
     }
     set_screen(LOBBY_TITLE);
     return sHostScreen == LOBBY_FILE_SELECT || sHostScreen == LOBBY_GAME ? 100 : 0;
+}
+
+/* The Mario head's controller, each title frame (src/game/mario_misc.c): the host's own, which it sends with
+ * its hand's place; a player's, the host's, its hand put where the host's is (it moves on from there with the
+ * host's stick, so it never strays further than a frame's). */
+OSContPad *n64_lobby_head_pad(OSContPad *own) {
+    if (!n64_lobby_watching()) {
+        if (gNetworkType == NT_SERVER && network_player_any_connected()) {
+            struct Packet p = { 0 };
+            u8 message = MSG_HAND;
+            packet_init(&p, PACKET_N64_LOBBY, false, PLMT_NONE);
+            packet_write(&p, &message, sizeof(u8));
+            packet_write(&p, &own->button, sizeof(u16));
+            packet_write(&p, &own->stick_x, sizeof(s8));
+            packet_write(&p, &own->stick_y, sizeof(s8));
+            packet_write(&p, &gGdCtrl.csrX, sizeof(s32));
+            packet_write(&p, &gGdCtrl.csrY, sizeof(s32));
+            network_send(&p);
+        }
+        return own;
+    }
+    if (!sHostHandKnown) {
+        static OSContPad sNone;
+        return &sNone;
+    }
+    gGdCtrl.csrX = sHostHand[0];
+    gGdCtrl.csrY = sHostHand[1];
+    return &sHostPad;
 }
 
 /* The file select's start (src/menu/file_select.c). */
