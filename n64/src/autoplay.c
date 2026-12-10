@@ -214,7 +214,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
 #elif defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_hostmods)
 #define COURSE_FRAMES 1400 /* its steps */
-#elif defined(N64_AUTOPLAY_DO_stars)
+#elif defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_actselect)
 #define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
@@ -991,6 +991,42 @@ static void do_in_course(void) {
 #endif
 }
 
+/* N64_AUTOPLAY_DO=actselect (one console, in BOB: N64_AUTOPLAY_LEVELS=9): coopdx's head of a player in an act,
+ * over its number in the act selector (src/menu/star_select.c). Back into BOB from the castle, the act selector
+ * shows this player in act 1 (set so: alone, it's in none); in the picture, the head's two triangles each have the head's pixels, counted
+ * as those unlike the background's (a corner's), the upper left half against the lower right. */
+static void actselect_steps(OSContPad *pad, u32 t) {
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 300) { warp_to(LEVEL_CASTLE, 1, 0); }
+    if (t > 340 && t < 440 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* the castle's welcome */
+    if (t == 450) { warp_to(LEVEL_BOB, 1, 0x0A); }
+    if (t >= 500 && gNetworkPlayerLocal != NULL) { /* alone, the head's own: as if in act 1 */
+        gNetworkPlayerLocal->currCourseNum = COURSE_BOB;
+        gNetworkPlayerLocal->currActNum = 1;
+    }
+    if (t == 600) {
+        struct NetworkPlayer *np = gNetworkPlayerLocal;
+        bool selecting = obj_get_first_with_behavior_id(id_bhvActSelector) != NULL;
+        check(selecting && np != NULL && np->currCourseNum == COURSE_BOB && np->currActNum == 1,
+              "in BOB's act selector, this player in act 1", np != NULL ? np->currActNum : -1);
+        /* the frame before's picture (display_and_vsync's), the head at act 1's number: its only act */
+        u16 *fb = (u16 *) (gPhysicalFrameBuffers[(frameBufferIndex + 2) % 3] | 0xA0000000);
+        s32 x0 = 139 - 17 + 34 - 4, y0 = 240 - 223;
+        u16 background = fb[2 * SCREEN_WIDTH + 2];
+        u32 upperLeft = 0, lowerRight = 0;
+        for (s32 r = 0; r < 16; r++) {
+            for (s32 c = 0; c < 16; c++) {
+                if (fb[(y0 + r) * SCREEN_WIDTH + x0 + c] == background || c + r == 15) { continue; }
+                *(c + r < 15 ? &upperLeft : &lowerRight) += 1;
+            }
+        }
+        printf("autoplay: actselect: the head's pixels: upper left %u, lower right %u\n", upperLeft, lowerRight);
+        check(lowerRight >= 20 && upperLeft * 2 >= lowerRight, "the act selector's head is whole", upperLeft);
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* N64_AUTOPLAY_DO=stars (in BOB, consoles linked; checks.py): the Personal Star Count mod
  * (n64/src/mods/personal_star_count.c), which the host has on before anyone joins. Player 1 gets BOB's third
  * star (one put on Mario: the same each run); after its dance, every console's player list counts it as
@@ -1087,6 +1123,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     if (t >= 240) { stars_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_actselect
+    if (t >= 240) { actselect_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }

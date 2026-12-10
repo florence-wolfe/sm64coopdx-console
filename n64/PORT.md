@@ -153,6 +153,9 @@ swims the same 60 frames from the same deep water with it off and then on, and g
 on and nametags off before anyone joins, and the players check they joined with those; each player presses
 A on the mod in its own Mods panel, which changes nothing; the host switches the mod off and nametags on in
 its panels, through the pause menu, and everyone checks it has the change.
+`N64_AUTOPLAY_DO=actselect` (one console, in BOB) checks coopdx's head of a player in an act, over its number
+in the act selector: back into BOB from the castle, as if in act 1, the head's two triangles each have the
+head's pixels in the picture (without the fix, 12 in the upper left against 106).
 `N64_AUTOPLAY_DO=stars` (in BOB, consoles linked) checks Personal Star Count: the host has it on before anyone
 joins; player 1 gets BOB's third star (put on Mario), and every console's player list counts it as player 1's
 and no one else's; then everyone goes back into BOB through the act selector, which shows player 1's head over

@@ -367,6 +367,9 @@ void print_act_selector_strings(void) {
                 if (np->currActNum != i) { continue; }
 
                 gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+#ifdef TARGET_N64 // the icon's triangles need the perspective the menu's text turned off, or half samples past its texture
+                gDPSetTexturePersp(gDisplayListHead++, G_TP_PERSP);
+#endif
                 render_hud_icon(NULL, gMarioStates[j].character->hudHeadTexture.texture, G_IM_FMT_RGBA, G_IM_SIZ_16b, 16, 16, x - 4, 223, 16, 16, 0, 0, 16, 16);
 #ifdef TARGET_N64 // the icon's drawing left the RDP set for it: the next numbers', back
                 gSPDisplayList(gDisplayListHead++, dl_menu_ia8_text_begin);
