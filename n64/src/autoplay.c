@@ -32,6 +32,7 @@
 #include "lobby.h"
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
+#include "mods.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -612,6 +613,76 @@ static void check_room_code(void) {
     printf("autoplay: same room code in the player list: %s\n", code);
 }
 
+/* Deep water ahead: from a point on a grid around the course, 3000 units in one of four directions where the
+ * water is at least 900 deep over a floor (none, out of bounds, is the lowest height); the point, 500 under
+ * the surface, and the direction. */
+static bool deep_water_run(Vec3f start, s16 *yaw) {
+    for (s32 x = -7000; x <= 7000; x += 500) {
+        for (s32 z = -7000; z <= 7000; z += 500) {
+            for (s32 d = 0; d < 4; d++) {
+                bool deep = TRUE;
+                for (s32 s = 0; s <= 3000 && deep; s += 250) {
+                    f32 px = x + s * sins(d * 0x4000), pz = z + s * coss(d * 0x4000);
+                    f32 water = find_water_level(px, pz);
+                    f32 floor = find_floor_height(px, water, pz);
+                    deep = water > FLOOR_LOWER_LIMIT_MISC && floor > FLOOR_LOWER_LIMIT_MISC && water - floor > 900.0f;
+                }
+                if (deep) {
+                    vec3f_set(start, x, find_water_level(x, z) - 500.0f, z);
+                    *yaw = d * 0x4000;
+                    return TRUE;
+                }
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* N64_AUTOPLAY_DO=swim (one console, in JRB: N64_AUTOPLAY_LEVELS=12): the Faster Swimming mod
+ * (n64/src/mods/faster_swimming.c). Mario swims the same 60 frames (A held; in water the stick only steers)
+ * from the same deep water twice, the mod off and then on, and the second time goes twice as far in the
+ * last 30. */
+static void swim_steps(OSContPad *pad, u32 t) {
+    static Vec3f sStart, sFrom;
+    static s16 sYaw;
+    static f32 sDistance[2];
+    static bool sFound;
+    struct MarioState *m = &gMarioStates[0];
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 240) {
+        sFound = deep_water_run(sStart, &sYaw);
+        printf("autoplay: swim: deep water %d at %d %d %d, yaw %04x\n", sFound, (s32) sStart[0], (s32) sStart[1],
+               (s32) sStart[2], (u16) sYaw);
+    }
+    for (s32 run = 0; run < 2 && sFound; run++) {
+        u32 start = 250 + run * 100;
+        if (t == start) {
+            u8 mod = 0;
+            while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+            gBuiltinModsEnabled = run == 1 ? 1u << mod : 0;
+            vec3f_copy(m->pos, sStart);
+            vec3f_set(m->vel, 0, 0, 0);
+            m->forwardVel = 0;
+            vec3s_set(m->faceAngle, 0, sYaw, 0);
+            set_mario_action(m, ACT_WATER_IDLE, 0);
+        }
+        if (t > start && t <= start + 60) { pad->button = A_BUTTON; }
+        if (t == start + 30) { vec3f_copy(sFrom, m->pos); }
+        if (t == start + 60) {
+            sDistance[run] = sqrtf(sqr(m->pos[0] - sFrom[0]) + sqr(m->pos[2] - sFrom[2]));
+            printf("autoplay: swim: mod %s: %d units, action %08x, at %d %d %d\n", run ? "on" : "off",
+                   (s32) sDistance[run], m->action, (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2]);
+        }
+    }
+    if (t == 460) {
+        check(sFound, "found deep water", sFound);
+        f32 ratio = sDistance[0] > 0 ? sDistance[1] / sDistance[0] : 0;
+        check(ratio > 1.8f && ratio < 2.2f, "Faster Swimming swims twice as far", (s32) (ratio * 100));
+        printf("autoplay: checks done\n");
+    }
+}
+
 static void coop_steps(OSContPad *pad, u32 t) {
     static Vec3f sStart, sCoin, sRedCoin;
     static struct Object *sKing;
@@ -881,6 +952,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_goomba
     if (t >= 240) { squish_goomba(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_swim
+    if (t >= 240) { swim_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }

@@ -101,7 +101,7 @@ LEVEL_DIRS := $(patsubst levels/%,%,$(dir $(wildcard levels/*/header.h)))
 
 # coopdx's game code and data, without its PC platform (src/pc), and the console platform (n64/).
 SRC_DIRS := src/engine src/game src/audio src/menu src/buffers actors levels bin assets \
-            $(N64)/src $(N64)/asm $(N64)/lib
+            $(N64)/src $(N64)/src/mods $(N64)/asm $(N64)/lib
 BIN_DIRS := bin
 ULTRA_SRC_DIRS := $(N64)/lib/src $(N64)/lib/src/math $(N64)/lib/asm $(N64)/lib/data
 GODDARD_SRC_DIRS := src/goddard src/goddard/dynlists
@@ -141,7 +141,7 @@ PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
 C_FILES         := $(filter-out src/menu/ingame_text.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
-                   $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c \
+                   $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c $(BUILD_DIR)/n64gen/mod_hooks.c \
                    $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))
 ULTRA_C_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
@@ -269,6 +269,9 @@ $(BUILD_DIR)/n64gen/ingame_text.c: src/menu/ingame_text.c
 DJUI_LANG_SOURCES := $(filter-out $(BUILD_DIR)/%,$(C_FILES))
 $(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJUI_LANG_SOURCES)
 	$(V)$(PYTHON) $(TOOLS_DIR)/djui_lang.py $< $@ $(DJUI_LANG_SOURCES)
+# coopdx's hooks' dispatchers, calling the built-in mods' (n64/tools/mod_hooks.py, n64/src/mods.h).
+$(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/mod_hooks.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/mod_hooks.py $< $@
 $(BUILD_DIR)/n64gen/custom_font_%.i4.inc.c: textures/custom_font/custom_font_%.rgba32.png $(TOOLS_DIR)/djui_fonts.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/djui_fonts.py $< 48 $@
 $(BUILD_DIR)/bin/custom_font.o: $(BUILD_DIR)/n64gen/custom_font_normal.i4.inc.c $(BUILD_DIR)/n64gen/custom_font_special.i4.inc.c

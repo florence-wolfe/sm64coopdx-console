@@ -27,7 +27,8 @@ sync keeps the shared world close.
 4. **Lobby, settings and mods** (the current work, December 2026): a 16 kbit EEPROM, with each player's
    settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
    the others watching (done); the room code on the player list (done); the host's settings and mods, built-in ones in C
-   on coopdx's hook points (Lua's too big for the console), synced to the others; then mods: a personal star
+   on coopdx's hook points (Lua's too big for the console; the hooks and Faster Swimming done), synced to the
+   others; then mods: a personal star
    count (sm64-splitscreen-online's whose stars), HORSE.
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
@@ -143,6 +144,8 @@ whose model is the console's copy in Mario's group (RR doesn't load the water bo
 it, with its bubble. `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
 file select, as a console not built for a test does, and checks that Start and Start start the game on file A
 (the single console tours start in the castle grounds on file 1, as coopdx does after its own menu).
+`N64_AUTOPLAY_DO=swim` (one console, in JRB, `N64_AUTOPLAY_LEVELS=12`) checks the Faster Swimming mod: Mario
+swims the same 60 frames from the same deep water with it off and then on, and goes twice as far.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -225,6 +228,14 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Mario's model would go with the castle's level. The player list shows the room's code at its top right
   (its header's), which each console's app sends it (`LINK_ROOM`, `n64/src/link.h`), until the console
   leaves the game or the host's app closes the room.
+- **Built-in mods** (`n64/src/mods.h`, `n64/src/mods/`): coopdx's mods are Lua, which the console has no
+  room for, so its mods are C, built in. A mod has a function for any of coopdx's hooks
+  (`src/pc/lua/smlua_hook_events.inl`), with the game's own C signature, in a struct the same list
+  declares; the game's calls to the hooks, where PC coopdx calls its Lua mods', go to dispatchers generated
+  from that list (`n64/tools/mod_hooks.py`) that call the enabled mods' in turn, by coopdx's rules (all of
+  them, or up to the first that sets its outputs). The hooks coopdx dispatches by hand (the HUD's, nametags'
+  and collision's) call none yet (`n64/src/mods.c`). Which mods are on is a bit each in
+  `gBuiltinModsEnabled`.
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
@@ -289,7 +300,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `osContGetReadData` fills a pad for each controller port (into DJUI's one pad, it overwrote the flag
   after it), the HUD's patching each frame (`n64/src/frame.c`) frees its interpolation records, and the
   console joins with its game running, so nametags wait for the local player.
-- **coopdx's PC systems**. Lua, DynOS, the rest of the menus and networking are stubs that behave as
+- **coopdx's PC systems**. Lua (but for its hooks, the built-in mods'), DynOS, the rest of the menus and networking are stubs that behave as
   coopdx does with nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
   manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
   model and object lookups are built from its own sources. The console hosts its own game, as coopdx's

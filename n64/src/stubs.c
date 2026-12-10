@@ -164,14 +164,7 @@ u8 gSmLuaConvertSuccess = false;
 u8 gSmLuaSuppressErrors = false;
 struct GrowingArray *gHookedBehaviors = NULL;
 struct Mods gActiveMods = { 0 };
-
-#undef SMLUA_EVENT_HOOK
-#define OUTPUT
-#define SMLUA_EVENT_HOOK(hookEventType, hookReturn, ...) \
-    bool smlua_call_event_hooks_##hookEventType(__VA_ARGS__) { return false; }
-#include "pc/lua/smlua_hook_events.inl"
-#undef OUTPUT
-#undef SMLUA_EVENT_HOOK
+/* coopdx's hooks call the built-in mods' instead (n64/src/mods.h) */
 
 int smlua_call_hook(UNUSED lua_State *L, UNUSED int nargs, UNUSED int nresults, UNUSED int errfunc,
                     UNUSED struct Mod *activeMod, UNUSED struct ModFile *activeModFile) { return 0; }
