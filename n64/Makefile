@@ -51,6 +51,17 @@ ifeq ($(N64_NETLOG),1)
   DEFINES += N64_NETLOG=1
 endif
 
+# LINK=sc64: the link to the computer is the SummerCart64's USB (n64/src/link_sc64.c), not Ares's mailbox
+# (n64/src/link_ares.c, the default; n64/tools/link_test.sh).
+LINK ?= ares
+ifeq ($(LINK),ares)
+  LINK_OUT := sc64
+else ifeq ($(LINK),sc64)
+  LINK_OUT := ares
+else
+  $(error LINK must be ares or sc64)
+endif
+
 #==============================================================================#
 # Tools                                                                        #
 #==============================================================================#
@@ -90,7 +101,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -140,7 +151,7 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
-C_FILES         := $(filter-out src/menu/ingame_text.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
+C_FILES         := $(filter-out src/menu/ingame_text.c $(N64)/src/link_$(LINK_OUT).c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
                    $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c $(BUILD_DIR)/n64gen/mod_hooks.c \
                    $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))

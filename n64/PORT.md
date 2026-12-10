@@ -554,9 +554,10 @@ Open:
 - **The app** (`netplay/`, December 2026): sm64-splitscreen-online's, forked: a room on the room server
   is a lobby of up to four players, each guest's app connected to the host's, and the apps relay the
   consoles' datagrams (`netplay/README.md`). Two and three consoles play the goomba test through it in
-  Ares (`n64/tools/online_test.sh`, the room server run locally). Still to do: the SummerCart64's side
-  on the console (`n64/src/link_sc64.c`, datagrams over USB; the app's half is written) and a console
-  test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
+  Ares (`n64/tools/online_test.sh`, the room server run locally). The SummerCart64's side on the
+  console is written (`n64/src/link_sc64.c`, datagrams over USB; `make LINK=sc64`, in `build/n64-sc64`; it
+  builds, from sm64-splitscreen-online's, whose USB code wasn't tried on a console either). Still to do:
+  a console test, then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
   (packaging, an icon of its own, updates).
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
