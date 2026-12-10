@@ -11,24 +11,33 @@
 #define WORD_MAX 8
 
 enum HorsePhase { PHASE_NONE, PHASE_PICK, PHASE_RUN, PHASE_OVER };
+/* a run's: everyone out of its course (it loads fresh), everyone into it, its star's dance or the runner's
+ * death, everyone out again */
+enum HorseStage { STAGE_WAIT, STAGE_GO, STAGE_END, STAGE_LEAVE };
 
 /* the game, the host's (its shared values) */
 struct HorseShared {
     char word[WORD_MAX];       /* A to Z, not terminated at full length */
     u8 phase;
+    u8 stage;                  /* a run's */
     u8 turn;                   /* new with each pick and run, so a message is for the one it was sent in */
     u8 in;                     /* the players in the game, a bit each by global index */
     u8 setter, runner, winner; /* global indices */
     u8 course, star;           /* the star: its course, and 0-5 an act's, 6 the 100 coins' */
+    u8 pickCourse, pickStar;   /* the setter's choice so far, which everyone's pick panel shows */
     u8 letters[MAX_PLAYERS];   /* by global index */
     u8 ran;                    /* the round's runners so far */
     u8 best;                   /* the round's fastest so far: the next setter */
     u8 results;                /* the runs over so far: a new one's message shows a while */
     u8 lastRunner, lastOk;     /* the last run, for its message */
+    u8 runTiming;              /* the runner's run timed so far (runTime, sent every half second) */
+    u16 runTime;
     u16 setTime, bestTime, lastTime; /* frames */
 };
 
 const struct HorseShared *n64_horse_shared(void);
+/* in a HORSE game: its players' moves between courses aren't a player list's popups (network_player.c) */
+bool n64_horse_playing(void);
 /* this console's run's time so far, in frames, or -1 when it isn't timing one */
 s32 n64_horse_run_time(void);
 

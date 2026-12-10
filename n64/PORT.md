@@ -171,9 +171,11 @@ no stars); its Return to Menu again: everyone in the menus on the save from befo
 switch pressed), which none of it reached.
 `N64_AUTOPLAY_DO=horsegame` (consoles linked) plays a game of HORSE with the word A (one letter out), from the
 file select's HORSE button: each setter picks BOB's third star in its panel, and each run's star is put on its
-runner at a time of the run (another star for the host's second). Round one: the host sets, player 1 beats
-it (the next setter), player 2 is slower (out); round two: the host gets another star (out); player 1 wins
-and everyone is back in the menus on the save from before.
+runner at a time of the run (another star for the host's second). Everyone sees the setter's panel, its
+choice as it goes; everyone's in a run's course from its start and still for its star's dance; each console
+checks, watching a run, that it's in its course, hidden, its camera on the runner. Round one: the host sets,
+player 1 beats it (the next setter), player 2 is slower (out); round two: the host gets another star (out);
+player 1 wins and everyone is back in the menus on the save from before.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -293,16 +295,26 @@ near a player would need coopdx's network spawning, so their ids agree between c
   file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the host's save it had. Back in the menus each
   console's save from before comes back. The game is the host's (its shared values: the turns, the star, the
   times and letters); the setter's pick and each run's result come to it as messages. The setter picks a
-  course and star (its six and the 100 coins) in a panel (B closes it for 3 seconds, time to pause); the
-  runner goes straight into the star's act (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the
-  course has loaded to the star's grab, which doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no
-  save dialog); another star, a death or leaving the course fails. If the setter fails, the next player sets;
-  otherwise each other player runs it in turn, and one slower or failing gets the word's next letter (matching
-  it gets none); the round's fastest sets next. The word's letters put a player out, and the last one in wins,
-  after which the room goes back to the menus. The others wait in the castle and its grounds, where a run
-  ends; a player who leaves is out. The HUD says who picks or runs what, the time to beat and the run's time,
-  and each run's result; the player list shows each player's letters. So far the turns go in the players'
-  order, the host first.
+  course and star (its six and the 100 coins) in a panel, which everyone sees, the setter's choice as it goes
+  (B closes it for 3 seconds, time to pause); the runner goes straight into the star's act
+  (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has loaded to the star's grab, which
+  doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog); another star, a death or leaving
+  the course fails. If the setter fails, the next player sets; otherwise each other player runs it in turn,
+  and one slower or failing gets the word's next letter (matching it gets none); the round's fastest sets
+  next. The word's letters put a player out, and the last one in wins, after which the room goes back to the
+  menus. Everyone watches the runs: a run's course loads fresh for it (a new star; coopdx keeps a level's
+  state while anyone's in it), so the host waits for it to be empty and then everyone goes into it at once,
+  the others' Marios hidden on every console (`ACT_DISAPPEARED`, the graph node's invisible flag after each
+  update, as coopdx shows a player and fades one arriving in) and unseen by the objects (`visibleToObjects`),
+  their cameras and the room drawn the runner's (`gPlayerCameraState`, `set_room_override`); everyone stays
+  for the star's dance (or the runner's death) and comes out together once the runner says it's done; between
+  runs everyone's in the castle and its grounds, and players going in and out of courses make no popups. A
+  player who leaves is out. The HUD is mostly in the game's fonts, as sm64-splitscreen-online's: a run's time
+  in its HUD's by the camera's icon, for everyone (the runner sends it every half second, the others count on
+  from it), the player's own letters at the bottom left (the player list, L, shows everyone's), and a few
+  seconds of each run's result, or the winner, in its text's on a translucent box at the top; the time to
+  beat, the one line that stays, is in DJUI's font on its own box in the bottom left corner. The others' pick
+  panels say who picks. So far the turns go in the players' order, the host first.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

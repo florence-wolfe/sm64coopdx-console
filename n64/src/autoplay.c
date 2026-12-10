@@ -1088,7 +1088,10 @@ static void horse_steps(OSContPad *pad, u32 t) {
 /* N64_AUTOPLAY_DO=horsegame (three consoles linked, the host with HORSE on and the word A before anyone
  * joins): a game of HORSE from its file select button, where one letter puts a player out. The setter picks
  * its star (BOB's third: down, right twice, down, A); each run's star is put on the runner (that star, at a
- * time of the run: the setter's at 60 frames, player 1's at 30, player 2's at 120). Round one: the host sets,
+ * time of the run: the setter's at 300 frames, player 1's at 200, player 2's at 400). Everyone sees the
+ * setter's panel, its choice as it goes; everyone's in a run's course from its start, and still for its
+ * star's dance; each console, watching a run, is in its course, hidden from its objects, its camera on the
+ * runner. Round one: the host sets,
  * player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two: player 1 sets, the
  * host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on its saves from
  * before. Steps from the end of the lobby phase (lobby_phase, which takes the host's cursor to HORSE). */
@@ -1101,7 +1104,8 @@ static void horsegame_steps(OSContPad *pad) {
     static u32 sT, sPanelAt, sOverAt;
     static s16 sGrabTurn = -1;
     static u8 sResults;
-    static bool sRoundChecked, sOverChecked;
+    static u16 sWatchFrames;
+    static bool sRoundChecked, sOverChecked, sWatchChecked, sPanelChecked, sDanceChecked;
     const struct HorseShared *h = n64_horse_shared();
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1124,7 +1128,15 @@ static void horsegame_steps(OSContPad *pad) {
     s32 time = n64_horse_run_time();
     if (h->phase == PHASE_RUN && h->runner == player && time >= 0 && sGrabTurn != h->turn) {
         bool setting = h->runner == h->setter;
-        if (time == (setting ? 60 : player == 1 ? 30 : 120)) {
+        if (time == 90) { /* everyone came in with it */
+            u8 others = 0, connected = 0;
+            for (s32 i = 1; i < MAX_PLAYERS; i++) {
+                connected += gNetworkPlayers[i].connected;
+                others += gNetworkPlayers[i].connected && gNetworkPlayers[i].currLevelNum == gCurrLevelNum;
+            }
+            check(others == connected, "everyone in its run's course from its start", others);
+        }
+        if (time == (setting ? 300 : player == 1 ? 200 : 400)) {
             u8 star = !setting && player == 0 ? (h->star + 1) % 6 : h->star; /* the host, matching: another */
             struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
             obj->oBehParams = star << 24;
@@ -1133,6 +1145,35 @@ static void horsegame_steps(OSContPad *pad) {
             printf("autoplay: horsegame: player %u on star %u of course %u at %d, frame %u\n", player, star + 1,
                    h->course, time, gGlobalTimer);
         }
+    }
+    if (!sPanelChecked && h->phase == PHASE_PICK && h->setter != player && djui_panel_is_active() && h->pickStar == 2) {
+        check(TRUE, "its pick panel open, the setter choosing star 3", h->pickStar);
+        sPanelChecked = TRUE;
+    }
+    if (!sDanceChecked && h->phase == PHASE_RUN && h->runner == player && h->stage == STAGE_END
+        && m->action == ACT_STAR_DANCE_NO_EXIT) { /* the others still in the course, for the dance */
+        u8 others = 0, connected = 0;
+        for (s32 i = 1; i < MAX_PLAYERS; i++) {
+            connected += gNetworkPlayers[i].connected;
+            others += gNetworkPlayers[i].connected && gNetworkPlayers[i].currLevelNum == gCurrLevelNum;
+        }
+        check(others == connected, "everyone in the course for its star's dance", others);
+        sDanceChecked = TRUE;
+    }
+    bool watching = h->phase == PHASE_RUN && h->runner != player && gCurrLevelNum == LEVEL_BOB
+                    && m->action == ACT_DISAPPEARED;
+    sWatchFrames = watching ? sWatchFrames + 1 : 0;
+    if (sWatchFrames == 60 && !sWatchChecked) { /* watching a run two seconds */
+        struct MarioState *runner = NULL;
+        for (s32 i = 1; i < MAX_PLAYERS; i++) {
+            if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == h->runner) { runner = &gMarioStates[i]; }
+        }
+        f32 off = runner == NULL ? -1 : sqrtf(sqr(gPlayerCameraState[0].pos[0] - runner->pos[0])
+                                            + sqr(gPlayerCameraState[0].pos[1] - runner->pos[1])
+                                            + sqr(gPlayerCameraState[0].pos[2] - runner->pos[2]));
+        check(runner != NULL && off >= 0 && off < 1 && !m->visibleToObjects,
+              "watching a run: in its course, hidden, the camera on its runner", (s32) off);
+        sWatchChecked = TRUE;
     }
     if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
     if (sT % 60 == 0) {
@@ -1169,6 +1210,8 @@ static void horsegame_steps(OSContPad *pad) {
         u32 caps = SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP;
         check(n64_lobby_in_menus(), "back in the menus after HORSE", gCurrLevelNum);
         check((save_file_get_flags() & caps) == 0, "back on the save from before HORSE", save_file_get_flags());
+        check(sWatchChecked, "watched a run", 0);
+        check(sPanelChecked, "saw a setter's pick panel", 0); /* players 1 and 2 the host's, the host player 1's */
         printf("autoplay: checks done\n");
     }
 }
