@@ -16,7 +16,8 @@ console's uncompressed packets are.
 A bad network, for tests, from the environment: RELAY_LOSS (a fraction of the consoles' datagrams lost),
 RELAY_DELAY_MS and RELAY_JITTER_MS (each held that long, give or take the jitter, so they may arrive out of
 order), RELAY_SEED (the random choices'; 1 by default). The computer's own messages come through as they
-are."""
+are. An Ares that closes is gone for the others, as a player's app tells them when its player quits
+(netplay/app's LINK_PEER_GONE), and the rest carry on."""
 import collections
 import os
 import random
@@ -130,6 +131,7 @@ class Console:
         self.inn = self.out + RING
         self.ready = False
         self.vanished = False  # cut off (LINK_TEST_VANISH): only the computer's messages still reach it
+        self.closed = False  # its Ares closed: nothing reaches it
         self.out_tail = self.in_head = 0
         self.to_console = collections.deque()  # datagrams for this console, waiting for room
 
@@ -243,8 +245,15 @@ def main():
     while time.time() - start < seconds:
         try:
             for k, src in enumerate(consoles):
+                if src.closed:
+                    continue
                 was_there = not src.vanished
-                sent = src.exchange()
+                try:
+                    sent = src.exchange()
+                except (OSError, ConnectionError) as e:  # its Ares closed: gone, its peers told as a vanish's
+                    print(f"relay: {now_s(start)} {src.name}: {e}", flush=True)
+                    src.closed = src.vanished = True
+                    sent = []
                 if was_there and src.vanished:  # each side's computer tells it its peers are gone
                     gone = lambda peer: (PEER_COMPUTER, bytes([LINK_PEER_GONE, peer]))
                     if src is host:
@@ -267,8 +276,10 @@ def main():
                     c[0] += 1
                     c[1] += len(d)
                     c[2][d[0] if d else -1] += 1
-        except (OSError, ConnectionError) as e:  # an Ares closed
+        except (OSError, ConnectionError) as e:
             print(f"relay: {e}", flush=True)
+            break
+        if all(c.closed for c in consoles):
             break
         now = time.time()
         due = [h for h in held if h[0] <= now]
