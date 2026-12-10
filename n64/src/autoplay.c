@@ -1029,16 +1029,40 @@ static void test_save(void) {
  * Start once the Mario head has been up a while, Start again in the file select, on the file its cursor
  * starts on (A), then the castle, on that file. */
 static void lobby_steps(OSContPad *pad) {
-    static bool sFileSelect, sDone;
+    extern s16 gCutsceneTimer, gCutsceneMsgTimer, sCurrPlayMode;
+    static bool sFileSelect, sInGame, sLetter, sDone;
+    static u32 sGameFrames, sStood;
     static Vec3f sOrigin;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     if (sDone) { return; }
-    if (gCurrLevelNum == LEVEL_CASTLE_GROUNDS) {
+    if (gCurrLevelNum == LEVEL_CASTLE_GROUNDS && !sInGame) {
         check(sFileSelect, "went through the file select", sFileSelect);
         check(gCurrSaveFileNum == 1, "on the file the cursor started on", gCurrSaveFileNum);
-        printf("autoplay: checks done\n");
-        sDone = TRUE;
+        sInGame = TRUE;
+    }
+    /* then the castle's intro as a player would see it: nothing pressed through Peach's letter, which ends on
+     * its own, then A at any other dialog, until Mario has stood a second */
+    if (sInGame) {
+        struct MarioState *m = &gMarioStates[0];
+        sGameFrames++;
+        sLetter |= get_dialog_id() == DIALOG_020;
+        bool letterOver = sLetter && get_dialog_id() != DIALOG_020;
+        if (sGameFrames % 30 == 0) {
+            printf("autoplay: intro: frame %u: dialog %d, letter timer %d, cutscene %d timer %d, action %x, play mode %d\n",
+                   sGameFrames, get_dialog_id(), gCutsceneMsgTimer, gCamera ? gCamera->cutscene : -1, gCutsceneTimer,
+                   m->action, sCurrPlayMode);
+        }
+        if (letterOver && get_dialog_id() != DIALOG_NONE && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
+        bool stands = m->marioObj != NULL && sCurrPlayMode == PLAY_MODE_NORMAL && m->action == ACT_IDLE
+                      && get_dialog_id() == DIALOG_NONE;
+        sStood = stands ? sStood + 1 : 0;
+        if (sStood == 30 || sGameFrames == 2400) {
+            check(sLetter, "Peach's letter showed", sLetter);
+            check(sStood == 30, "through the castle's intro, nothing pressed during the letter", sGameFrames);
+            printf("autoplay: checks done\n");
+            sDone = TRUE;
+        }
         return;
     }
     sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL; /* the object lists are set up with a level's area */
@@ -1142,14 +1166,14 @@ static bool lobby_phase(OSContPad *pad) {
 #endif
 
 void n64_autoplay(OSContPad *pad) {
-#ifdef N64_AUTOPLAY_DO_lobby
-    lobby_steps(pad);
-    return;
-#endif
 #ifdef N64_AUTOPLAY_CHARACTER
     /* the character, as coopdx's player settings set it (its network update would apply it each frame) */
     gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;
     network_player_update_model(0);
+#endif
+#ifdef N64_AUTOPLAY_DO_lobby
+    lobby_steps(pad);
+    return;
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
 #ifdef N64_AUTOPLAY_LINKED

@@ -143,7 +143,10 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
 it, with its bubble. `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
 file select, as a console not built for a test does, and checks that Start and Start start the game on file A
-(the single console tours start in the castle grounds on file 1, as coopdx does after its own menu).
+(the single console tours start in the castle grounds on file 1, as coopdx does after its own menu); then
+the castle's intro with nothing pressed through Peach's letter, which ends on its own (A for Lakitu's dialog
+after), until Mario stands (a player once saw the letter stay up for a minute, music playing, frames still
+coming: not seen again, in this test as each character or by hand).
 `N64_AUTOPLAY_DO=swim` (one console, in JRB, `N64_AUTOPLAY_LEVELS=12`) checks the Faster Swimming mod: Mario
 swims the same 60 frames from the same deep water with it off and then on, and goes twice as far.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
