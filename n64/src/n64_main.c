@@ -197,8 +197,10 @@ void n64_game_init(void) {
     void n64_network_host(void); /* n64/src/net.c */
     void djui_init(void);        /* n64/src/djui_n64.c */
     void n64_settings_load(void); /* n64/src/settings.c */
+    void n64_host_settings_keep(void); /* n64/src/host_settings.c */
     djui_init();
     link_init();
+    n64_host_settings_keep(); /* the defaults, unless the EEPROM has the console's own */
     n64_settings_load();
     gCurrSaveFileNum = 1;
     n64_network_host();

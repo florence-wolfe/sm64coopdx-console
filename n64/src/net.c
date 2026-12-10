@@ -18,6 +18,7 @@
 #include "game/hardcoded.h"
 #include "game/save_file.h"
 #include "link.h"
+#include "host_settings.h"
 
 u8 *gOverrideEeprom = NULL; /* a joined game's save, the host's (src/game/save_file.c) */
 char gN64RoomCode[16];      /* its game's room code, from its computer, for the player list; empty for none */
@@ -198,7 +199,7 @@ void n64_network_update(void) {
 }
 
 /* Leaving a game (a kick, the host gone, the link lost): coopdx's PC players go back to its menu, a console
- * to a game of its own, on its own save, from the start. */
+ * to a game of its own, on its own save and settings, from the start. */
 void network_shutdown(bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, bool reconnecting) {
     network_forget_all_reliable();
     if (!reconnecting) { gN64RoomCode[0] = '\0'; } /* not in the room's game any more */
@@ -211,6 +212,7 @@ void network_shutdown(bool sendLeaving, UNUSED bool exiting, UNUSED bool popup, 
         gOverrideEeprom = NULL;
         save_file_load_all(TRUE);
     }
+    n64_host_settings_restore();
     n64_network_host();
     extern s16 gChangeLevel;
     gChangeLevel = gLevelValues.entryLevel;

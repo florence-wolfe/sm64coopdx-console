@@ -131,7 +131,7 @@ LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c
 # coopdx's menus and HUD text (DJUI), but its top level and its drawing, the console's (n64/src/djui_n64.c,
 # n64/src/djui_gfx.c), and nametags.
 DJUI_C_FILES    := $(addprefix src/pc/djui/djui_,base.c root.c rect.c text.c font.c unicode.c popup.c hud_utils.c \
-                     language.c interactable.c cursor.c image.c flow_layout.c button.c selectionbox.c \
+                     language.c interactable.c cursor.c image.c flow_layout.c button.c checkbox.c selectionbox.c \
                      slider.c three_panel.c theme.c panel.c panel_menu.c \
                      panel_playerlist.c) src/pc/nametags.c
 NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_list.c download.c lua_custom.c \

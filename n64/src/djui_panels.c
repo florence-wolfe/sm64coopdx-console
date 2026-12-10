@@ -1,7 +1,8 @@
 /* The console's pause and player panels, in place of coopdx's (src/pc/djui/djui_panel_pause.c,
  * djui_panel_player.c): theirs, less what needs a keyboard (names, hex codes), files (palette presets
- * saved and loaded) or menus the console doesn't have (DynOS, options, server settings, mods). The pause
- * screen opens the pause panel with R (src/game/ingame_menu.c). */
+ * saved and loaded) or menus the console doesn't have (DynOS, options); and the game's settings and mods,
+ * coopdx's host's (djui_panel_host_settings.c, djui_panel_host_mods.c), which only the host changes and its
+ * players see. The pause screen opens the pause panel with R (src/game/ingame_menu.c). */
 #include <ultra64.h>
 #include <string.h>
 #include "sm64.h"
@@ -17,6 +18,8 @@
 #include "game/characters.h"
 #include "game/level_update.h"
 #include "game/player_palette.h"
+#include "host_settings.h"
+#include "mods.h"
 
 /* ---- pause ---- */
 
@@ -26,12 +29,98 @@ static void djui_panel_pause_resume(UNUSED struct DjuiBase *caller) {
     djui_panel_shutdown();
 }
 
+/* ---- the game's settings and mods: the host's (n64/src/host_settings.c) ---- */
+
+static unsigned int sInteraction, sKnockback, sPvp, sStarExit, sBounds;
+static bool sSkipIntro, sPauseAnywhere, sBubbleDeath, sNametags;
+static bool sModOn[32];
+
+/* on a player's console, the host's to see, not to change */
+static void djui_panel_host_only(struct DjuiBase *base) {
+    if (!n64_host_settings_editable()) { djui_base_set_enabled(base, false); }
+}
+
+static void djui_panel_host_destroy(UNUSED struct DjuiBase *caller) {
+    void n64_settings_save(void); /* n64/src/settings.c: the console's own, if they changed */
+    n64_settings_save();
+}
+
+static void djui_panel_game_settings_changed(UNUSED struct DjuiBase *caller) {
+    gServerSettings.playerInteractions = sInteraction;
+    gServerSettings.playerKnockbackStrength = sKnockback == 0 ? 10 : sKnockback == 1 ? 25 : 60;
+    gServerSettings.pvpType = sPvp;
+    gServerSettings.stayInLevelAfterStar = sStarExit;
+    gServerSettings.bouncyLevelBounds = sBounds;
+    gServerSettings.skipIntro = sSkipIntro;
+    gServerSettings.pauseAnywhere = sPauseAnywhere;
+    gServerSettings.bubbleDeath = sBubbleDeath;
+    gServerSettings.nametags = sNametags;
+    n64_host_settings_keep();
+}
+
+static void djui_panel_game_settings_create(struct DjuiBase *caller) {
+    sInteraction = gServerSettings.playerInteractions;
+    sKnockback = gServerSettings.playerKnockbackStrength <= 10 ? 0 : gServerSettings.playerKnockbackStrength <= 25 ? 1 : 2;
+    sPvp = gServerSettings.pvpType;
+    sStarExit = gServerSettings.stayInLevelAfterStar;
+    sBounds = gServerSettings.bouncyLevelBounds;
+    sSkipIntro = gServerSettings.skipIntro;
+    sPauseAnywhere = gServerSettings.pauseAnywhere;
+    sBubbleDeath = gServerSettings.bubbleDeath;
+    sNametags = gServerSettings.nametags;
+
+    /* its nine rows fit the console's 480 units only closer together, and without a Back button (B) */
+    struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(HOST_SETTINGS, SETTINGS), false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4);
+    void (*changed)(struct DjuiBase *) = djui_panel_game_settings_changed;
+    char *iChoices[3] = { DLANG(HOST_SETTINGS, NONSOLID), DLANG(HOST_SETTINGS, SOLID), DLANG(HOST_SETTINGS, FRIENDLY_FIRE) };
+    djui_panel_host_only(&djui_selectionbox_create(body, DLANG(HOST_SETTINGS, PLAYER_INTERACTION), iChoices, 3, &sInteraction, changed)->base);
+    char *kChoices[3] = { DLANG(HOST_SETTINGS, WEAK), DLANG(HOST_SETTINGS, NORMAL), DLANG(HOST_SETTINGS, TOO_MUCH) };
+    djui_panel_host_only(&djui_selectionbox_create(body, DLANG(HOST_SETTINGS, KNOCKBACK_STRENGTH), kChoices, 3, &sKnockback, changed)->base);
+    char *pChoices[2] = { DLANG(HOST_SETTINGS, CLASSIC_PVP), DLANG(HOST_SETTINGS, REVAMPED_PVP) };
+    djui_panel_host_only(&djui_selectionbox_create(body, DLANG(HOST_SETTINGS, PVP_MODE), pChoices, 2, &sPvp, changed)->base);
+    char *lChoices[3] = { DLANG(HOST_SETTINGS, LEAVE_LEVEL), DLANG(HOST_SETTINGS, STAY_IN_LEVEL), DLANG(HOST_SETTINGS, NONSTOP) };
+    djui_panel_host_only(&djui_selectionbox_create(body, DLANG(HOST_SETTINGS, ON_STAR_COLLECTION), lChoices, 3, &sStarExit, changed)->base);
+    char *bChoices[3] = { DLANG(HOST_SETTINGS, BOUNCY_BOUNDS_OFF), DLANG(HOST_SETTINGS, BOUNCY_BOUNDS_ON), DLANG(HOST_SETTINGS, BOUNCY_BOUNDS_ON_CAP) };
+    djui_panel_host_only(&djui_selectionbox_create(body, DLANG(HOST_SETTINGS, BOUNCY_LEVEL_BOUNDS), bChoices, 3, &sBounds, changed)->base);
+    djui_panel_host_only(&djui_checkbox_create(body, DLANG(HOST_SETTINGS, SKIP_INTRO_CUTSCENE), &sSkipIntro, changed)->base);
+    djui_panel_host_only(&djui_checkbox_create(body, DLANG(HOST_SETTINGS, PAUSE_ANYWHERE), &sPauseAnywhere, changed)->base);
+    djui_panel_host_only(&djui_checkbox_create(body, DLANG(HOST_SETTINGS, BUBBLE_ON_DEATH), &sBubbleDeath, changed)->base);
+    djui_panel_host_only(&djui_checkbox_create(body, DLANG(HOST_SETTINGS, NAMETAGS), &sNametags, changed)->base);
+
+    struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);
+    if (p) { p->on_panel_destroy = djui_panel_host_destroy; }
+}
+
+static void djui_panel_mods_changed(UNUSED struct DjuiBase *caller) {
+    gBuiltinModsEnabled = 0;
+    for (u8 i = 0; i < gBuiltinModCount; i++) { gBuiltinModsEnabled |= (u32) sModOn[i] << i; }
+    n64_host_settings_keep();
+}
+
+static void djui_panel_mods_create(struct DjuiBase *caller) {
+    struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(HOST_MODS, MODS), false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for eight mods and Back */
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        sModOn[i] = (gBuiltinModsEnabled >> i) & 1;
+        djui_panel_host_only(&djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed)->base);
+    }
+    djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
+
+    struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);
+    if (p) { p->on_panel_destroy = djui_panel_host_destroy; }
+}
+
 void djui_panel_pause_create(struct DjuiBase *caller) {
     if (gDjuiPanelPauseCreated) { return; }
 
     struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(PAUSE, PAUSE_TITLE), false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
     djui_button_create(body, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);
+    djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_game_settings_create);
+    djui_button_create(body, "Mods", DJUI_BUTTON_STYLE_NORMAL, djui_panel_mods_create);
     djui_button_create(body, DLANG(PAUSE, RESUME), DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_resume);
 
     djui_panel_add(caller, panel, NULL);

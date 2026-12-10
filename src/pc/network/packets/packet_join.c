@@ -139,6 +139,10 @@ void network_send_join(struct Packet* joinRequestPacket) {
     packet_write(&p, &gServerSettings.maxPlayers, sizeof(u8));
     packet_write(&p, &gServerSettings.pauseAnywhere, sizeof(u8));
     packet_write(&p, &pvpType, sizeof(u8));
+#ifdef TARGET_N64
+    extern u32 gBuiltinModsEnabled; // the built-in mods on (n64/src/mods.h), with the settings
+    packet_write(&p, &gBuiltinModsEnabled, sizeof(u32));
+#endif
     packet_write(&p, eeprom, sizeof(u8) * 512);
 
     network_send_to(globalIndex, &p);
@@ -197,6 +201,10 @@ void network_receive_join(struct Packet* p) {
     gServerSettings.bouncyLevelBounds = bouncyLevelBounds;
     gServerSettings.stayInLevelAfterStar = stayInLevelAfterStar;
     gServerSettings.pvpType = pvpType;
+#ifdef TARGET_N64
+    extern u32 gBuiltinModsEnabled;
+    packet_read(p, &gBuiltinModsEnabled, sizeof(u32));
+#endif
     packet_read(p, eeprom, sizeof(u8) * 512);
 
     network_player_connected(NPT_SERVER, 0, 0, &DEFAULT_MARIO_PALETTE, "Player", "0");

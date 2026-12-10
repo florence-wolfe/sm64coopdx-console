@@ -113,6 +113,7 @@ void packet_process(struct Packet* p) {
         case PACKET_MODERATOR:               network_receive_moderator(p);               break;
 #ifdef TARGET_N64
         case PACKET_N64_LOBBY:               network_receive_n64_lobby(p);               break;
+        case PACKET_N64_HOST_SETTINGS:       network_receive_n64_host_settings(p);       break;
 #endif
         case PACKET_KEEP_ALIVE:              network_receive_keep_alive(p);              break;
         case PACKET_LEAVING:                 network_receive_leaving(p);                 break;

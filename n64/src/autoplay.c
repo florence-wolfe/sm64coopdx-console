@@ -33,6 +33,7 @@
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
 #include "mods.h"
+#include "host_settings.h"
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed;
@@ -41,7 +42,7 @@ extern u32 gHeapUsed;
  * (lobby_phase) */
 #if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
-    || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble)
+    || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 
@@ -207,7 +208,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
  * the castle, through its front door's node. */
 #ifdef N64_AUTOPLAY_DO_star
 #define COURSE_FRAMES 1800 /* the star's cutscenes, dance and exit */
-#elif defined(N64_AUTOPLAY_DO_djui)
+#elif defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_hostmods)
 #define COURSE_FRAMES 1400 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
@@ -683,6 +684,81 @@ static void swim_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=hostmods (in BOB, consoles linked; checks.py): the game's settings and mods, the host's
+ * (n64/src/host_settings.c). Before anyone joins, the host has Faster Swimming on and nametags off as its
+ * own (hostmods_before_joins); the players check they have them, from the join. Each player opens its Mods
+ * panel and presses A on Faster Swimming, which must change nothing. The host then switches Faster Swimming
+ * off in its Mods panel and nametags on in its Settings panel, through the pause menu; everyone checks the
+ * mods are off and nametags on. */
+static void hostmods_before_joins(void) {
+    static bool sDone;
+    extern char gN64RoomCode[]; /* n64/src/net.c: set once the computer gave this console its role */
+    if (sDone || gN64RoomCode[0] == '\0' || gNetworkType != NT_SERVER) { return; }
+    u8 mod = 0;
+    while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+    gBuiltinModsEnabled = 1u << mod;
+    gServerSettings.nametags = FALSE;
+    n64_host_settings_keep();
+    printf("autoplay: hostmods: the host's own: mods %x, nametags %d, with %u players, frame %u\n",
+           gBuiltinModsEnabled, gServerSettings.nametags, network_player_connected_count(), gGlobalTimer);
+    sDone = TRUE;
+}
+
+static void hostmods_steps(OSContPad *pad, u32 t) {
+    static const struct { u16 from, to, button; bool host; const char *what; } sSteps[] = {
+        { 260, 263, START_BUTTON, FALSE, "paused" },
+        { 300, 303, R_TRIG, FALSE, "pause panel" },
+        { 330, 333, D_JPAD, FALSE, "to Settings" },
+        { 350, 353, D_JPAD, FALSE, "to Mods" },
+        { 370, 373, A_BUTTON, FALSE, "mods panel" },
+        { 400, 403, A_BUTTON, FALSE, "A on Faster Swimming" },
+        { 430, 433, B_BUTTON, FALSE, "back to the pause panel" },
+        { 460, 463, START_BUTTON, FALSE, "panels closed and unpaused" },
+        { 550, 553, START_BUTTON, TRUE, "paused" },
+        { 590, 593, R_TRIG, TRUE, "pause panel" },
+        { 620, 623, D_JPAD, TRUE, "to Settings" },
+        { 640, 643, D_JPAD, TRUE, "to Mods" },
+        { 660, 663, A_BUTTON, TRUE, "mods panel" },
+        { 690, 693, A_BUTTON, TRUE, "Faster Swimming switched off" },
+        { 720, 723, B_BUTTON, TRUE, "back to the pause panel" },
+        { 750, 753, U_JPAD, TRUE, "to Settings" },
+        { 770, 773, A_BUTTON, TRUE, "settings panel" },
+        { 800, 803, D_JPAD, TRUE, "to knockback" },
+        { 815, 818, D_JPAD, TRUE, "to PvP" },
+        { 830, 833, D_JPAD, TRUE, "to star collection" },
+        { 845, 848, D_JPAD, TRUE, "to level bounds" },
+        { 860, 863, D_JPAD, TRUE, "to skip intro" },
+        { 875, 878, D_JPAD, TRUE, "to pause anywhere" },
+        { 890, 893, D_JPAD, TRUE, "to bubble on death" },
+        { 905, 908, D_JPAD, TRUE, "to nametags" },
+        { 930, 933, A_BUTTON, TRUE, "nametags switched on" },
+        { 960, 963, B_BUTTON, TRUE, "back to the pause panel" },
+        { 990, 993, START_BUTTON, TRUE, "panels closed and unpaused" },
+    };
+    u8 mod = 0;
+    while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
+        if (t < sSteps[i].from || t >= sSteps[i].to || sSteps[i].host != host) { continue; }
+        pad->button = sSteps[i].button;
+        if (t == sSteps[i].from) { printf("autoplay: hostmods: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
+    }
+    if (t == 250 && !host) {
+        check(gBuiltinModsEnabled == 1u << mod && !gServerSettings.nametags, "joined with the host's mods and settings",
+              gBuiltinModsEnabled);
+    }
+    if (t == 500 && !host) {
+        check(gBuiltinModsEnabled == 1u << mod, "its own Mods panel changed nothing", gBuiltinModsEnabled);
+    }
+    if (t == 1100) {
+        check(gBuiltinModsEnabled == 0 && gServerSettings.nametags,
+              host ? "its panels switched the mod off and nametags on" : "got the host's change", gBuiltinModsEnabled);
+        printf("autoplay: checks done\n");
+    }
+}
+
 static void coop_steps(OSContPad *pad, u32 t) {
     static Vec3f sStart, sCoin, sRedCoin;
     static struct Object *sKing;
@@ -956,6 +1032,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_swim
     if (t >= 240) { swim_steps(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_hostmods
+    if (t >= 240) { hostmods_steps(pad, t); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_djui
     if (t >= 240) { djui_steps(pad, t); return; }
 #endif
@@ -1176,6 +1255,9 @@ void n64_autoplay(OSContPad *pad) {
     return;
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
+#ifdef N64_AUTOPLAY_DO_hostmods
+    hostmods_before_joins();
+#endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }
     sTourDone = TRUE;

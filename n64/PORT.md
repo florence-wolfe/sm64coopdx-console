@@ -27,8 +27,8 @@ sync keeps the shared world close.
 4. **Lobby, settings and mods** (the current work, December 2026): a 16 kbit EEPROM, with each player's
    settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
    the others watching (done); the room code on the player list (done); the host's settings and mods, built-in ones in C
-   on coopdx's hook points (Lua's too big for the console; the hooks and Faster Swimming done), synced to the
-   others; then mods: a personal star
+   on coopdx's hook points (Lua's too big for the console; the hooks, Faster Swimming, and the host's
+   Settings and Mods panels, synced to the others, done); mods' synced values and storage; then mods: a personal star
    count (sm64-splitscreen-online's whose stars), HORSE.
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
@@ -149,6 +149,10 @@ after), until Mario stands (a player once saw the letter stay up for a minute, m
 coming: not seen again, in this test as each character or by hand).
 `N64_AUTOPLAY_DO=swim` (one console, in JRB, `N64_AUTOPLAY_LEVELS=12`) checks the Faster Swimming mod: Mario
 swims the same 60 frames from the same deep water with it off and then on, and goes twice as far.
+`N64_AUTOPLAY_DO=hostmods` (in BOB, consoles linked) checks the game's settings: the host has Faster Swimming
+on and nametags off before anyone joins, and the players check they joined with those; each player presses
+A on the mod in its own Mods panel, which changes nothing; the host switches the mod off and nametags on in
+its panels, through the pause menu, and everyone checks it has the change.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -239,6 +243,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   them, or up to the first that sets its outputs). The hooks coopdx dispatches by hand (the HUD's, nametags'
   and collision's) call none yet (`n64/src/mods.c`). Which mods are on is a bit each in
   `gBuiltinModsEnabled`.
+- **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
+  host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
+  a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1
+  record still gives the character and colors) and which it sends its players when it hosts. A player gets
+  the host's with the join (coopdx's join packet, the mods added) and each change after it
+  (`PACKET_N64_HOST_SETTINGS`); its panels show them but can't change them, and leaving the game gives it its
+  own back.
 - **Memory** (`n64/sm64.ld`, `n64/regions.h`). coopdx uses an asset's address as a plain pointer, but
   vanilla's assets don't all fit in 8 MB at once. Each segment number has a fixed region of RAM that its
   assets are linked at, and a level's `LOAD_MIO0`s fill it (`n64/src/segments.c`), so the pointers are
