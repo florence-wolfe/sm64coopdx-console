@@ -291,6 +291,7 @@ impl Sc64 {
             }
             b'G' => {
                 self.dropped += 1; // a packet to the console, which the console didn't take in time
+                eprintln!("SummerCart64 dropped a packet to the console ({} so far)", self.dropped);
                 vec![]
             }
             b'I' => {
