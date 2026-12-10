@@ -82,3 +82,9 @@ Mtx *n64_mtx_fixed_from(float mf[4][4]) {
     gMtxFixedConverted++;
     return (Mtx *) dst;
 }
+
+/* mf in fixed point into dst, a gSPMatrixFixed's matrix already in the display list (the RSP reads it as
+ * the list runs): for a matrix filled in after its load is written (src/pc/djui/djui_hud_utils.c). */
+void n64_mtx_fixed_into(Mtx *dst, float mf[4][4]) {
+    to_fixed((Mtx_Fixed *) dst, mf);
+}

@@ -24,6 +24,7 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx);
 #define gSPMatrix(pkt, m, p) gDma1p((pkt), G_MTX, n64_mtx_fixed((uintptr_t) (m)), sizeof(Mtx), p)
 /* A matrix made fixed point already (n64_mtx_fixed_from), loaded as it is. */
 Mtx *n64_mtx_fixed_from(float mf[4][4]);
+void n64_mtx_fixed_into(Mtx *dst, float mf[4][4]);
 #define gSPMatrixFixed(pkt, m, p) gDma1p((pkt), G_MTX, (uintptr_t) (m), sizeof(Mtx), p)
 
 #include <PR/gbi_extension.h>

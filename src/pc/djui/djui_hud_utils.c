@@ -566,12 +566,33 @@ void djui_hud_measure_text(const char* message, RET f32 *width, RET f32 *height)
     *height *= font->defaultFontScale * (djui_hud_text_font_is_legacy() ? 0.5f : 1.0f);
 }
 
+#ifdef TARGET_N64
+// The console's gSPMatrix gives the RSP a fixed-point copy of the floats as it's written (n64/src/gu.c), and
+// these are filled in after: each has its own copy right after it, which the load reads as the list runs, and
+// fill_dl_translation_matrix writes.
+static Mtx *allocate_dl_translation_matrix() {
+    Mtx *matrix = (Mtx *) alloc_display_list(2 * sizeof(Mtx));
+    if (matrix == NULL) { return NULL; }
+    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(matrix + 1), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+    return matrix;
+}
+
+static void fill_dl_translation_matrix(Mtx *matrix, f32 x, f32 y, f32 z) {
+    guTranslate(matrix, x, y, z);
+    n64_mtx_fixed_into(matrix + 1, matrix->m);
+}
+#else
 static Mtx *allocate_dl_translation_matrix() {
     Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
     if (matrix == NULL) { return NULL; }
     gSPMatrix(gDisplayListHead++, matrix, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
     return matrix;
 }
+
+static void fill_dl_translation_matrix(Mtx *matrix, f32 x, f32 y, f32 z) {
+    guTranslate(matrix, x, y, z);
+}
+#endif
 
 static void djui_hud_print_text_internal(const char* message, f32 x, f32 y, f32 scaleX, f32 scaleY, struct InterpHud *interp) {
     if (message == NULL) { return; }
@@ -654,7 +675,7 @@ static void djui_hud_print_text_internal(const char* message, f32 x, f32 y, f32 
         if (*c == '\n') {
 
             // compute the horizontal alignment matrix for the current line
-            guTranslate(halignMatrix, -lineWidth * sHudUtilsState.textAlignment.h.curr, 0, 0);
+            fill_dl_translation_matrix(halignMatrix, -lineWidth * sHudUtilsState.textAlignment.h.curr, 0, 0);
             if (halignGfx) { halignGfx->params[0] = lineWidth; }
 
             // allocate a new translation matrix for the next line
@@ -700,11 +721,11 @@ static void djui_hud_print_text_internal(const char* message, f32 x, f32 y, f32 
     font->render_end();
 
     // compute the horizontal alignment matrix for the last line
-    guTranslate(halignMatrix, -lineWidth * sHudUtilsState.textAlignment.h.curr, 0, 0);
+    fill_dl_translation_matrix(halignMatrix, -lineWidth * sHudUtilsState.textAlignment.h.curr, 0, 0);
     if (halignGfx) { halignGfx->params[0] = lineWidth; }
 
     // compute the vertical alignment matrix
-    guTranslate(valignMatrix, 0, textHeight * sHudUtilsState.textAlignment.v.curr, 0);
+    fill_dl_translation_matrix(valignMatrix, 0, textHeight * sHudUtilsState.textAlignment.v.curr, 0);
     if (valignGfx) { valignGfx->params[0] = textHeight; }
 
     // pop

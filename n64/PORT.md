@@ -373,7 +373,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   element (the PC's hand cursor isn't drawn). Where coopdx's code assumed a PC: libultra's
   `osContGetReadData` fills a pad for each controller port (into DJUI's one pad, it overwrote the flag
   after it), the HUD's patching each frame (`n64/src/frame.c`) frees its interpolation records, and the
-  console joins with its game running, so nametags wait for the local player.
+  console joins with its game running, so nametags wait for the local player; HUD text
+  (`djui_hud_print_text`) loads its line's alignment matrices before it fills them in, which on the console,
+  whose `gSPMatrix` converts a matrix as the load's written, drew every HUD line through an empty matrix: each
+  has its fixed-point copy right after it, which the load reads and the filling writes
+  (`src/pc/djui/djui_hud_utils.c`, `n64_mtx_fixed_into`).
 - **coopdx's PC systems**. Lua (but for its hooks, the built-in mods'), DynOS, the rest of the menus and networking are stubs that behave as
   coopdx does with nothing loaded or connected (`n64/src/stubs.c`), declared by coopdx's own headers; DynOS's model
   manager is redone in C (`n64/src/models.c`); coopdx's local player, synced objects, dialog table and
