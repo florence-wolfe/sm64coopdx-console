@@ -52,6 +52,7 @@
  * moves the far plane so far the projection's normalization (gSPPerspNormalize) underflows on the
  * console. */
 unsigned int configDrawDistance = 1;
+unsigned int configStickDeadzone = 16; /* DJUI's menus' (src/game/game_init.c): a stick within it centred */
 bool configFadeoutDistantSounds = false;
 unsigned int configSoundOutput = 0;
 unsigned int configEnableRomhackCamera = 0;

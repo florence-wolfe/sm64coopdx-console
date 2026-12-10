@@ -408,7 +408,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   is ASCII (no tables of other characters' glyphs). Elements are clipped by the RDP's scissor; a rect draws
   at its clipped rectangle with the whole screen's. The pause screen opens the pause panel with R, as on
   PC; L held shows the player list (a key on PC); the controller's selection shows as the highlighted
-  element (the PC's hand cursor isn't drawn). Where coopdx's code assumed a PC: libultra's
+  element (the PC's hand cursor isn't drawn); its stick, within coopdx's deadzone (`configStickDeadzone`, 16:
+  about 12 of an N64 stick's 80), is centred, as the PC's controllers' are (`src/game/game_init.c`), as
+  DJUI takes any other for a direction. Where coopdx's code assumed a PC: libultra's
   `osContGetReadData` fills a pad for each controller port (into DJUI's one pad, it overwrote the flag
   after it), the HUD's patching each frame (`n64/src/frame.c`) frees its interpolation records, and the
   console joins with its game running, so nametags wait for the local player; HUD text

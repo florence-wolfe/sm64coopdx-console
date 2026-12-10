@@ -27,6 +27,8 @@
 #include "bettercamera.h"
 #include "hud.h"
 #include "pc/controller/controller_mouse.h"
+#include "pc/controller/controller_api.h"
+#include "pc/configfile.h"
 
 // FIXME: I'm not sure all of these variables belong in this file, but I don't
 // know of a good way to split them
@@ -516,6 +518,14 @@ void read_controller_inputs(void) {
 #ifdef TARGET_N64 // libultra's fills a pad for each controller port: controller 1's goes where the PC's puts it
         OSContPad pads[MAXCONTROLLERS];
         osContGetReadData(pads);
+        if (gInteractableOverridePad) {
+            // DJUI takes any stick that isn't centred for a direction: a stick within the PC's controllers' deadzone
+            // (configStickDeadzone steps of DEADZONE_STEP in 0x8000, an N64 stick's 80 its whole way), centred
+            s32 deadzone = configStickDeadzone * DEADZONE_STEP * 80 / 0x8000;
+            if (pads[0].stick_x * pads[0].stick_x + pads[0].stick_y * pads[0].stick_y <= deadzone * deadzone) {
+                pads[0].stick_x = pads[0].stick_y = 0;
+            }
+        }
         *(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]) = pads[0];
 #else
         osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
