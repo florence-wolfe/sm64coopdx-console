@@ -58,11 +58,12 @@ void __osTimerInterrupt(void) {
 void __osSetTimerIntr(OSTime time) {
     OSTime newTime;
     s32 savedMask;
-#ifdef VERSION_CN
+    /* libultra's later versions' (iQue's here, VERSION_CN): a timer due a few counts after the last one's
+     * interrupt had the compare register set to a count already passed, and no timer came for the 91 seconds
+     * the count takes to come round (the test builds' timers check, n64/src/autoplay.c) */
     if (time < 468) {
         time = 468;
     }
-#endif
     savedMask = __osDisableInt();
     __osTimerCounter = osGetCount();
     newTime = __osTimerCounter + time;

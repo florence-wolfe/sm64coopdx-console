@@ -2785,9 +2785,8 @@ s32 cur_obj_wait_then_blink(s32 timeUntilBlinking, s32 numBlinks) {
 
 /* |description|Returns `TRUE` if any active player is ground-pounding the current platform object|descriptionEnd| */
 s32 cur_obj_is_mario_ground_pounding_platform(void) {
-    for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (obj_is_mario_ground_pounding_platform(&gMarioStates[i], o)) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) { // whether active asked last, of a player on the platform
+        if (obj_is_mario_ground_pounding_platform(&gMarioStates[i], o) && is_player_active(&gMarioStates[i])) {
             return TRUE;
         }
     }

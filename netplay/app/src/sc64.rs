@@ -7,15 +7,18 @@
 //! 'N'. The cartridge drops a packet the console hasn't taken within a second (a level load comes close)
 //! and says so (DATA_FLUSHED): its datagrams are lost, as UDP's can be, and coopdx's network sends again
 //! what must arrive. The console's IS-Viewer text (its log) comes as IS_VIEWER_64 packets.
+//!
+//! The cartridge is reached through its serial port, except on a Mac, where the app talks to its USB chip
+//! itself (ftdi.rs).
 
 use crate::link::{Datagram, Link, LinkError, frame, unframe};
 use serialport::{SerialPort, SerialPortType};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::time::{Duration, Instant};
 
-const VID: u16 = 0x0403;
-const PID: u16 = 0x6014;
+pub const VID: u16 = 0x0403;
+pub const PID: u16 = 0x6014;
 const USB_TYPE: u8 = b'N';
 /// Most bytes in one packet to the console: its buffer, half the cartridge's 8 KiB.
 const MAX_PACKET: usize = 0x1000;
@@ -31,18 +34,24 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// returns a write that times out as having written nothing.
 const WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 /// How long a packet may take to go out before the console counts as lost: a USB hiccup is a stutter.
-const WRITE_GIVE_UP: Duration = Duration::from_secs(1);
+pub const WRITE_GIVE_UP: Duration = Duration::from_secs(1);
 
-/// Writes all of `data`, retrying writes that take nothing or time out (a Windows player lost the
-/// console to "failed to write whole buffer" when the port's 1 ms timeout was also the write's) until
-/// `give_up` has passed.
-fn write_fully(port: &mut dyn Write, data: &[u8], give_up: Duration) -> std::io::Result<()> {
+/// The most one write gives the port. serialport's write waits until the port is writable, which on a
+/// Mac is some room, not room for all of it, and then waits for the port to take all it was given.
+const WRITE_CHUNK: usize = 64;
+
+/// Writes all of `data`, a chunk at a time, retrying writes that take nothing or time out (a Windows player
+/// lost the console to "failed to write whole buffer" when the port's 1 ms timeout was also the write's)
+/// until `give_up` has passed. While the port takes nothing, `stalled` reads what the cartridge is
+/// sending: it takes nothing more from the computer until its own data is read.
+fn write_fully<P: Write + ?Sized>(port: &mut P, data: &[u8], give_up: Duration, mut stalled: impl FnMut(&mut P)) -> std::io::Result<()> {
     let start = Instant::now();
     let mut done = 0;
     while done < data.len() {
-        match port.write(&data[done..]) {
+        match port.write(&data[done..data.len().min(done + WRITE_CHUNK)]) {
+            Ok(0) => stalled(port),
             Ok(n) => done += n,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) => stalled(port),
             Err(e) => return Err(e),
         }
         if done < data.len() && start.elapsed() > give_up {
@@ -54,6 +63,9 @@ fn write_fully(port: &mut dyn Write, data: &[u8], give_up: Duration) -> std::io:
 /// Tries at resetting the link and identifying the cartridge: the first sometimes gets no answer (the
 /// first console-to-Ares game), and the next does.
 const OPEN_ATTEMPTS: u32 = 3;
+/// How long the cartridge is looked for again when its port goes away (macOS has dropped its USB for a
+/// moment, the console playing on) before the console counts as lost.
+const RECONNECT_GIVE_UP: Duration = Duration::from_secs(10);
 
 /// A packet from the cartridge.
 #[derive(Debug, PartialEq)]
@@ -124,8 +136,105 @@ pub fn usb_ports() -> Vec<String> {
     rank_ports(ports.into_iter().filter(|p| matches!(p.port_type, SerialPortType::UsbPort(_))).map(|p| p.port_name).collect())
 }
 
+/// Adds what has arrived on the port to `incoming`, without waiting.
+fn read_waiting(port: &mut dyn SerialPort, incoming: &mut Vec<u8>) -> Result<(), String> {
+    let waiting = port.bytes_to_read().map_err(io)? as usize;
+    if waiting > 0 {
+        let mut buf = vec![0u8; waiting];
+        match port.read(&mut buf) {
+            Ok(n) => incoming.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(e) => return Err(io(e)),
+        }
+    }
+    Ok(())
+}
+
+/// The cartridge's port, as `Sc64` uses one.
+pub trait Port {
+    /// Writes all of `data`, adding what the cartridge sends meanwhile to `incoming`: it takes nothing
+    /// more from the computer until its own data is read.
+    fn write_reading(&mut self, data: &[u8], incoming: &mut Vec<u8>) -> Result<(), String>;
+    /// Adds what has arrived to `incoming`, without waiting.
+    fn read_waiting(&mut self, incoming: &mut Vec<u8>) -> Result<(), String>;
+    fn set_dtr(&mut self, level: bool) -> Result<(), String>;
+    fn dsr(&mut self) -> Result<bool, String>;
+    /// Drops what's waiting, both ways.
+    fn clear(&mut self) -> Result<(), String>;
+}
+
+/// A serial port.
+struct Serial(Box<dyn SerialPort>);
+
+impl Serial {
+    fn open(name: &str) -> Result<Serial, String> {
+        match serialport::new(name, 115_200).timeout(WRITE_TIMEOUT).open() {
+            Ok(port) => Ok(Serial(port)),
+            Err(e) => Err(format!("Can't open {name}: {e}")),
+        }
+    }
+}
+
+impl Port for Serial {
+    fn write_reading(&mut self, data: &[u8], incoming: &mut Vec<u8>) -> Result<(), String> {
+        // no flush: it waits for the cartridge to take everything, as a whole write would
+        write_fully(&mut *self.0, data, WRITE_GIVE_UP, |port| {
+            let _ = read_waiting(port, incoming);
+        })
+        .map_err(io)
+    }
+
+    fn read_waiting(&mut self, incoming: &mut Vec<u8>) -> Result<(), String> {
+        read_waiting(&mut *self.0, incoming)
+    }
+
+    fn set_dtr(&mut self, level: bool) -> Result<(), String> {
+        self.0.write_data_terminal_ready(level).map_err(io)
+    }
+
+    fn dsr(&mut self) -> Result<bool, String> {
+        self.0.read_data_set_ready().map_err(io)
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.0.clear(serialport::ClearBuffer::All).map_err(io)
+    }
+}
+
+/// What's still waiting to go out is dropped: closing the port waits for it to, and the cartridge takes
+/// nothing more once no one reads what it sends (a closed game's console still logging), so the port
+/// would stay busy until it's unplugged.
+impl Drop for Serial {
+    fn drop(&mut self) {
+        let _ = self.0.clear(serialport::ClearBuffer::Output);
+    }
+}
+
+/// No port: what `Sc64` has before one is opened, and while a lost one is opened again.
+struct Closed;
+
+impl Port for Closed {
+    fn write_reading(&mut self, _: &[u8], _: &mut Vec<u8>) -> Result<(), String> {
+        Err(io("no port is open"))
+    }
+    fn read_waiting(&mut self, _: &mut Vec<u8>) -> Result<(), String> {
+        Err(io("no port is open"))
+    }
+    fn set_dtr(&mut self, _: bool) -> Result<(), String> {
+        Err(io("no port is open"))
+    }
+    fn dsr(&mut self) -> Result<bool, String> {
+        Err(io("no port is open"))
+    }
+    fn clear(&mut self) -> Result<(), String> {
+        Err(io("no port is open"))
+    }
+}
+
 pub struct Sc64 {
-    port: Box<dyn SerialPort>,
+    port: Box<dyn Port>,
+    /// The port asked for (Settings, --sc64-port), if one was.
+    chosen: Option<String>,
     incoming: Vec<u8>,
     to_console: VecDeque<Datagram>,
     /// Packets to the console the cartridge dropped.
@@ -140,44 +249,18 @@ pub struct Sc64 {
     last_round_trip: Duration,
 }
 
-fn io(e: impl std::fmt::Display) -> String {
+pub fn io(e: impl std::fmt::Display) -> String {
     format!("SummerCart64: {e}")
 }
 
 impl Sc64 {
-    /// Opens the cartridge's port (`port`, or the first of its ports that answers), resets the USB link,
-    /// and turns IS-Viewer forwarding (with the ROM write it needs) on if there's a log for it, off if not.
+    /// Opens the cartridge's port (`port`; or, on a Mac, its USB chip itself; or the first of its ports
+    /// that answers), resets the USB link, and turns IS-Viewer forwarding (with the ROM write it needs) on
+    /// if there's a log for it, off if not.
     pub fn open(port: Option<&str>, isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, String> {
-        if let Some(name) = port {
-            return Sc64::open_port(name, isv).map_err(|(e, _)| format!("{e}. Check the SummerCart64 port in Settings."));
-        }
-        let ports = find()?;
-        let mut isv = isv;
-        let mut last_error = String::new();
-        for name in &ports {
-            match Sc64::open_port(name, isv.take()) {
-                Ok(sc64) => return Ok(sc64),
-                Err((e, back)) => {
-                    last_error = e;
-                    isv = back;
-                }
-            }
-        }
-        if ports.len() > 1 {
-            last_error += &format!(" (no answer on {}: choose the SummerCart64 port in Settings)", ports.join(", "));
-        }
-        Err(last_error)
-    }
-
-    /// Opens one port; on failure, the error and the log back for the next port.
-    #[allow(clippy::type_complexity)]
-    fn open_port(name: &str, isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, (String, Option<Box<dyn Write + Send>>)> {
-        let port = match serialport::new(name, 115_200).timeout(WRITE_TIMEOUT).open() {
-            Ok(port) => port,
-            Err(e) => return Err((format!("Can't open {name}: {e}"), isv)),
-        };
         let mut sc64 = Sc64 {
-            port,
+            port: Box::new(Closed),
+            chosen: port.map(str::to_string),
             incoming: vec![],
             to_console: VecDeque::new(),
             dropped: 0,
@@ -188,42 +271,87 @@ impl Sc64 {
             round_trip_total: Duration::ZERO,
             last_round_trip: Duration::ZERO,
         };
+        sc64.connect()?;
+        Ok(sc64)
+    }
+
+    /// Opens the port and starts the link on it.
+    fn connect(&mut self) -> Result<(), String> {
+        if let Some(name) = self.chosen.clone() {
+            let started = Serial::open(&name).and_then(|port| self.start(Box::new(port), &name));
+            return started.map_err(|e| format!("{e}. Check the SummerCart64 port in Settings."));
+        }
+        // A Mac's serial ports stop passing on what the cartridge sends (ftdi.rs).
+        #[cfg(target_os = "macos")]
+        match crate::ftdi::open().and_then(|usb| usb.map(|usb| self.start(Box::new(usb), "USB")).transpose()) {
+            Ok(Some(())) => return Ok(()),
+            Ok(None) => {}
+            Err(e) => eprintln!("{e}: trying the SummerCart64's serial port, which a Mac can stop reading"),
+        }
+        let ports = find()?;
+        let mut last_error = String::new();
+        for name in &ports {
+            match Serial::open(name).and_then(|port| self.start(Box::new(port), name)) {
+                Ok(()) => return Ok(()),
+                Err(e) => last_error = e,
+            }
+        }
+        if ports.len() > 1 {
+            last_error += &format!(" (no answer on {}: choose the SummerCart64 port in Settings)", ports.join(", "));
+        }
+        Err(last_error)
+    }
+
+    /// Starts the link on the open `port` (`name`), which is closed again if it can't be.
+    fn start(&mut self, port: Box<dyn Port>, name: &str) -> Result<(), String> {
+        self.port = port;
+        match self.set_up() {
+            Ok(()) => {
+                eprintln!("SummerCart64 open on {name}");
+                Ok(())
+            }
+            Err(e) => {
+                self.port = Box::new(Closed);
+                Err(format!("{name}: {e}"))
+            }
+        }
+    }
+
+    /// Resets the link, checks that a SummerCart64 answers, and sets the IS-Viewer forwarding.
+    fn set_up(&mut self) -> Result<(), String> {
         let mut attempt = 1;
         let id = loop {
-            let answer = sc64.reset().and_then(|()| sc64.command(b'v', 0, 0, &[]));
+            let answer = self.reset().and_then(|()| self.command(b'v', 0, 0, &[]));
             match answer {
                 Ok(id) => break id,
                 Err(_) if attempt < OPEN_ATTEMPTS => attempt += 1,
-                Err(e) => return Err((format!("{name}: {e}"), sc64.isv.take())),
+                Err(e) => return Err(e),
             }
         };
         if id != b"SCv2" {
-            return Err((format!("{name} answers as {id:?}, not a SummerCart64 v2"), sc64.isv.take()));
+            return Err(format!("it answers as {id:?}, not a SummerCart64 v2"));
         }
-        let logging = sc64.isv.is_some();
-        let configured = sc64
-            .command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])
-            .and_then(|_| sc64.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[]));
-        match configured {
-            Ok(_) => Ok(sc64),
-            Err(e) => Err((e, sc64.isv.take())),
-        }
+        let logging = self.isv.is_some();
+        self.command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])?;
+        self.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[])?;
+        Ok(())
     }
 
     /// Resets the serial link (it can be out of step after an aborted transfer): DTR high until the
     /// cartridge raises DSR, clear the buffers, then DTR low until it drops DSR.
     fn reset(&mut self) -> Result<(), String> {
         for level in [true, false] {
-            self.port.write_data_terminal_ready(level).map_err(io)?;
+            self.port.set_dtr(level)?;
             let start = Instant::now();
-            while self.port.read_data_set_ready().map_err(io)? != level {
+            while self.port.dsr()? != level {
                 if start.elapsed() > RESET_TIMEOUT {
                     return Err("The SummerCart64 didn't answer the reset".into());
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
             if level {
-                self.port.clear(serialport::ClearBuffer::All).map_err(io)?;
+                self.port.clear()?;
+                self.incoming.clear();
             }
         }
         Ok(())
@@ -236,8 +364,7 @@ impl Sc64 {
         packet.extend_from_slice(&arg0.to_be_bytes());
         packet.extend_from_slice(&arg1.to_be_bytes());
         packet.extend_from_slice(data);
-        write_fully(&mut self.port, &packet, WRITE_GIVE_UP).map_err(io)?;
-        self.port.flush().map_err(io)
+        self.port.write_reading(&packet, &mut self.incoming)
     }
 
     /// Runs a command and waits for its response. Only used while opening: console datagrams that come
@@ -270,15 +397,7 @@ impl Sc64 {
     /// What has arrived, without waiting: the port's timeout is for writes, and the game's loop does the
     /// waiting (on the network).
     fn read_packets(&mut self) -> Result<Vec<Packet>, String> {
-        let waiting = self.port.bytes_to_read().map_err(io)? as usize;
-        if waiting > 0 {
-            let mut buf = vec![0u8; waiting];
-            match self.port.read(&mut buf) {
-                Ok(n) => self.incoming.extend_from_slice(&buf[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => return Err(io(e)),
-            }
-        }
+        self.port.read_waiting(&mut self.incoming)?;
         parse_packets(&mut self.incoming)
     }
 
@@ -318,6 +437,21 @@ impl Sc64 {
         }
     }
 
+    /// Opens the cartridge's port again after it failed with `error`. Meanwhile the console's game goes on,
+    /// and what it sent or was sent is lost, as UDP's can be: coopdx sends again what must arrive.
+    fn reconnect(&mut self, error: String) -> Result<(), String> {
+        eprintln!("{error}: opening the SummerCart64 again");
+        self.port = Box::new(Closed); // first: a port the app still has open can't be opened again
+        let start = Instant::now();
+        while start.elapsed() < RECONNECT_GIVE_UP {
+            std::thread::sleep(Duration::from_millis(200));
+            if self.connect().is_ok() {
+                return Ok(());
+            }
+        }
+        Err(error)
+    }
+
     /// The datagrams waiting, as many whole ones as a packet takes, in one packet.
     fn send_waiting(&mut self) -> Result<(), String> {
         let mut size = 0;
@@ -344,9 +478,15 @@ impl Link for Sc64 {
 
     fn exchange(&mut self) -> Result<Vec<Datagram>, LinkError> {
         let start = Instant::now();
-        self.send_waiting().map_err(LinkError::Lost)?;
+        let packets = match self.send_waiting().and_then(|()| self.read_packets()) {
+            Ok(packets) => packets,
+            Err(e) => {
+                self.reconnect(e).map_err(LinkError::Lost)?;
+                vec![]
+            }
+        };
         let mut datagrams = vec![];
-        for packet in self.read_packets().map_err(LinkError::Lost)? {
+        for packet in packets {
             if let Packet::Async { id, data } = packet {
                 datagrams.extend(self.handle_async(id, &data));
             }
@@ -397,11 +537,45 @@ mod tests {
         // A Windows player lost the console to "failed to write whole buffer": a write timing out.
         let mut port = Stalling { stalls: 3, got: vec![] };
         let data: Vec<u8> = (0..44).collect();
-        write_fully(&mut port, &data, Duration::from_secs(1)).unwrap();
+        write_fully(&mut port, &data, Duration::from_secs(1), |_| {}).unwrap();
         assert_eq!(port.got, data);
         // A port that never takes anything is an error once the time is up.
         let mut stuck = Stalling { stalls: u32::MAX, got: vec![] };
-        assert!(write_fully(&mut stuck, &data, Duration::from_millis(20)).is_err());
+        assert!(write_fully(&mut stuck, &data, Duration::from_millis(20), |_| {}).is_err());
+    }
+
+    /// The cartridge sending too: after each write it has something for the computer, and takes nothing
+    /// more (its port times out) until the computer reads it, as its own sending waits for that; and a
+    /// write of more than the port has room for would wait for good (a blocking write).
+    struct Jammed {
+        room: usize,
+        unread: bool,
+        got: Vec<u8>,
+    }
+
+    impl Write for Jammed {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.unread {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            assert!(data.len() <= self.room, "a write of {} bytes, with room for {}, would wait for good", data.len(), self.room);
+            self.got.extend_from_slice(data);
+            self.unread = true;
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writes_read_what_the_cartridge_sends_meanwhile() {
+        // A console hosting two Ares players lost them: the app's write of a packet waited for the
+        // cartridge to take it, and the cartridge for the app to read what it was sending.
+        let mut port = Jammed { room: WRITE_CHUNK, unread: false, got: vec![] };
+        let data: Vec<u8> = (0..3000).map(|i| i as u8).collect();
+        write_fully(&mut port, &data, Duration::from_secs(1), |p| p.unread = false).unwrap();
+        assert_eq!(port.got, data);
     }
 
     #[test]
@@ -441,5 +615,23 @@ mod tests {
     fn garbage_is_an_error() {
         let mut buffer = packet(b"XYZ", 0, &[]);
         assert!(parse_packets(&mut buffer).is_err());
+    }
+
+    /// With a real cartridge plugged in: bursts from it (memory reads, which it answers by itself, the
+    /// console on or off) all arrive. Through a Mac's serial port (SC64_PORT=/dev/cu.usbserial-...) they
+    /// stopped in one run of four (ftdi.rs). `cargo test --release -- --ignored bursts --nocapture`
+    #[test]
+    #[ignore]
+    fn bursts_from_a_real_cartridge_arrive() {
+        let port = std::env::var("SC64_PORT").ok();
+        let mut sc64 = Sc64::open(port.as_deref(), None).unwrap();
+        let start = Instant::now();
+        let mut bursts = 0;
+        while start.elapsed() < Duration::from_secs(30) {
+            let data = sc64.command(b'm', 0, 4096, &[]).unwrap_or_else(|e| panic!("{e}: burst {bursts}, {:?} in", start.elapsed()));
+            assert_eq!(data.len(), 4096);
+            bursts += 1;
+        }
+        eprintln!("{bursts} bursts");
     }
 }

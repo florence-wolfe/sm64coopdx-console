@@ -30,6 +30,12 @@ enum LinkControl {
 void link_init(void);
 /* false when the outgoing ring has no room for it */
 bool link_send(u8 peer, const u8 *data, u16 length);
+/* Once a frame, at the end of the network update (n64/src/net.c): for a link that does its sending and
+ * receiving in a thread of its own (a SummerCart64's, whose commands take a few hundred microseconds),
+ * what link_send kept goes out and what came in is fetched, for link_recv, once the game waits. */
+void link_flush(void);
 /* The next datagram's length, 0 when none: its bytes in data, up to max (a longer one's are cut off), and
  * its peer in *peer. */
 u16 link_recv(u8 *peer, u8 *data, u16 max);
+/* Every 60 frames (n64/src/frame.c): what the link cost, for the link that counts it. */
+void link_report(void);

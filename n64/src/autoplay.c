@@ -42,7 +42,7 @@
 #undef printf /* gd_main.h's: Goddard's own, which logs nothing */
 
 extern u32 gGlobalTimer;
-extern u32 gHeapUsed;
+extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
 
 /* the tests of linked consoles (n64/tools/link_test.sh), which start in the menus, as a room does
  * (lobby_phase) */
@@ -233,6 +233,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_horse)
 #define COURSE_FRAMES 2400 /* its steps, and its checks' last deadline */
+#elif defined(N64_AUTOPLAY_DO_credits)
+#define COURSE_FRAMES 1500 /* a few of its scenes */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -1758,16 +1760,52 @@ static void horselate_steps(OSContPad *pad) {
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
- * pause: each frame's time, from the console's clock, from 240 frames in (the course's dialogs and the
- * camera's settling done) to its end, while it's the level. Each course logs (fps_log) the average, the
- * slowest 30 frames (a second at 30 fps) and the frames late (three vblanks or more), which
- * n64/tools/fps_check.py checks. */
+ * pause: each frame's time, from the console's clock, for FPS_FRAMES frames from when every player is in
+ * the course and running (each from 240 frames in: the course's dialogs and the camera's settling done),
+ * logged ("measuring") for n64/tools/bench.py --measured. The host stays in a course until it has them (or
+ * FPS_TIMEOUT), and the others follow it to the next (fps_course_over): a slower console, Ares beside a real
+ * one, gets to each course later. Each course logs (fps_log) the average, the slowest 30 frames (a second at
+ * 30 fps) and the frames late (three vblanks or more), which n64/tools/fps_check.py checks. */
 #define LATE_CYCLES (46875 * 40) /* 40 ms, at the CPU counter's 46.875 MHz: a 30 fps frame is 33.4 */
+#define FPS_FRAMES 360
+#define FPS_TIMEOUT 5400 /* 3 minutes in a course: the others never all ran in it */
 static u32 sFpsFrames, sFpsCycles, sFpsLate, sFpsWindow[30], sFpsWindowCycles, sFpsSlowest;
+static bool sFpsMeasuring;
+
+/* Whether every player is in this course and running (neither standing nor in a cutscene: moving, in the
+ * air or swimming, as DDD's start; their speeds are low or backwards with the others bumping into them):
+ * from then on its frames are measured. Every 150 frames until then (t), what each player is doing. */
+static bool fps_all_running(u32 t) {
+    bool all = TRUE;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (!np->connected) { continue; }
+        struct MarioState *m = &gMarioStates[i];
+        bool in = np->currLevelNum == gCurrLevelNum && np->currAreaIndex == gCurrAreaIndex && np->currLevelSyncValid;
+        u32 group = m->action & ACT_GROUP_MASK;
+        all &= in && group != ACT_GROUP_STATIONARY && group != ACT_GROUP_CUTSCENE;
+        if (t % 150 == 0) {
+            printf("autoplay: fps waiting, t %u: player %u in level %d area %d (sync %d), action %08x, speed %d\n", t,
+                   np->globalIndex, np->currLevelNum, np->currAreaIndex, np->currLevelSyncValid, m->action,
+                   (s32) m->forwardVel);
+        }
+    }
+    return all;
+}
+
+/* The host's course is over once it has measured its frames (or waited FPS_TIMEOUT for the others); a
+ * player's once the host has gone on from it. */
+static bool fps_course_over(s32 level, u32 t) {
+    if (gNetworkPlayerLocal == NULL || gNetworkPlayerLocal->globalIndex == 0) {
+        return sFpsFrames == FPS_FRAMES || t == FPS_TIMEOUT;
+    }
+    return t >= 240 && gNetworkPlayerServer != NULL && gNetworkPlayerServer->currLevelNum != level;
+}
 
 static void fps_measure(void) {
     extern u32 gN64FramePeriod; /* n64/src/frame.c */
     u32 period = gN64FramePeriod;
+    if (period > 46875 * 500) { return; } /* half a second: a level's load (back from a death), not a frame */
     sFpsWindowCycles += period - sFpsWindow[sFpsFrames % 30];
     sFpsWindow[sFpsFrames % 30] = period;
     sFpsFrames++;
@@ -1787,10 +1825,12 @@ static void fps_log(s32 level) {
     }
     sFpsFrames = sFpsCycles = sFpsLate = sFpsWindowCycles = sFpsSlowest = 0;
     bzero(sFpsWindow, sizeof(sFpsWindow));
+    sFpsMeasuring = FALSE;
 }
 
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
- * as collecting one makes it (back to the castle, through the transitions). */
+ * as collecting one makes it (back to the castle, through the transitions), or the credits' scenes started
+ * (their smaller picture). */
 static void do_in_course(void) {
 #ifdef N64_AUTOPLAY_DO_metal
     gMarioStates[0].flags |= MARIO_METAL_CAP | MARIO_CAP_ON_HEAD;
@@ -1800,6 +1840,10 @@ static void do_in_course(void) {
 #ifdef N64_AUTOPLAY_DO_star_exit
     level_trigger_warp(&gMarioStates[0], WARP_OP_STAR_EXIT);
     printf("autoplay: star exit, frame %u\n", gGlobalTimer);
+#endif
+#ifdef N64_AUTOPLAY_DO_credits
+    level_trigger_warp(&gMarioStates[0], WARP_OP_CREDITS_NEXT);
+    printf("autoplay: credits, frame %u\n", gGlobalTimer);
 #endif
 }
 
@@ -1885,19 +1929,32 @@ static void stars_steps(OSContPad *pad, u32 t) {
 static void tour_courses(OSContPad *pad) {
     extern u32 gN64GfxPeak; /* n64/src/frame.c */
     extern u32 gN64ObjectsUnloadedForRoom, gN64ObjectsNotSpawned; /* src/game/spawn_object.c */
+    extern u8 _heapStart[], _heapEnd[];
     static s32 sCourse = -1;
-    static u32 sWarped, sHeapPeak, sObjectsPeak;
+    static u32 sWarped, sObjectsPeak, sHeapFullest, sDoneFor;
     static u32 sFrames; /* the tour's own: gGlobalTimer starts again at the Mario head (src/engine/level_script.c) */
+    if (gHeapPeak > sHeapFullest) { sHeapFullest = gHeapPeak; }
+    /* Back in the castle: a level's arrival is the heap's fullest, the level before's sync objects not freed
+     * yet (src/pc/network/sync_object.c), and the castle is the biggest. A game needs room past the tests'. */
+    if (sCoursesDone && ++sDoneFor == 150) {
+        s32 left = (s32) (_heapEnd - _heapStart) - (s32) sHeapFullest;
+        check(left >= 0x10000, "the heap's fullest left 64 KB", left);
+        printf("autoplay: checks done\n");
+    }
     if (!sTourDone || sCoursesDone) { return; }
     sFrames++;
-    if (gHeapUsed > sHeapPeak) { sHeapPeak = gHeapUsed; }
     u32 objects = count_objects();
     if (objects > sObjectsPeak) { sObjectsPeak = objects; }
-    if (sCourse < 0 || sFrames - sWarped == COURSE_FRAMES) {
+#ifdef N64_AUTOPLAY_DO_fps
+    bool over = sCourse >= 0 && fps_course_over(sCourses[sCourse], sFrames - sWarped);
+#else
+    bool over = sCourse >= 0 && sFrames - sWarped == COURSE_FRAMES;
+#endif
+    if (sCourse < 0 || over) {
         if (sCourse >= 0) {
             printf("autoplay: course level %d: gfx peak %u, heap peak %u, lives %d, objects peak %u of %u, "
                    "unimportant ones unloaded for room %u, objects not spawned %u\n", sCourses[sCourse], gN64GfxPeak,
-                   sHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
+                   gHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
                    gN64ObjectsNotSpawned);
             log_marios("leaving");
 #ifdef N64_AUTOPLAY_DO_fps
@@ -1907,11 +1964,12 @@ static void tour_courses(OSContPad *pad) {
         if (++sCourse == ARRAY_COUNT(sCourses)) {
             if (!n64_lobby_in_menus()) { warp_to(LEVEL_CASTLE, 1, 0); } /* from the menus it would never end */
             sCoursesDone = TRUE;
+            printf("autoplay: courses done, frame %u\n", gGlobalTimer);
             return;
         }
         warp_to(sCourses[sCourse], 1, 0x0A);
         sWarped = sFrames;
-        gN64GfxPeak = sHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
+        gN64GfxPeak = gHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
         printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
     }
     u32 t = sFrames - sWarped;
@@ -1956,6 +2014,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_menus
     if (t >= 240) { menus_steps(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_credits
+    if (t >= 300) { pad->button = 0; pad->stick_x = pad->stick_y = 0; return; } /* Start would skip them */
+#endif
 #ifdef N64_AUTOPLAY_DO_horse
     if (t >= 240) { horse_steps(pad, t); return; }
 #endif
@@ -1978,7 +2039,22 @@ static void tour_courses(OSContPad *pad) {
     if (t >= 240) { return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_fps
-    if (t >= 240 && gCurrLevelNum == sCourses[sCourse]) { fps_measure(); }
+    /* a death (a fall) takes Mario to the castle: back into the course after 3 seconds there */
+    static u32 sFpsOut;
+    sFpsOut = t >= 240 && gCurrLevelNum != sCourses[sCourse] ? sFpsOut + 1 : 0;
+    if (sFpsOut == 90) {
+        printf("autoplay: fps level %d: back from level %d, frame %u\n", sCourses[sCourse], gCurrLevelNum, gGlobalTimer);
+        warp_to(sCourses[sCourse], 1, 0x0A);
+        sFpsOut = 0;
+    }
+    if (t >= 240 && gCurrLevelNum == sCourses[sCourse] && sFpsFrames < FPS_FRAMES
+        && (sFpsMeasuring || fps_all_running(t))) {
+        if (!sFpsMeasuring) {
+            printf("autoplay: fps level %d: measuring, frame %u (t %u)\n", gCurrLevelNum, gGlobalTimer, t);
+            sFpsMeasuring = TRUE;
+        }
+        fps_measure();
+    }
     if (t == 250 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex != 0) {
         place_in_view(&gMarioStates[0], gNetworkPlayerLocal->globalIndex);
     }
@@ -1994,11 +2070,70 @@ static void tour_courses(OSContPad *pad) {
     } else if (PAUSE_IN_COURSES && t >= 400 && t < 520) {
         pause_course(pad, t - 400, sCourse == ARRAY_COUNT(sCourses) - 1);
     } else {
+#ifdef N64_AUTOPLAY_DO_fps
+        /* tight circles (some 330 units from their middle: WF's start is by an edge) that stay where they are as the
+         * camera turns (the stick is the camera's: mario.c's intendedYaw is atan2s(-stickY, stickX) and its
+         * yaw), at full health: lava and water don't send Mario to the castle mid-measure */
+        struct MarioState *m = &gMarioStates[0];
+        s16 angle = t * 0x400 - (m->area != NULL && m->area->camera != NULL ? m->area->camera->yaw : 0);
+        pad->stick_x = 60 * sins(angle);
+        pad->stick_y = -60 * coss(angle);
+        m->health = 0x880;
+#else
         s16 angle = t * 0x180;
         pad->stick_x = 60 * sins(angle);
         pad->stick_y = 60 * coss(angle);
+#endif
         if (t % 40 < 3) { pad->button |= R_CBUTTONS; }
     }
+}
+
+/* libultra's timers (n64/lib/src/osTimer.c), tried as the game starts, before the link sets its own (n64/src/
+ * n64_main.c): pairs of them, the second due 0 to 2047 counts after the first, each of which must come. One
+ * due a few counts after another's interrupt had the CPU's compare register set behind its count, and every
+ * timer then stood still until the count came round to it, 91 seconds later: the SummerCart64 link's thread
+ * in a nap (n64/src/link_sc64.c), and the EEPROM's writes with it. The check is logged later (timers_check):
+ * a console's computer isn't reading yet. */
+#define TIMER_PAIRS 2048
+static u32 sTimersMissed, sTimersFirstMissed;
+
+void n64_autoplay_timers(void) {
+    void __osSetTimerIntr(OSTime time); /* n64/lib/src/osTimer.c */
+    static OSTimer sFirst, sSecond; /* not the stack's: one that didn't come stays in libultra's list */
+    static OSMesgQueue sQueue;
+    static OSMesg sMesgs[2];
+    osCreateMesgQueue(&sQueue, sMesgs, ARRAY_COUNT(sMesgs));
+    for (u32 gap = 0; gap < TIMER_PAIRS; gap++) {
+        osSetTimer(&sFirst, 2000, 0, &sQueue, NULL);
+        osSetTimer(&sSecond, 2000 + gap, 0, &sQueue, NULL);
+        u32 came = 0;
+        for (s32 again = 0; came < 2 && again < 2; again++) {
+            /* 5 ms for them, and a last look after it: the threads above this one may have had the CPU */
+            u32 start = osGetCount();
+            bool late = FALSE;
+            for (;;) {
+                while (osRecvMesg(&sQueue, NULL, OS_MESG_NOBLOCK) == 0) { came++; }
+                if (came == 2 || late) { break; }
+                late = osGetCount() - start > 46875 * 5;
+            }
+            if (came < 2 && again == 0) {
+                if (sTimersMissed++ == 0) { sTimersFirstMissed = gap; }
+                __osSetTimerIntr(468); /* the interrupt that isn't coming, for the timers left */
+            }
+        }
+        if (came < 2) { return; } /* still not: no more of them */
+    }
+}
+
+static void timers_check(void) {
+    static bool sLogged;
+    if (sLogged || gGlobalTimer < 900) { return; }
+    sLogged = TRUE;
+    if (sTimersMissed != 0) {
+        printf("autoplay: timers: %u of %u pairs' second didn't come, the first of them due %u counts after its first\n",
+               sTimersMissed, TIMER_PAIRS, sTimersFirstMissed);
+    }
+    check(sTimersMissed == 0, "timers come", sTimersMissed);
 }
 
 /* Saving: the save's stars when the game starts, and after the intro, BOB's first star marked and the
@@ -2062,6 +2197,10 @@ static void lobby_steps(OSContPad *pad) {
 }
 
 #ifdef N64_AUTOPLAY_LINKED
+#ifndef N64_AUTOPLAY_PLAYERS
+#define N64_AUTOPLAY_PLAYERS 2
+#endif
+
 /* Every player listed at the menus' location (src/game/level_info.c); how many are. */
 static u8 players_at_main_menu(u8 *listed) {
     u8 at = 0;
@@ -2076,7 +2215,8 @@ static u8 players_at_main_menu(u8 *listed) {
 }
 
 /* The linked consoles' start, as a room's (n64/src/lobby.c; checks.py): each boots into its menus; the host
- * waits on the title for the others (until none has joined for 5 seconds), then Start, and Start in the file
+ * waits on the title for the others (N64_AUTOPLAY_PLAYERS of them in, by default 2, and none joining for 5
+ * seconds; 1 starts alone), then Start, and Start in the file
  * select, on file A, where its cursor starts; while it waits, it moves the Mario head's hand up and left,
  * grabbing a while. A guest presses Start and A and pushes the stick all along, which must do nothing: its
  * hand when the title ends, its file, and its cursor when the file select ends, are the host's. Two seconds
@@ -2112,17 +2252,17 @@ static bool lobby_phase(OSContPad *pad) {
         }
         if (!n64_lobby_watching()) {
             /* the Mario head's hand, up and left, grabbing a while: the players' hands are the host's */
-            if (players > 1 && sFrames - sLastChange >= 20 && sFrames - sLastChange < 80) {
+            if (players >= N64_AUTOPLAY_PLAYERS && sFrames - sLastChange >= 20 && sFrames - sLastChange < 80) {
                 pad->stick_x = -80;
                 pad->stick_y = 80;
             }
-            if (players > 1 && sFrames - sLastChange >= 30 && sFrames - sLastChange < 70) { pad->button |= A_BUTTON; }
-            if (players > 1 && sFrames - sLastChange >= 60 && sFrames - sLastChange < 120) { pad->button = L_TRIG; }
-            if (players > 1 && sFrames - sLastChange == 110 && !sCodeChecked) {
+            if (players >= N64_AUTOPLAY_PLAYERS && sFrames - sLastChange >= 30 && sFrames - sLastChange < 70) { pad->button |= A_BUTTON; }
+            if (players >= N64_AUTOPLAY_PLAYERS && sFrames - sLastChange >= 60 && sFrames - sLastChange < 120) { pad->button = L_TRIG; }
+            if (players >= N64_AUTOPLAY_PLAYERS && sFrames - sLastChange == 110 && !sCodeChecked) {
                 check_room_code();
                 sCodeChecked = TRUE;
             }
-            if (players > 1 && sFrames - sLastChange > 150) {
+            if (players >= N64_AUTOPLAY_PLAYERS && sFrames - sLastChange > 150) {
                 if (!sHostChecked) {
                     u8 at = players_at_main_menu(&listed);
                     check(at == listed, "every player at the Main Menu", at);
@@ -2202,6 +2342,7 @@ static void stall(void) {
 #endif
 
 void n64_autoplay(OSContPad *pad) {
+    timers_check();
 #ifdef N64_AUTOPLAY_STALL
     stall();
 #endif

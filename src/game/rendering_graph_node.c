@@ -22,6 +22,9 @@
 #include "skybox.h"
 #include "mario.h"
 #include "hardcoded.h"
+#ifdef TARGET_N64
+#include "n64/src/stages.h"
+#endif
 
 /**
  * This file contains the code that processes the scene graph for rendering.
@@ -607,7 +610,13 @@ static void geo_append_display_list(void *displayList, s16 layer) {
     gSPLookAt(gDisplayListHead++, &lookAt);
 #endif
     if (gCurGraphNodeMasterList != 0) {
+#ifdef TARGET_N64
+        // from the frame's display list memory, which the master list is drawn from this frame: each field set
+        // below, without the growing pool's search for room and zeroing (a few hundred nodes a frame)
+        struct DisplayListNode *listNode = n64_alloc_display_list_uninit(sizeof(struct DisplayListNode));
+#else
         struct DisplayListNode *listNode = growing_pool_alloc(gDisplayListHeap, sizeof(struct DisplayListNode));
+#endif
 
         listNode->transform = gMatStackFixed[gMatStackIndex];
         listNode->transformPrev = gMatStackPrevFixed[gMatStackIndex];
@@ -1054,13 +1063,17 @@ static void geo_process_billboard(struct GraphNodeBillboard *node) {
     if (gCurGraphNodeHeldObject != NULL) {
         mtxf_scale_vec3f(gMatStack[nextMatStackIndex], gMatStack[nextMatStackIndex],
                          gCurGraphNodeHeldObject->objNode->header.gfx.scale);
+#ifndef TARGET_N64 // (no previous frame on the console)
         mtxf_scale_vec3f(gMatStackPrev[nextMatStackIndex], gMatStackPrev[nextMatStackIndex],
                          gCurGraphNodeHeldObject->objNode->header.gfx.prevScale);
+#endif
     } else if (gCurGraphNodeObject != NULL) {
         mtxf_scale_vec3f(gMatStack[nextMatStackIndex], gMatStack[nextMatStackIndex],
                          gCurGraphNodeObject->scale);
+#ifndef TARGET_N64
         mtxf_scale_vec3f(gMatStackPrev[nextMatStackIndex], gMatStackPrev[nextMatStackIndex],
                          gCurGraphNodeObject->prevScale);
+#endif
     } else {
         //LOG_ERROR("gCurGraphNodeObject and gCurGraphNodeHeldObject are both NULL!");
     }
@@ -1263,7 +1276,12 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     if (!increment_mat_stack()) { return; }
 
     // Mario anim part pos and rot
+#ifdef TARGET_N64
+    // none on the console: only Lua's utilities read them (smlua_misc_utils.c, which it hasn't)
+    if (FALSE) {
+#else
     if (gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
+#endif
         get_pos_from_transform_mtx(
             gCurMarioBodyState->animPartsPos[gCurMarioBodyState->currAnimPart],
             gMatStack[gMatStackIndex],
@@ -1388,6 +1406,7 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
             }
         }
 
+#ifndef TARGET_N64 // (the console's below)
         if (gCurGraphNodeHeldObject != NULL) {
 
             if (gGlobalTimer == gCurGraphNodeHeldObject->prevShadowPosTimestamp + 1) {
@@ -1409,6 +1428,7 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
             vec3f_copy(gCurGraphNodeObject->prevShadowPos, gCurGraphNodeObject->shadowPos);
             gCurGraphNodeObject->prevShadowPosTimestamp = gGlobalTimer;
         }
+#endif
 
 #ifdef TARGET_N64
         // the console draws the shadow where it is
@@ -1425,9 +1445,15 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
         vec3f_copy(interp->shadowPosPrev, shadowPosPrev);
 #endif
 
+#ifdef TARGET_N64
+        u32 n64Start = n64_game_clock();
+#endif
         Gfx *shadowListPrev = create_shadow_below_xyz(shadowPosPrev[0], shadowPosPrev[1],
                                                       shadowPosPrev[2], shadowScale,
                                                       node->shadowSolidity, node->shadowType);
+#ifdef TARGET_N64
+        gN64StageCycles[N64_STAGE_SHADOWS] += n64_game_clock() - n64Start;
+#endif
 
         if (gShadowInterpCurrent != NULL) {
             gShadowInterpCurrent->gfx = shadowListPrev;
@@ -1440,8 +1466,10 @@ static void geo_process_shadow(struct GraphNodeShadow *node) {
         if (shadowListPrev != NULL) {
             mtxf_translate(mtxf, gCurGraphNodeObject->shadowPos);
             mtxf_mul(gMatStack[gMatStackIndex + 1], mtxf, *gCurGraphNodeCamera->matrixPtr);
+#ifndef TARGET_N64 // (no previous frame on the console)
             mtxf_translate(mtxf, shadowPosPrev);
             mtxf_mul(gMatStackPrev[gMatStackIndex + 1], mtxf, *gCurGraphNodeCamera->matrixPtrPrev);
+#endif
 
             // Increment the matrix stack, If we fail to do so. Just return.
             if (!increment_mat_stack()) { return; }
@@ -1506,11 +1534,25 @@ static s32 obj_is_in_view(struct GraphNodeObject *node, Mat4 matrix) {
     // visibly pop in or out at the edge of the screen.
     //
     // Half of the fov in in-game angle units instead of degrees.
+#ifdef TARGET_N64
+    // its sine and cosine kept while the fov is the same: the same for every object (a division by 180 each)
+    static f32 sFov = -1, sSin, sCos;
+    if (gCurGraphNodeCamFrustum->fov != sFov) {
+        sFov = gCurGraphNodeCamFrustum->fov;
+        s16 halfFov = (sFov / 2.0f + 1.0f) * 32768.0f / 180.0f + 0.5f;
+        sSin = sins(halfFov);
+        sCos = coss(halfFov);
+    }
+    f32 divisor = sCos;
+    if (divisor == 0) { divisor = 1; }
+    f32 hScreenEdge = -matrix[3][2] * sSin / divisor;
+#else
     s16 halfFov = (gCurGraphNodeCamFrustum->fov / 2.0f + 1.0f) * 32768.0f / 180.0f + 0.5f;
 
     f32 divisor = coss(halfFov);
     if (divisor == 0) { divisor = 1; }
     f32 hScreenEdge = -matrix[3][2] * sins(halfFov) / divisor;
+#endif
     // -matrix[3][2] is the depth, which gets multiplied by tan(halfFov) to get
     // the amount of units between the center of the screen and the horizontal edge
     // given the distance from the object to the camera.
@@ -1587,7 +1629,13 @@ static void geo_process_object(struct Object *node) {
     gCurGraphNodeProcessingObject = node;
     Mat4 mtxf;
     s32 hasAnimation = (node->header.gfx.node.flags & GRAPH_RENDER_HAS_ANIMATION) != 0;
+#ifdef TARGET_N64
+    // No previous frame on the console: of its position, angle, scale and throw matrix only interpolation's
+    // matrices read what's kept of them (gMatStackPrev, geo_update_interpolation), which it hasn't
+    s32 inView = -1; // unknown until the object's matrix is made, but for the console's early test below
+#else
     Vec3f scalePrev;
+#endif
 
     // Sanity check our stack index, If we above or equal to our stack size. Return to prevent OOB.
     if ((gMatStackIndex + 1) >= MATRIX_STACK_SIZE) { LOG_ERROR("Preventing attempt to exceed the maximum size %i for our matrix stack with size of %i.", MATRIX_STACK_SIZE - 1, gMatStackIndex); return; }
@@ -1595,8 +1643,10 @@ static void geo_process_object(struct Object *node) {
     if (!node->header.gfx.inited) {
         node->header.gfx.inited = true;
         obj_update_gfx_pos_and_angle(node);
+#ifndef TARGET_N64
         vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
         vec3s_copy(node->header.gfx.prevAngle, node->header.gfx.angle);
+#endif
     }
 
     if (node->hookRender) {
@@ -1626,13 +1676,14 @@ static void geo_process_object(struct Object *node) {
             } else {
                 mtxf_mul(gMatStackPrev[gMatStackIndex + 1], (void *) node->header.gfx.throwMatrix, gMatStackPrev[gMatStackIndex]);
             }
-#endif
 
             mtxf_copy(node->header.gfx.prevThrowMatrix, *node->header.gfx.throwMatrix);
             node->header.gfx.prevThrowMatrixTimestamp = gGlobalTimer;
+#endif
 
         } else if (node->header.gfx.node.flags & GRAPH_RENDER_CYLBOARD && !noBillboard) {
 
+#ifndef TARGET_N64
             Vec3f posPrev;
 
             if (gGlobalTimer == node->header.gfx.prevTimestamp + 1 &&
@@ -1645,6 +1696,7 @@ static void geo_process_object(struct Object *node) {
 
             vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
             node->header.gfx.prevTimestamp = gGlobalTimer;
+#endif
             mtxf_cylboard(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex], node->header.gfx.pos, gCurGraphNodeCamera->roll);
 #ifndef TARGET_N64
             mtxf_cylboard(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex], posPrev, gCurGraphNodeCamera->roll);
@@ -1652,6 +1704,7 @@ static void geo_process_object(struct Object *node) {
 
         } else if (node->header.gfx.node.flags & GRAPH_RENDER_BILLBOARD && !noBillboard) {
 
+#ifndef TARGET_N64
             Vec3f posPrev;
 
             if (gGlobalTimer == node->header.gfx.prevTimestamp + 1 &&
@@ -1664,6 +1717,7 @@ static void geo_process_object(struct Object *node) {
 
             vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
             node->header.gfx.prevTimestamp = gGlobalTimer;
+#endif
             mtxf_billboard(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex], node->header.gfx.pos, gCurGraphNodeCamera->roll);
 #ifndef TARGET_N64
             mtxf_billboard(gMatStackPrev[gMatStackIndex + 1], gMatStackPrev[gMatStackIndex], posPrev, gCurGraphNodeCamera->roll);
@@ -1671,6 +1725,7 @@ static void geo_process_object(struct Object *node) {
 
         } else {
 
+#ifndef TARGET_N64
             Vec3f posPrev;
             Vec3s anglePrev;
 
@@ -1687,14 +1742,33 @@ static void geo_process_object(struct Object *node) {
             vec3f_copy(node->header.gfx.prevPos, node->header.gfx.pos);
             vec3s_copy(node->header.gfx.prevAngle, node->header.gfx.angle);
             node->header.gfx.prevTimestamp = gGlobalTimer;
+#endif
+#ifdef TARGET_N64
+            // Whether it's in view takes only its position in the camera's space, the matrix's last row: out
+            // of view, the console makes no more of the matrix (its rotation, the stack's multiply, its scale)
+            Mat4 *cam = &gMatStack[gMatStackIndex];
+            f32 *pos = node->header.gfx.pos;
+            for (s32 i = 0; i < 3; i++) {
+                mtxf[3][i] = pos[0] * (*cam)[0][i] + pos[1] * (*cam)[1][i] + pos[2] * (*cam)[2][i] + (*cam)[3][i];
+            }
+            inView = obj_is_in_view(&node->header.gfx, mtxf);
+            if (inView) {
+                mtxf_rotate_zxy_and_translate(mtxf, node->header.gfx.pos, node->header.gfx.angle);
+                mtxf_mul(gMatStack[gMatStackIndex + 1], mtxf, gMatStack[gMatStackIndex]);
+            } else {
+                vec3f_copy(gMatStack[gMatStackIndex + 1][3], mtxf[3]); // for cameraToObject below
+            }
+#else
             mtxf_rotate_zxy_and_translate(mtxf, node->header.gfx.pos, node->header.gfx.angle);
             mtxf_mul(gMatStack[gMatStackIndex + 1], mtxf, gMatStack[gMatStackIndex]);
+#endif
 #ifndef TARGET_N64
             mtxf_rotate_zxy_and_translate(mtxf, posPrev, anglePrev);
             mtxf_mul(gMatStackPrev[gMatStackIndex + 1], mtxf, gMatStackPrev[gMatStackIndex]);
 #endif
         }
 
+#ifndef TARGET_N64
         if (gGlobalTimer == node->header.gfx.prevScaleTimestamp + 1 &&
             gGlobalTimer != node->header.gfx.skipInterpolationTimestamp &&
             gGlobalTimer != gLakituState.skipCameraInterpolationTimestamp) {
@@ -1705,7 +1779,11 @@ static void geo_process_object(struct Object *node) {
 
         vec3f_copy(node->header.gfx.prevScale, node->header.gfx.scale);
         node->header.gfx.prevScaleTimestamp = gGlobalTimer;
+#endif
 
+#ifdef TARGET_N64
+        if (inView != 0) // (the scale leaves the last row as it is)
+#endif
         mtxf_scale_vec3f(gMatStack[gMatStackIndex + 1], gMatStack[gMatStackIndex + 1],
                          node->header.gfx.scale);
 #ifndef TARGET_N64
@@ -1725,7 +1803,12 @@ static void geo_process_object(struct Object *node) {
             if (node->hookRender) smlua_call_event_hooks(HOOK_ON_OBJECT_ANIM_UPDATE, node);
             dynos_gfx_swap_animations(node);
         }
+#ifdef TARGET_N64
+        if (inView < 0) { inView = obj_is_in_view(&node->header.gfx, gMatStack[gMatStackIndex]); }
+        if (inView) {
+#else
         if (obj_is_in_view(&node->header.gfx, gMatStack[gMatStackIndex])) {
+#endif
 #ifdef TARGET_N64
             gMatStackFixed[gMatStackIndex] = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); // increment_mat_stack's
             gMatStackPrevFixed[gMatStackIndex] = gMatStackFixed[gMatStackIndex];
@@ -1957,7 +2040,12 @@ static void geo_process_bone(struct GraphNodeBone *node) {
     if (!increment_mat_stack()) { return; }
 
     // Mario anim part pos and rot
+#ifdef TARGET_N64
+    // none on the console: only Lua's utilities read them (smlua_misc_utils.c, which it hasn't)
+    if (FALSE) {
+#else
     if (gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
+#endif
         get_pos_from_transform_mtx(
             gCurMarioBodyState->animPartsPos[gCurMarioBodyState->currAnimPart],
             gMatStack[gMatStackIndex],
@@ -2010,7 +2098,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
     if (parent != NULL) {
         iterateChildren = (parent->type != GRAPH_NODE_TYPE_SWITCH_CASE);
 
+#ifndef TARGET_N64 // no Lua on the console, which sets hookProcess (and the check read a second line of each node)
         if (parent->hookProcess) smlua_call_event_hooks(HOOK_ON_GEO_PROCESS_CHILDREN, parent, gMatStackIndex);
+#endif
     }
 
     do {
@@ -2039,7 +2129,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
         }
 
         if (curGraphNode->flags & GRAPH_RENDER_ACTIVE) {
+#ifndef TARGET_N64
             if (curGraphNode->hookProcess) smlua_call_event_hooks(HOOK_BEFORE_GEO_PROCESS, curGraphNode, gMatStackIndex);
+#endif
             if (curGraphNode->flags & GRAPH_RENDER_CHILDREN_FIRST) {
                 geo_try_process_children(curGraphNode);
             } else {
@@ -2113,7 +2205,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
                         break;
                 }
             }
+#ifndef TARGET_N64
             if (curGraphNode->hookProcess) smlua_call_event_hooks(HOOK_ON_GEO_PROCESS, curGraphNode, gMatStackIndex + 1);
+#endif
         } else {
             if (curGraphNode && curGraphNode->type == GRAPH_NODE_TYPE_OBJECT) {
                 ((struct GraphNodeObject *) curGraphNode)->throwMatrix = NULL;

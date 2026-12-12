@@ -10,7 +10,11 @@ glabel rspF3DBootStart
 glabel rspF3DBootEnd
 
 .balign 16
-#ifndef F3DEX_GBI_SHARED
+#ifdef N64_F3DEX3
+glabel rspF3DStart
+    .incbin "rsp/f3dex3.bin"
+glabel rspF3DEnd
+#elif !defined(F3DEX_GBI_SHARED)
 glabel rspF3DStart /* Use regular Fast3D bins (default) */
     .incbin "rsp/fast3d.bin"
 glabel rspF3DEnd
@@ -125,7 +129,11 @@ glabel rspS2DEXEnd
 .section .rodata
 
 .balign 16
-#ifndef F3DEX_GBI_SHARED /* Use regular Fast3D data (default) */
+#ifdef N64_F3DEX3
+glabel rspF3DDataStart
+    .incbin "rsp/f3dex3_data.bin"
+glabel rspF3DDataEnd
+#elif !defined(F3DEX_GBI_SHARED) /* Use regular Fast3D data (default) */
 glabel rspF3DDataStart
     .incbin "rsp/fast3d_data.bin"
 glabel rspF3DDataEnd

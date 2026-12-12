@@ -214,8 +214,25 @@ void patch_dialog_interpolated(f32 delta) {
     }
 }
 
+#ifdef TARGET_N64
+void guTranslateF(float mf[4][4], float x, float y, float z); /* n64/lib/src */
+void guRotateF(float mf[4][4], float a, float x, float y, float z);
+void guScaleF(float mf[4][4], float x, float y, float z);
+
+/* A menu's matrix made fixed point straight from the stack (n64_mtx_fixed_from), as gSPMatrix gives the RSP
+ * one: no float copy in the display list's memory, zeroed, filled, then looked up and converted
+ * (n64/src/gu.c), for each glyph of a dialog's or DJUI's text. */
+static void menu_matrix(float mf[4][4], s8 pushOp) {
+    Mtx *matrix = n64_mtx_fixed_from(mf);
+    if (pushOp == MENU_MTX_PUSH)
+        gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(matrix), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+    if (pushOp == MENU_MTX_NOPUSH)
+        gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(matrix), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+}
+#endif
+
 void create_dl_identity_matrix(void) {
-    Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
+    Mtx *matrix = (Mtx *) alloc_display_list_whole(sizeof(Mtx));
 
     if (matrix == NULL) {
         return;
@@ -228,6 +245,12 @@ void create_dl_identity_matrix(void) {
 }
 
 void create_dl_translation_matrix(s8 pushOp, f32 x, f32 y, f32 z) {
+#ifdef TARGET_N64
+    float mf[4][4];
+    guTranslateF(mf, x, y, z);
+    menu_matrix(mf, pushOp);
+    return;
+#endif
     Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
 
     if (matrix == NULL) {
@@ -244,6 +267,12 @@ void create_dl_translation_matrix(s8 pushOp, f32 x, f32 y, f32 z) {
 }
 
 void create_dl_rotation_matrix(s8 pushOp, f32 a, f32 x, f32 y, f32 z) {
+#ifdef TARGET_N64
+    float mf[4][4];
+    guRotateF(mf, a, x, y, z);
+    menu_matrix(mf, pushOp);
+    return;
+#endif
     Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
 
     if (matrix == NULL) {
@@ -260,6 +289,12 @@ void create_dl_rotation_matrix(s8 pushOp, f32 a, f32 x, f32 y, f32 z) {
 }
 
 void create_dl_scale_matrix(s8 pushOp, f32 x, f32 y, f32 z) {
+#ifdef TARGET_N64
+    float mf[4][4];
+    guScaleF(mf, x, y, z);
+    menu_matrix(mf, pushOp);
+    return;
+#endif
     Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
 
     if (matrix == NULL) {
@@ -276,7 +311,7 @@ void create_dl_scale_matrix(s8 pushOp, f32 x, f32 y, f32 z) {
 }
 
 void create_dl_ortho_matrix(void) {
-    Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
+    Mtx *matrix = (Mtx *) alloc_display_list_whole(sizeof(Mtx));
 
     if (matrix == NULL) {
         return;

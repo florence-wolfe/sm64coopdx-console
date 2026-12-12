@@ -17,6 +17,10 @@
  *
  **************************************************************************/
 
+#ifdef N64_F3DEX3 /* the console build with F3DEX3 (n64/Makefile): its own gbi.h */
+#include <PR/gbi_f3dex3.h>
+#define _GBI_H_
+#endif
 #ifndef _GBI_H_
 #define _GBI_H_
 

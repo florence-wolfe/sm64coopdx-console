@@ -81,7 +81,15 @@ void packet_init(struct Packet* packet, enum PacketType packetType, bool reliabl
 }
 
 void packet_duplicate(struct Packet* srcPacket, struct Packet* dstPacket) {
+#ifdef TARGET_N64
+    // zeroed past what's copied below: the same buffer, without zeroing what the copy writes (the host
+    // relays each player's packets to the others every frame)
+    if (srcPacket->dataLength < PACKET_LENGTH) {
+        memset(&dstPacket->buffer[srcPacket->dataLength], 0, PACKET_LENGTH - srcPacket->dataLength);
+    }
+#else
     memset(dstPacket->buffer, 0, PACKET_LENGTH);
+#endif
     dstPacket->packetType = srcPacket->packetType;
     dstPacket->cursor = 0;
     dstPacket->dataLength = 0;
@@ -198,6 +206,18 @@ void packet_read(struct Packet* packet, void* data, u16 length) {
 }
 
 u32 packet_hash(struct Packet* packet) {
+#ifdef TARGET_N64
+    // The same hash a word at a time: byte i goes to bits 8 * (i % 4), so each 4 bytes are a little-endian word
+    // of it. The console's words are big-endian: their XOR with its bytes reversed, then the last few bytes.
+    struct Unaligned32 { u32 word; } __attribute__((packed));
+    const u8 *b = packet->buffer;
+    u16 n = packet->dataLength, i = 0;
+    u32 words = 0;
+    for (; i + 4 <= n; i += 4) { words ^= ((const struct Unaligned32 *) &b[i])->word; }
+    u32 hash = (words >> 24) | ((words >> 8) & 0xFF00) | ((words << 8) & 0xFF0000) | (words << 24);
+    for (u16 byte = 0; i < n; i++, byte++) { hash ^= (u32) b[i] << (8 * byte); }
+    return hash;
+#else
     u32 hash = 0;
     u16 byte = 0;
     for (u16 i = 0; i < packet->dataLength; i++) {
@@ -205,6 +225,7 @@ u32 packet_hash(struct Packet* packet) {
         byte = (byte + 1) % sizeof(u32);
     }
     return hash;
+#endif
 }
 
 bool packet_check_hash(struct Packet* packet) {

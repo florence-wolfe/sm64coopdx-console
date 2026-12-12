@@ -35,6 +35,9 @@ static void ring_range(u8 *ring, u32 start, u32 length, void (*fn)(void *, s32))
     if (length > first) { fn(ring, length - first); }
 }
 
+void link_report(void) {}
+void link_flush(void) {}
+
 void link_init(void) {
     osWritebackDCache(&gN64LinkMailbox, sizeof(gN64LinkMailbox)); /* nothing of it in the cache to write later */
     MAILBOX->magic = 0;

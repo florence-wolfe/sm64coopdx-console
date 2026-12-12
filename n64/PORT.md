@@ -20,16 +20,18 @@ sync keeps the shared world close.
    one computer through a relay (done: [Milestone 2](#milestone-2-where-it-is)); then the app, then USB.
    Paused from December 2026 (the USB link, a console test, the room server, releases) until taken up
    again; multiplayer is tested in Ares meanwhile.
-3. **Two consoles** (the current work, December 2026, in Ares, with the sound's bugs): the castle first,
-   then a course with enemies, coins and a star. Console to console
+3. **Two consoles** (done, December 2026: two and three in Ares, and a console with an Ares guest through
+   the app, the `goomba` and `coop` tests in BOB sharing an enemy, coins and King Bob-omb's star; left is
+   their speed, the current work, measured on a console: [Speed with three
+   players](#milestone-2-where-it-is)): the castle first, then a course with enemies, coins and a star. Console to console
    only, every one running this build: no coopdx on PC in the same game, so the console may play by
    vanilla's rules where coopdx's cost too much (PORT.md's benchmark), as long as the consoles agree.
-4. **Lobby, settings and mods** (the current work, December 2026): a 16 kbit EEPROM, with each player's
+4. **Lobby, settings and mods** (done, December 2026): a 16 kbit EEPROM, with each player's
    settings kept (done); vanilla's title screen and file select as the lobby, the host picking the file and
    the others watching (done); the room code on the player list (done); the host's settings and mods, built-in ones in C
    on coopdx's hook points (Lua's too big for the console; the hooks, Faster Swimming, and the host's
    Settings and Mods panels, synced to the others, done; mods' shared values, messages and storage, done);
-   then mods: a personal star count (sm64-splitscreen-online's whose stars, done), HORSE.
+   then mods: a personal star count (sm64-splitscreen-online's whose stars, done), HORSE (done).
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
 
@@ -77,7 +79,7 @@ dialog of a locked one, or not reached; two aren't), each course, then Bowser's 
 levels, WMotR, the aquarium and PSS (twice), for 600 frames each as its painting or entrance leads there, Mario running in circles and the camera turned all around, each logging the most
 of the frame's gfx pool, of the heap and of the object pool it used, the objects that didn't spawn (the
 pool full, and on the first, what fills it) and its Mario objects, then out of the front door and
-back every 300 frames, with the heap logged. It also logs a checksum of each segment it decompresses, to check against another
+back every 300 frames, with the heap logged, and a check that the heap's fullest, the castle's load after the last course, left 64 KB. It also logs a checksum of each segment it decompresses, to check against another
 MIO0 decoder. That takes about 20 minutes in Ares; for a test of a few levels, `N64_AUTOPLAY_LEVELS="17 30"`
 visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star_exit`) does that 300 frames
 into each; `N64_AUTOPLAY_DO=star`, in BOB, gets King Bob-omb's star as a player does (him beaten, his dialog,
@@ -271,7 +273,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   which take a click only when done, are as far along as the host's were. The host's pick comes with its
   save, which the players start on whatever their menus did; a player's own presses do nothing there,
   but for L, the player list. One joining a host that's playing goes through its menus to the host's
-  file. In the menus a player's location is the "Main Menu" (`LEVEL_NONE`, `src/game/level_info.c`); an
+  file. In the menus a player's location is the "Main Menu" (`LEVEL_NONE`, `src/game/level_info.c`), and
+  the console is in them before it has a player (`n64_game_init`): a join answered in the first frame's
+  network update, ahead of the level script's first step, was listed at the castle grounds; an
   area loaded there isn't a level to announce (`network_on_loaded_area`), and there's no player, object
   or nametag to send or draw. coopdx takes the first level pool's models for the permanent ones; on the
   console those are `level_main_scripts_entry`'s, after the menus' (`src/engine/level_script.c`), or
@@ -374,7 +378,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   what lives across levels (coopdx's surface and display list pools grow to the biggest level's), can't
   always find. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
   layouts, Mario's animations) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s`
-  the rest. Between them and the regions, a 1.28 MB heap (`n64/src/libc.c`). From the bottom: code and
+  the rest. Between them and the regions, a 1.1 MB heap (`n64/src/libc.c`). From the bottom: code and
   data 2.4 MB, bss 0.7 MB, buffers 0.7 MB, heap, regions 2.5 MB, frame buffers.
 - **Rendering**. The console's `gbi.h` is the decomp's, for Fast3D: coopdx's is its PC renderer's.
   Matrices stay floats for the game's math; `gSPMatrix` hands the RSP a fixed-point copy
@@ -568,9 +572,29 @@ Open:
   the console doesn't read within a second (the app logs each): `N64_AUTOPLAY_STALL=1` stops the game's thread for
   2.5 seconds every 180 frames (the console's watchdog calls 3 a hang), and in the `coop` test, the console hosting,
   17 stalls lost 15 packets, which coopdx's resends brought back: every check passed (but the red coin, a third
-  player's), the coins too. Still to do: the link's cost on the console (its `net`, 0.5-1.4 ms a frame in these
-  tests, which print coopdx's log; for the performance work), then the mailbox out of the console build (32 KB of RAM); the room server deployed; releases
-  (packaging, an icon of its own, updates).
+  player's), the coins too. With three players (the console hosting two Ares guests, the `fps` test's ten courses) the
+  console's link died every minute or two, on a Mac: its serial ports, FTDI's driver's and Apple's alike, stop
+  passing on what the cartridge sends partway through a burst of it, and only closing the port starts them again
+  (`bursts_from_a_real_cartridge_arrive`, `netplay/app/src/sc64.rs`, shows it with a cartridge alone). The app
+  there now talks to the cartridge's USB chip itself (`netplay/app/src/ftdi.rs`, the nusb crate; sc64deployer does
+  the same with libftdi) unless a port is chosen by name, and opens the cartridge again when a write blocks for a
+  second: the ten courses then ran through, nothing dropped in their loads. The link's cost on the console
+  (the same test): the cartridge's commands take some 300 us each, so a thread of the link's own does them,
+  above the game's, napping while it waits. It asks the cartridge for a packet only when the cartridge flags
+  one (`SCR_USB_PENDING`, firmware 2.19 on: 1.8 ms a frame less of the game's own work than asking at every
+  wake) and looks at a command's result after 300 us first (0.3-0.7 ms a frame less than looking from the
+  start); each was measured with the two ways taking turns every 60 frames through the ten courses. Two
+  faults found there. libultra's timers: one due a few counts after another's interrupt had the CPU's
+  compare register set behind its count, and no timer came for the 91 seconds the count takes to come round:
+  the link's thread stood in a nap, the watchdog and the EEPROM's waits with it. The later libultra's least
+  time to an interrupt ends it (`__osSetTimerIntr`, `n64/lib/src/osTimer.c`; the decomp has it under
+  `VERSION_CN`), and the test builds try 2048 pairs of timers as they start (`timers come`: on a console 7
+  and 4 pairs' second didn't in two runs without it, none with it). And a packet the computer isn't taking
+  (no app has the cartridge open; one can be left from before a reset): the thread asked the cartridge on
+  and on, 2000 commands and 4000 naps a second, the naps on end that the timers' fault took; from 50 ms on
+  it now asks once a frame (`sTxStuck`, `n64/src/link_sc64.c`), and the link comes back within a frame of
+  the app's opening the cartridge. Still to do: the mailbox out of the console build (32 KB of RAM); the
+  room server deployed; releases (packaging, an icon of its own, updates).
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
   offline and kicked, and the first two with a tenth of the datagrams lost and 100 ms of delay, give or
@@ -582,6 +606,18 @@ Open:
   coopdx's for its PC menus and Lua mods, vanilla's unused) and the course and act names mods replace
   aren't kept (a 112 KB table), 154 KB more heap, of which 98 KB went to 60 more objects. A second player adds a few KB of packets. What's left is
   in [Later](#later).
+- **The heap's fullest** is a level's load after another's, the castle's above all (361 KB of surfaces
+  and 336 KB of its level pool, in 10,500 blocks): coopdx frees a level's sync objects ten network
+  updates after it's left (`sync_objects_clear`, `src/pc/network/sync_object.c`), so they're still there
+  as the next loads, 69 KB of them after RR with three players. That left 2.7 KB of 1,080 KB in an Ares
+  test build and nothing in the console's, whose heap is 5.8 KB smaller: a console hosting two Ares
+  guests faulted in the castle after the `fps` test's ten courses (`sync_object_set_id` writes to what
+  `calloc` returned before checking it). The tours' heap figures ended with the last course and the
+  frames' is read once a second, so the logs seldom showed it. The dialogs' text as ASCII isn't kept now (`dialog_table_init`: 136 KB that only Lua
+  mods read, four times what the text needs, as the console's `realloc` doesn't shrink a block), which
+  leaves 139 KB at that moment in Ares, 130 on the console (the same test again, passing). `gHeapPeak` is the most of the heap
+  used, counted at each allocation: the tours' "heap peak" now, and what a tour's last check reads. An
+  allocation that fails logs its size and its caller (`heap: no room for`).
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
   editor, coopdx's left-side panels (532 units wide, of the screen's 640), are 352 on the console, and the
   editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: popups for leaving, nametags' health
@@ -594,31 +630,65 @@ Open:
   full (vanilla too gets 48 small and 7 of 16 large ones, 119,648 of 120,400 bytes, read from the decomp's
   ROM in Ares), and a sequence or bank that the persistent pool hasn't room for goes to the temporary one.
 - **Speed with three players** (the target: as close to one player's as can be). The fps test
-  (December 2026, Ares, `N64_AUTOPLAY_DO=fps`): alone, each of the ten heavy courses averages 29-30 fps;
-  with three players 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21; THI and WF closest, 26-28),
-  its slowest seconds at 20 (WDW 18). In BOB, DDD and WDW the other two players add 5-15 ms of the CPU's
-  drawing, up to 5 of logic and 1.5 of network, and 6-15 ms of the RSP's (DDD's drawing 8.5 to 23.5 ms,
-  its RSP 12.7 to 27.9). In BOB's course
-  stretch the CPU takes 21-24 ms a frame alone and 28-34 ms with three (the RSP 15-23 and 21-31): its
-  heaviest frames pass 33 ms, so 15-40% of them take two more vblanks. Sampled, three players add some
-  6 ms of logic and 2 of drawing: the network's (ownership test 0.6 ms, packets' copies, clears and
-  hashes 0.8), the other Marios' physics and collisions with objects (floors, walls, hitboxes: some 2),
-  per-object player loops (is_player_active 0.3), object updates (0.5), and the other Marios' drawing
-  (the scene graph and matrices, 1.5). Not done: deciding each object's owner every few frames instead
-  of every frame (some 0.4 ms, but ownership would change up to a few frames late). The general CPU
-  items above (vanilla's BOB frames take 3 ms less drawing and 2.7 ms less logic) would help every
-  player count.
+  (December 2026, Ares, `N64_AUTOPLAY_DO=fps`, built with `N64_F3DEX3=1`), host / second / third console,
+  average and slowest second: BOB, WF, CCM, LLL, TTM and THI 29.8-29.9 and 29.5-29.8 on all three; JRB
+  29.9, 29.0, 29.8 (slowest 28.9, 25.6, 29.0); DDD 29.8, 29.6, 29.9 (28.5, 28.3, 29.2); WDW 29.4, 28.9,
+  29.2 (26.7, 26.0, 26.7); RR 29.0, 29.0, 29.3 (27.2, 26.6, 27.2). A run differs from the next by up to
+  2 fps in WDW (26.9-28.7 on the host over four runs of one ROM). A console is slower than Ares shows
+  (hosting two Ares guests, the same test, average and slowest second): BOB 26.8 and 24.7, WF 29.8 and
+  28.9, JRB 25.7 and 18.8, CCM 27.3 and 24.4, LLL 28.2 and 27.1, DDD 29.2 and 24.3, WDW 23.9 and 21.2,
+  TTM 29.2 and 27.1, THI 29.8 and 28.7, RR 25.1 and 22.5: the current work (a second run of it: BOB 25.1
+  and 21.2, CCM 29.8 and 28.8, DDD 27.8 and 22.3, WDW 22.5 and 19.7, TTM 28.6 and 25.3, RR 28.5 and
+  24.0, the others within 1 fps; and with the link's thread as it is now, above: BOB 26.5 and 25.3, WF
+  29.4 and 27.4, JRB 26.8 and 19.8, CCM 29.7 and 28.3, LLL 29.7 and 28.9, DDD 27.6 and 22.0, WDW 24.6 and
+  22.3, TTM 29.6 and 26.6, THI 29.9 and 28.8, RR 27.4 and 23.7, the link's thread 3.1 ms a frame from its
+  waking to its work's end, naps and all, none of its commands failing, nothing dropped). Before this work, with
+  Fast3D: 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21), the slowest seconds 20 (WDW 18). What
+  did it, all giving the same game (the tour's 275 picture sums are the same before and after the last
+  two; the `coop` and `djui` tests pass with three consoles):
+  - F3DEX3 (`N64_F3DEX3=1`, `n64/rsp/f3dex3`, github.com/HackerN64/F3DEX3, its `F3DEX3_BrZ_NOC`) in place
+    of Fast3D, for the RSP's time. Its clipping is changed here: F3DEX3 clips at the camera's plane
+    (W=0) only, which drew wrong here where Fast3D didn't, so the near and far planes are clipped as
+    Fast3D's (`CLIP_NEARFAR`, `clip_z` in `f3dex3.s`; the far plane's shift is set in the code, there
+    being no byte free in `clipCondShifts`). `gSPViewport` and `gSPLookAt` hand it what it reads
+    (`n64/src/gu.c`, `n64/lib/src/guLookAtRef.c`). It needs a current armips (`n64/tools/armips-f3dex3`,
+    not provisioned by the build yet).
+  - The frames' schedule (`display_and_vsync`, `src/game/game_init.c`): a frame ends two vblanks after
+    the last one was due to. Vanilla waits for the next vblank whenever a frame ends, so a frame a
+    millisecond late was three vblanks long and so was each one after it that took over two: 20 fps
+    through a stretch that averaged under two vblanks. No more than a vblank is made up for.
+  - The controllers' read (1.8 ms on their bus, which the game waited out) goes on during the network
+    update; the EEPROM or the Rumble Pak takes the read first when it needs the bus.
+  - The console's model and asset lookups remember what they found (`n64/src/models.c`,
+    `smlua_model_utils.c`): some 3 ms of WDW's 28-29 of logic and drawing.
+  - A new object's 1152 bytes of fields are zeroed without being read into the data cache first (the
+    CPU's Create Dirty Exclusive, `n64_zero_new` in `n64/src/libc.c`; the frame's display lists
+    likewise, `src/game/memory.c`): 0.3 ms a frame in WDW. Run in Ares only so far: not yet on a
+    console, whose cache it is.
+
+  A hang found on the way: the RDP's end can be handled before the RSP's, when a short frame's task ends
+  as a vblank asks it to yield; marked finished then, the audio task waited a vblank and the sound
+  thread wrote its next commands over the ones running (`src/game/main.c`).
+
+  What's left in WDW's first seconds (a frame there is at the 33.3 ms limit, and one over it costs a
+  vblank): no one thing over 0.3 ms. Logic: object updates (16%, cache misses on objects' fields),
+  floor searches (7.5%; of 27,000 in 360 frames a quarter are shadows', which search twice at the same
+  place, `create_shadow_below_xyz` then `init_shadow`), walls 4%, water levels 3%, the ownership test
+  2.5%. Drawing: bones' matrices, `mtxf_mul` 8%, fixed-point copies 5%, display list memory 5%,
+  animations 7%. Not done, as it would change the game: deciding each object's owner less often than
+  every frame, or simulating or drawing the other Marios less. `-Os` was tried: 9% less code, logic a
+  little faster and drawing slower, no gain.
 
 ## Later
 
 Noted in December 2026, to come back to after milestone 3.
 
 Next to coopdx on PC:
-- No way to leave a game from the console: the pause panel has Player and Resume (`n64/src/djui_panels.c`);
-  the computer's app joins and leaves, and names the player.
-- The host's settings are fixed in `n64/src/n64_main.c`, with no menu: solid player collisions, classic
-  PvP and knockback 25, leaving the level after a star, the bubble on death, nametags and the player list
-  on, nametags' health meters off (stubbed).
+- No way for a player to leave a game from the console: the pause panel has Player, Settings, Mods and
+  Resume, and the host's Return to Menu, which takes the room with it (`n64/src/djui_panels.c`); the
+  computer's app joins and leaves, and names the player.
+- The host's settings are coopdx's but its Lua mods' dev mode, in the pause menu's Settings panel;
+  nametags' health meters are off (stubbed, `n64/src/stubs.c`).
 - coopdx's five palette presets only (no saved ones), no chat (no keyboard); the popup for a player
   leaving and the Rumble Pak untested.
 - Not coming: Lua mods, DynOS's model packs, Discord, coopnet.

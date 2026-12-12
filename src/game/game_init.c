@@ -58,6 +58,9 @@ u32 gGlobalTimer = 0;
 static u16 sCurrFBNum = 0;
 #ifdef TARGET_N64
 u8 gN64ShowFrameNow; // set by the level script's CLEAR_LEVEL (src/engine/level_script.c)
+// The frames' schedule (display_and_vsync): the vblank this frame is due to end at, two after the last one's,
+// and the one the last picture was sent to the screen in.
+static u32 sFrameDueVblank, sSwapVblank;
 #endif
 u16 frameBufferIndex = 0;
 void (*gGoddardVblankCallback)(void) = NULL;
@@ -331,6 +334,9 @@ void display_and_vsync(void) {
     void dlcount_frame(void *root); // n64/src/dlcount.c
     dlcount_frame(gGfxPool->buffer);
 #endif
+    // the buffer this frame is drawn in was on the screen until the vblank after the last frame's picture was
+    // sent there: waited for, when that frame was late and this one is short
+    while (gNumVblanks == sSwapVblank) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
     send_display_list(&gGfxPool->spTask);
 #else
     //send_display_list(&gGfxPool->spTask);
@@ -348,7 +354,19 @@ void display_and_vsync(void) {
     }
 #endif
     profiler_log_thread5_time(THREAD5_END);
+#ifdef TARGET_N64
+    // A frame ends two vblanks after the last one was due to. Vanilla's wait here is for the next vblank
+    // whenever the frame ends, so a frame a millisecond late was three vblanks long, and so was each one after
+    // it that took over two: the game ran at 20 frames a second through a stretch that averaged under two. A
+    // late frame doesn't wait here, and the ones after it are due on the same schedule, which a shorter one
+    // gets back on. No more than a vblank is made up for (a level's load doesn't run the game fast after it).
+    sSwapVblank = gNumVblanks;
+    sFrameDueVblank += 2;
+    if ((s32) (gNumVblanks - sFrameDueVblank) > 1) { sFrameDueVblank = gNumVblanks - 1; }
+    while ((s32) (gNumVblanks - sFrameDueVblank) < 0) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
+#else
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);
+#endif
     if (++sCurrFBNum == 3) {
         sCurrFBNum = 0;
     }
@@ -509,15 +527,30 @@ void run_demo_inputs(void) {
     }
 }
 
+#ifdef TARGET_N64
+// The frame's read of the controllers, begun before the network update (thread5_game_loop) and taken after
+// it: the read has the controllers' bus for 1.8 ms, which the game waited out each frame. Whatever else
+// needs the bus meanwhile (the EEPROM, for a save that came in a packet) takes the read first
+// (block_until_rumble_pak_free).
+static u8 sContReadPending = FALSE;
+static OSContPad sContPads[MAXCONTROLLERS];
+
+void n64_controller_read_finish(void) {
+    if (!sContReadPending) { return; }
+    osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
+    osContGetReadData(sContPads);
+    sContReadPending = FALSE;
+}
+#endif
+
 // update the controller struct with available inputs if present.
 void read_controller_inputs(void) {
     // If any controllers are plugged in, update the
     // controller information.
     if (gControllerBits) {
-        osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
 #ifdef TARGET_N64 // libultra's fills a pad for each controller port: controller 1's goes where the PC's puts it
-        OSContPad pads[MAXCONTROLLERS];
-        osContGetReadData(pads);
+        n64_controller_read_finish();
+        OSContPad *pads = sContPads;
         if (gInteractableOverridePad) {
             // DJUI takes any stick that isn't centred for a direction: a stick within the PC's controllers' deadzone
             // (configStickDeadzone steps of DEADZONE_STEP in 0x8000, an N64 stick's 80 its whole way), centred
@@ -528,6 +561,7 @@ void read_controller_inputs(void) {
         }
         *(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]) = pads[0];
 #else
+        osRecvMesg(&gSIEventMesgQueue, &D_80339BEC, OS_MESG_BLOCK);
         osContGetReadData(gInteractableOverridePad ? &gInteractablePad : &gControllerPads[0]);
 #endif
     }
@@ -680,10 +714,17 @@ void thread5_game_loop(UNUSED void *arg) {
     n64_game_init();
     while (TRUE) {
         n64_frame_begin();
-        extern u32 gN64NetCycles; // n64/src/frame.c
-        u32 n64Start = osGetCount();
+        // the Rumble Pak's turn on the controllers' bus first, then the controllers' read, which goes on
+        // during the network update (read_controller_inputs takes it)
+        thread6_rumble_loop(NULL);
+        if (gControllerBits) {
+            osContStartReadData(&gSIEventMesgQueue);
+            sContReadPending = TRUE;
+        }
+        extern u32 gN64NetCycles, gN64SoundCycles; // n64/src/frame.c; less the sound thread's (n64/src/stages.h)
+        u32 n64Start = osGetCount() - gN64SoundCycles;
         n64_network_update(); // pc_main.c's network_update, before each frame (n64/src/net.c)
-        gN64NetCycles += osGetCount() - n64Start;
+        gN64NetCycles += osGetCount() - gN64SoundCycles - n64Start;
         game_loop_one_iteration();
     }
 #endif
@@ -692,11 +733,7 @@ void thread5_game_loop(UNUSED void *arg) {
 void game_loop_one_iteration(void) {
     profiler_log_thread5_time(THREAD5_START);
 
-#ifdef TARGET_N64
-    // the Rumble Pak's turn on the controllers' bus first: the read below waits for the bus's next message
-    thread6_rumble_loop(NULL);
-#endif
-
+#ifndef TARGET_N64 // the console's, before its network update (thread5_game_loop)
     // if any controllers are plugged in, start read the data for when
     // read_controller_inputs is called later.
     if (gControllerBits) {
@@ -704,17 +741,16 @@ void game_loop_one_iteration(void) {
         osContStartReadData(&gSIEventMesgQueue);
     }
 
-#ifndef TARGET_N64
     thread6_rumble_loop(NULL);
 #endif
     audio_game_loop_tick();
     config_gfx_pool();
     read_controller_inputs();
 #ifdef TARGET_N64
-    extern u32 gN64ScriptCycles, gN64DisplayCycles; // n64/src/frame.c
-    u32 n64Start = osGetCount();
+    extern u32 gN64ScriptCycles, gN64DisplayCycles, gN64SoundCycles; // n64/src/frame.c
+    u32 n64Start = osGetCount() - gN64SoundCycles;
     levelCommandAddr = level_script_execute(levelCommandAddr);
-    gN64ScriptCycles += osGetCount() - n64Start;
+    gN64ScriptCycles += osGetCount() - gN64SoundCycles - n64Start;
     n64Start = osGetCount();
     display_and_vsync();
     gN64DisplayCycles += osGetCount() - n64Start;

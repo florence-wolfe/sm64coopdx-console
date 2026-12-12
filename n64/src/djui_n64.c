@@ -14,6 +14,7 @@
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
 #include "lobby.h"
+#include "stages.h"
 #include "game/game_init.h"
 #include "game/ingame_menu.h"
 #include "game/level_update.h"
@@ -66,6 +67,7 @@ static void menus_panel(void) {
 /* At the end of each frame's display list (end_master_display_list), over everything. */
 void djui_render(void) {
     if (!sDjuiInited || gDjuiDisabled) { return; }
+    u32 start = n64_game_clock();
     gDjuiHudUtilsZ = 0;
     djui_reset_hud_params();
     create_dl_ortho_matrix();
@@ -89,4 +91,5 @@ void djui_render(void) {
     djui_cursor_update();
     djui_interactable_update();
     djui_gfx_displaylist_end();
+    gN64StageCycles[N64_STAGE_DJUI] += n64_game_clock() - start;
 }

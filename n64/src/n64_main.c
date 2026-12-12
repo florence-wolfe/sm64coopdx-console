@@ -93,6 +93,18 @@ static void report_hang(void) {
     for (u32 at = current - 48; at < current + 16; at += 8) {
         n64_report("  rdp %06x: %08x %08x", at, RCP_REG(at), RCP_REG(at + 4));
     }
+    /* the scheduler's tasks (src/game/main.c): the one on the RSP, then the audio and display tasks it has,
+     * current and next */
+    extern struct SPTask *gActiveSPTask, *sCurrentAudioSPTask, *sCurrentDisplaySPTask, *sNextAudioSPTask,
+        *sNextDisplaySPTask;
+    struct SPTask *tasks[5] = { gActiveSPTask, sCurrentAudioSPTask, sCurrentDisplaySPTask, sNextAudioSPTask,
+                                sNextDisplaySPTask };
+    for (s32 i = 0; i < 5; i++) {
+        if (tasks[i] == NULL) { n64_report("  task %d: none", (int) i); continue; }
+        n64_report("  task %d: %08x type %u state %d flags %x data %08x", (int) i, (u32) tasks[i],
+                   tasks[i]->task.t.type, (int) tasks[i]->state, tasks[i]->task.t.flags,
+                   (u32) tasks[i]->task.t.data_ptr);
+    }
 }
 
 static void watchdog(void) {
@@ -200,11 +212,18 @@ void n64_game_init(void) {
     void n64_settings_load(void); /* n64/src/settings.c */
     void n64_host_settings_keep(void); /* n64/src/host_settings.c */
     djui_init();
+#ifdef N64_AUTOPLAY
+    void n64_autoplay_timers(void); /* n64/src/autoplay.c: libultra's timers tried, before the link's are set */
+    n64_autoplay_timers();
+#endif
     link_init();
     n64_host_settings_keep(); /* the defaults, unless the EEPROM has the console's own */
     n64_settings_load();
     void n64_mods_init(void); /* n64/src/mods.c: their storage */
     n64_mods_init();
     gCurrSaveFileNum = 1;
+    /* in its menus before it has a player: its own, and one whose join the first frame's network update
+     * answers, ahead of the level script (levels/entry.c), are at the "Main Menu" (n64/src/lobby.c) */
+    lvl_n64_menus(0, 0);
     n64_network_host();
 }

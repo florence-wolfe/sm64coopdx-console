@@ -21,11 +21,34 @@ typedef struct {
 
 uintptr_t n64_mtx_fixed(uintptr_t mtx);
 #undef gSPMatrix
-#define gSPMatrix(pkt, m, p) gDma1p((pkt), G_MTX, n64_mtx_fixed((uintptr_t) (m)), sizeof(Mtx), p)
-/* A matrix made fixed point already (n64_mtx_fixed_from), loaded as it is. */
+#ifdef N64_F3DEX3 /* F3DEX3's encoding of the command (PR/gbi_f3dex3.h) */
+#define gSPMatrixFixed(pkt, m, p) \
+    gDma2p((pkt), G_MTX, (uintptr_t) (m), sizeof(Mtx), (p) ^ G_MTX_PUSH ^ G_MTX_LOAD, 0)
+#else
+#define gSPMatrixFixed(pkt, m, p) gDma1p((pkt), G_MTX, (uintptr_t) (m), sizeof(Mtx), p)
+#endif
+#define gSPMatrix(pkt, m, p) gSPMatrixFixed(pkt, n64_mtx_fixed((uintptr_t) (m)), p)
+/* A matrix made fixed point already (n64_mtx_fixed_from), loaded as it is: gSPMatrixFixed. */
 Mtx *n64_mtx_fixed_from(float mf[4][4]);
 void n64_mtx_fixed_into(Mtx *dst, float mf[4][4]);
-#define gSPMatrixFixed(pkt, m, p) gDma1p((pkt), G_MTX, (uintptr_t) (m), sizeof(Mtx), p)
+
+#ifdef N64_F3DEX3
+/* F3DEX3's viewports have their Y scale negated and a deeper Z (G_NEW_MAXZ): the game's stay as they are
+ * (it reads them too), and the RSP gets a copy made so (n64/src/gu.c). */
+uintptr_t n64_vp_f3dex3(uintptr_t vp);
+/* F3DEX3 keeps each light's direction in model space beside it, made again after a matrix or the light
+ * count is set but not after a light is loaded, which writes over it: its gsSPSetLights sets the count
+ * first. The models load a material's lights as vanilla's do, the directional one (1) then the ambient
+ * (2), so the first sets the count too. */
+#undef gsSPLight
+#define gsSPLight(l, n) N64_F3DEX3_LIGHT_##n(l)
+#define N64_F3DEX3_LIGHT_1(l) \
+    gsSPNumLights(NUMLIGHTS_1), gsDma2p(G_MOVEMEM, (l), sizeof(Light), G_MV_LIGHT, _LIGHT_TO_OFFSET(1))
+#define N64_F3DEX3_LIGHT_2(l) gsSPAmbient(l, 2)
+#undef gSPViewport
+#define gSPViewport(pkt, v) \
+    gDma2p((pkt), G_MOVEMEM, n64_vp_f3dex3((uintptr_t) (v)), sizeof(Vp), G_MV_VIEWPORT, 0)
+#endif
 
 #include <PR/gbi_extension.h>
 

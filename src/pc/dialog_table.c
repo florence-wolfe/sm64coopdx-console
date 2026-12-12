@@ -23,7 +23,9 @@ void dialog_table_init(void) {
         }
 
         memcpy(dialog, dialogOrig, sizeof(struct DialogEntry));
+#ifndef TARGET_N64 // the text mods read: the console has no Lua mods (and it would be 136 KB of its heap)
         dialog->text = convert_string_sm64_to_ascii(NULL, dialog->str);
+#endif
     }
 }
 

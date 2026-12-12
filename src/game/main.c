@@ -383,6 +383,14 @@ void handle_dp_complete(void) {
     gN64RdpPipe += DPC_COUNTER(0x18);
     gN64RdpTmem += DPC_COUNTER(0x1C);
 #endif
+#ifdef TARGET_N64
+    // The RDP's end can be handled before the RSP's, when a short frame's task ends as a vblank asks it to
+    // yield for the audio task. It stays interrupted then, for handle_sp_complete to start that audio task:
+    // marked finished here it wasn't started until the next vblank, a frame late, and the sound thread, a
+    // task ahead by then, wrote its next commands over the ones the RSP was running (two buffers, taken in
+    // turn), which overwrote the microcode's data and left the RSP running forever.
+    if (sCurrentDisplaySPTask->state != SPTASK_STATE_INTERRUPTED)
+#endif
     sCurrentDisplaySPTask->state = SPTASK_STATE_FINISHED_DP;
     sCurrentDisplaySPTask = NULL;
 }

@@ -106,6 +106,10 @@ void alloc_display_list_reset(void);
 void *alloc_display_list(u32 size);
 #ifdef TARGET_N64
 void *n64_alloc_display_list_uninit(u32 size);
+// for what its caller then writes every byte of: not zeroed first on the console
+#define alloc_display_list_whole(size) n64_alloc_display_list_uninit(size)
+#else
+#define alloc_display_list_whole(size) alloc_display_list(size)
 #endif
 
 void alloc_anim_dma_table(struct MarioAnimation* marioAnim, void *b, struct Animation *targetAnim);

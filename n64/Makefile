@@ -17,7 +17,13 @@ TARGET   := sm64coopdx.$(VERSION)
 N64      := n64
 BASEROM  := baserom.$(VERSION).z64
 
-DEFINES := VERSION_US=1 F3D_OLD=1 NON_MATCHING=1 AVOID_UB=1 _FINALROM=1 USE_EXT_RAM=1
+DEFINES := VERSION_US=1 NON_MATCHING=1 AVOID_UB=1 _FINALROM=1 USE_EXT_RAM=1
+# N64_F3DEX3=1: the F3DEX3 microcode (n64/rsp/f3dex3, github.com/HackerN64/F3DEX3) instead of Fast3D.
+ifeq ($(N64_F3DEX3),1)
+  DEFINES += N64_F3DEX3=1 F3DEX_GBI_2=1
+else
+  DEFINES += F3D_OLD=1
+endif
 
 # Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
 N64_AUDIO ?= 1
@@ -26,9 +32,10 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit does that 300 frames into each (star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=105); bubble: coopdx's bubble in RR, likewise; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=105); bubble: coopdx's bubble in RR, likewise; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
+# N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
   comma := ,
@@ -37,7 +44,8 @@ ifeq ($(N64_AUTOPLAY),1)
   AUTOPLAY_CFLAGS := $(if $(N64_AUTOPLAY_LEVELS),-DN64_AUTOPLAY_LEVELS=$(subst $(space),$(comma),$(strip $(N64_AUTOPLAY_LEVELS)))) \
                      $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1) \
                      $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER)) \
-                     $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1)
+                     $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1) \
+                     $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS))
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).
@@ -96,6 +104,7 @@ N64GRAPHICS    := $(TOOLS_DIR)/sm64tools/n64graphics
 N64GRAPHICS_CI := $(TOOLS_DIR)/sm64tools/n64graphics_ci
 TEXTCONV       := $(TOOLS_DIR)/textconv
 RSPASM         := $(TOOLS_DIR)/armips
+F3DEX3_RSPASM  := $(TOOLS_DIR)/armips-f3dex3
 ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 
 #==============================================================================#
@@ -103,7 +112,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -245,7 +254,7 @@ ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIR
             rom_assets n64gen n64gen/actors) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
 
-$(BUILD_DIR)/$(N64)/lib/rsp.o: $(BUILD_DIR)/rsp/rspboot.bin $(BUILD_DIR)/rsp/fast3d.bin $(BUILD_DIR)/rsp/audio.bin
+$(BUILD_DIR)/$(N64)/lib/rsp.o: $(BUILD_DIR)/rsp/rspboot.bin $(BUILD_DIR)/rsp/$(if $(filter 1,$(N64_F3DEX3)),f3dex3,fast3d).bin $(BUILD_DIR)/rsp/audio.bin
 $(BUILD_DIR)/$(N64)/asm/boot.o: $(BUILD_DIR)/ipl3.bin
 # The boot code (IPL3), as the ROM has it (n64/asm/boot.s).
 $(BUILD_DIR)/ipl3.bin: $(BASEROM)
@@ -424,7 +433,7 @@ define compile_game
 	$(call print,Compiling:,$<,$@)
 	$(V)$(CC) -E $(GAME_CFLAGS) -DROM_ASSETS_SCAN -o $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $<
 	$(V)$(ROM_ASSETS) $(BASEROM) $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h
-	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(BUILD_DIR)/$*.d \
+	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) \
 	    -include $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h -o $@ $<
 endef
 
@@ -451,6 +460,14 @@ $(BUILD_DIR)/rsp/%.bin $(BUILD_DIR)/rsp/%_data.bin: $(N64)/rsp/%.s
 	$(call print,Assembling:,$<,$@)
 	$(V)cd $(N64) && $(CURDIR)/$(RSPASM) -sym $(CURDIR)/$@.sym $(RSPASMFLAGS) -strequ CODE_FILE $(CURDIR)/$(BUILD_DIR)/rsp/$*.bin \
 	    -strequ DATA_FILE $(CURDIR)/$(BUILD_DIR)/rsp/$*_data.bin rsp/$*.s
+
+# F3DEX3 without its occlusion plane (its F3DEX3_BrZ_NOC), which needs a current armips for its macros.
+$(BUILD_DIR)/rsp/f3dex3.bin $(BUILD_DIR)/rsp/f3dex3_data.bin: $(N64)/rsp/f3dex3/f3dex3.s $(wildcard $(N64)/rsp/f3dex3/rsp/*)
+	$(call print,Assembling:,$<,$@)
+	$(V)cd $(N64)/rsp/f3dex3 && $(CURDIR)/$(F3DEX3_RSPASM) -strequ ID_STR "F3DEX3_BrZ_NOC_B by Sauraen & Yoshitaka Yasumoto/Nintendo" \
+	    -strequ CODE_FILE $(CURDIR)/$(BUILD_DIR)/rsp/f3dex3.bin -strequ DATA_FILE $(CURDIR)/$(BUILD_DIR)/rsp/f3dex3_data.bin \
+	    -equ CFG_NO_OCCLUSION_PLANE 1 -equ CFG_G_BRANCH_W 0 -equ CFG_PROFILING_A 0 -equ CFG_PROFILING_B 0 -equ CFG_PROFILING_C 0 \
+	    f3dex3.s -sym2 $(CURDIR)/$(BUILD_DIR)/rsp/f3dex3.bin.sym
 
 # -Umips: the MIPS preprocessor defines it, which would turn OUTPUT_ARCH (mips) into OUTPUT_ARCH (1).
 $(BUILD_DIR)/sm64.ld: $(LD_SCRIPT) $(N64)/regions.h

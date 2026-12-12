@@ -214,6 +214,7 @@ void n64_network_update(void) {
     network_update();
     void n64_mods_update(void); /* n64/src/mods.c */
     n64_mods_update();
+    link_flush(); /* the frame's sending and receiving, once the game waits (n64/src/link.h) */
 }
 
 /* Leaving a game (a kick, the host gone, the link lost): coopdx's PC players go back to its menu, a console

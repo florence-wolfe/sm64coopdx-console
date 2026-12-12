@@ -5,9 +5,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ctrlc = { version = "3.5.4", features = ["termination"] }
 eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 getrandom = "0.4"
 serialport = "4.10.1"
 sm64coopdx-online-proto = { path = "../proto" }
 # The room server, over HTTPS (rooms.rs).
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+# The SummerCart64's USB chip itself, on a Mac, whose serial ports stop passing on what it sends (ftdi.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+nusb = "0.2.9"

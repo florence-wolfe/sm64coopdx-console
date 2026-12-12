@@ -808,8 +808,11 @@ Gfx* geo_mirror_mario_backface_culling(s32 callContext, struct GraphNode* node, 
     return gfx;
 }
 
+#ifdef TARGET_N64
+static u32 sColorsMade[MAX_PLAYERS]; /* each player's colors made again (geo_mario_get_player_color), for their lights */
+#endif
+
 static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette *palette) {
-    struct PlayerColor color = { 0 };
     u8 index = geo_get_processing_object_index();
     struct MarioBodyState* bodyState = &gBodyStates[index];
 #ifdef TARGET_N64
@@ -823,6 +826,7 @@ static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette 
         return sMade[index].color;
     }
 #endif
+    struct PlayerColor color = { 0 };
     for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
         color.parts[part] = (Lights1) gdSPDefLights1(
             // Shadow
@@ -838,6 +842,7 @@ static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette 
     }
 #ifdef TARGET_N64
     sMade[index].valid = true;
+    sColorsMade[index]++;
     sMade[index].palette = *palette;
     memcpy(sMade[index].lighting, &bodyState->shadeR, 24);
     sMade[index].color = color;
@@ -866,13 +871,23 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
     /* The console's Fast3D has no light slots past the second and no command to copy lights, so the
      * player's part lights go in a table that segment N64_PLAYER_LIGHTS_SEGMENT points to while this
      * player is drawn; the models' gsSPCopyLightsPlayerPart loads from it (n64/port.h). */
-    Gfx *gfx = alloc_display_list((2 + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL)) * sizeof(Gfx));
-    Lights1 *lights = alloc_display_list(PLAYER_PART_MAX * sizeof(Lights1));
-    if (gfx == NULL || lights == NULL) { return NULL; }
-    Gfx *gfxp = gfx;
-    for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
-        lights[part] = gNetworkPlayerColors[index].parts[part];
+    Gfx *gfx = n64_alloc_display_list_uninit((2 + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL)) * sizeof(Gfx));
+    if (gfx == NULL) { return NULL; }
+    // The table made once a frame for the player's three layers (geo_mario_set_player_colors) and cap, while
+    // its colors aren't made again
+    extern u32 gN64Frame; /* n64/src/frame.c */
+    static struct { u32 frame, made; Lights1 *lights; } sLights[MAX_PLAYERS];
+    Lights1 *lights = sLights[index].lights;
+    if (lights == NULL || sLights[index].frame != gN64Frame || sLights[index].made != sColorsMade[index]) {
+        lights = n64_alloc_display_list_uninit(PLAYER_PART_MAX * sizeof(Lights1));
+        for (s32 part = 0; part != PLAYER_PART_MAX; ++part) {
+            lights[part] = gNetworkPlayerColors[index].parts[part];
+        }
+        sLights[index].frame = gN64Frame;
+        sLights[index].made = sColorsMade[index];
+        sLights[index].lights = lights;
     }
+    Gfx *gfxp = gfx;
     gSPSegment(gfxp++, N64_PLAYER_LIGHTS_SEGMENT, VIRTUAL_TO_PHYSICAL(lights));
     if (capEnemyGfx) { gSPDisplayList(gfxp++, capEnemyGfx); }
     if (capEnemyDecalGfx) { gSPDisplayList(gfxp++, capEnemyDecalGfx); }

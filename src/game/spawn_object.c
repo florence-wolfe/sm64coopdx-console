@@ -298,8 +298,15 @@ struct Object *allocate_object(struct ObjectNode *objList) {
     obj->collidedObjInteractTypes = 0;
     obj->numCollidedObjs = 0;
 
+#ifdef TARGET_N64
+    // the console's: 1152 bytes that aren't in its data cache, zeroed without reading them into it first
+    void n64_zero_new(void *dst, size_t n); /* n64/src/libc.c */
+    n64_zero_new(&obj->rawData, sizeof(obj->rawData));
+    n64_zero_new(&obj->ptrData, sizeof(obj->ptrData));
+#else
     memset(&obj->rawData, 0, sizeof(obj->rawData));
     memset(&obj->ptrData, 0, sizeof(obj->ptrData));
+#endif
 
     obj->unused1 = 0;
     obj->bhvStackIndex = 0;

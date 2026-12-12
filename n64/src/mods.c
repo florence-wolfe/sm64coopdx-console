@@ -8,6 +8,7 @@
 #include <string.h>
 #include "macros.h"
 #include "game/main.h"
+#include "game/rumble_init.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/packets/packet.h"
@@ -193,6 +194,7 @@ void n64_mod_storage_save(const struct BuiltinMod *mod) {
     h->sum = storage_sum(mod->storage, mod->storageSize);
     memcpy(now + 8, mod->storage, mod->storageSize);
     u16 written = 0;
+    block_until_rumble_pak_free(); /* the frame's controller read, if it's going on (src/game/game_init.c) */
     for (u16 b = 0; b < bytes / 8; b++) {
         if (memcmp(now + b * 8, sSavedStorage[i] + b * 8, 8) == 0) { continue; }
         if (osEepromLongWrite(&gSIEventMesgQueue, storage_block(i) + b, now + b * 8, 8) == 0) {

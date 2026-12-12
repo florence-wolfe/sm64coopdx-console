@@ -66,6 +66,7 @@ void guLookAtReflectF(float mf[4][4], LookAt *l, float xEye, float yEye, float z
     l->l[1].l.dir[0] = FTOFRAC8(xUp);
     l->l[1].l.dir[1] = FTOFRAC8(yUp);
     l->l[1].l.dir[2] = FTOFRAC8(zUp);
+#ifndef N64_F3DEX3 /* whose LookAt is the directions alone */
     l->l[0].l.col[0] = 0x00;
     l->l[0].l.col[1] = 0x00;
     l->l[0].l.col[2] = 0x00;
@@ -82,6 +83,7 @@ void guLookAtReflectF(float mf[4][4], LookAt *l, float xEye, float yEye, float z
     l->l[1].l.colc[1] = 0x80;
     l->l[1].l.colc[2] = 0x00;
     l->l[1].l.pad2 = 0x00;
+#endif
 
     mf[0][0] = xRight;
     mf[1][0] = yRight;

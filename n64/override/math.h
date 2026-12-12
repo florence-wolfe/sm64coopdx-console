@@ -30,6 +30,7 @@ float tanf(float);
 
 #define fabsf(x) __builtin_fabsf(x)
 #define fabs(x) __builtin_fabs(x)
+#define sqrtf(x) __builtin_sqrtf(x) /* the FPU's instruction, not a call to libultra's function of it */
 #define sqrt(x) __builtin_sqrt(x)
 #define isnan(x) __builtin_isnan(x)
 #define isinf(x) __builtin_isinf(x)

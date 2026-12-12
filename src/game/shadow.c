@@ -125,7 +125,7 @@ static Vtx* shadow_get_or_alloc_verts(u8 vertCount) {
         }
         return gShadowInterpCurrent->verts;
     } else {
-        Vtx* verts = alloc_display_list(vertCount * sizeof(Vtx));
+        Vtx* verts = alloc_display_list_whole(vertCount * sizeof(Vtx));
         if (gShadowInterpCurrent) {
             gShadowInterpCurrent->verts = verts;
         }
@@ -141,7 +141,7 @@ static Gfx* shadow_get_or_alloc_display_list(u8 dlCount) {
         }
         return gShadowInterpCurrent->displayList;
     } else {
-        Gfx *displayList = alloc_display_list(dlCount * sizeof(Gfx));
+        Gfx *displayList = alloc_display_list_whole(dlCount * sizeof(Gfx));
         if (gShadowInterpCurrent) {
             gShadowInterpCurrent->displayList = displayList;
         }

@@ -147,14 +147,22 @@ struct GraphNode
 #ifdef DEBUG
     uintptr_t _guard1;
 #endif
+#ifdef TARGET_N64
+    // vanilla's order: the type and flags first, in the 16 bytes (a cache line) with next that walking the
+    // scene graph reads of each node (geo_process_node_and_siblings); after the pointers, a second line each
+    s16 type; // structure type
+    s16 flags; // hi = drawing layer, lo = rendering modes
+#endif
     struct GraphNode *prev;
     struct GraphNode *next;
     struct GraphNode *parent;
     struct GraphNode *children;
     const void *georef;
 
+#ifndef TARGET_N64
     s16 type; // structure type
     s16 flags; // hi = drawing layer, lo = rendering modes
+#endif
     u8 extraFlags;
     u8 hookProcess;
     s16 padding;

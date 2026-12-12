@@ -19,8 +19,16 @@
 #endif
 #endif
 
+#ifdef TARGET_N64
+// vanilla's: the console plays vanilla's sequences, of up to 16 channels, and its sound effects' (one a bank,
+// 13); coopdx's 72 cost every audio update a loop over each player's 72. Their channels have up to 4 layers
+// (vanilla's engine had no room for more), where coopdx's 8 doubled each channel's loops.
+#define LAYERS_MAX       4
+#define CHANNELS_MAX     16
+#else
 #define LAYERS_MAX       8
 #define CHANNELS_MAX     72
+#endif
 
 #define NO_LAYER ((struct SequenceChannelLayer *)(-1))
 

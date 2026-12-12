@@ -471,12 +471,21 @@ static u16 sCustomModelsCount = 0;
 static u16 sMaxCustomModelsCount = CUSTOM_MODEL_CHUNK_SIZE;
 struct ModelUtilsInfo *sCustomModels = NULL;
 
+#ifdef TARGET_N64
+// smlua_model_util_id_to_ext_id's last answers, until a model's loaded id changes: every object's spawn and
+// model set asks (for HOOK_OBJECT_SET_MODEL), a scan of every model on the console.
+static struct { u16 id; u16 extId; } sExtIdLookups[16];
+#endif
+
 void smlua_model_util_initialize(void) {
     // Allocate the custom models array. We start off with a maximum of 256 custom models.
     sCustomModels = (struct ModelUtilsInfo *)calloc(sMaxCustomModelsCount, sizeof(struct ModelUtilsInfo));
 }
 
 void smlua_model_util_clear(void) {
+#ifdef TARGET_N64
+    bzero(sExtIdLookups, sizeof(sExtIdLookups));
+#endif
     sCustomModelsCount = 0;
     sMaxCustomModelsCount = CUSTOM_MODEL_CHUNK_SIZE;
     if (sCustomModels) { free(sCustomModels); }
@@ -509,6 +518,9 @@ u16 smlua_model_util_load(enum ModelExtendedId extId) {
 }
 
 static void smlua_model_util_unregister_model_id(u32 id, struct ModelUtilsInfo *models, u32 count) {
+#ifdef TARGET_N64
+    bzero(sExtIdLookups, sizeof(sExtIdLookups));
+#endif
     for (u32 i = 0; i < count; i++) {
         struct ModelUtilsInfo *m = &models[i];
         if (m->loadedId == id) {
@@ -520,11 +532,23 @@ static void smlua_model_util_unregister_model_id(u32 id, struct ModelUtilsInfo *
 // Links the regular model id created by DynOS to our models list
 void smlua_model_util_register_model_id(u32 id, const void *asset) {
     if (id < VANILLA_ID_END) {
+#ifdef TARGET_N64
+        // The model a scan found for the asset, registered again under the id it has (a coin in the air sets
+        // its model every frame, a load each time; hidden boxes and a purple switch, in turn): nothing changes,
+        // as the scan below would find it first again, and no other has the id, which registering it took
+        // from them. Two scans of every model on the console.
+        static u16 sLastFound[16];
+        u16 *lastFound = &sLastFound[((u32) asset >> 4) % 16];
+        if (sModels[*lastFound].asset == asset && sModels[*lastFound].loadedId == id) { return; }
+#endif
         for (u32 i = 0; i < E_MODEL_MAX; i++) {
             struct ModelUtilsInfo* m = &sModels[i];
             if (m->asset == asset) {
                 smlua_model_util_unregister_model_id(id, sModels, E_MODEL_MAX);
                 m->loadedId = id;
+#ifdef TARGET_N64
+                *lastFound = i;
+#endif
                 return;
             }
         }
@@ -552,7 +576,21 @@ u16 smlua_model_util_ext_id_to_id(enum ModelExtendedId extId) {
 }
 
 // Translates a regular model id to an extended model id
+#ifdef TARGET_N64
+static enum ModelExtendedId id_to_ext_id(u16 id);
+
 enum ModelExtendedId smlua_model_util_id_to_ext_id(u16 id) {
+    if (sExtIdLookups[id % 16].id != id) {
+        sExtIdLookups[id % 16].extId = id_to_ext_id(id);
+        sExtIdLookups[id % 16].id = id;
+    }
+    return sExtIdLookups[id % 16].extId;
+}
+
+static enum ModelExtendedId id_to_ext_id(u16 id) {
+#else
+enum ModelExtendedId smlua_model_util_id_to_ext_id(u16 id) {
+#endif
     if (!id) { return E_MODEL_NONE; }
 
     // Check built-in models

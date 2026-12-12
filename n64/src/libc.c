@@ -37,6 +37,7 @@ struct FreeBlock {
 static struct FreeBlock *sFree;
 static u8 *sHeapEnd;
 u32 gHeapUsed; /* bytes in use, headers included */
+u32 gHeapPeak; /* the most there were: within a frame too, as when a level loads */
 
 static struct Block *next_block(struct Block *b) {
     u8 *next = (u8 *) b + b->size;
@@ -76,6 +77,7 @@ static void *heap_alloc(size_t size, void *caller) {
     }
     if (f == NULL) {
         __osRestoreInt(mask);
+        printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller);
         return NULL;
     }
     list_remove(f);
@@ -93,6 +95,7 @@ static void *heap_alloc(size_t size, void *caller) {
     b->used = TRUE;
     b->caller = (u32) caller;
     gHeapUsed += b->size;
+    if (gHeapUsed > gHeapPeak) { gHeapPeak = gHeapUsed; }
     __osRestoreInt(mask);
     return (u8 *) b + HEADER;
 }
@@ -189,19 +192,34 @@ void *realloc(void *p, size_t size) {
 
 /* By words where the addresses allow: coopdx copies and clears matrices (64 bytes) and display list
  * memory all the time. (libultra's memcpy, n64/lib/src/string.c, goes a byte at a time.) */
+#undef memcpy /* the functions themselves (n64/override/string.h) */
+#undef memset
+/* A word wherever it is (lwl and lwr). */
+struct Unaligned32 { u32 word; } __attribute__((packed));
+
+/* A word at a time once the destination is aligned, read from a source that isn't as well: the link's
+ * datagrams go 3 bytes into their packet (n64/src/link_sc64.c), and a packet's fields anywhere in it
+ * (src/pc/network/packets/packet_read_write.c), which a byte at a time cost the frame 0.2 ms. */
 void *memcpy(void *dst, const void *src, size_t n) {
     u8 *d = dst;
     const u8 *s = src;
-    if ((((uintptr_t) d | (uintptr_t) s) & 3) == 0) {
-        for (; n >= 16; n -= 16, d += 16, s += 16) {
-            u32 a = ((const u32 *) s)[0], b = ((const u32 *) s)[1], c = ((const u32 *) s)[2], e = ((const u32 *) s)[3];
-            ((u32 *) d)[0] = a;
-            ((u32 *) d)[1] = b;
-            ((u32 *) d)[2] = c;
-            ((u32 *) d)[3] = e;
-        }
-        for (; n >= 4; n -= 4, d += 4, s += 4) {
-            *(u32 *) d = *(const u32 *) s;
+    if (n >= 8) {
+        for (; (uintptr_t) d & 3; n--) { *d++ = *s++; }
+        if (((uintptr_t) s & 3) == 0) {
+            for (; n >= 16; n -= 16, d += 16, s += 16) {
+                u32 a = ((const u32 *) s)[0], b = ((const u32 *) s)[1], c = ((const u32 *) s)[2], e = ((const u32 *) s)[3];
+                ((u32 *) d)[0] = a;
+                ((u32 *) d)[1] = b;
+                ((u32 *) d)[2] = c;
+                ((u32 *) d)[3] = e;
+            }
+            for (; n >= 4; n -= 4, d += 4, s += 4) {
+                *(u32 *) d = *(const u32 *) s;
+            }
+        } else {
+            for (; n >= 4; n -= 4, d += 4, s += 4) {
+                *(u32 *) d = ((const struct Unaligned32 *) s)->word;
+            }
         }
     }
     while (n--) { *d++ = *s++; }
@@ -224,6 +242,27 @@ void *memset(void *dst, int c, size_t n) {
     }
     while (n--) { *d++ = c; }
     return dst;
+}
+
+/* memset(dst, 0, n) for memory that isn't in the data cache (a new object's fields): the cache's lines (16
+ * bytes) wholly within it are claimed without their read from RAM (the CPU's Create Dirty Exclusive, as
+ * src/game/memory.c's display lists'), then written whole. */
+void n64_zero_new(void *dst, size_t n) {
+    u8 *d = dst, *end = d + n;
+    u32 *line = (u32 *) (((uintptr_t) d + 15) & ~15), *last = (u32 *) ((uintptr_t) end & ~15);
+    if (line >= last) {
+        memset(dst, 0, n);
+        return;
+    }
+    memset(d, 0, (u8 *) line - d);
+    for (; line < last; line += 4) {
+        __asm__ volatile("cache 0xD, 0(%0)" : : "r"(line));
+        line[0] = 0;
+        line[1] = 0;
+        line[2] = 0;
+        line[3] = 0;
+    }
+    memset(last, 0, end - (u8 *) last);
 }
 
 void *memmove(void *dst, const void *src, size_t n) {
@@ -327,9 +366,9 @@ int snprintf(char *dst, size_t size, const char *fmt, ...) {
  * (firmware v2.20, sw/controller/src/isv.c; as sm64-splitscreen-online's src/isviewer.c does) polls a ring
  * in its memory instead: the token "IS64" at +0x00, its read pointer at +0x04 (moved past what it has
  * sent over USB), the write pointer at +0x14, the ring from +0x20; the console can write there only while
- * the cartridge's ROM write is on and `sc64deployer debug --isv 0x03FF0000` listens, until then the token
- * doesn't read back and nothing is written. A line is padded to whole words with NULs, and dropped when
- * the ring is full: the game never waits on its log. */
+ * the cartridge's ROM write is on and `sc64deployer debug --isv 0x03FF0000` listens, until then what it
+ * writes doesn't read back and its lines are lost. A line is padded to whole words with NULs, and dropped
+ * when the ring is full: the game never waits on its log. */
 #define PI_STATUS (*(volatile u32 *) 0xA4600010)
 #define ISV_TOKEN_WORD (*(volatile u32 *) 0xB3FF0000)
 #define ISV_READ_POINTER (*(volatile u32 *) 0xB3FF0004)
@@ -366,14 +405,20 @@ static void sc64_write(const char *s, u32 len) {
     }
     pi_wait();
     u32 readPointer = ISV_READ_POINTER;
-    if (!sListening || readPointer >= ISV_RING_SIZE || (readPointer & 3)) {
-        /* just turned on (the pointers hold whatever was there): the ring starts over */
-        sListening = TRUE;
+    if (!sListening) {
+        /* the last line wasn't written: the ring goes on from where its last writer left it (an earlier
+         * run, or this one before the computer stopped listening) */
+        pi_wait();
+        sWritePointer = ISV_WRITE_LEN;
+    }
+    if (readPointer >= ISV_RING_SIZE || sWritePointer >= ISV_RING_SIZE || ((readPointer | sWritePointer) & 3)) {
+        /* whatever the memory held when it was powered on: the cartridge sends nothing while a pointer is
+         * beyond the ring, so its own last */
         readPointer = sWritePointer = 0;
         pi_wait();
-        ISV_READ_POINTER = 0;
-        pi_wait();
         ISV_WRITE_LEN = 0;
+        pi_wait();
+        ISV_READ_POINTER = 0;
     }
     u32 used = (sWritePointer + ISV_RING_SIZE - readPointer) % ISV_RING_SIZE;
     if (used + ((len + 3) & ~3) >= ISV_RING_SIZE) { return; }
@@ -384,6 +429,12 @@ static void sc64_write(const char *s, u32 len) {
     }
     pi_wait();
     ISV_WRITE_LEN = sWritePointer;
+    /* Whether the line was written: the token reads back from a cartridge that isn't letting the console
+     * write, too, once a run has left it there. The console took itself to be writing then, and moved its
+     * own pointer on; when the computer began to listen the cartridge, its pointers still the earlier
+     * run's, sent all that lay between: that run's lines at the start of this one's log. */
+    pi_wait();
+    sListening = ISV_WRITE_LEN == sWritePointer;
 }
 
 static void isv_write(const char *s, u32 len) {

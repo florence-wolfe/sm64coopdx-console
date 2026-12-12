@@ -29,6 +29,15 @@ void djui_hud_print_outlined_text_interpolated(const char* text, f32 prevX, f32 
 
     // render outline
     djui_hud_set_color(255 * outlineDarkness, 255 * outlineDarkness, 255 * outlineDarkness, a);
+#ifdef TARGET_N64
+    // the console draws the current frame only: where it is now, without interpolation's records and their
+    // matrices made again at the frame's end (patch_djui_hud), each glyph a texture rectangle
+    void n64_nametag_print(const char *text, f32 x, f32 y, f32 scale, u8 r, u8 g, u8 b, u8 a, f32 outlineDarkness);
+    n64_nametag_print(text, x, y, scale, r, g, b, a, outlineDarkness); // n64/src/djui_gfx.c
+    djui_hud_set_color(255, 255, 255, 255);
+    djui_hud_set_text_color(255, 255, 255, 255);
+    return;
+#endif
     djui_hud_print_text_interpolated(text, prevX - prevOffset, prevY,              prevScale, prevScale, x - offset, y,          scale, scale);
     djui_hud_print_text_interpolated(text, prevX + prevOffset, prevY,              prevScale, prevScale, x + offset, y,          scale, scale);
     djui_hud_print_text_interpolated(text, prevX,              prevY - prevOffset, prevScale, prevScale, x,          y - offset, scale, scale);

@@ -13,6 +13,7 @@
 #include "pc/configfile.h"
 #include "game/characters.h"
 #include "game/main.h"
+#include "game/rumble_init.h"
 #include "game/player_palette.h"
 #include "host_settings.h"
 
@@ -80,6 +81,7 @@ void n64_settings_save(void) {
     struct ConsoleSettings s;
     settings_current(&s);
     if (memcmp(&s, &sSaved, sizeof(s)) == 0) { return; }
+    block_until_rumble_pak_free(); /* the frame's controller read, if it's going on (src/game/game_init.c) */
     if (osEepromLongWrite(&gSIEventMesgQueue, SETTINGS_BLOCK, (u8 *) &s, sizeof(s)) == 0) {
         sSaved = s;
         printf("settings: saved: character %u, shirt %02x%02x%02x\n", s.playerModel, s.palette.parts[SHIRT][0],

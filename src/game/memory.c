@@ -358,7 +358,19 @@ void *n64_alloc_display_list_uninit(u32 size) {
         void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
         n64_fatal("alloc_display_list: the frame's gfx pool is full (size, pool)", size, sizeof(gGfxPool->buffer));
     }
+    // The data cache's lines (16 bytes) this is the first to take are claimed without their read from RAM
+    // (the CPU's Create Dirty Exclusive): what they'd read is an earlier frame's, and gets written over. Not the
+    // line the pool's end is in, which what follows the pool may share, nor one the commands have reached.
+    static u8 *sEnd, *sClaimed;
+    if (gGfxPoolEnd != sEnd) { sClaimed = (u8 *) ((uintptr_t) gGfxPoolEnd & ~15); } // a new frame's pool
     gGfxPoolEnd -= size;
+    sEnd = gGfxPoolEnd;
+    u8 *first = (u8 *) ((uintptr_t) gGfxPoolEnd & ~15);
+    if (first < (u8 *) gDisplayListHead) { first += 16; }
+    while (sClaimed > first) {
+        sClaimed -= 16;
+        __asm__ volatile("cache 0xD, 0(%0)" : : "r"(sClaimed));
+    }
     return gGfxPoolEnd;
 }
 #endif

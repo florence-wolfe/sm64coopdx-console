@@ -16,4 +16,9 @@ int strncmp(const char *a, const char *b, size_t n);
 char *strncpy(char *dst, const char *src, size_t n);
 char *strstr(const char *haystack, const char *needle);
 
+/* GCC's own where it knows the size (a matrix's 64 bytes, a packet's field, a structure): stores in place
+ * of a call, which -fno-builtin (n64/Makefile) had each be. The rest still call n64/src/libc.c's. */
+#define memcpy __builtin_memcpy
+#define memset __builtin_memset
+
 #endif

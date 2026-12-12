@@ -19,6 +19,8 @@
 
 mod console;
 mod direct;
+#[cfg(target_os = "macos")]
+mod ftdi;
 mod gdb;
 mod gui;
 mod link;
@@ -32,7 +34,8 @@ mod stun;
 use net::Simulation;
 use play::{Event, Setup, Ui};
 use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn usage(problem: &str) -> ! {
@@ -105,10 +108,12 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
     setup
 }
 
-/// The command line: prints, and reads the host's answers from the terminal.
+/// The command line: prints, and reads the host's answers from the terminal. Ctrl+C or a SIGTERM (a test
+/// script ending its run) stops the game, so the console's port is closed properly (sc64.rs).
 #[derive(Default)]
 struct Terminal {
     lines: Option<mpsc::Receiver<String>>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Terminal {
@@ -170,7 +175,7 @@ impl Ui for Terminal {
     }
 
     fn stopped(&self) -> bool {
-        false
+        self.stop.load(Ordering::Relaxed)
     }
 }
 
@@ -230,6 +235,10 @@ fn main() {
     };
     let setup = parse_args(args, host);
     let mut terminal = Terminal::default();
+    let stop = terminal.stop.clone();
+    if let Err(e) = ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed)) {
+        eprintln!("Can't catch Ctrl+C: {e}");
+    }
     match play::play(&setup, &mut terminal) {
         Ok(why) => println!("{why}"),
         Err(why) => {

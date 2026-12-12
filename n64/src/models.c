@@ -35,11 +35,28 @@ static u32 sModelCount;
 static struct { u32 from, to; } sOverwrites[MAX_OVERWRITES];
 static u32 sOverwriteCount;
 
+/* The last lookups' answers, until a model is loaded, an id overwritten or a pool cleared (lookups_changed):
+ * a hidden box or a purple switch loads and sets its model every frame, a particle's spawn gets its model's
+ * (some 13 a frame with three players in WDW's water), and each searched every asset and model. */
+#define LOOKUPS 16
+static struct { void *asset; struct ModelInfo *info; } sAssetLookups[MODEL_POOL_MAX][LOOKUPS];
+static struct { u32 id; struct GraphNode *graphNode; } sGeoLookups[LOOKUPS];
+
+static void lookups_changed(void) {
+    bzero(sAssetLookups, sizeof(sAssetLookups));
+    bzero(sGeoLookups, sizeof(sGeoLookups));
+}
+
 static struct ModelInfo *asset_find(enum ModelPool pool, void *asset) {
+    u32 slot = ((u32) asset >> 4) % LOOKUPS;
+    if (asset != NULL && sAssetLookups[pool][slot].asset == asset) { return sAssetLookups[pool][slot].info; }
+    struct ModelInfo *found = NULL;
     for (u32 i = 0; i < sAssetCount[pool]; i++) {
-        if (sAssets[pool][i].asset == asset) { return &sAssets[pool][i]; }
+        if (sAssets[pool][i].asset == asset) { found = &sAssets[pool][i]; break; }
     }
-    return NULL;
+    sAssetLookups[pool][slot].asset = asset;
+    sAssetLookups[pool][slot].info = found;
+    return found;
 }
 
 /* An id's latest model. */
@@ -59,6 +76,7 @@ static u32 model_count(u32 id) {
 }
 
 static void overwrite_set(u32 from, u32 to) {
+    lookups_changed();
     for (u32 i = 0; i < sOverwriteCount; i++) {
         if (sOverwrites[i].from == from) { sOverwrites[i].to = to; return; }
     }
@@ -138,6 +156,7 @@ static struct GraphNode *load(u32 *aId, enum ModelPool aModelPool, void *aAsset,
         if (sAssetCount[aModelPool] == MAX_POOL_ASSETS) { n64_fatal("models: too many in a pool", aModelPool, *aId); }
         sAssets[aModelPool][sAssetCount[aModelPool]++] = info;
     }
+    lookups_changed();
     return node;
 }
 
@@ -163,12 +182,16 @@ struct GraphNode *dynos_model_store_geo(u32 *aId, enum ModelPool aModelPool, voi
 
 struct GraphNode *dynos_model_get_geo(u32 aId) {
     if (!aId) { return NULL; }
+    u32 slot = aId % LOOKUPS, id = aId;
+    if (sGeoLookups[slot].id == id) { return sGeoLookups[slot].graphNode; }
     for (u32 i = 0; i < sOverwriteCount; i++) {
         if (sOverwrites[i].from == aId) { aId = sOverwrites[i].to; break; }
     }
     struct ModelInfo *info = model_latest(aId);
     if (info == NULL) { info = model_latest(MODEL_ERROR_MODEL); }
-    return info ? info->graphNode : NULL;
+    sGeoLookups[slot].id = id;
+    sGeoLookups[slot].graphNode = info ? info->graphNode : NULL;
+    return sGeoLookups[slot].graphNode;
 }
 
 void dynos_model_overwrite_slot(u32 srcSlot, u32 dstSlot) {
@@ -236,4 +259,5 @@ void dynos_model_clear_pool(enum ModelPool aModelPool) {
         sModelCount = kept;
     }
     sAssetCount[aModelPool] = 0;
+    lookups_changed();
 }

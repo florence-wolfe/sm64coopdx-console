@@ -128,6 +128,42 @@ static struct StaticObjectCollision *alloc_static_object_collision(void) {
     return growing_array_alloc(sSOCPool, sizeof(struct StaticObjectCollision));
 }
 
+#ifdef TARGET_N64
+/* The objects that counted dynamic surfaces since they were last cleared (clear_dynamic_surfaces), the only
+ * ones whose counts aren't 0: clearing every one of the pool's objects was a cache miss each, most for
+ * nothing. Past the room here, all of them again. */
+static struct Object *sCounted[OBJECT_POOL_CAPACITY];
+static u32 sCountedCount;
+static bool sCountedOverflow;
+
+static void count_object_surfaces(struct Object *obj) {
+    if (sCountedCount < ARRAY_COUNT(sCounted)) {
+        sCounted[sCountedCount++] = obj;
+    } else {
+        sCountedOverflow = true;
+    }
+}
+
+/* The dynamic partition's cells that got a surface since it was last cleared (clear_dynamic_surfaces), the only
+ * ones with lists: clearing every cell wrote 6 KB a frame, most of the data cache's 8. Past the room here (a cell
+ * emptied by remove_surface_from_partition is put down again when it's next filled), all of them again. */
+static SpatialPartitionCell *sFilled[NUM_CELLS * NUM_CELLS];
+static u32 sFilledCount;
+static bool sFilledOverflow;
+
+static void fill_dynamic_cell(SpatialPartitionCell *cell) {
+    if ((*cell)[SPATIAL_PARTITION_FLOORS].next != NULL || (*cell)[SPATIAL_PARTITION_CEILS].next != NULL
+        || (*cell)[SPATIAL_PARTITION_WALLS].next != NULL) {
+        return; // put down when it got the first of these
+    }
+    if (sFilledCount < ARRAY_COUNT(sFilled)) {
+        sFilled[sFilledCount++] = cell;
+    } else {
+        sFilledOverflow = true;
+    }
+}
+#endif
+
 /**
  * Iterates through the entire partition, clearing the surfaces.
  */
@@ -218,6 +254,9 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
     newNode->surface = surface;
 
     if (surface->poolType == SURFACE_POOL_DYNAMIC) {
+#ifdef TARGET_N64
+        fill_dynamic_cell(&gDynamicSurfacePartition[cellZ][cellX]);
+#endif
         list = &gDynamicSurfacePartition[cellZ][cellX][listIndex];
     } else {
         list = &gStaticSurfacePartition[cellZ][cellX][listIndex];
@@ -857,8 +896,31 @@ void clear_dynamic_surfaces(void) {
     gSurfaceNodesAllocated = (sSurfaceStaticNodePool ? sSurfaceStaticNodePool->count : 0)
                            + (sSurfaceSOCNodePool    ? sSurfaceSOCNodePool->count    : 0);
 
+#ifdef TARGET_N64
+    if (!sFilledOverflow) {
+        for (u32 i = 0; i < sFilledCount; i++) {
+            (*sFilled[i])[SPATIAL_PARTITION_FLOORS].next = NULL;
+            (*sFilled[i])[SPATIAL_PARTITION_CEILS].next = NULL;
+            (*sFilled[i])[SPATIAL_PARTITION_WALLS].next = NULL;
+        }
+    } else {
+        clear_spatial_partition(&gDynamicSurfacePartition[0][0]);
+        sFilledOverflow = false;
+    }
+    sFilledCount = 0;
+#else
     clear_spatial_partition(&gDynamicSurfacePartition[0][0]);
+#endif
 
+#ifdef TARGET_N64
+    if (!sCountedOverflow) {
+        for (u32 i = 0; i < sCountedCount; i++) { sCounted[i]->numSurfaces = 0; }
+        sCountedCount = 0;
+        return;
+    }
+    sCountedCount = 0;
+    sCountedOverflow = false;
+#endif
     for (u16 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
         gObjectPool[i].numSurfaces = 0;
     }
@@ -957,6 +1019,9 @@ void load_object_surfaces(s16** data, s16* vertexData, bool isSOC) {
             add_surface(surface);
 
             if (!isSOC) {
+#ifdef TARGET_N64
+                if (gCurrentObject->numSurfaces == 0) { count_object_surfaces(gCurrentObject); }
+#endif
                 gCurrentObject->numSurfaces++;
             }
         }

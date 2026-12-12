@@ -12,6 +12,7 @@
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_gfx.h"
 #include "pc/djui/djui_hud_utils.h"
+#include "pc/djui/djui_unicode.h"
 #include "pc/configfile.h"
 #include "game/game_init.h"
 #include "game/ingame_menu.h"
@@ -207,6 +208,90 @@ void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNU
 
 void djui_gfx_render_texture_tile_font_end(void) {
     image_end();
+}
+
+/* A nametag's color: the text's, times the outline's darkness for its outline (as djui_hud_set_color's
+ * tint does it), with the tag's alpha. */
+static void nametag_color(const struct DjuiColor *color, u8 shade, u8 alpha) {
+    gDPSetPrimColor(gDisplayListHead++, 0, 0, color->r * shade / 255, color->g * shade / 255, color->b * shade / 255,
+                    color->a * alpha / 255);
+}
+
+/* A glyph of the loaded tile (its texels from s0, t0) as a texture rectangle with its top left at (x, y),
+ * w by h pixels, step texels a pixel (s5.10); what's off the screen's top or left left out. */
+static void glyph_rect(f32 x, f32 y, f32 w, f32 h, s32 step, u32 s0, u32 t0) {
+    s32 xl = x * 4, yl = y * 4, xh = (x + w) * 4, yh = (y + h) * 4;
+    if (xh <= 0 || yh <= 0 || xl >= SCREEN_WIDTH * 4 || yl >= SCREEN_HEIGHT * 4) { return; }
+    s32 s = s0 << 5, t = t0 << 5;
+    if (xl < 0) { s += (-xl * step) >> 7; xl = 0; } /* 10.2 times 5.10, to 10.5 */
+    if (yl < 0) { t += (-yl * step) >> 7; yl = 0; }
+    if (xh > SCREEN_WIDTH * 4) { xh = SCREEN_WIDTH * 4; }
+    if (yh > SCREEN_HEIGHT * 4) { yh = SCREEN_HEIGHT * 4; }
+    gSPTextureRectangle(gDisplayListHead++, xl, yl, xh, yh, G_TX_RENDERTILE, s, t, step, step);
+}
+
+/* Texel color none, the primitive color's; alpha the glyph's (an intensity texel's) times the primitive's. */
+#define G_CC_NAMETAG 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0
+
+/* A nametag's text (src/pc/nametags.c), outlined: as djui_hud_print_text draws it in the special font at
+ * the N64 resolution, at (x, y), its top left on the screen, scaled by scale, four times a little around
+ * for the outline, in the color darkened, then once more in the color. DJUI draws each glyph a quad with
+ * matrices of its own, which took nametags 3-4 ms of a frame with two others in sight; here each is a
+ * texture rectangle, its texels loaded once for the outline's four and once more for itself. Color codes
+ * change the color, as DJUI's; tabs and new lines aren't in names. */
+void n64_nametag_print(const char *text, f32 x, f32 y, f32 scale, u8 r, u8 g, u8 b, u8 a, f32 outlineDarkness) {
+    extern ALIGNED8 const Texture texture_font_special[];
+    const struct DjuiFont *font = gDjuiFonts[FONT_SPECIAL];
+    f32 unit = font->defaultFontScale * scale; /* pixels: a glyph is half a unit wide (8 texels), one high (16) */
+    if (unit < 1.0f) { return; }
+    s32 step = 8 * 1024 / (unit * 0.5f);
+    f32 offset = 2 * scale; /* the outline's */
+    u8 shades[2] = { 255 * outlineDarkness, 255 };
+    const char *end = text + strlen(text);
+
+    gDPPipeSync(gDisplayListHead++);
+    gDPSetCycleType(gDisplayListHead++, G_CYC_1CYCLE);
+    gDPSetCombineMode(gDisplayListHead++, G_CC_NAMETAG, G_CC_NAMETAG);
+    gDPSetRenderMode(gDisplayListHead++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetTextureFilter(gDisplayListHead++, G_TF_POINT);
+    gDPSetTexturePersp(gDisplayListHead++, G_TP_NONE);
+    for (s32 pass = 0; pass < 2; pass++) {
+        struct DjuiColor color = { r, g, b, 255 };
+        nametag_color(&color, shades[pass], a);
+        f32 left = GFX_DIMENSIONS_FROM_LEFT_EDGE(0) + x + font->xOffset * scale;
+        f32 top = y + font->yOffset * scale;
+        char *c = (char *) text;
+        while (*c != '\0') {
+            struct DjuiColor parsed;
+            if (djui_text_parse_color(c, end, false, &color, &c, &parsed)) {
+                nametag_color(&parsed, shades[pass], a);
+                continue;
+            }
+            if (!djui_text_is_printable(c) || *c == '\n' || *c == '\t') {
+                c = djui_unicode_next_char(c);
+                continue;
+            }
+            u32 index = djui_unicode_get_sprite_index(c);
+            if (*c != ' ' && !(index & 0x010000)) { /* no Japanese glyphs on the console */
+                u32 s0 = index % 32 * 8, t0 = index / 32 * 16;
+                load_tile(texture_font_special, 256, 128, G_IM_FMT_I, G_IM_SIZ_4b, s0, t0, s0 + 7, t0 + 15);
+                if (pass == 0) {
+                    glyph_rect(left - offset, top, unit * 0.5f, unit, step, s0, t0);
+                    glyph_rect(left + offset, top, unit * 0.5f, unit, step, s0, t0);
+                    glyph_rect(left, top - offset, unit * 0.5f, unit, step, s0, t0);
+                    glyph_rect(left, top + offset, unit * 0.5f, unit, step, s0, t0);
+                } else {
+                    glyph_rect(left, top, unit * 0.5f, unit, step, s0, t0);
+                }
+            }
+            left += font->char_width(c) * unit;
+            c = djui_unicode_next_char(c);
+        }
+    }
+    gDPPipeSync(gDisplayListHead++);
+    gDPSetTexturePersp(gDisplayListHead++, G_TP_PERSP);
+    gDPSetTextureFilter(gDisplayListHead++, G_TF_BILERP);
+    gDPSetCombineMode(gDisplayListHead++, G_CC_SHADE, G_CC_SHADE);
 }
 
 /* DJUI's units to the ortho matrix's (create_dl_ortho_matrix: pixels, from the bottom left). */

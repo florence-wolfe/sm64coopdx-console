@@ -233,7 +233,7 @@ void obj_orient_graph(struct Object *obj, f32 normalX, f32 normalY, f32 normalZ)
         return;
     }
 
-    throwMatrix = alloc_display_list(sizeof(*throwMatrix));
+    throwMatrix = alloc_display_list_whole(sizeof(*throwMatrix));
     // If out of memory, fail to try orienting the object.
     if (throwMatrix == NULL) {
         return;
@@ -501,9 +501,9 @@ void obj_move_xyz_using_fvel_and_yaw(struct Object *obj) {
 
 /* |description|Checks if a point is within distance from any active Mario visible to objects' graphical position|descriptionEnd| */
 s8 is_point_within_radius_of_mario(f32 x, f32 y, f32 z, s32 dist) {
+    // whether a player is active (is_player_active, its network player's level and area) asked last, of
+    // only those near enough: the same answer, for most objects without asking
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
-        if (!gMarioStates[i].visibleToObjects) { continue; }
         struct Object* player = gMarioStates[i].marioObj;
         if (!player) { continue; }
         f32 mGfxX = player->header.gfx.pos[0];
@@ -512,6 +512,8 @@ s8 is_point_within_radius_of_mario(f32 x, f32 y, f32 z, s32 dist) {
 
         if ((x - mGfxX) * (x - mGfxX) + (y - mGfxY) * (y - mGfxY) + (z - mGfxZ) * (z - mGfxZ)
             < (f32)(dist * dist)) {
+            if (!gMarioStates[i].visibleToObjects) { continue; }
+            if (!is_player_active(&gMarioStates[i])) { continue; }
             return TRUE;
         }
     }
@@ -521,8 +523,7 @@ s8 is_point_within_radius_of_mario(f32 x, f32 y, f32 z, s32 dist) {
 
 /* |description|Checks if a point is within distance from any active Mario's graphical position|descriptionEnd| */
 s8 is_point_within_radius_of_any_player(f32 x, f32 y, f32 z, s32 dist) {
-    for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        if (!is_player_active(&gMarioStates[i])) { continue; }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) { // as is_point_within_radius_of_mario, whether active asked last
         struct Object* player = gMarioStates[i].marioObj;
         if (!player) { continue; }
         f32 mGfxX = player->header.gfx.pos[0];
@@ -531,6 +532,7 @@ s8 is_point_within_radius_of_any_player(f32 x, f32 y, f32 z, s32 dist) {
 
         if ((x - mGfxX) * (x - mGfxX) + (y - mGfxY) * (y - mGfxY) + (z - mGfxZ) * (z - mGfxZ)
             < (f32)(dist * dist)) {
+            if (!is_player_active(&gMarioStates[i])) { continue; }
             return TRUE;
         }
     }
@@ -600,13 +602,14 @@ struct MarioState* nearest_mario_state_to_object(struct Object *obj) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if (!gMarioStates[i].marioObj) { continue; }
         if (gMarioStates[i].marioObj == obj) { continue; }
+        // whether a player is active (is_player_active, its network player's level and area) asked of only
+        // one nearer than the nearest so far: the same nearest, for most players without asking
+        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj);
+        if (nearest != NULL && !(dist < nearestDist)) { continue; }
         if (!gMarioStates[i].visibleToObjects) { continue; }
         if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj);
-        if (nearest == NULL || dist < nearestDist) {
-            nearest = &gMarioStates[i];
-            nearestDist = dist;
-        }
+        nearest = &gMarioStates[i];
+        nearestDist = dist;
     }
 
     return nearest;
@@ -620,12 +623,11 @@ struct MarioState* nearest_possible_mario_state_to_object(struct Object *obj) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if (!gMarioStates[i].marioObj) { continue; }
         if (gMarioStates[i].marioObj == obj) { continue; }
+        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj); // as nearest_mario_state_to_object
+        if (nearest != NULL && !(dist < nearestDist)) { continue; }
         if (!is_player_active(&gMarioStates[i])) { continue; }
-        float dist = dist_squared_between_objects(obj, gMarioStates[i].marioObj);
-        if (nearest == NULL || dist < nearestDist) {
-            nearest = &gMarioStates[i];
-            nearestDist = dist;
-        }
+        nearest = &gMarioStates[i];
+        nearestDist = dist;
     }
 
     return nearest;

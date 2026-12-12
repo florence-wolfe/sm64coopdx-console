@@ -13,6 +13,7 @@
 #include "pc/utils/misc.h"
 #include "pc/debug_context.h"
 #include "game/game_init.h"
+#include "stages.h"
 
 u8 gRenderingInterpolated = 0;
 f32 gRenderingDelta = 1.0f;
@@ -50,6 +51,8 @@ u32 gN64ScriptCycles, gN64DisplayCycles; /* src/game/game_init.c */
 u32 gN64NetCycles;                       /* coopdx's network update, before each frame's (src/game/game_init.c) */
 u32 gN64FramePeriod;                     /* the last whole frame's time, begin to begin (n64/src/autoplay.c) */
 u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate; /* src/audio/external.c's, 0 without sound */
+u32 gN64StageCycles[N64_STAGE_COUNT];                             /* n64/src/stages.h */
+u32 gN64SoundCycles;
 
 /* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
  * level script or a hook gets a context (spawn_object.c), and only then a sync ID, which coopdx's behaviors
@@ -57,11 +60,11 @@ u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate; /* src/audio/e
 static s32 sContextDepth[CTX_MAX];
 void debug_context_begin(enum DebugContext ctx) {
     sContextDepth[ctx]++;
-    sContextStart[ctx] = osGetCount();
+    sContextStart[ctx] = n64_game_clock();
 }
 void debug_context_end(enum DebugContext ctx) {
     sContextDepth[ctx]--;
-    sContextCycles[ctx] += osGetCount() - sContextStart[ctx];
+    sContextCycles[ctx] += n64_game_clock() - sContextStart[ctx];
 }
 bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sContextDepth[ctx] > 0; }
 
@@ -122,6 +125,15 @@ static void frame_stats(void) {
                gN64RdpClock / 60 * 2 / 125, gN64RdpPipe / 60 * 2 / 125, gN64RdpTmem / 60 * 2 / 125,
                gN64RdpBuffer / 60 * 2 / 125, gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate,
                gN64AudioTasksDropped);
+        u32 *s = gN64StageCycles;
+        printf("stages: us/frame: objects %u (terrain %u, collisions %u, marios %u), camera %u; scene %u "
+               "(shadows %u), djui %u; sound %u\n",
+               s[N64_STAGE_OBJECTS] / 60 / 47, s[N64_STAGE_TERRAIN] / 60 / 47, s[N64_STAGE_COLLISIONS] / 60 / 47,
+               s[N64_STAGE_MARIOS] / 60 / 47, s[N64_STAGE_CAMERA] / 60 / 47, s[N64_STAGE_SCENE] / 60 / 47,
+               s[N64_STAGE_SHADOWS] / 60 / 47, s[N64_STAGE_DJUI] / 60 / 47, s[N64_STAGE_SOUND] / 60 / 47);
+        for (s32 i = 0; i < N64_STAGE_COUNT; i++) { s[i] = 0; }
+        void link_report(void); /* n64/src/link.h */
+        link_report();
 #ifdef N64_DLCOUNT
         void dlcount_report(void); /* n64/src/dlcount.c */
         dlcount_report();

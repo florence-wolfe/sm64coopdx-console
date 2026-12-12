@@ -53,6 +53,11 @@
 #include "game/screen_transition.h"
 
 #include "engine/level_script.h"
+#ifdef TARGET_N64
+#include "n64/src/stages.h"
+// each update_camera below timed (a macro isn't expanded again within its own expansion)
+#define update_camera(c) N64_STAGE(N64_STAGE_CAMERA, update_camera(c))
+#endif
 
 #define MENU_LEVEL_MIN 0
 #define MENU_LEVEL_MAX 17

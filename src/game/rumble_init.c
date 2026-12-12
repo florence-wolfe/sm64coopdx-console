@@ -34,6 +34,11 @@ void init_rumble_pak_scheduler_queue(void) {
 }
 
 void block_until_rumble_pak_free(void) {
+#ifdef TARGET_N64
+    // the bus's other user on the console: the frame's read of the controllers, if it's still going on
+    void n64_controller_read_finish(void); // src/game/game_init.c
+    n64_controller_read_finish();
+#endif
     // OSMesg msg;
     // osRecvMesg(&gRumblePakSchedulerMesgQueue, &msg, OS_MESG_BLOCK);
 }
@@ -42,10 +47,19 @@ void release_rumble_pak_control(void) {
     // osSendMesg(&gRumblePakSchedulerMesgQueue, (OSMesg) 0, OS_MESG_NOBLOCK);
 }
 
+#ifdef TARGET_N64
+// The motor was stopped by the last command sent it. Vanilla stops it again every frame nothing rumbles,
+// and the game's thread waits 0.8 ms for the Rumble Pak's answer each time.
+static u8 sMotorStopped = FALSE;
+#endif
+
 static void start_rumble(void) {
     if (!sRumblePakActive) {
         return;
     }
+#ifdef TARGET_N64
+    sMotorStopped = FALSE;
+#endif
 
     block_until_rumble_pak_free();
 
@@ -60,13 +74,22 @@ static void start_rumble(void) {
 
 static void stop_rumble(void) {
     if (!sRumblePakActive) {
+#ifdef TARGET_N64
+        sMotorStopped = FALSE; // a Rumble Pak found later is stopped once
+#endif
         return;
     }
+#ifdef TARGET_N64
+    if (sMotorStopped) { return; }
+#endif
 
     block_until_rumble_pak_free();
 
     if (!osMotorStop(&gRumblePakPfs)) {
         sRumblePakErrorCount = 0;
+#ifdef TARGET_N64
+        sMotorStopped = TRUE;
+#endif
     } else {
         sRumblePakErrorCount++;
     }

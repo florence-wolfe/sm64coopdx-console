@@ -83,6 +83,20 @@ Mtx *n64_mtx_fixed_from(float mf[4][4]) {
     return (Mtx *) dst;
 }
 
+#ifdef N64_F3DEX3
+/* gSPViewport's copy of the viewport at vp (physical or virtual) as F3DEX3 reads one, in the frame's
+ * display list memory: the Y scale negated, and the depth's 10 bits made its 15. */
+uintptr_t n64_vp_f3dex3(uintptr_t vp) {
+    Vp *src = (Vp *) (vp | 0x80000000);
+    Vp *dst = n64_alloc_display_list_uninit(sizeof(Vp));
+    *dst = *src;
+    dst->vp.vscale[1] = -src->vp.vscale[1];
+    dst->vp.vscale[2] = src->vp.vscale[2] << 5 | 0x1F;
+    dst->vp.vtrans[2] = src->vp.vtrans[2] << 5 | 0x1F;
+    return VIRTUAL_TO_PHYSICAL(dst);
+}
+#endif
+
 /* mf in fixed point into dst, a gSPMatrixFixed's matrix already in the display list (the RSP reads it as
  * the list runs): for a matrix filled in after its load is written (src/pc/djui/djui_hud_utils.c). */
 void n64_mtx_fixed_into(Mtx *dst, float mf[4][4]) {

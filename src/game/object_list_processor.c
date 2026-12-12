@@ -26,6 +26,9 @@
 #include "pc/network/network.h"
 #include "pc/lua/smlua.h"
 #include "pc/djui/djui_hud_utils.h"
+#ifdef TARGET_N64
+#include "n64/src/stages.h"
+#endif
 
 /**
  * Flags controlling what debug info is displayed.
@@ -630,7 +633,13 @@ void update_non_terrain_objects(void) {
 
     s32 i = 2;
     while ((listIndex = sObjectListUpdateOrder[i]) != -1) {
+#ifdef TARGET_N64
+        u32 n64Start = n64_game_clock();
+#endif
         gObjectCounter += update_objects_in_list(&gObjectLists[listIndex]);
+#ifdef TARGET_N64
+        if (listIndex == OBJ_LIST_PLAYER) { gN64StageCycles[N64_STAGE_MARIOS] += n64_game_clock() - n64Start; }
+#endif
         i += 1;
     }
 }
@@ -695,6 +704,9 @@ void update_objects(UNUSED s32 unused) {
 
     // If time stop is not active, unload object surfaces
     cycleCounts[1] = get_clock_difference(cycleCounts[0]);
+#ifdef TARGET_N64
+    u32 n64Start = n64_game_clock();
+#endif
     clear_dynamic_surfaces();
 
     // Update spawners and objects with surfaces
@@ -706,10 +718,17 @@ void update_objects(UNUSED s32 unused) {
     //! If the platform object unloaded and a different object took its place,
     //  displacement could be applied incorrectly
     apply_mario_platform_displacement();
+#ifdef TARGET_N64
+    gN64StageCycles[N64_STAGE_TERRAIN] += n64_game_clock() - n64Start;
+#endif
 
     // Detect which objects are intersecting
     cycleCounts[3] = get_clock_difference(cycleCounts[0]);
+#ifdef TARGET_N64
+    N64_STAGE(N64_STAGE_COLLISIONS, detect_object_collisions());
+#else
     detect_object_collisions();
+#endif
 
     // Update all other objects that haven't been updated yet
     cycleCounts[4] = get_clock_difference(cycleCounts[0]);

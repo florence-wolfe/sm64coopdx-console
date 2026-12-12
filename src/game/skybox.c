@@ -131,7 +131,13 @@ u8 sSkyboxColors[][3] = {
  */
 #define SKYBOX_ROWS (8)
 
+#ifdef TARGET_N64
+// vanilla's: the console's screen shows three of the skybox's columns at most (two tiles wide, from the one at
+// its left edge); coopdx's two more, for wider screens, were each a texture load and a quad off the screen
+static u16 sSkyboxTileNumX = 3;
+#else
 static u16 sSkyboxTileNumX = 5;
+#endif
 static const u16 sSkyboxTileNumY = 3; // Shouldn't need to change this
 
 struct GrowingArray *gBackgroundSkyboxVerts = NULL;
@@ -197,7 +203,7 @@ Vtx *make_skybox_rect(s32 tileRow, s32 tileCol, s32 row, s32 col) {
     if (gRenderingInterpolated) {
         verts = gBackgroundSkyboxVerts->buffer[index];
     } else {
-        verts = alloc_display_list(4 * sizeof(*verts));
+        verts = alloc_display_list_whole(4 * sizeof(*verts));
         gBackgroundSkyboxVerts->buffer[index] = verts;
     }
 
@@ -268,7 +274,7 @@ void *create_skybox_ortho_matrix(s8 player) {
     if (gRenderingInterpolated) {
         mtx = gBackgroundSkyboxMtx;
     } else {
-        mtx = alloc_display_list(sizeof(*mtx));
+        mtx = alloc_display_list_whole(sizeof(*mtx));
         gBackgroundSkyboxMtx = mtx;
     }
 
@@ -292,7 +298,7 @@ Gfx *init_skybox_display_list(s8 player, s8 background, s8 colorIndex) {
     if (gRenderingInterpolated) {
         skybox = gBackgroundSkyboxGfx;
     } else {
-        skybox = alloc_display_list(dlCommandCount * sizeof(Gfx));
+        skybox = alloc_display_list_whole(dlCommandCount * sizeof(Gfx));
         gBackgroundSkyboxGfx = (Gfx*)skybox;
     }
 
@@ -335,6 +341,7 @@ Gfx *create_skybox_facing_camera(s8 player, s8 background, f32 fov,
         }
     }
 
+#ifndef TARGET_N64 // (4:3 there)
     if (!gRenderingInterpolated) {
         f32 skyboxAspectRatio = ((f32)sSkyboxTileNumX * (f32)SKYBOX_TILE_WIDTH) / ((f32)sSkyboxTileNumY * (f32)SKYBOX_TILE_HEIGHT);
         f32 half_width = skyboxAspectRatio / GFX_DIMENSIONS_ASPECT_RATIO * SCREEN_WIDTH / 2;
@@ -348,6 +355,7 @@ Gfx *create_skybox_facing_camera(s8 player, s8 background, f32 fov,
             growing_array_alloc(gBackgroundSkyboxVerts, 0);
         }
     }
+#endif
 
     gReadOnlyBackground = background;
     background = gOverrideBackground == -1 ? background : gOverrideBackground;

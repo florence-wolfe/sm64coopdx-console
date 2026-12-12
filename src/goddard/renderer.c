@@ -1744,6 +1744,7 @@ void gd_dl_lookat(struct ObjCamera *cam, f32 arg1, f32 arg2, f32 arg3, f32 arg4,
     lookat->l[1].l.dir[1] = LOOKAT_PACK(cam->unkE8[1][1]);
     lookat->l[1].l.dir[2] = LOOKAT_PACK(cam->unkE8[2][1]);
 
+#ifndef N64_F3DEX3 // whose LookAt is the directions alone
     lookat->l[0].l.col[0] = 0;
     lookat->l[0].l.col[1] = 0;
     lookat->l[0].l.col[2] = 0;
@@ -1760,6 +1761,7 @@ void gd_dl_lookat(struct ObjCamera *cam, f32 arg1, f32 arg2, f32 arg3, f32 arg4,
     lookat->l[1].l.colc[1] = 0x80;
     lookat->l[1].l.colc[2] = 0;
     lookat->l[1].l.pad2 = 0;
+#endif
 
     lookat = &D_801BE790[0];
     lookat->l[0].l.dir[0] = 1;
@@ -1770,6 +1772,7 @@ void gd_dl_lookat(struct ObjCamera *cam, f32 arg1, f32 arg2, f32 arg3, f32 arg4,
     lookat->l[1].l.dir[1] = 1;
     lookat->l[1].l.dir[2] = 0;
 
+#ifndef N64_F3DEX3 // whose LookAt is the directions alone
     lookat->l[0].l.col[0] = 0;
     lookat->l[0].l.col[1] = 0;
     lookat->l[0].l.col[2] = 0;
@@ -1786,6 +1789,7 @@ void gd_dl_lookat(struct ObjCamera *cam, f32 arg1, f32 arg2, f32 arg3, f32 arg4,
     lookat->l[1].l.colc[1] = 0x80;
     lookat->l[1].l.colc[2] = 0;
     lookat->l[1].l.pad2 = 0;
+#endif
 
     gSPLookAt(next_gfx(), osVirtualToPhysical(&D_801BE7D0[gGdFrameBufNum]));
     next_mtx();
@@ -2108,7 +2112,8 @@ s32 gd_dl_material_lighting(s32 id, struct GdColour *colour, s32 material) {
         gSPLight(next_gfx(), osVirtualToPhysical(&DL_CURRENT_LIGHT(sCurrentGdDl).l[i]), i + 1);
     }
     // L801A1550
-    gSPLight(next_gfx(), osVirtualToPhysical(&DL_CURRENT_LIGHT(sCurrentGdDl)), i + 1);
+    // the ambient, by its name: first in Fast3D's Lights4, last in F3DEX3's
+    gSPLight(next_gfx(), osVirtualToPhysical(&DL_CURRENT_LIGHT(sCurrentGdDl).a), i + 1);
     next_light();
     gd_enddlsplist();
     return 0;

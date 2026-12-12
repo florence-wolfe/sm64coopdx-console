@@ -18,6 +18,9 @@
 #include "sound_init.h"
 #include "rumble_init.h"
 #include "pc/debuglog.h"
+#ifdef TARGET_N64
+#include "n64/src/stages.h"
+#endif
 
 #define MUSIC_NONE 0xFFFF
 
@@ -378,6 +381,11 @@ void thread4_sound(UNUSED void *arg) {
             profiler_log_thread4_time();
 #ifdef VERSION_SH
             spTask = func_sh_802f5a80(); // The function was probably just moved to a different file. Don't kill me.
+#elif defined(TARGET_N64)
+            u32 n64Start = osGetCount();
+            spTask = create_next_audio_frame_task();
+            gN64StageCycles[N64_STAGE_SOUND] += osGetCount() - n64Start;
+            gN64SoundCycles += osGetCount() - n64Start;
 #else
             spTask = create_next_audio_frame_task();
 #endif

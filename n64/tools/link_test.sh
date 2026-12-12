@@ -6,6 +6,9 @@
 # tools/run_ares.sh).
 # usage: [CONSOLES=3] [LINK_PORT=9301] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
 # LINK_PORT: the first console's debug server port, the others' the next ones (runs at once need their own).
+# LINK_ARES_SETTINGS: more Ares settings for every instance ("--setting General/ForceInterpreter=true" for a
+# profile build: Ares's recompiler takes interrupts only between blocks, so the profiler's samples land after
+# calls instead of in them; all of them, as guests faster than the host leave it behind).
 set -euo pipefail
 
 rom=$1 syms=$2 seconds=$3 out=$4
@@ -28,7 +31,7 @@ for ((k = 0; k < consoles; k++)); do
     mkdir -p "$out/$name"
     cp "$rom" "$out/$name/rom.z64"
     ports+=($((port + k)))
-    ARES_SETTINGS="$debug --setting DebugServer/Port=$((port + k))" ARES_WINDOW_SLOT=$k \
+    ARES_SETTINGS="$debug --setting DebugServer/Port=$((port + k)) ${LINK_ARES_SETTINGS:-}" ARES_WINDOW_SLOT=$k \
         "$run" "$out/$name/rom.z64" "$seconds" "$out/$name" "$@" > /dev/null 2>&1 &
     pids+=($!)
 done

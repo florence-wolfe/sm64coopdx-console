@@ -30,6 +30,9 @@
 #include "pc/djui/djui_panel_pause.h"
 #include "pc/nametags.h"
 #include "engine/lighting_engine.h"
+#ifdef TARGET_N64
+#include "n64/src/stages.h"
+#endif
 
 struct SpawnInfo gPlayerSpawnInfos[MAX_PLAYERS];
 struct Area gAreaData[MAX_AREAS];
@@ -371,7 +374,11 @@ void change_area(s32 index) {
 
 void area_update_objects(void) {
     gAreaUpdateCounter++;
+#ifdef TARGET_N64
+    N64_STAGE(N64_STAGE_OBJECTS, update_objects(0));
+#else
     update_objects(0);
+#endif
 }
 
 /*
@@ -453,7 +460,11 @@ void render_game(void) {
 #endif
     dynos_update_gfx();
     if (gCurrentArea != NULL && !gWarpTransition.pauseRendering) {
+#ifdef TARGET_N64
+        N64_STAGE(N64_STAGE_SCENE, geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor));
+#else
         geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor);
+#endif
 
         gSPViewport(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(&gViewportFullscreen));
 
@@ -465,7 +476,11 @@ void render_game(void) {
             create_dl_ortho_matrix();
             djui_gfx_displaylist_begin();
             if (gServerSettings.nametags && !gDjuiInMainMenu) {
+#ifdef TARGET_N64
+                N64_STAGE(N64_STAGE_DJUI, nametags_render());
+#else
                 nametags_render();
+#endif
             }
             smlua_call_event_hooks(HOOK_ON_HUD_RENDER_BEHIND, djui_reset_hud_params);
             djui_gfx_displaylist_end();
