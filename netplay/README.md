@@ -2,7 +2,7 @@
 
 Online play for this repository's N64 port of sm64coopdx: the app each player runs next to their
 console, and the room server that introduces them. Forked from
-[sm64-splitscreen-online](../../sm64-splitscreen-online)'s `netplay/` (its 70186a1).
+[sm64-splitscreen-online](https://github.com/florence-wolfe/sm64-splitscreen-online)'s `netplay/` (its 70186a1).
 
 One player hosts: their app opens a room and gets a short code; the others type it in, and the host
 accepts each. The room is a lobby: up to four players, and guests can join a game that's going on.
@@ -26,8 +26,8 @@ player list shows), and a peer gone. The console's
 side is `n64/src/link.h` and `n64/src/net.c`; in Ares it's a mailbox in RAM (`n64/src/link_ares.c`)
 the app reads and writes through Ares's debug server, found by the ROM's symbols.
 
-The SummerCart64's side (USB, `app/src/sc64.rs`) is the app's half only: the console's
-(`n64/src/link_sc64.c`) is still to be written.
+On a console it's the SummerCart64's USB: the app's side is `app/src/sc64.rs` (and `app/src/ftdi.rs` on
+a Mac), the console's `n64/src/link_sc64.c`.
 
 ## Building and testing
 
@@ -38,5 +38,12 @@ computer: the ROM in two Ares instances (`CONSOLES=3` for three), an app for eac
 running locally (`npx wrangler dev` in `worker`, which fetches Wrangler from npm the first time). The
 first app hosts and accepts everyone; the others join with its code.
 
-No room server is deployed yet: the window's Settings and the command line's `--server` take its
-address.
+No room server of our own is deployed yet: the window uses sm64-splitscreen-online's unless Settings
+names another (it takes the same requests, but a room there takes eight join requests in all); the
+command line always takes one, with `--server`.
+
+## Releases
+
+`n64/tools/release.sh VERSION` (like `v0.0.1`, the version in `Cargo.toml`) publishes one: the ROM as a
+patch for the player's own Super Mario 64 (USA), and the tag it pushes has GitHub build the app for
+macOS (`packaging/macos-app.sh`'s app bundle), Windows and Linux (`.github/workflows/app.yml`).

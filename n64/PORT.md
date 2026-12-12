@@ -2,7 +2,7 @@
 
 A port of [sm64coopdx](https://github.com/coop-deluxe/sm64coopdx) (upstream: the `upstream` remote; this
 work is on the `console` branch) to the Nintendo 64, one player per console, the consoles linked through
-SummerCart64 USB and a computer app, as in [sm64-splitscreen-online](../../sm64-splitscreen-online). The
+SummerCart64 USB and a computer app, as in [sm64-splitscreen-online](https://github.com/florence-wolfe/sm64-splitscreen-online). The
 point is coopdx's model: each console runs its own player with no input delay, and coopdx's object
 sync keeps the shared world close.
 
@@ -18,8 +18,8 @@ sync keeps the shared world close.
 2. **The link**: coopdx's packets over the cart's USB through a computer app (a fork of
    sm64-splitscreen-online's, with rooms), replacing sockets and coopnet. First in Ares, two consoles on
    one computer through a relay (done: [Milestone 2](#milestone-2-where-it-is)); then the app, then USB.
-   Paused from December 2026 (the USB link, a console test, the room server, releases) until taken up
-   again; multiplayer is tested in Ares meanwhile.
+   The app, USB on a console and releases followed in December 2026 ([The app](#milestone-2-where-it-is));
+   a room server of its own is still to deploy.
 3. **Two consoles** (done, December 2026: two and three in Ares, and a console with an Ares guest through
    the app, the `goomba` and `coop` tests in BOB sharing an enemy, coins and King Bob-omb's star; left is
    their speed, the current work, measured on a console: [Speed with three
@@ -593,8 +593,13 @@ Open:
   (no app has the cartridge open; one can be left from before a reset): the thread asked the cartridge on
   and on, 2000 commands and 4000 naps a second, the naps on end that the timers' fault took; from 50 ms on
   it now asks once a frame (`sTxStuck`, `n64/src/link_sc64.c`), and the link comes back within a frame of
-  the app's opening the cartridge. Still to do: the mailbox out of the console build (32 KB of RAM); the
-  room server deployed; releases (packaging, an icon of its own, updates).
+  the app's opening the cartridge. Releases (December 2026), as
+  sm64-splitscreen-online's: `n64/tools/release.sh` publishes the ROM (`LINK=sc64 N64_F3DEX3=1`) as a patch
+  for the player's own Super Mario 64 (`make patch`, `n64/tools/bps.py`), and the tag it pushes has GitHub
+  build the app for macOS, Windows and Linux (`.github/workflows/app.yml`). The app's room server is
+  sm64-splitscreen-online's for now, whose rooms take eight join requests in all. Still to do: the mailbox
+  out of the console build (32 KB of RAM); a room server of its own deployed; an icon of its own; updates
+  (sm64-splitscreen-online's `update.rs`).
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
   offline and kicked, and the first two with a tenth of the datagrams lost and 100 ms of delay, give or

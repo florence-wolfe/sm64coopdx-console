@@ -57,6 +57,7 @@ build/*
 *.z64
 *.map
 *.sav
+*.eeprom
 .assets-local.txt
 sm64_save_file.bin
 sm64config.txt

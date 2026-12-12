@@ -1,0 +1,93 @@
+# Tests and builds the console port's app, sm64coopdx-console-online (netplay/), for macOS, Windows and
+# Linux (the Steam Deck). Every run keeps the builds as artifacts; a pushed tag like v0.0.1 also adds
+# them to that tag's GitHub release, which n64/tools/release.sh makes with the ROM patch (it needs the
+# game's ROM, so it isn't built here).
+name: app
+
+on:
+  push:
+    branches: [console]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: sm64coopdx-console-online-macos-arm64
+          - os: windows-latest
+            name: sm64coopdx-console-online-windows-x64
+          - os: ubuntu-22.04 # an older glibc, so the build runs on older Linux too
+            name: sm64coopdx-console-online-linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: netplay
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: netplay
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        # serialport finds the SummerCart64's port through libudev.
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      - run: cargo test --workspace --release
+      # The app shows its version (in Settings), which a release's builds should have as the tag's.
+      - name: Check the tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sm64coopdx-console-online") | .version')
+          [[ "v$version" == "$GITHUB_REF_NAME" ]] || { echo "Tag $GITHUB_REF_NAME doesn't match the app's version $version"; exit 1; }
+      - run: cargo build --release -p sm64coopdx-console-online
+      # Archives keep the program's executable bit, which an artifact alone would lose. On macOS the
+      # program goes in an app bundle, which the Finder opens without a Terminal window; ditto keeps
+      # its signature.
+      - name: Package
+        run: |
+          mkdir -p ../dist
+          if [[ $RUNNER_OS == Windows ]]; then
+            7z a ../dist/${{ matrix.name }}.zip ./target/release/sm64coopdx-console-online.exe
+          elif [[ $RUNNER_OS == macOS ]]; then
+            packaging/macos-app.sh
+            ditto -c -k --keepParent "dist/sm64coopdx console online.app" ../dist/${{ matrix.name }}.zip
+          else
+            tar -czf ../dist/${{ matrix.name }}.tar.gz -C target/release sm64coopdx-console-online
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      # For checking the downloads.
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum sm64coopdx-console-online-* > SHA256SUMS
+      - run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

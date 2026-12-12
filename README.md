@@ -1,3 +1,22 @@
+# sm64coopdx on the Nintendo 64
+
+This fork ports [sm64coopdx](https://github.com/coop-deluxe/sm64coopdx) to the Nintendo 64: one player per
+console, the consoles playing together over the internet through each one's SummerCart64 USB and an app on
+a computer. Its work is on the `console` branch.
+
+- **To play:** the [releases](https://github.com/florence-wolfe/sm64coopdx-console/releases) have the ROM, as
+  a patch for your own Super Mario 64 (USA), and the app for macOS, Windows and Linux.
+- [n64/PORT.md](n64/PORT.md): the port, how to build and test it, and where it stands.
+- [netplay/README.md](netplay/README.md): the app and the room server.
+
+Besides sm64coopdx's own credits (`credits.txt`): F3DEX3 Microcode - Sauraen
+([F3DEX3](https://github.com/HackerN64/F3DEX3)), and the app and USB link from
+[sm64-splitscreen-online](https://github.com/florence-wolfe/sm64-splitscreen-online).
+
+sm64coopdx's own README follows.
+
+---
+
 ![sm64coopdx Logo](textures/segment2/custom_coopdx_logo.rgba32.png)
 
 sm64coopdx is an online multiplayer project for the Super Mario 64 PC port that synchronizes all entities and every level for multiple players. The project was started by the Coop Deluxe Team. The purpose is to actively maintain and improve, but also continue sm64ex-coop, created by djoslin0. More features, customization, and power to the Lua API allow modders and players to enjoy Super Mario 64 more than ever!

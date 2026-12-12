@@ -491,6 +491,13 @@ $(ROM): $(ELF)
 	$(V)$(OBJCOPY) --pad-to=0x800000 --gap-fill=0xFF $< $(@:.z64=.bin) -O binary
 	$(V)$(N64CKSUM) $(@:.z64=.bin) $@
 
+# The release's patch (n64/tools/release.sh): from Super Mario 64 (USA) to this build, which players apply to
+# their own ROM. Not named like the ROM: emulators such as Ares apply a .bps named like the ROM to it when
+# loading it.
+patch: $(BUILD_DIR)/sm64coopdx-console.bps
+$(BUILD_DIR)/sm64coopdx-console.bps: $(ROM) $(BASEROM) $(TOOLS_DIR)/bps.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/bps.py create $(BASEROM) $(ROM) $@
+
 # Compile everything, keep going, and list what fails: the port's to-do list.
 compile-check: $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 
@@ -499,7 +506,7 @@ $(BUILD_DIR)/$(N64)/src/autoplay.o: GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
 $(BUILD_DIR)/$(N64)/src/autoplay.o: FORCE
 FORCE:
 
-.PHONY: all clean default compile-check FORCE
+.PHONY: all clean default compile-check patch FORCE
 .SECONDARY:
 MAKEFLAGS += --no-builtin-rules
 -include $(DEP_FILES)

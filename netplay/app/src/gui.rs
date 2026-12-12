@@ -22,8 +22,9 @@ const LOG_LINES: usize = 500;
 const WIDTH: f32 = 440.0;
 const MARGIN: i8 = 24;
 const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
-/// The room server (netplay/worker) new installs use: none is deployed yet, so it's set in Settings.
-const DEFAULT_SERVER: &str = "";
+/// The room server new installs use: sm64-splitscreen-online's for now (its netplay/worker takes the same
+/// requests as ours), until one of our own is deployed.
+const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
