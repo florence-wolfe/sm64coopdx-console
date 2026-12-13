@@ -649,8 +649,15 @@ Open:
   24.0, the others within 1 fps; and with the link's thread as it is now, above: BOB 26.5 and 25.3, WF
   29.4 and 27.4, JRB 26.8 and 19.8, CCM 29.7 and 28.3, LLL 29.7 and 28.9, DDD 27.6 and 22.0, WDW 24.6 and
   22.3, TTM 29.6 and 26.6, THI 29.9 and 28.8, RR 27.4 and 23.7, the link's thread 3.1 ms a frame from its
-  waking to its work's end, naps and all, none of its commands failing, nothing dropped). What came after
-  v0.0.1 hasn't run on a console yet. Before this work, with
+  waking to its work's end, naps and all, none of its commands failing, nothing dropped). With what came
+  after v0.0.1, below, which v0.0.2 has (one run): BOB 29.9 and 28.7, WF 29.9 and 29.0, JRB 26.0 and
+  19.8, CCM 29.9 and 29.0, LLL 29.8 and 28.8, DDD 28.1 and 23.6, WDW 28.7 and 26.0, TTM 29.9 and 28.9,
+  THI 29.9 and 29.0, RR 29.7 and 28.1, the guests in Ares 29.7 or more in each. The console's ten
+  courses' mean, from v0.0.1's last run to this one: logic 11.5 to 10.3 ms a frame, drawing 12.7 to 9.0,
+  the RSP 10.3 to 8.8. What keeps JRB, DDD and WDW under 30 there is the time the RSP and RDP take for a
+  frame's list: 35.1, 30.1 and 30.3 ms on average, of the 33.3 a frame has (v0.0.1's: 35.5, 28.5 and
+  33.0; Ares's RDP takes none), where the CPU's logic and drawing take 22.8, 18.5 and 25.7. Before this
+  work, with
   Fast3D: 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21), the slowest seconds 20 (WDW 18). What
   did it, all giving the same game (the tour's 275 picture sums are the same before and after the last
   two; the `coop` and `djui` tests pass with three consoles):
@@ -671,8 +678,9 @@ Open:
     `smlua_model_utils.c`): some 3 ms of WDW's 28-29 of logic and drawing.
   - A new object's 1152 bytes of fields are zeroed without being read into the data cache first (the
     CPU's Create Dirty Exclusive, `n64_zero_new` in `n64/src/libc.c`; the frame's display lists
-    likewise, `src/game/memory.c`): 0.3 ms a frame in WDW. Run in Ares only so far: not yet on a
-    console, whose cache it is.
+    likewise, `src/game/memory.c`): 0.3 ms a frame in WDW. On a console, whose cache it is, it ran in
+    the run of what came after v0.0.1, above (no fault, the test's checks passing); what it gains there
+    wasn't measured.
   - After v0.0.1, the code's order (`n64/hot_functions.ld`, which `n64/sm64.ld` places first in the
     code). The instruction cache holds 16 KB of the 380 KB a frame runs, each 32 bytes of code in the one
     place it shares with the code 16 KB before and after, so where the linker happens to put two
@@ -683,11 +691,12 @@ Open:
     mean: logic 7.49 to 6.84 ms a frame, drawing 7.94 to 6.78 (WDW's 0.87 and 1.54 less), every picture
     sum the same. With three players it is the fps above: the same code without the list gave WDW 29.2,
     25.7, 28.4 (slowest 27.4, 22.5, 25.5) and RR 28.8, 29.7, 29.0 (26.5, 28.2, 27.2). By the simulation,
-    an order searched with five of the courses gives some 85% of its gain in the other five. Not known:
-    what it gives on a console, as Ares counts 48 cycles for every miss and a console takes what its
-    memory takes. libultra's code isn't in a section for each function and can't be listed. A listed
-    function that grows moves the ones after it, so the gain wears off as the code changes, until the
-    order is searched again. `n64/tools/icache` does that, from a build of the fps test with one player and
+    an order searched with five of the courses gives some 85% of its gain in the other five. What it
+    gives on a console wasn't measured by itself (Ares counts 48 cycles for every miss, a console takes
+    what its memory takes): with the smaller ones below, it is the console's run above. libultra's code
+    isn't in a section for each function and can't be listed. A listed function that grows moves the
+    ones after it, so the gain wears off as the code changes, until the order is searched again.
+    `n64/tools/icache` does that, from a build of the fps test with one player and
     without the list (`N64_AUTOPLAY_PLAYERS=1 N64_HOT=0`): `trace.sh BUILD_DIR OUTDIR FRAME...` traces the
     frames (five minutes for the thirty), and `search.py BUILD_DIR OUTDIR 128 600` simulates the cache over
     them and writes the list (ten minutes, on every core). Run on the code with the changes below, the
