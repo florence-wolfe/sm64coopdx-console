@@ -597,9 +597,14 @@ Open:
   sm64-splitscreen-online's: `n64/tools/release.sh` publishes the ROM (`LINK=sc64 N64_F3DEX3=1`) as a patch
   for the player's own Super Mario 64 (`make patch`, `n64/tools/bps.py`), and the tag it pushes has GitHub
   build the app for macOS, Windows and Linux (`.github/workflows/app.yml`). The app's room server is
-  sm64-splitscreen-online's for now, whose rooms take eight join requests in all. Still to do: the mailbox
-  out of the console build (32 KB of RAM); a room server of its own deployed; an icon of its own; updates
-  (sm64-splitscreen-online's `update.rs`).
+  sm64-splitscreen-online's for now, whose rooms take eight join requests in all. The app offers a newer
+  release on its menu and installs it (`netplay/app/src/update.rs`, from sm64-splitscreen-online's,
+  though on Windows the app swaps its program itself, without a hidden PowerShell script), with a link to
+  that release's ROM, which stays the player's to patch. Windows Defender's antivirus has taken the
+  unsigned Windows build for malware on players' computers: the program is a window program now, not a
+  console program that closes its console, which isn't known to change that. Still to do: the mailbox out
+  of the console build (32 KB of RAM); a room server of its own deployed; an icon of its own; the Windows
+  build signed, or each release's reported to Microsoft as a false alarm.
 - **Tested with three consoles in Ares** (December 2026; `coop`, `leave`, `vanish`, `kick`): coins and a star
   shared, one player leaving the course while the others stay, a guest's saving, players leaving, going
   offline and kicked, and the first two with a tenth of the datagrams lost and 100 ms of delay, give or

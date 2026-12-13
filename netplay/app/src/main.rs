@@ -16,6 +16,13 @@
 //! instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong; implies
 //! --sc64), --isv-log PATH (with --sc64: where the console's log goes); for tests: --sim-latency-ms N,
 //! --sim-jitter-ms N, --sim-loss P, --seed N
+//!
+//! On Windows it is a window program, which a terminal doesn't wait for: `start /wait` it there (cmd), or
+//! pipe what it prints (`| Out-Host` in PowerShell), so that the host's answers reach it.
+
+// Opened from Explorer, a console program gets a console window of its own, which the app had to close
+// again as it started. (The tests stay a console program, which a terminal shows the output of.)
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod console;
 mod direct;
@@ -30,6 +37,7 @@ mod relay;
 mod rooms;
 mod sc64;
 mod stun;
+mod update;
 
 use net::Simulation;
 use play::{Event, Setup, Ui};
@@ -195,34 +203,30 @@ fn fine_timers() {
 #[cfg(not(windows))]
 fn fine_timers() {}
 
-/// Opened from Explorer, a console program gets a console window of its own, which would sit behind
-/// the app's window. Close it unless another program shares it, as the terminal the app was started
-/// from would.
+/// A window program has no console: what it prints goes to the terminal it was started from, if there
+/// is one, and the host's answers come from there (where they're redirected, they stay so).
 #[cfg(windows)]
-fn close_own_console() {
+fn attach_console() {
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetConsoleProcessList(process_ids: *mut u32, count: u32) -> u32;
-        fn FreeConsole() -> i32;
+        fn AttachConsole(process_id: u32) -> i32;
     }
-    let mut ids = [0u32; 2];
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
     unsafe {
-        if GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) == 1 {
-            FreeConsole();
-        }
+        AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
 
 #[cfg(not(windows))]
-fn close_own_console() {}
+fn attach_console() {}
 
 fn main() {
     fine_timers();
+    attach_console();
     // Old macOS versions tell an app opened from the Finder its process serial number (-psn_...).
     let mut args = std::env::args().skip(1).filter(|arg| !arg.starts_with("-psn_"));
     let host = match args.next().as_deref() {
         None => {
-            close_own_console();
             if let Err(e) = gui::run() {
                 eprintln!("{e}");
                 std::process::exit(1);

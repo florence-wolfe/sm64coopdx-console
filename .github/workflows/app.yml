@@ -42,6 +42,8 @@ jobs:
         # serialport finds the SummerCart64's port through libudev.
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
       - run: cargo test --workspace --release
+      # The scripts that install an update on macOS and Linux (update.rs), run for real.
+      - run: cargo test --release -p sm64coopdx-console-online install_script -- --ignored
       # The app shows its version (in Settings), which a release's builds should have as the tag's.
       - name: Check the tag matches the app's version
         if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
@@ -51,12 +53,14 @@ jobs:
       - run: cargo build --release -p sm64coopdx-console-online
       # Archives keep the program's executable bit, which an artifact alone would lose. On macOS the
       # program goes in an app bundle, which the Finder opens without a Terminal window; ditto keeps
-      # its signature.
+      # its signature. The Windows program is there bare as well: the app updates itself with that one
+      # (update.rs), which needs no unpacking.
       - name: Package
         run: |
           mkdir -p ../dist
           if [[ $RUNNER_OS == Windows ]]; then
             7z a ../dist/${{ matrix.name }}.zip ./target/release/sm64coopdx-console-online.exe
+            cp target/release/sm64coopdx-console-online.exe ../dist/${{ matrix.name }}.exe
           elif [[ $RUNNER_OS == macOS ]]; then
             packaging/macos-app.sh
             ditto -c -k --keepParent "dist/sm64coopdx console online.app" ../dist/${{ matrix.name }}.zip

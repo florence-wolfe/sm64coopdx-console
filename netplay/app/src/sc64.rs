@@ -163,6 +163,36 @@ pub trait Port {
     fn clear(&mut self) -> Result<(), String>;
 }
 
+/// The name of the group `gid` in /etc/group's text.
+#[cfg(any(target_os = "linux", test))]
+fn group_name(groups: &str, gid: u32) -> Option<&str> {
+    groups.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        let name = fields.next()?;
+        (fields.nth(1)?.parse() == Ok(gid)).then_some(name)
+    })
+}
+
+/// What to do about a port that can't be opened, where that is known. On Linux a serial port is its
+/// group's to open (dialout, or uucp on SteamOS and Arch), which a user isn't in to begin with.
+#[cfg(target_os = "linux")]
+fn open_hint(name: &str, error: &serialport::Error) -> String {
+    use std::os::unix::fs::MetadataExt;
+    if error.kind != serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) {
+        return String::new();
+    }
+    let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    match std::fs::metadata(name).ok().and_then(|port| group_name(&groups, port.gid())) {
+        Some(group) => format!(" (serial ports are the group {group}'s: run `sudo usermod -aG {group} $USER` in a terminal, then log out and in again)"),
+        None => String::new(),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_hint(_name: &str, _error: &serialport::Error) -> String {
+    String::new()
+}
+
 /// A serial port.
 struct Serial(Box<dyn SerialPort>);
 
@@ -170,7 +200,7 @@ impl Serial {
     fn open(name: &str) -> Result<Serial, String> {
         match serialport::new(name, 115_200).timeout(WRITE_TIMEOUT).open() {
             Ok(port) => Ok(Serial(port)),
-            Err(e) => Err(format!("Can't open {name}: {e}")),
+            Err(e) => Err(format!("Can't open {name}: {e}{}", open_hint(name, &e))),
         }
     }
 }
@@ -576,6 +606,14 @@ mod tests {
         let data: Vec<u8> = (0..3000).map(|i| i as u8).collect();
         write_fully(&mut port, &data, Duration::from_secs(1), |p| p.unread = false).unwrap();
         assert_eq!(port.got, data);
+    }
+
+    #[test]
+    fn a_port_s_group_is_found_by_its_number() {
+        let groups = "root:x:0:\nuucp:x:986:\ndialout:x:20:deck,flo\n";
+        assert_eq!(group_name(groups, 986), Some("uucp"));
+        assert_eq!(group_name(groups, 20), Some("dialout"));
+        assert_eq!(group_name(groups, 98), None);
     }
 
     #[test]

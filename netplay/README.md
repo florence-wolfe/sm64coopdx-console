@@ -31,7 +31,9 @@ a Mac), the console's `n64/src/link_sc64.c`.
 
 ## Building and testing
 
-Rust 1.92 or newer: `cargo build --release`. The program goes to `target/release/`.
+Rust 1.92 or newer: `cargo build --release`. The program goes to `target/release/`. On Windows it is a
+window program, which a terminal doesn't wait for: for its command line, `start /wait` it in cmd, or pipe
+what it prints (`| Out-Host` in PowerShell).
 
 `n64/tools/online_test.sh ROM SYMS SECONDS OUTDIR` (from the repository's root) plays a game on one
 computer: the ROM in two Ares instances (`CONSOLES=3` for three), an app for each, and the room server
@@ -47,3 +49,13 @@ command line always takes one, with `--server`.
 `n64/tools/release.sh VERSION` (like `v0.0.1`, the version in `Cargo.toml`) publishes one: the ROM as a
 patch for the player's own Super Mario 64 (USA), and the tag it pushes has GitHub build the app for
 macOS (`packaging/macos-app.sh`'s app bundle), Windows and Linux (`.github/workflows/app.yml`).
+
+The app looks for a newer release as its window opens and offers it on the menu (`app/src/update.rs`,
+from sm64-splitscreen-online's), with a link to the release for its ROM, which each player still patches
+and puts on the SD card. It downloads its platform's build and checks it against the release's
+`SHA256SUMS`. On macOS and Linux a script puts it in place once the app has quit, and opens it. On
+Windows the app does that itself: the release has the program bare as well (`...-windows-x64.exe`),
+which is downloaded beside the one running; that one is renamed (a program that's running can be), the
+new one started, and the old one removed as the new one starts. Builds run from `target` don't update.
+`cargo test -p sm64coopdx-console-online update:: -- --ignored` runs the scripts (as the workflow does),
+and a whole update but for the window with GitHub's latest release (`the_latest_release_installs`).

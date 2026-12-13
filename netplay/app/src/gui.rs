@@ -6,8 +6,10 @@
 use crate::net::Simulation;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
+use crate::update::{self, Release};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
 use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -49,6 +51,11 @@ const SYSTEM_FONTS: [&str; 4] = [
 ];
 
 pub fn run() -> eframe::Result {
+    // After an update on Windows, the version that started this one is still quitting: its settings are
+    // saved, and so read here, once it's gone.
+    if let Some(install) = update::install_path() {
+        update::clean_up(&install);
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
@@ -245,6 +252,20 @@ struct Game {
     ended: Option<Result<String, String>>,
 }
 
+/// A newer release (update.rs).
+enum Update {
+    Available(Release),
+    Downloading(Release),
+    /// Downloaded and checked: installing it is left, which quits the app.
+    Ready(Release, PathBuf),
+}
+
+/// From the threads that check for and download updates.
+enum FromUpdate {
+    Found(Release),
+    Downloaded(Release, Result<PathBuf, String>),
+}
+
 struct App {
     settings: Settings,
     /// The room code to join, as typed.
@@ -252,11 +273,100 @@ struct App {
     game: Option<Game>,
     log: Vec<String>,
     problem: Option<String>,
+    update: Option<Update>,
+    update_to_app: mpsc::Sender<FromUpdate>,
+    from_update: mpsc::Receiver<FromUpdate>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> App {
-        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem: None }
+        let (update_to_app, from_update) = mpsc::channel();
+        // Only installed builds update (not ones run from cargo's target folder).
+        if update::install_path().is_some() {
+            let (to_app, ctx) = (update_to_app.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                if let Ok(Some(release)) = update::check() {
+                    let _ = to_app.send(FromUpdate::Found(release));
+                    ctx.request_repaint();
+                }
+            });
+        }
+        // Left by the install script if the last update couldn't be installed.
+        let problem = update::take_failure_notice().map(|why| format!("The last update failed: {why}"));
+        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem, update: None, update_to_app, from_update }
+    }
+
+    fn receive_update(&mut self) {
+        while let Ok(message) = self.from_update.try_recv() {
+            self.update = Some(match message {
+                FromUpdate::Found(release) => Update::Available(release),
+                FromUpdate::Downloaded(release, Ok(path)) => Update::Ready(release, path),
+                FromUpdate::Downloaded(release, Err(why)) => {
+                    self.problem = Some(format!("Update failed: {why}"));
+                    Update::Available(release)
+                }
+            });
+        }
+    }
+
+    /// The update button: download (and check) an available update, or install a downloaded one by
+    /// quitting.
+    fn update_clicked(&mut self, ctx: &egui::Context) {
+        let Some(install) = update::install_path() else { return };
+        match self.update.take() {
+            Some(Update::Available(release)) => {
+                self.update = Some(Update::Downloading(release.clone()));
+                let (to_app, ctx) = (self.update_to_app.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let result = update::download(&release, &install);
+                    let _ = to_app.send(FromUpdate::Downloaded(release, result));
+                    ctx.request_repaint();
+                });
+            }
+            Some(Update::Ready(release, path)) => match update::install(&path, &install) {
+                // The new version opens once this one has quit (on Windows, it has been started).
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(why) => {
+                    self.problem = Some(format!("Update failed: {why}"));
+                    self.update = Some(Update::Ready(release, path));
+                }
+            },
+            other => self.update = other,
+        }
+    }
+
+    /// A newer release, on the menu only: installing it quits the app, which would end a game. A release
+    /// is the app and the ROM, and the ROM is the player's to put on the SD card: the offer says so.
+    fn update_offer(&mut self, ui: &mut egui::Ui) {
+        let (release, text, button) = match &self.update {
+            None => return,
+            Some(Update::Available(r)) => (r, format!("Version {} is out.", r.version), Some(("Update", FIELD))),
+            Some(Update::Downloading(r)) => (r, format!("Downloading version {}...", r.version), None),
+            Some(Update::Ready(r, _)) => (r, format!("Version {} is ready.", r.version), Some(("Restart to update", GREEN))),
+        };
+        let page = release.page.clone();
+        let mut clicked = false;
+        let height = 36.0;
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(height); // the button's, so the text centers beside it
+                ui.label(RichText::new(text).color(TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match button {
+                    Some((label, fill)) => clicked = solid(ui, label, fill, Vec2::new(0.0, height)),
+                    None => {
+                        ui.spinner();
+                    }
+                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(RichText::new("Every console needs this version's ROM too. ").small().color(MUTED));
+                ui.hyperlink_to(RichText::new("Get its patch").small(), page);
+            });
+        });
+        if clicked {
+            self.update_clicked(ui.ctx());
+        }
     }
 
     fn log(&mut self, line: String) {
@@ -373,6 +483,7 @@ impl App {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
+        self.update_offer(ui);
         note(ui, "Start the game from your SummerCart64's SD card, with the cartridge's USB plugged into this computer.", MUTED);
         ui.add_space(4.0);
         caption(ui, "YOUR NAME");
@@ -532,6 +643,10 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(line).small().color(MUTED)).wrap());
                 }
             });
+            // To send along when something doesn't work.
+            if ui.button("Copy log").clicked() {
+                ui.ctx().copy_text(self.log.join("\n"));
+            }
         });
     }
 }
@@ -539,6 +654,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.receive();
+        self.receive_update();
         let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
         let height = egui::CentralPanel::default()
             .frame(frame)

@@ -33,7 +33,7 @@ notes=$(cat <<'EOF'
 **To play**, each player needs a Nintendo 64 with an Expansion Pak and a SummerCart64, the app for their computer, and their own Super Mario 64 (USA) ROM in `.z64` format (SHA-1 `9bef1128717f958171a4afac3ed78ee2bb4e86ce`).
 
 1. Apply `sm64coopdx-console.bps` to the ROM with any BPS patcher, such as [ROM Patcher JS](https://www.marcrobledo.com/RomPatcher.js/) or Floating IPS, and put the result on the SummerCart64's SD card.
-2. Download the app: `sm64coopdx-console-online-macos-arm64.zip` (Apple Silicon Macs: unzip it and open sm64coopdx console online; the first time, macOS refuses: allow it with Open Anyway under System Settings > Privacy & Security), `sm64coopdx-console-online-windows-x64.zip`, or `sm64coopdx-console-online-linux-x64.tar.gz` (also the Steam Deck).
+2. Download the app: `sm64coopdx-console-online-macos-arm64.zip` (Apple Silicon Macs: unzip it and open sm64coopdx console online; the first time, macOS refuses: allow it with Open Anyway under System Settings > Privacy & Security), `sm64coopdx-console-online-windows-x64.zip` (the `.exe` beside it is the same program, for the app's own updates), or `sm64coopdx-console-online-linux-x64.tar.gz` (also the Steam Deck).
 3. Start the game from the SD card with the cartridge's USB plugged into the computer, open the app, and host or join: the host gets a room code, the others type it in.
 
 An early release: up to four players (three tried so far), and some courses run under 30 frames a second with three. Every console needs this release's ROM and app.
