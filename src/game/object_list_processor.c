@@ -75,6 +75,11 @@ u32 gTimeStopState;
 /**
  * The pool that objects are allocated from.
  */
+#ifdef TARGET_N64
+// each object from a cache line's start (16 bytes), which the order of a graph node's members counts on
+// (include/types.h): 8 bytes off, as the pool happened to fall, an object's flags and next were in two lines
+ALIGNED16
+#endif
 struct Object gObjectPool[OBJECT_POOL_CAPACITY];
 
 /**

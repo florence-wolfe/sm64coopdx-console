@@ -260,7 +260,14 @@ void *growing_array_alloc(struct GrowingArray *array, u32 size) {
         if (!*elem) {
             *elem = array->alloc(size);
         }
+#ifdef TARGET_N64
+        // the console's: a frame's dynamic surfaces and their nodes are more than its data cache holds, so
+        // these mostly aren't in it, and are zeroed without reading them into it first
+        void n64_zero_new(void *dst, size_t n); /* n64/src/libc.c */
+        n64_zero_new(*elem, size);
+#else
         memset(*elem, 0, size);
+#endif
         return *elem;
     }
     return NULL;

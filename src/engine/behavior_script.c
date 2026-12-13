@@ -37,7 +37,11 @@
 
 #define BHV_CMD_GET_ADDR_OF_CMD(index) (uintptr_t)(&gCurBhvCommand[index])
 
+#ifdef N64_AUTOPLAY
+u16 gRandomSeed16; // a test build's state sum reads it (n64/src/autoplay.c)
+#else
 static u16 gRandomSeed16;
+#endif
 
 // Unused function that directly jumps to a behavior command and resets the object's stack index.
 UNUSED static void goto_behavior_unused(const BehaviorScript *bhvAddr) {

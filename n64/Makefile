@@ -60,6 +60,9 @@ endif
 ifeq ($(N64_NETLOG),1)
   DEFINES += N64_NETLOG=1
 endif
+# N64_HOT=0: the code in the linker's own order, without n64/hot_functions.ld's (n64/sm64.ld): what
+# n64/tools/icache searches that order from.
+N64_HOT ?= 1
 
 # LINK=sc64: the link to the computer is the SummerCart64's USB (n64/src/link_sc64.c), not Ares's mailbox
 # (n64/src/link_ares.c, the default; n64/tools/link_test.sh).
@@ -112,7 +115,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)$(if $(filter 0,$(N64_HOT)),-nohot)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -471,7 +474,7 @@ $(BUILD_DIR)/rsp/f3dex3.bin $(BUILD_DIR)/rsp/f3dex3_data.bin: $(N64)/rsp/f3dex3/
 
 # -Umips: the MIPS preprocessor defines it, which would turn OUTPUT_ARCH (mips) into OUTPUT_ARCH (1).
 $(BUILD_DIR)/sm64.ld: $(LD_SCRIPT) $(N64)/regions.h
-	$(V)$(CPP) $(CPPFLAGS) -Umips -DBUILD_DIR=$(BUILD_DIR) -MMD -MP -MT $@ -MF $@.d -o $@ $<
+	$(V)$(CPP) $(CPPFLAGS) -Umips -DBUILD_DIR=$(BUILD_DIR) $(if $(filter 0,$(N64_HOT)),-DN64_NO_HOT) -MMD -MP -MT $@ -MF $@.d -o $@ $<
 
 $(BUILD_DIR)/libultra.a: $(ULTRA_O_FILES)
 	$(V)$(AR) rcs -o $@ $^

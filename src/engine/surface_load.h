@@ -13,6 +13,17 @@ struct SurfaceNode
 {
     struct SurfaceNode *next;
     struct Surface *surface;
+#ifdef TARGET_N64
+    /* What a search turns most of a list's surfaces down by, here in the node's cache line (16 bytes with
+     * these: the node is one) where the surface's own were two more misses each. A floor's or ceiling's: the
+     * bounds of its x and z, which hold every point its three edge tests pass (they're the signs of the point's
+     * barycentric coordinates, and exact in integers), or every x and z when a vertex is past the level's
+     * boundary, where the tests could overflow. A wall's: its lowerY and upperY. */
+    union {
+        struct { s16 minX, maxX, minZ, maxZ; };
+        struct { s16 lowerY, upperY; };
+    };
+#endif
 };
 
 enum

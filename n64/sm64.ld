@@ -82,6 +82,9 @@ SECTIONS
     BEGIN_SEG(main, 0x80000400) SUBALIGN(16)
     {
         KEEP(BUILD_DIR/n64/asm/entry.o(.text));
+#ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
+#include "n64/hot_functions.ld"
+#endif
         EXCLUDE_FILE(NOT_MAIN) *(.text*);
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);

@@ -135,10 +135,17 @@ static s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode,
     // Stay in this loop until out of walls.
     while (surfaceNode != NULL) {
         surf = surfaceNode->surface;
+#ifdef TARGET_N64
+        // The node's copies of lowerY and upperY, before the surface is read (struct SurfaceNode)
+        s16 lowerY = surfaceNode->lowerY, upperY = surfaceNode->upperY;
+        surfaceNode = surfaceNode->next;
+        if (y < lowerY || y > upperY) { continue; }
+#else
         surfaceNode = surfaceNode->next;
 
         // Exclude a large number of walls immediately to optimize.
         if (y < surf->lowerY || y > surf->upperY) { continue; }
+#endif
         if (surf->flags & SURFACE_FLAG_INTANGIBLE) { continue; }
 
         if (gLevelValues.fixCollisionBugs && gLevelValues.fixCollisionBugsRoundedCorners && !gFindWallDirectionAirborne) {
@@ -402,6 +409,13 @@ static struct Surface *find_ceil_from_list(struct SurfaceNode *surfaceNode, s32 
     // Stay in this loop until out of ceilings.
     while (surfaceNode != NULL) {
         surf = surfaceNode->surface;
+#ifdef TARGET_N64
+        // Outside these, the three tests below don't all pass (struct SurfaceNode)
+        if (x < surfaceNode->minX || x > surfaceNode->maxX || z < surfaceNode->minZ || z > surfaceNode->maxZ) {
+            surfaceNode = surfaceNode->next;
+            continue;
+        }
+#endif
         surfaceNode = surfaceNode->next;
 
         if (surf->flags & SURFACE_FLAG_INTANGIBLE) { continue; }
@@ -624,7 +638,10 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
     while (surfaceNode != NULL) {
         struct Surface *surf = surfaceNode->surface;
         if (surf == NULL) { break; }
+        // Outside these, the three tests below don't all pass (struct SurfaceNode)
+        s32 minX = surfaceNode->minX, maxX = surfaceNode->maxX, minZ = surfaceNode->minZ, maxZ = surfaceNode->maxZ;
         surfaceNode = surfaceNode->next;
+        if (x < minX || x > maxX || z < minZ || z > maxZ) { continue; }
 
         s32 x1 = surf->vertex1[0], z1 = surf->vertex1[2];
         s32 x2 = surf->vertex2[0], z2 = surf->vertex2[2];

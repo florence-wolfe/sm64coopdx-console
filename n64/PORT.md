@@ -636,18 +636,21 @@ Open:
   ROM in Ares), and a sequence or bank that the persistent pool hasn't room for goes to the temporary one.
 - **Speed with three players** (the target: as close to one player's as can be). The fps test
   (December 2026, Ares, `N64_AUTOPLAY_DO=fps`, built with `N64_F3DEX3=1`), host / second / third console,
-  average and slowest second: BOB, WF, CCM, LLL, TTM and THI 29.8-29.9 and 29.5-29.8 on all three; JRB
+  average and slowest second: 29.8-29.9 in all ten courses on all three, and no second under 29.1, in
+  two runs. That is with the code's order, below, which v0.0.1 hasn't. v0.0.1's: BOB, WF, CCM, LLL, TTM
+  and THI 29.8-29.9 and 29.5-29.8 on all three; JRB
   29.9, 29.0, 29.8 (slowest 28.9, 25.6, 29.0); DDD 29.8, 29.6, 29.9 (28.5, 28.3, 29.2); WDW 29.4, 28.9,
-  29.2 (26.7, 26.0, 26.7); RR 29.0, 29.0, 29.3 (27.2, 26.6, 27.2). A run differs from the next by up to
+  29.2 (26.7, 26.0, 26.7); RR 29.0, 29.0, 29.3 (27.2, 26.6, 27.2). A run of it differed from the next by up to
   2 fps in WDW (26.9-28.7 on the host over four runs of one ROM). A console is slower than Ares shows
-  (hosting two Ares guests, the same test, average and slowest second): BOB 26.8 and 24.7, WF 29.8 and
+  (v0.0.1's, hosting two Ares guests, the same test, average and slowest second): BOB 26.8 and 24.7, WF 29.8 and
   28.9, JRB 25.7 and 18.8, CCM 27.3 and 24.4, LLL 28.2 and 27.1, DDD 29.2 and 24.3, WDW 23.9 and 21.2,
   TTM 29.2 and 27.1, THI 29.8 and 28.7, RR 25.1 and 22.5: the current work (a second run of it: BOB 25.1
   and 21.2, CCM 29.8 and 28.8, DDD 27.8 and 22.3, WDW 22.5 and 19.7, TTM 28.6 and 25.3, RR 28.5 and
   24.0, the others within 1 fps; and with the link's thread as it is now, above: BOB 26.5 and 25.3, WF
   29.4 and 27.4, JRB 26.8 and 19.8, CCM 29.7 and 28.3, LLL 29.7 and 28.9, DDD 27.6 and 22.0, WDW 24.6 and
   22.3, TTM 29.6 and 26.6, THI 29.9 and 28.8, RR 27.4 and 23.7, the link's thread 3.1 ms a frame from its
-  waking to its work's end, naps and all, none of its commands failing, nothing dropped). Before this work, with
+  waking to its work's end, naps and all, none of its commands failing, nothing dropped). What came after
+  v0.0.1 hasn't run on a console yet. Before this work, with
   Fast3D: 20-25 (BOB 21, JRB 22-24, DDD 20, WDW 19.5, RR 20-21), the slowest seconds 20 (WDW 18). What
   did it, all giving the same game (the tour's 275 picture sums are the same before and after the last
   two; the `coop` and `djui` tests pass with three consoles):
@@ -670,15 +673,66 @@ Open:
     CPU's Create Dirty Exclusive, `n64_zero_new` in `n64/src/libc.c`; the frame's display lists
     likewise, `src/game/memory.c`): 0.3 ms a frame in WDW. Run in Ares only so far: not yet on a
     console, whose cache it is.
+  - After v0.0.1, the code's order (`n64/hot_functions.ld`, which `n64/sm64.ld` places first in the
+    code). The instruction cache holds 16 KB of the 380 KB a frame runs, each 32 bytes of code in the one
+    place it shares with the code 16 KB before and after, so where the linker happens to put two
+    functions decides whether they keep replacing each other. The 236 functions a frame runs most
+    (126 KB) are now in the order that misses least: the code that three frames of each of the ten courses
+    run was traced in Ares (its debug server, one player), the cache simulated over the traces, and the
+    order searched against that. The same code with and without the list, one player, the ten courses'
+    mean: logic 7.49 to 6.84 ms a frame, drawing 7.94 to 6.78 (WDW's 0.87 and 1.54 less), every picture
+    sum the same. With three players it is the fps above: the same code without the list gave WDW 29.2,
+    25.7, 28.4 (slowest 27.4, 22.5, 25.5) and RR 28.8, 29.7, 29.0 (26.5, 28.2, 27.2). By the simulation,
+    an order searched with five of the courses gives some 85% of its gain in the other five. Not known:
+    what it gives on a console, as Ares counts 48 cycles for every miss and a console takes what its
+    memory takes. libultra's code isn't in a section for each function and can't be listed. A listed
+    function that grows moves the ones after it, so the gain wears off as the code changes, until the
+    order is searched again. `n64/tools/icache` does that, from a build of the fps test with one player and
+    without the list (`N64_AUTOPLAY_PLAYERS=1 N64_HOT=0`): `trace.sh BUILD_DIR OUTDIR FRAME...` traces the
+    frames (five minutes for the thirty), and `search.py BUILD_DIR OUTDIR 128 600` simulates the cache over
+    them and writes the list (ten minutes, on every core). Run on the code with the changes below, the
+    simulation has the list take 0.69 ms a frame off the logic and 1.35 off the drawing; the fps test of
+    the same two builds, 0.66 and 1.12.
+  - With it, smaller ones. They were measured before the order was fixed, when a change's own gain and
+    where it happened to move the code couldn't be told apart (the first two together: logic 0.14 ms
+    less, drawing 0.18, the ten courses' mean with one player); with the order, over the tour's every
+    level with one player: logic 6.43 to 6.01 ms a frame, drawing 7.44 to 5.99.
+    - A surface list's node holds what the searches turn most surfaces down by (a floor's or ceiling's
+      bounds in x and z, a wall's lowest and highest y), in the cache line the node already is, where the
+      surface's own were two more misses each (`struct SurfaceNode`, `src/engine/surface_load.h`). A wall
+      is added to its list without each one before it being read, and a frame's new surfaces and nodes
+      are zeroed as a new object is.
+    - A shadow uses the floor that `create_shadow_below_xyz` found, where it searched for it again
+      (`src/game/shadow.c`).
+    - The scene's walk (`src/game/rendering_graph_node.c`): each kind of node's processor is a function
+      of its own, as vanilla's (inlined, they gave every level of the walk a 288-byte stack frame and 17
+      registers to save); `gSPLookAt` is issued once for a frame's lists, where each list appended and
+      object held issued it, hundreds of times a frame; an object's `throwMatrix` is written only when
+      set.
+    - The built-in mods' hook calls end at the last mod that's on (`n64/tools/mod_hooks.py`), and each
+      object starts a cache line (`gObjectPool`).
+    - The players' models (fast64's: `actors/mario/model.inc.c`, the other four's and their caps') ended
+      each material by loading a texture from address 0 into both halves of TMEM: on a console 2 KB
+      twice, of the exception vectors and the game's first code. Left out on the console, the tiles
+      still set.
+
+  The ones after v0.0.1 give the same game by the tour's sums (`n64/src/autoplay.c`'s `state_sum`, one
+  player, against v0.0.1's code with the same test code): every frame's (the random seed, the Marios, the
+  camera) the same over 50,400 frames, and each 300 frames every object whole, 168 of 168 the same. Of
+  the 168 pictures one differs, by 4 pixels: BOB's star behind the Chain Chomp's gate, far off. That is
+  the models' load from address 0 gone. coopdx's star loads 32 rows of its texture into a tile that
+  wraps over 64 (vanilla loads 64, the eyes' texture with it), so a few of its texels are what TMEM
+  holds past them: the game's code before, which changed with the code's order, and now the texture
+  loaded there last. The `coop` and `djui` tests pass with three consoles.
 
   A hang found on the way: the RDP's end can be handled before the RSP's, when a short frame's task ends
   as a vblank asks it to yield; marked finished then, the audio task waited a vblank and the sound
   thread wrote its next commands over the ones running (`src/game/main.c`).
 
-  What's left in WDW's first seconds (a frame there is at the 33.3 ms limit, and one over it costs a
+  What was left in WDW's first seconds at v0.0.1 (a frame there was at the 33.3 ms limit, and one over it costs a
   vblank): no one thing over 0.3 ms. Logic: object updates (16%, cache misses on objects' fields),
-  floor searches (7.5%; of 27,000 in 360 frames a quarter are shadows', which search twice at the same
-  place, `create_shadow_below_xyz` then `init_shadow`), walls 4%, water levels 3%, the ownership test
+  floor searches (7.5%; of 27,000 in 360 frames a quarter were shadows', which searched twice at the same
+  place, `create_shadow_below_xyz` then `init_shadow`: since done, above), walls 4%, water levels 3%, the ownership test
   2.5%. Drawing: bones' matrices, `mtxf_mul` 8%, fixed-point copies 5%, display list memory 5%,
   animations 7%. Not done, as it would change the game: deciding each object's owner less often than
   every frame, or simulating or drawing the other Marios less. `-Os` was tried: 9% less code, logic a

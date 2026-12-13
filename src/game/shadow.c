@@ -118,6 +118,28 @@ s8 gMarioOnIceOrCarpet;
 s8 sMarioOnFlyingCarpet;
 s16 sSurfaceTypeBelowShadow;
 
+#ifdef TARGET_N64
+// The floor create_shadow_below_xyz found under the shadow's place, and its height: what the shadow's own
+// find_floor_height_and_data there, the same search again, gives (a quarter of a frame's floor searches were
+// shadows', n64/PORT.md).
+static struct Surface *sShadowFloor;
+static f32 sShadowFloorHeight;
+
+static f32 shadow_floor_height_and_data(struct FloorGeometry **floorGeo) {
+    static struct FloorGeometry sGeo;
+
+    *floorGeo = NULL;
+    if (sShadowFloor != NULL) {
+        sGeo.normalX = sShadowFloor->normal.x;
+        sGeo.normalY = sShadowFloor->normal.y;
+        sGeo.normalZ = sShadowFloor->normal.z;
+        sGeo.originOffset = sShadowFloor->originOffset;
+        *floorGeo = &sGeo;
+    }
+    return 0.4 + sShadowFloorHeight; // as the search's at the top of this file
+}
+#endif
+
 static Vtx* shadow_get_or_alloc_verts(u8 vertCount) {
     if (gRenderingInterpolated) {
         if (gShadowInterpCurrent == NULL) {
@@ -250,7 +272,11 @@ s8 init_shadow(struct Shadow *s, f32 xPos, f32 yPos, f32 zPos, s16 shadowScale, 
     s->parentY = yPos;
     s->parentZ = zPos;
 
+#ifdef TARGET_N64
+    s->floorHeight = shadow_floor_height_and_data(&floorGeometry);
+#else
     s->floorHeight = find_floor_height_and_data(s->parentX, s->parentY, s->parentZ, &floorGeometry);
+#endif
 
     if (gEnvironmentRegions != 0) {
         waterLevel = get_water_level_below_shadow(s);
@@ -855,7 +881,11 @@ Gfx *create_shadow_rectangle(f32 halfWidth, f32 halfLength, f32 relY, u8 solidit
 s32 get_shadow_height_solidity(f32 xPos, f32 yPos, f32 zPos, f32 *shadowHeight, u8 *solidity) {
     struct FloorGeometry *dummy;
     f32 waterLevel;
+#ifdef TARGET_N64
+    *shadowHeight = shadow_floor_height_and_data(&dummy);
+#else
     *shadowHeight = find_floor_height_and_data(xPos, yPos, zPos, &dummy);
+#endif
 
     if (*shadowHeight < gLevelValues.floorLowerLimitShadow) {
         return 1;
@@ -946,6 +976,10 @@ Gfx *create_shadow_below_xyz(f32 xPos, f32 yPos, f32 zPos, s16 shadowScale, u8 s
     Gfx *displayList = NULL;
     struct Surface *pfloor;
     f32 height = find_floor(xPos, yPos, zPos, &pfloor);
+#ifdef TARGET_N64
+    sShadowFloor = pfloor;
+    sShadowFloorHeight = height;
+#endif
 
     // if we're interpolating and the shadow isn't valid, just give up
     if (gRenderingInterpolated) {

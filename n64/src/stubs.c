@@ -275,7 +275,16 @@ u8 gGfxPcResetTex1 = 0;
 /* the CPU counter's rate: 46.875 MHz */
 f32 clock_elapsed(void) { return (u32) (osGetTime() / 46875) / 1000.0f; }
 f64 clock_elapsed_f64(void) { return (u32) (osGetTime() / 46875) / 1000.0; /* in ms: libgcc's u64 to double is MIPS32's */ }
-u32 clock_elapsed_ticks(void) { return osGetTime() / 1562500; /* 30 a second */ }
+u32 clock_elapsed_ticks(void) {
+#ifdef N64_AUTOPLAY
+    /* One console's tests count frames: the area's timer (network_update), which timed objects follow, then ticks
+     * once a frame however long each takes, and a build's state sums are a faster one's (n64/src/autoplay.c) */
+    extern bool gN64AutoplayFrameClock;
+    extern u32 gGlobalTimer;
+    if (gN64AutoplayFrameClock) { return gGlobalTimer; }
+#endif
+    return osGetTime() / 1562500; /* 30 a second */
+}
 
 void sys_fatal(const char *fmt, ...) {
     void n64_fatal(const char *message, u32 a, u32 b);

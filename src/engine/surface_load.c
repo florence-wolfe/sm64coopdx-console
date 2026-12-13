@@ -209,6 +209,12 @@ static void clear_static_surfaces(void) {
     sSOCIdCounter = 0;
 }
 
+#ifdef TARGET_N64
+/* The bounds for the nodes of the surface that add_surface is adding (struct SurfaceNode's, a floor's or
+ * ceiling's): found once for all its cells. */
+static s16 sNodeMinX, sNodeMaxX, sNodeMinZ, sNodeMaxZ;
+#endif
+
 /**
  * Add a surface to the correct cell list of surfaces.
  * @param cellX The X position of the cell in which the surface resides
@@ -252,6 +258,17 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
                     : (surface->vertex1[1] * sortDir);
 
     newNode->surface = surface;
+#ifdef TARGET_N64
+    if (listIndex == SPATIAL_PARTITION_WALLS) {
+        newNode->lowerY = surface->lowerY;
+        newNode->upperY = surface->upperY;
+    } else {
+        newNode->minX = sNodeMinX;
+        newNode->maxX = sNodeMaxX;
+        newNode->minZ = sNodeMinZ;
+        newNode->maxZ = sNodeMaxZ;
+    }
+#endif
 
     if (surface->poolType == SURFACE_POOL_DYNAMIC) {
 #ifdef TARGET_N64
@@ -261,6 +278,16 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
     } else {
         list = &gStaticSurfacePartition[cellZ][cellX][listIndex];
     }
+
+#ifdef TARGET_N64
+    // A wall goes last, its priority and the others' all 0: found without reading each one's surface, a cache
+    // miss each
+    if (sortDir == 0) {
+        while (list->next != NULL) {
+            list = list->next;
+        }
+    }
+#endif
 
     // Loop until we find the appropriate place for the surface in the list.
     while (list->next != NULL) {
@@ -375,6 +402,20 @@ void add_surface(struct Surface *surface) {
     minZ = min_3(surface->vertex1[2], surface->vertex2[2], surface->vertex3[2]);
     maxX = max_3(surface->vertex1[0], surface->vertex2[0], surface->vertex3[0]);
     maxZ = max_3(surface->vertex1[2], surface->vertex2[2], surface->vertex3[2]);
+
+#ifdef TARGET_N64
+    // Past the level's boundary the searches' edge tests, whose products these keep under 2^31, could overflow
+    if (minX < -LEVEL_BOUNDARY_MAX || maxX > LEVEL_BOUNDARY_MAX || minZ < -LEVEL_BOUNDARY_MAX
+        || maxZ > LEVEL_BOUNDARY_MAX) {
+        sNodeMinX = sNodeMinZ = -0x8000;
+        sNodeMaxX = sNodeMaxZ = 0x7FFF;
+    } else {
+        sNodeMinX = minX;
+        sNodeMaxX = maxX;
+        sNodeMinZ = minZ;
+        sNodeMaxZ = maxZ;
+    }
+#endif
 
     minCellX = lower_cell_index(minX);
     maxCellX = upper_cell_index(maxX);

@@ -16,6 +16,7 @@
 #include "game/camera.h"
 #include "game/ingame_menu.h"
 #include "game/mario.h"
+#include "game/mario_misc.h"
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/game_init.h"
@@ -65,6 +66,14 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
 bool gN64AutoplayMenus = TRUE;
 #else
 bool gN64AutoplayMenus = FALSE;
+#endif
+
+/* whether the game's clock of thirtieths counts frames (n64/src/stubs.c's clock_elapsed_ticks): one console's
+ * tests, whose sums compare builds (state_sum). The linked consoles' keep the real one, as a game. */
+#ifdef N64_AUTOPLAY_LINKED
+bool gN64AutoplayFrameClock = FALSE;
+#else
+bool gN64AutoplayFrameClock = TRUE;
 #endif
 
 static const struct { u32 until; u16 button; s8 x, y; } sScript[] = {
@@ -2341,8 +2350,57 @@ static void stall(void) {
 }
 #endif
 
+#ifndef N64_AUTOPLAY_LINKED
+/* p's words summed. One that reads as an address in the console's memory counts as 1: addresses move from one
+ * build to the next. */
+static u32 sum_words(u32 sum, const void *p, u32 size) {
+    const u32 *words = p;
+    for (u32 i = 0; i < size / 4; i++) { sum = sum * 31 + (words[i] - 0x80000000 < 0x800000 ? 1 : words[i]); }
+    return sum;
+}
+
+/* p's words summed whatever their order: an object's, whose members a build may order its own way
+ * (include/types.h). */
+static u32 sum_words_any_order(const void *p, u32 size) {
+    const u32 *words = p;
+    u32 sum = 0;
+    for (u32 i = 0; i < size / 4; i++) {
+        u32 word = words[i] - 0x80000000 < 0x800000 ? 1 : words[i];
+        word ^= word >> 15;
+        word *= 0x2C1B3C6D;
+        sum += word ^ word >> 12;
+    }
+    return sum;
+}
+
+/* The game's state as a sum, logged every 300 frames beside the picture's (display_and_vsync,
+ * src/game/game_init.c): a change to the drawing alone may change the picture's, not this one. The random
+ * seed, the Marios (their bodies as drawn too, which the game reads back), the camera and each object, whole:
+ * its fields, and its graph node's, where the place its sounds are heard from is. Then every frame's since the
+ * start, without the objects: a frame that differed shows in each of those after it. */
+static void state_sum(void) {
+    extern u16 gRandomSeed16; /* src/engine/behavior_script.c */
+    static u32 sFrames;
+    u32 sum = sum_words(gRandomSeed16, gMarioStates, sizeof(struct MarioState) * MAX_PLAYERS);
+    sum = sum_words(sum, gBodyStates, sizeof(gBodyStates));
+    sum = sum_words(sum, &gLakituState, sizeof(gLakituState));
+    sFrames = sFrames * 31 + sum;
+    if (gGlobalTimer % 300 != 1) { return; }
+    for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+        struct ObjectNode *h = &gObjectLists[list];
+        for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            sum = sum * 31 + sum_words_any_order(n, sizeof(struct Object));
+        }
+    }
+    printf("autoplay: frame %u: state sum %08x, every frame's %08x\n", gGlobalTimer - 1, sum, sFrames);
+}
+#endif
+
 void n64_autoplay(OSContPad *pad) {
     timers_check();
+#ifndef N64_AUTOPLAY_LINKED
+    state_sum();
+#endif
 #ifdef N64_AUTOPLAY_STALL
     stall();
 #endif

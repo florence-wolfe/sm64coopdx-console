@@ -492,6 +492,33 @@ void geo_clear_interp_data() {
 }
 #endif
 
+#ifdef TARGET_N64
+// Each kind of node's processor a function of its own on the console, as in vanilla: inlined into
+// geo_process_node_and_siblings, they gave every level of the walk a 288-byte stack frame and 17 registers to save
+// and load, and made one 7.7 KB function of the code that the linker script keeps side by side (n64/sm64.ld).
+static NOINLINE void geo_process_master_list(struct GraphNodeMasterList *node);
+static NOINLINE void geo_process_ortho_projection(struct GraphNodeOrthoProjection *node);
+static NOINLINE void geo_process_perspective(struct GraphNodePerspective *node);
+static NOINLINE void geo_process_level_of_detail(struct GraphNodeLevelOfDetail *node);
+static NOINLINE void geo_process_switch(struct GraphNodeSwitchCase *node);
+static NOINLINE void geo_process_camera(struct GraphNodeCamera *node);
+static NOINLINE void geo_process_translation_rotation(struct GraphNodeTranslationRotation *node);
+static NOINLINE void geo_process_translation(struct GraphNodeTranslation *node);
+static NOINLINE void geo_process_rotation(struct GraphNodeRotation *node);
+static NOINLINE void geo_process_scale(struct GraphNodeScale *node);
+static NOINLINE void geo_process_scale_xyz(struct GraphNodeScaleXYZ *node);
+static NOINLINE void geo_process_billboard(struct GraphNodeBillboard *node);
+static NOINLINE void geo_process_display_list(struct GraphNodeDisplayList *node);
+static NOINLINE void geo_process_generated_list(struct GraphNodeGenerated *node);
+static NOINLINE void geo_process_background(struct GraphNodeBackground *node);
+static NOINLINE void geo_process_animated_part(struct GraphNodeAnimatedPart *node);
+static NOINLINE void geo_process_shadow(struct GraphNodeShadow *node);
+static NOINLINE void geo_process_object(struct Object *node);
+static NOINLINE void geo_process_object_parent(struct GraphNodeObjectParent *node);
+NOINLINE void geo_process_held_object(struct GraphNodeHeldObject *node);
+static NOINLINE void geo_process_bone(struct GraphNodeBone *node);
+#endif
+
 /**
  * Increments the matrix stack index and sets the matrixs at the new index.
  */
@@ -546,6 +573,11 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
 #ifdef F3DEX_GBI_2
     Mtx lMtx;
     guLookAtReflect(&lMtx, &lookAt, 0, 0, 0, /* eye */ 0, 0, 1, /* at */ 1, 0, 0 /* up */);
+#ifdef TARGET_N64
+    // loaded here, once for the lists drawn below: it is the same each time, and with every list appended and
+    // object held (as off the console) the RSP loaded it hundreds of times a frame before the first was drawn
+    gSPLookAt(gDisplayListHead++, &lookAt);
+#endif
 #endif
 
     if (enableZBuffer != 0) {
@@ -606,7 +638,7 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
  */
 static void geo_append_display_list(void *displayList, s16 layer) {
 
-#ifdef F3DEX_GBI_2
+#if defined(F3DEX_GBI_2) && !defined(TARGET_N64) // the console's: geo_process_master_list_sub
     gSPLookAt(gDisplayListHead++, &lookAt);
 #endif
     if (gCurGraphNodeMasterList != 0) {
@@ -1884,7 +1916,7 @@ void geo_process_held_object(struct GraphNodeHeldObject *node) {
     // Sanity check our stack index, If we above or equal to our stack size. Return to prevent OOB\.
     if ((gMatStackIndex + 1) >= MATRIX_STACK_SIZE) { LOG_ERROR("Preventing attempt to exceed the maximum size %i for our matrix stack with size of %i.", MATRIX_STACK_SIZE - 1, gMatStackIndex); return; }
 
-#ifdef F3DEX_GBI_2
+#if defined(F3DEX_GBI_2) && !defined(TARGET_N64) // the console's: geo_process_master_list_sub
     gSPLookAt(gDisplayListHead++, &lookAt);
 #endif
 
@@ -2210,6 +2242,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
 #endif
         } else {
             if (curGraphNode && curGraphNode->type == GRAPH_NODE_TYPE_OBJECT) {
+#ifdef TARGET_N64 // written only when set: most aren't, and the write has the cache line written back to memory
+                if (((struct GraphNodeObject *) curGraphNode)->throwMatrix != NULL)
+#endif
                 ((struct GraphNodeObject *) curGraphNode)->throwMatrix = NULL;
             }
         }
