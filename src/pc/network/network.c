@@ -256,6 +256,44 @@ bool network_allow_unknown_local_index(enum PacketType packetType) {
         || (packetType == PACKET_PONG);
 }
 
+// whether a player can receive the packet: in its level and area, if the packet needs it
+static bool network_player_can_receive(u8 localIndex, struct Packet* p) {
+    struct NetworkPlayer* np = &gNetworkPlayers[localIndex];
+    if (p->levelAreaMustMatch) {
+        if (p->courseNum != np->currCourseNum) { return false; }
+        if (p->actNum    != np->currActNum)    { return false; }
+        if (p->levelNum  != np->currLevelNum)  { return false; }
+        if (p->areaIndex != np->currAreaIndex) { return false; }
+    } else if (p->levelMustMatch) {
+        if (p->courseNum != np->currCourseNum) { return false; }
+        if (p->actNum    != np->currActNum)    { return false; }
+        if (p->levelNum  != np->currLevelNum)  { return false; }
+    }
+    return true;
+}
+
+// rate limit packets: true if this one to the player is too many
+static bool network_rate_limited(u8 localIndex) {
+    bool tooManyPackets = false;
+    s32 maxPacketsPerSecond = (gNetworkType == NT_SERVER) ? (MAX_PACKETS_PER_SECOND_PER_PLAYER * (u16)network_player_connected_count()) : MAX_PACKETS_PER_SECOND_PER_PLAYER;
+    static s32 sPacketsPerSecond[MAX_PLAYERS] = { 0 };
+    static f32 sPacketsPerSecondTime[MAX_PLAYERS] = { 0 };
+    f32 currentTime = clock_elapsed();
+    if ((currentTime - sPacketsPerSecondTime[localIndex]) > 0) {
+        if (sPacketsPerSecond[localIndex] > maxPacketsPerSecond) {
+            LOG_ERROR("Too many packets sent to localIndex %d! Attempted %d. Connected count %d.", localIndex, sPacketsPerSecond[localIndex], network_player_connected_count());
+        }
+        sPacketsPerSecondTime[localIndex] = currentTime;
+        sPacketsPerSecond[localIndex] = 1;
+    } else {
+        sPacketsPerSecond[localIndex]++;
+        if (sPacketsPerSecond[localIndex] > maxPacketsPerSecond) {
+            tooManyPackets = true;
+        }
+    }
+    return tooManyPackets;
+}
+
 void network_send_to(u8 localIndex, struct Packet* p) {
     if (p == NULL) {
         LOG_ERROR("no data to send");
@@ -292,18 +330,8 @@ void network_send_to(u8 localIndex, struct Packet* p) {
             LOG_ERROR("Could not get network player %u", localIndex);
             return;
         }
-        struct NetworkPlayer* np = &gNetworkPlayers[localIndex];
         // don't send a packet to a player that can't receive it
-        if (p->levelAreaMustMatch) {
-            if (p->courseNum != np->currCourseNum) { return; }
-            if (p->actNum    != np->currActNum)    { return; }
-            if (p->levelNum  != np->currLevelNum)  { return; }
-            if (p->areaIndex != np->currAreaIndex) { return; }
-        } else if (p->levelMustMatch) {
-            if (p->courseNum != np->currCourseNum) { return; }
-            if (p->actNum    != np->currActNum)    { return; }
-            if (p->levelNum  != np->currLevelNum)  { return; }
-        }
+        if (!network_player_can_receive(localIndex, p)) { return; }
     }
 
     // set the flags again
@@ -331,23 +359,7 @@ void network_send_to(u8 localIndex, struct Packet* p) {
     SOFT_ASSERT(p->dataLength < PACKET_LENGTH);
 
     // rate limit packets
-    bool tooManyPackets = false;
-    s32 maxPacketsPerSecond = (gNetworkType == NT_SERVER) ? (MAX_PACKETS_PER_SECOND_PER_PLAYER * (u16)network_player_connected_count()) : MAX_PACKETS_PER_SECOND_PER_PLAYER;
-    static s32 sPacketsPerSecond[MAX_PLAYERS] = { 0 };
-    static f32 sPacketsPerSecondTime[MAX_PLAYERS] = { 0 };
-    f32 currentTime = clock_elapsed();
-    if ((currentTime - sPacketsPerSecondTime[localIndex]) > 0) {
-        if (sPacketsPerSecond[localIndex] > maxPacketsPerSecond) {
-            LOG_ERROR("Too many packets sent to localIndex %d! Attempted %d. Connected count %d.", localIndex, sPacketsPerSecond[localIndex], network_player_connected_count());
-        }
-        sPacketsPerSecondTime[localIndex] = currentTime;
-        sPacketsPerSecond[localIndex] = 1;
-    } else {
-        sPacketsPerSecond[localIndex]++;
-        if (sPacketsPerSecond[localIndex] > maxPacketsPerSecond) {
-            tooManyPackets = true;
-        }
-    }
+    bool tooManyPackets = network_rate_limited(localIndex);
 
     // send
     if (!tooManyPackets) {
@@ -372,6 +384,59 @@ void network_send_to(u8 localIndex, struct Packet* p) {
         gNetworkPlayers[localIndex].lastSent = clock_elapsed();
     }
 }
+
+#ifdef TARGET_N64
+bool n64_net_send_many(const u8* localIndices, u8 count, const u8* data, u16 dataLength); // n64/src/net.c
+
+// The console's: a host's packet for several of its players (its own broadcasts, and each it passes on), made and
+// sent to its computer once, which sends each player its copy (n64/src/net.c's n64_net_send_many); coopdx made and
+// sent each player's copy, a host's network the more of its frame the more players. Each player's part is still
+// network_send_to's: whether it can receive it, its reliable copy remembered, its rate. Every copy's destination
+// is the broadcast's, which only a host reads, so the copies are the same bytes.
+void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count) {
+    u8 to[MAX_PLAYERS], n = 0;
+    for (u8 k = 0; k < count; k++) {
+        if (network_player_can_receive(localIndices[k], p)) { to[n++] = localIndices[k]; }
+    }
+    if (n < 2 || gNetworkType != NT_SERVER || p->error || gNetworkSystem == NULL || p->keepSendingAfterDisconnect) {
+        for (u8 k = 0; k < n; k++) {
+            p->localIndex = to[k];
+            p->sent = false;
+            network_send_to(to[k], p);
+        }
+        return;
+    }
+
+    packet_set_destination(p, PACKET_DESTINATION_BROADCAST);
+    packet_set_flags(p);
+    if (p->orderedGroupId != 0 && !p->sent) {
+        packet_set_ordered_data(p);
+    }
+    u8 sendTo[MAX_PLAYERS], m = 0;
+    for (u8 k = 0; k < n; k++) {
+        p->localIndex = to[k];
+        p->sent = false;
+        network_remember_reliable(p);
+        if (!network_rate_limited(to[k])) { sendTo[m++] = to[k]; }
+    }
+    u32 hash = packet_hash(p);
+    memcpy(&p->buffer[p->dataLength], &hash, sizeof(u32));
+    SOFT_ASSERT(p->dataLength < PACKET_LENGTH);
+
+    u8* buffer = NULL;
+    u32 len = 0;
+    packet_compress(p, &buffer, &len);
+    if (m > 0 && !n64_net_send_many(sendTo, m, buffer, len)) {
+        for (u8 k = 0; k < m; k++) { gNetworkSystem->send(sendTo[k], p->addr, buffer, len); }
+    }
+    p->sent = true;
+
+    network_remember_debug_packet(p->packetType, true);
+
+    f32 now = clock_elapsed();
+    for (u8 k = 0; k < n; k++) { gNetworkPlayers[to[k]].lastSent = now; }
+}
+#endif
 
 void network_send(struct Packet* p) {
     if (p == NULL) {
@@ -398,21 +463,20 @@ void network_send(struct Packet* p) {
         }
     }
 
+#ifdef TARGET_N64
+    u8 to[MAX_PLAYERS], count = 0;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        if (gNetworkPlayers[i].connected) { to[count++] = i; }
+    }
+    network_send_to_many(p, to, count);
+    return;
+#endif
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
         struct NetworkPlayer* np = &gNetworkPlayers[i];
         if (!np->connected) { continue; }
 
         // don't send a packet to a player that can't receive it
-        if (p->levelAreaMustMatch) {
-            if (p->courseNum != np->currCourseNum) { continue; }
-            if (p->actNum    != np->currActNum)    { continue; }
-            if (p->levelNum  != np->currLevelNum)  { continue; }
-            if (p->areaIndex != np->currAreaIndex) { continue; }
-        } else if (p->levelMustMatch) {
-            if (p->courseNum != np->currCourseNum) { continue; }
-            if (p->actNum    != np->currActNum)    { continue; }
-            if (p->levelNum  != np->currLevelNum)  { continue; }
-        }
+        if (!network_player_can_receive(i, p)) { continue; }
 
         p->localIndex = i;
         p->sent = false;

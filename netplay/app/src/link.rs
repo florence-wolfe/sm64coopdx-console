@@ -9,8 +9,11 @@ use std::fmt;
 use std::time::Duration;
 
 pub const PEER_COMPUTER: u8 = 0xFE;
-/// The control messages' and the datagrams' version: the console's must be the same (its hello).
-pub const LINK_PROTOCOL: u32 = 1;
+/// A host's console's datagram for several of its guests at once: its first byte how many, then each one's
+/// peer number, then the datagram, which this app sends each of them (n64/src/net.c's n64_net_send_many).
+pub const PEER_MANY: u8 = 0xFD;
+/// The control messages' and the datagrams' version: the console's must be the same (its hello). 2: PEER_MANY.
+pub const LINK_PROTOCOL: u32 = 2;
 /// Control messages, by their first byte (n64/src/link.h's enum LinkControl).
 pub const HELLO: u8 = 1;
 pub const HOST: u8 = 2;

@@ -38,7 +38,8 @@ RING = 0x4000
 HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
 PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
-LINK_PROTOCOL = 1
+PEER_MANY = 0xFD  # a host's datagram for several peers: how many, their peers, the datagram
+LINK_PROTOCOL = 2
 LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM = 1, 2, 3, 4, 5, 6
 ROOM_CODE = b"K7QX-2M4P"
 CHUNK = 0x800  # bytes a debugger request reads or writes
@@ -294,12 +295,16 @@ def main():
                         host.to_console.append(gone(k))
                         src.to_console.append(gone(0))
                 for peer, d in sent if not src.vanished else []:
+                    peers = [peer]
+                    if src is host and peer == PEER_MANY:  # each of the peers it names gets the datagram
+                        peers, d = list(d[1:1 + d[0]]), d[1 + d[0]:]
                     if not hash_ok(d):
                         print(f"relay: {now_s(start)} {src.name}: bad hash, {len(d)} bytes to peer {peer}: "
                               f"{d[:16].hex()}", flush=True)
                     if src is host:  # to the peer it names; the host is the others' peer 0
-                        if 1 <= peer <= len(joins) and not joins[peer - 1].vanished:
-                            send(joins[peer - 1], 0, d)
+                        for peer in peers:
+                            if 1 <= peer <= len(joins) and not joins[peer - 1].vanished:
+                                send(joins[peer - 1], 0, d)
                     elif not host.vanished:  # to the host, as from this console's peer number
                         send(host, k, d)
                     c = counts[src.name]

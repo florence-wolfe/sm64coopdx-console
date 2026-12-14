@@ -245,6 +245,20 @@ void packet_receive(struct Packet* p) {
     // broadcast packet
     if (p->requestBroadcast) {
         if (gNetworkType == NT_SERVER && gNetworkSystem->requireServerBroadcast) {
+#ifdef TARGET_N64
+            // the console's: one copy for every other player, sent once (network.c's network_send_to_many)
+            void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count);
+            u8 to[MAX_PLAYERS], count = 0;
+            for (s32 i = 1; i < MAX_PLAYERS; i++) {
+                if (gNetworkPlayers[i].connected && i != p->localIndex) { to[count++] = i; }
+            }
+            if (count != 0) {
+                struct Packet p2 = { 0 };
+                packet_duplicate(p, &p2);
+                network_send_to_many(&p2, to, count);
+            }
+            return;
+#endif
             for (s32 i = 1; i < MAX_PLAYERS; i++) {
                 if (!gNetworkPlayers[i].connected) { continue; }
                 if (i == p->localIndex) { continue; }

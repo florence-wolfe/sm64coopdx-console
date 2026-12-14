@@ -628,7 +628,9 @@ show on both consoles; an object's owner
 (the nearer player's console) runs it and the other follows its packets, and its death reaches the other
 (`N64_AUTOPLAY_DO=goomba`). With three, as with coopdx's sockets, the clients send only to the host, which
 passes on what's for the others; the link gives each datagram a peer, the host's computer numbering its
-guests. Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
+guests. A host's packet for several players (its own broadcasts, and each it passes on) goes to its computer once,
+for those peers (`LINK_PEER_MANY`), which sends each its copy: coopdx made and sent a copy a player, 12-14 a frame
+for a host of five in Ares, now 4-5 (its network 0.5-0.9 ms less a frame). Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
 0.1-0.25 ms more logic a frame).
 
 `MAX_PLAYERS` is 4, tested with three consoles at most: four Ares instances don't run near real time on a

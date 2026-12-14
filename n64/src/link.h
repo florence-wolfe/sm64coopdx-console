@@ -13,9 +13,12 @@
 
 #define LINK_PEER_NONE 0xFF
 #define LINK_PEER_COMPUTER 0xFE
+/* A host's console's datagram for several of its peers at once (n64/src/net.c's n64_net_send_many): its first
+ * byte how many, then each one's peer, then the datagram, which the computer sends each of them. */
+#define LINK_PEER_MANY 0xFD
 /* The control messages' and the datagrams' version: the computer's must be the same
- * (netplay/app/src/console.rs). */
-#define LINK_PROTOCOL 1
+ * (netplay/app/src/console.rs). 2: LINK_PEER_MANY. */
+#define LINK_PROTOCOL 2
 enum LinkControl {
     LINK_HELLO = 1,     /* console to computer, every second: LINK_PROTOCOL (4 bytes) */
     LINK_HOST = 2,      /* computer to console: host a game, as the player named by the rest (up to 31 bytes) */

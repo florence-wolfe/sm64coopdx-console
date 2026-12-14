@@ -91,6 +91,25 @@ static int ns_send(u8 localIndex, void *addr, u8 *data, u16 dataLength) {
     return 0;
 }
 
+/* A host's datagram for several of its players at once (src/pc/network/network.c's network_send_to_many), its
+ * computer sending each its copy (LINK_PEER_MANY: how many, their peers, the datagram). False, and nothing sent,
+ * if one isn't a client with a peer. */
+bool n64_net_send_many(const u8 *localIndices, u8 count, const u8 *data, u16 dataLength) {
+    static u8 sMany[1 + MAX_PLAYERS + PACKET_LENGTH + sizeof(u32)];
+    if (gNetworkType != NT_SERVER || count > MAX_PLAYERS || 1 + count + dataLength > sizeof(sMany)) { return false; }
+    sMany[0] = count;
+    for (u8 k = 0; k < count; k++) {
+        u8 i = localIndices[k];
+        if (i == 0 || i >= MAX_PLAYERS || gNetworkPlayers[i].type != NPT_CLIENT || sPeers[i] == LINK_PEER_NONE) {
+            return false;
+        }
+        sMany[1 + k] = sPeers[i];
+    }
+    memcpy(sMany + 1 + count, data, dataLength);
+    if (!link_send(LINK_PEER_MANY, sMany, 1 + count + dataLength)) { gN64NetDropped++; }
+    return true;
+}
+
 struct NetworkSystem gNetworkSystemSocket = {
     .initialize = ns_initialize,
     .get_id = ns_get_id,

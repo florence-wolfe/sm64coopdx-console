@@ -10,7 +10,7 @@
 //! (LINK_PEER_GONE): on a host, that player leaves the game; on a guest, the game ends.
 
 use crate::direct::{Met, Public};
-use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, role_message, room_message};
+use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, role_message, room_message};
 use crate::net::Net;
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
@@ -212,6 +212,15 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
             if peer == PEER_COMPUTER {
                 continue; // its hellos
             }
+            if peer == PEER_MANY {
+                // the host's console's for several guests: each gets its copy
+                for (number, datagram) in many(&datagram) {
+                    if let Some(c) = connections.iter().find(|c| c.number == number && c.connected()) {
+                        net.send_to(encode(c.session, &Peer::Data { datagram: datagram.to_vec() }), c.address.unwrap());
+                    }
+                }
+                continue;
+            }
             if let Some(c) = connections.iter().find(|c| c.number == peer && c.connected()) {
                 net.send_to(encode(c.session, &Peer::Data { datagram }), c.address.unwrap());
             }
@@ -341,5 +350,33 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 )));
             }
         }
+    }
+}
+
+/// A PEER_MANY datagram's guests and the datagram each gets: its first byte how many, then each one's peer
+/// number, then the datagram. Nothing for one too short for what it says.
+fn many(data: &[u8]) -> Vec<(u8, &[u8])> {
+    let Some((&count, rest)) = data.split_first() else { return Vec::new() };
+    let count = count as usize;
+    if rest.len() < count {
+        return Vec::new();
+    }
+    let (numbers, datagram) = rest.split_at(count);
+    numbers.iter().map(|&number| (number, datagram)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::many;
+
+    #[test]
+    fn many_gives_each_guest_the_datagram() {
+        assert_eq!(many(&[2, 3, 5, 0xAA, 0xBB]), vec![(3, &[0xAA, 0xBB][..]), (5, &[0xAA, 0xBB][..])]);
+    }
+
+    #[test]
+    fn many_too_short_is_none() {
+        assert!(many(&[]).is_empty());
+        assert!(many(&[3, 1, 2]).is_empty());
     }
 }
