@@ -194,6 +194,30 @@ void djui_gfx_render_texture_font_end(void) {
     image_end();
 }
 
+static void glyph_rect(f32 x, f32 y, f32 w, f32 h, s32 step, u32 s0, u32 t0);
+
+/* djui_hud_print_text's glyphs (src/pc/djui/djui_hud_utils.c), from n64_djui_pen_begin to n64_djui_pen_end: each
+ * a texture rectangle with its top left at the pen, `unit` pixels a unit, not a quad that matrices move and
+ * scale. Those took a mod's HUD of a few lines 2 ms of a frame. The atlases' fonts only (point sampled). */
+static struct { bool on; f32 x, y, unit; } sPen;
+
+void n64_djui_pen_begin(f32 unit) {
+    sPen.on = true;
+    sPen.unit = unit;
+    gDPSetTexturePersp(gDisplayListHead++, G_TP_NONE);
+}
+
+void n64_djui_pen_move(f32 x, f32 y) {
+    sPen.x = x;
+    sPen.y = y;
+}
+
+/* after the font's render_end, its pipe sync */
+void n64_djui_pen_end(void) {
+    sPen.on = false;
+    gDPSetTexturePersp(gDisplayListHead++, G_TP_PERSP);
+}
+
 /* Fonts drawn a tile of an atlas at a time: the console's 4-bit intensity atlases. */
 void djui_gfx_render_texture_tile_font_begin(void) {
     image_begin(false, true);
@@ -203,6 +227,10 @@ void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNU
                                        u32 tileY, u32 tileW, u32 tileH) {
     if (texture == NULL || tileW == 0 || tileH == 0) { return; }
     load_tile(texture, w, h, G_IM_FMT_I, G_IM_SIZ_4b, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
+    if (sPen.on) {
+        glyph_rect(sPen.x, sPen.y, sPen.unit * tileW / tileH, sPen.unit, tileH * 1024 / sPen.unit, tileX, tileY);
+        return;
+    }
     tile_quad((f32) tileW / tileH, tileX, tileY, tileW, tileH);
 }
 

@@ -581,6 +581,68 @@ static void fill_dl_translation_matrix(Mtx *matrix, f32 x, f32 y, f32 z) {
     guTranslate(matrix, x, y, z);
     n64_mtx_fixed_into(matrix + 1, matrix->m);
 }
+
+void n64_djui_pen_begin(f32 unit); // n64/src/djui_gfx.c
+void n64_djui_pen_move(f32 x, f32 y);
+void n64_djui_pen_end(void);
+
+// Text neither turned, aligned nor interpolated, in an atlas's font at one scale: a texture rectangle a glyph at
+// its place (n64/src/djui_gfx.c's pen), without the matrices that move and scale each glyph's quad. False for
+// any other, which djui_hud_print_text_internal draws.
+static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scaleX, f32 scaleY, struct InterpHud *interp) {
+    const struct DjuiFont* font = djui_hud_get_text_font();
+    if (interp != NULL || scaleX != scaleY || font->render_begin != djui_gfx_render_texture_tile_font_begin
+        || sHudUtilsState.rotation.degrees.prev != 0 || sHudUtilsState.rotation.degrees.curr != 0
+        || sHudUtilsState.textAlignment.h.curr != 0 || sHudUtilsState.textAlignment.v.curr != 0) {
+        return false;
+    }
+    gDjuiHudUtilsZ += 0.001f;
+    if (font->textBeginDisplayList != NULL) {
+        gSPDisplayList(gDisplayListHead++, font->textBeginDisplayList);
+    }
+
+    // the first glyph's top left, in pixels from the screen's top left, and a unit's pixels
+    f32 left = x + (font->xOffset * scaleX);
+    f32 top = y + (font->yOffset * scaleY);
+    djui_hud_position_translate(&left, &top);
+    top = SCREEN_HEIGHT - top;
+    f32 unit = font->defaultFontScale * scaleY;
+    djui_hud_size_translate(&unit);
+
+    char* c = (char*)message;
+    const char *end = message + strlen(message);
+    f32 lineWidth = 0;
+    gDPSetPrimColor(gDisplayListHead++, 0, 0,
+        sHudUtilsState.textColor.r,
+        sHudUtilsState.textColor.g,
+        sHudUtilsState.textColor.b,
+        sHudUtilsState.textColor.a
+    );
+    font->render_begin();
+    n64_djui_pen_begin(unit);
+    while (*c != '\0') {
+        struct DjuiColor parsedColor;
+        if (djui_text_parse_color(c, end, false, &sHudUtilsState.textColor, &c, &parsedColor)) {
+            gDPSetPrimColor(gDisplayListHead++, 0, 0, parsedColor.r, parsedColor.g, parsedColor.b, parsedColor.a);
+            continue;
+        }
+        if (*c == '\n') {
+            lineWidth = 0;
+            top += font->lineHeight * unit;
+        } else if (*c == '\t') {
+            f32 tabWidth = 4 * font->char_width(" ");
+            lineWidth += tabWidth - fmodf(lineWidth, tabWidth);
+        } else if (djui_text_is_printable(c)) {
+            n64_djui_pen_move(left + lineWidth * unit, top);
+            font->render_char(c);
+            lineWidth += font->char_width(c);
+        }
+        c = djui_unicode_next_char(c);
+    }
+    font->render_end();
+    n64_djui_pen_end();
+    return true;
+}
 #else
 static Mtx *allocate_dl_translation_matrix() {
     Mtx *matrix = (Mtx *) alloc_display_list(sizeof(Mtx));
@@ -596,6 +658,9 @@ static void fill_dl_translation_matrix(Mtx *matrix, f32 x, f32 y, f32 z) {
 
 static void djui_hud_print_text_internal(const char* message, f32 x, f32 y, f32 scaleX, f32 scaleY, struct InterpHud *interp) {
     if (message == NULL) { return; }
+#ifdef TARGET_N64
+    if (djui_hud_print_text_pen(message, x, y, scaleX, scaleY, interp)) { return; }
+#endif
     gDjuiHudUtilsZ += 0.001f;
 
     const struct DjuiFont* font = djui_hud_get_text_font();
