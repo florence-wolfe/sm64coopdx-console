@@ -331,7 +331,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `HOOK_UPDATE`, where PC coopdx's code the console doesn't build does), and nametags' and collision's none
   yet. Which mods are on is a bit each in `gBuiltinModsEnabled`. As a Lua mod has gGlobalSyncTable,
   network_send and mod_storage, a built-in mod can have values the host shares (its players' copies are the
-  host's, sent when they change and to anyone joining, `PACKET_N64_MOD`), messages to the host's copy, and
+  host's, sent when they change and to anyone joining, `PACKET_N64_MOD`, numbered: reliable packets aren't
+  ordered, and an older one sent again after a loss is dropped), messages to the host's copy, and
   storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
   written by the 8-byte block, only those that changed, and all of them the first time). A mod's `keep` is
   called each frame whether the mod is on or off, and the host takes its messages then too, for what a mod

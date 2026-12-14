@@ -42,14 +42,21 @@ bool n64_mod_enabled(const struct BuiltinMod *mod) {
 
 static u8 *sSentShared[32]; /* what the host sent last */
 static u32 sSharedSent;     /* a bit each: sent since the last join or enabling */
+/* Each mod's sends of its values, numbered: reliable packets aren't ordered, and one sent again (lost the first
+ * time) can come after a newer one, which took a player's values back (HORSE's run back before its start, its
+ * watchers out to the castle). The host's last number, and a player's last taken, in this game (sSharedTaken). */
+static u16 sSharedNumber[32];
+static u32 sSharedTaken;
 
 static void send_shared(u8 i) {
     const struct BuiltinMod *mod = gBuiltinMods[i];
     struct Packet p = { 0 };
     u8 kind = MOD_SHARED;
+    u16 number = ++sSharedNumber[i];
     packet_init(&p, PACKET_N64_MOD, true, PLMT_NONE);
     packet_write(&p, &kind, sizeof(u8));
     packet_write(&p, &i, sizeof(u8));
+    packet_write(&p, &number, sizeof(u16));
     packet_write(&p, (u16 *) &mod->sharedSize, sizeof(u16));
     packet_write(&p, mod->shared, mod->sharedSize);
     network_send(&p);
@@ -67,6 +74,7 @@ void n64_mods_update(void) {
         if (gBuiltinMods[i]->keep != NULL) { gBuiltinMods[i]->keep(); }
     }
     smlua_call_event_hooks(HOOK_UPDATE);
+    if (gNetworkType != NT_CLIENT) { sSharedTaken = 0; } /* a game joined next numbers its own */
     if (gNetworkType != NT_SERVER) { return; }
     u32 connected = 0;
     for (u8 i = 0; i < MAX_PLAYERS; i++) {
@@ -111,14 +119,18 @@ void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 le
 void network_receive_n64_mod(struct Packet *p) {
     static u8 sData[MOD_MESSAGE_MAX];
     u8 kind, i;
-    u16 length;
+    u16 length, number = 0;
     packet_read(p, &kind, sizeof(u8));
     packet_read(p, &i, sizeof(u8));
+    if (kind == MOD_SHARED) { packet_read(p, &number, sizeof(u16)); }
     packet_read(p, &length, sizeof(u16));
     if (i >= gBuiltinModCount || length > MOD_MESSAGE_MAX) { return; }
     const struct BuiltinMod *mod = gBuiltinMods[i];
     packet_read(p, sData, length);
     if (kind == MOD_SHARED && gNetworkType == NT_CLIENT && length == mod->sharedSize) {
+        if (((sSharedTaken >> i) & 1) && (s16) (number - sSharedNumber[i]) <= 0) { return; } /* older */
+        sSharedNumber[i] = number;
+        sSharedTaken |= 1u << i;
         memcpy(mod->shared, sData, length);
     } else if (kind == MOD_TO_HOST && gNetworkType == NT_SERVER && mod->on_message != NULL
                && (((gBuiltinModsEnabled >> i) & 1) || mod->keep != NULL) && p->localIndex < MAX_PLAYERS) {
