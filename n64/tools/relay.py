@@ -17,7 +17,7 @@ A bad network, for tests, from the environment: RELAY_LOSS (a fraction of the co
 RELAY_DELAY_MS and RELAY_JITTER_MS (each held that long, give or take the jitter, so they may arrive out of
 order), RELAY_SEED (the random choices'; 1 by default). The computer's own messages come through as they
 are. An Ares that closes is gone for the others, as a player's app tells them when its player quits
-(netplay/app's LINK_PEER_GONE), and the rest carry on. RELAY_LATE (NAME=SECONDS, comma separated: join2=105)
+(netplay/app's LINK_PEER_GONE), and the rest carry on. RELAY_LATE (NAME=SECONDS, comma separated: join2=70)
 has a console told to join only that long after the relay starts, a player joining a game under way; till
 then it's in a game of its own."""
 import collections

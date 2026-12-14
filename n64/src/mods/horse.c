@@ -6,8 +6,11 @@
  * its own, in file A's place in memory only (120 stars, every cap switch pressed, every door open: no course
  * intros nor most dialogs), dropped when the room is back in the menus. The game is the host's: it keeps the turns (its shared values), the setter's pick and
  * each run's result come to it as messages. A run goes straight into the star's act (no act selector) and
- * is timed from when the course has loaded to the star's grab; another star, a death or leaving the course
- * fails it. Everyone sees the setter's pick panel, and watches the runs: a run's course loads fresh for it (its
+ * is timed from when the course has loaded to the star's grab, or to Mario's landing with it (the host's
+ * setup's timer stop, Usamune ROM's: GrabX, Grab or XCam); another star, a death or leaving the course fails
+ * it. A star can be picked with retries: a runner who misses it (fails, or is slower than the setter) runs it
+ * again, that many times, before the letter; and with DATA, its course's cannons and the caps' switches set
+ * for its runs. Everyone sees the setter's pick panel, and watches the runs: a run's course loads fresh for it (its
  * star a new one), so once it's empty everyone goes into it at once, the others hidden, out of the objects'
  * way, their cameras on the runner, and everyone comes out together once the star's dance (or the runner's
  * death) is over; between runs everyone's in the castle and its grounds. The players' letters are in the
@@ -22,6 +25,7 @@
 #include "engine/surface_collision.h"
 #include "game/area.h"
 #include "game/camera.h"
+#include "game/hardcoded.h"
 #include "game/interaction.h"
 #include "game/mario.h"
 #include "game/moving_texture.h"
@@ -32,8 +36,10 @@
 #include "game/level_update.h"
 #include "game/ingame_menu.h"
 #include "game/print.h"
+#include "game/rumble_init.h"
 #include "game/save_file.h"
 #include "game/segment2.h"
+#include "game/sound_init.h"
 #include "menu/file_select.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_hud_utils.h"
@@ -49,11 +55,17 @@
 #define OVER_FRAMES 90      /* the winner's message (three seconds), before the room goes back to the menus */
 #define MESSAGE_FRAMES 120  /* a run's result's message */
 
-enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, MSG_AREA, MSG_VOTE, MSG_PAUSE };
+enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, MSG_AREA, MSG_VOTE, MSG_PAUSE,
+               MSG_GRAB };
 #define TIME_FRAMES 15 /* how often a runner sends its time, for the others' timers */
+#define RETRIES_MAX 9
 
-static char sStorage[WORD_MAX] = "MARIO"; /* the host's word, on its EEPROM */
-static struct HorseShared sShared;        /* the host's, for everyone */
+/* the host's setup, on its EEPROM: its word, and when a run's time stops (enum HorseTimerStop) */
+static struct {
+    char word[WORD_MAX];
+    u8 timerStop;
+} sStorage = { "MARIO", TIMER_GRABX };
+static struct HorseShared sShared; /* the host's, for everyone */
 
 extern u8 *gOverrideEeprom;           /* the save in use when it isn't the console's own (n64/src/net.c) */
 extern struct SaveBuffer gSaveBuffer; /* src/game/save_file.c */
@@ -178,19 +190,25 @@ static u8 default_setting(u8 course) {
     return i >= 0 ? sCourseSettings[i].initial : 0;
 }
 
-/* The run's setting, before a warp into its course: returns the area to go into. Bowser's sub deletes itself
- * once the save has the Fire Sea's key or the upstairs door (bhv_bowsers_sub_loop), which HORSE's has. */
+/* The run's setting and its star's DATA, before a warp into its course: returns the area to go into. Bowser's
+ * sub deletes itself once the save has the Fire Sea's key or the upstairs door (bhv_bowsers_sub_loop), which
+ * HORSE's has. The DATA is set for each run, so what one run's runner opens or presses isn't the next's. */
 static s16 apply_setting(void) {
     extern struct SaveBuffer gSaveBuffer; /* src/game/save_file.c */
     u8 course = sShared.course, setting = sShared.setting;
+    u32 caps = SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP;
+    bool cannon = sShared.cannon == CANNON_OPEN || (sShared.cannon == CANNON_NORMAL && course <= COURSE_STAGES_MAX);
     if (course == COURSE_TTC) { gTTCSpeedSetting = setting; }
     if (course == COURSE_WDW) { gPaintingMarioYEntry = sWdwEntryHeights[setting]; }
-    if (course == COURSE_DDD) {
-        u32 sub = SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
-        for (u8 slot = 0; slot < 2; slot++) {
-            u32 *flags = &gSaveBuffer.files[gCurrSaveFileNum - 1][slot].flags;
-            *flags = setting == DDD_NO_SUB ? *flags | sub : *flags & ~sub;
+    for (u8 slot = 0; slot < 2; slot++) {
+        struct SaveFile *file = &gSaveBuffer.files[gCurrSaveFileNum - 1][slot];
+        if (course == COURSE_DDD) {
+            u32 sub = SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+            file->flags = setting == DDD_NO_SUB ? file->flags | sub : file->flags & ~sub;
         }
+        /* a course's cannon: the next byte's top bit (save_file_is_cannon_unlocked) */
+        file->courseStars[course] = cannon ? file->courseStars[course] | 0x80 : file->courseStars[course] & ~0x80;
+        file->flags = sShared.cap == CAP_OFF ? file->flags & ~caps : file->flags | caps;
     }
     return course == COURSE_THI && setting == THI_TINY ? 2 : 1;
 }
@@ -227,6 +245,9 @@ static u8 next_in(u8 globalIndex) {
 static void start_pick(u8 setter) {
     sShared.phase = PHASE_PICK;
     sShared.setter = is_in(setter) ? setter : next_in(setter);
+    sShared.pickRetries = 0; /* each pick's own, unlike the course and star, which stay where the last was */
+    sShared.pickCannon = CANNON_NORMAL;
+    sShared.pickCap = CAP_NORMAL;
     sShared.turn++;
 }
 
@@ -234,7 +255,9 @@ static void start_run(u8 runner) {
     sShared.phase = PHASE_RUN;
     sShared.stage = STAGE_WAIT;
     sShared.runner = runner;
+    sShared.retriesLeft = sShared.retries;
     sShared.runTiming = FALSE;
+    sShared.runStopped = FALSE;
     sShared.runTime = 0;
     sShared.runArea = sShared.runNode = 0;
     sShared.runPaused = FALSE;
@@ -262,6 +285,9 @@ static void start_vote(void) {
     sShared.act = star_act(star);
     sShared.setting = default_setting(course);
     sShared.then = 0;
+    sShared.retries = 0;
+    sShared.cannon = CANNON_NORMAL;
+    sShared.cap = CAP_NORMAL;
     sShared.accepts = sShared.vetoes = 0;
     sShared.turn++;
 }
@@ -290,17 +316,23 @@ static void game_over(void) {
 }
 
 /* A run's result, as its runner gets the star or fails: the letters and the round's best now, for its
- * message; the next turn once everyone's out of the course (host_next). */
+ * message; the next turn once everyone's out of the course (host_next). A run missed (the star not got, or
+ * slower than the setter's) with a retry left is run again instead: no letter, nor a time for the round. */
 static void host_result(bool ok, u16 time) {
     u8 r = sShared.runner;
+    bool missed = !ok || (!sShared.warmup && r != sShared.setter && time > sShared.setTime);
     sShared.results++;
     sShared.lastRunner = r;
     sShared.lastOk = ok;
     sShared.lastTime = time;
+    sShared.lastRetry = 0;
     sShared.runTiming = FALSE;
     sShared.runPaused = FALSE;
     sShared.runTime = time;
-    if (sShared.warmup) { /* no letters: its time, for who sets first */
+    if (missed && sShared.retriesLeft != 0 && is_in(r)) { /* in: not one who left */
+        sShared.retriesLeft--;
+        sShared.lastRetry = sShared.retries - sShared.retriesLeft;
+    } else if (sShared.warmup) { /* no letters: its time, for who sets first */
         sShared.warmTimes[r] = ok ? time : WARM_NONE;
         sShared.ran |= 1 << r;
     } else if (r == sShared.setter) {
@@ -326,6 +358,12 @@ static void host_next(void) {
     u8 r = sShared.runner;
     if (count_in() <= 1) {
         game_over();
+        return;
+    }
+    if (sShared.lastRetry != 0 && is_in(r)) { /* its retry: the run again, with the retries it has left */
+        u8 left = sShared.retriesLeft;
+        start_run(r);
+        sShared.retriesLeft = left;
         return;
     }
     if (sShared.warmup) { /* the warm-up's runs, in the players' order; then the fastest sets the first star */
@@ -426,13 +464,14 @@ static void host_update(void) {
  * its being done */
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     if (length < 2 || data[1] != sShared.turn) { return; } /* for a turn that's over */
-    /* a choice: course, star, act, setting and second star, each as its course has them */
-    s32 settingIndex = length == 7 ? course_setting(data[2]) : -1;
-    bool main = length == 7 && course_kind(data[2]) == KIND_MAIN;
-    bool star = length == 7 && data[2] >= COURSE_MIN && data[2] <= HORSE_COURSES && star_index(data[2], data[3]) >= 0
+    /* a choice: course, star, act, setting and second star, each as its course has them; its retries and DATA */
+    s32 settingIndex = length == 10 ? course_setting(data[2]) : -1;
+    bool main = length == 10 && course_kind(data[2]) == KIND_MAIN;
+    bool star = length == 10 && data[2] >= COURSE_MIN && data[2] <= HORSE_COURSES && star_index(data[2], data[3]) >= 0
                 && (main ? data[4] >= 1 && data[4] <= 6 : data[4] == 1)
                 && (settingIndex >= 0 ? data[5] < sCourseSettings[settingIndex].count : data[5] == 0)
-                && (main && data[3] == STAR_100_COINS ? data[6] <= 6 : data[6] == 0);
+                && (main && data[3] == STAR_100_COINS ? data[6] <= 6 : data[6] == 0)
+                && data[7] <= RETRIES_MAX && data[8] <= CANNON_OPEN && data[9] <= CAP_OFF;
     bool setter = sShared.phase == PHASE_PICK && fromGlobalIndex == sShared.setter;
     bool runner = sShared.phase == PHASE_RUN && fromGlobalIndex == sShared.runner;
     if (data[0] == MSG_VOTE && length == 3 && sShared.phase == PHASE_VOTE && is_in(fromGlobalIndex)) {
@@ -445,12 +484,18 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
         sShared.pickAct = data[4];
         sShared.pickSetting = data[5];
         sShared.pickThen = data[6];
+        sShared.pickRetries = data[7];
+        sShared.pickCannon = data[8];
+        sShared.pickCap = data[9];
     } else if (data[0] == MSG_PICK && setter && star) {
         sShared.course = sShared.pickCourse = data[2];
         sShared.star = sShared.pickStar = data[3];
         sShared.act = sShared.pickAct = data[4];
         sShared.setting = sShared.pickSetting = data[5];
         sShared.then = sShared.pickThen = data[6];
+        sShared.retries = sShared.pickRetries = data[7];
+        sShared.cannon = sShared.pickCannon = data[8];
+        sShared.cap = sShared.pickCap = data[9];
         start_run(fromGlobalIndex);
     } else if (data[0] == MSG_READY && length == 2 && runner && sShared.stage == STAGE_READY) {
         sShared.stage = STAGE_GO;
@@ -467,6 +512,9 @@ static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     } else if (data[0] == MSG_TIME && length == 4 && runner && sShared.stage == STAGE_GO) {
         sShared.runTiming = TRUE;
         sShared.runTime = data[2] << 8 | data[3];
+    } else if (data[0] == MSG_GRAB && length == 4 && runner && sShared.stage == STAGE_GO) {
+        sShared.runStopped = TRUE;
+        sShared.runTime = data[2] << 8 | data[3];
     }
 }
 
@@ -482,6 +530,8 @@ static bool sTiming, sReported, sDone;
 static bool sGot100; /* the run's 100 coins' star, before its second */
 static bool sSentPaused; /* the run paused, as this console's runner last told the host */
 static u16 sTime;
+static bool sGrabbed;  /* the run's star grabbed in the air (GrabX, XCam): the run's over as Mario lands */
+static u16 sGrabTime;
 static u8 sMessageFrames, sResults;
 static void shown_time_update(void);
 
@@ -489,6 +539,14 @@ s32 n64_horse_run_time(void) {
     return sTiming ? sTime : -1;
 }
 
+bool n64_horse_can_retry(void) {
+    return sPlaying && sTiming && sShared.retriesLeft != 0;
+}
+
+/* GrabX, between the grab and the landing: the time shown is the grab's */
+static bool grab_shown(void) {
+    return sGrabbed && sShared.timerStop == TIMER_GRABX;
+}
 
 bool n64_horse_playing(void) {
     return sPlaying;
@@ -520,7 +578,7 @@ static void warp(s16 level, s16 area, s16 node) {
 static void report(bool ok) {
     u8 data[5] = { MSG_RESULT, sShared.turn, ok, sTime >> 8, sTime & 0xFF };
     sReported = TRUE;
-    sTiming = FALSE;
+    sTiming = sGrabbed = FALSE;
     send(data, sizeof(data));
 }
 
@@ -540,14 +598,16 @@ static void done(void) {
 /* The pick panel, everyone's: the setter's to choose with, the others' showing its choice as it goes. The
  * course; its star, from its kind's list (a box each kind, the course's shown); for the 100 coins, another
  * star to get after it (or none); for a main course the act it loads as (the star's own unless changed);
- * and the course's setting if it has one. Closed (B), it stays closed a while: time to pause. */
-#define PICK_CLOSED_FRAMES 90
+ * the course's setting if it has one; the retries each runner has; and its DATA, on a panel of its own, which
+ * the Data button opens (the button shows what isn't Normal). Start on it pauses the game (player_update). */
 static unsigned int sPickCourse, sPickStars[KINDS], sPickThen, sPickAct, sPickSettings[COURSE_SETTINGS];
-static bool sPickOpen, sPickSetter, sPicked;
-static u8 sPickClosedFrames;
+static unsigned int sPickRetries, sPickCannon, sPickCap;
+static bool sPickOpen, sPickSetter;
 static struct DjuiText *sPickName;
 static struct DjuiSelectionbox *sPickCourseBox, *sPickStarBoxes[KINDS], *sPickThenBox, *sPickActBox,
-                               *sPickSettingBoxes[COURSE_SETTINGS];
+                               *sPickSettingBoxes[COURSE_SETTINGS], *sPickRetriesBox;
+static struct DjuiButton *sPickDataButton;
+static char *sCannonChoices[3] = { "Normal", "Close", "Open" }, *sCapChoices[3] = { "Normal", "On", "Off" };
 
 static u8 pick_course(void) {
     return sPickCourse + COURSE_MIN;
@@ -558,7 +618,8 @@ static u8 pick_star(void) {
     return sKinds[kind].stars[sPickStars[kind]];
 }
 
-/* the choice as the setter's messages have it: course, star, act (1-6), setting and second star */
+/* the choice as the setter's messages have it: course, star, act (1-6), setting, second star, retries, and the
+ * DATA's cannon and cap */
 static void pick_choice(u8 *data) {
     u8 course = pick_course();
     s32 i = course_setting(course);
@@ -568,6 +629,16 @@ static void pick_choice(u8 *data) {
     data[2] = main ? sPickAct + 1 : 1;
     data[3] = i >= 0 ? sPickSettings[i] : 0;
     data[4] = main && data[1] == STAR_100_COINS ? sPickThen : 0;
+    data[5] = sPickRetries;
+    data[6] = sPickCannon;
+    data[7] = sPickCap;
+}
+
+/* a star's DATA that isn't Normal ("Cannon Close, Cap Off"), or nothing */
+static void data_text(char *text, size_t size, u8 cannon, u8 cap) {
+    s32 n = cannon != CANNON_NORMAL ? snprintf(text, size, "Cannon %s", sCannonChoices[cannon]) : 0;
+    text[n] = '\0';
+    if (cap != CAP_NORMAL) { snprintf(text + n, size - n, "%sCap %s", n != 0 ? ", " : "", sCapChoices[cap]); }
 }
 
 /* a star's name, and the act its course loads as (1-6) if it isn't the star's, or its second star */
@@ -586,9 +657,9 @@ static void star_text(char *text, size_t size, u8 course, u8 star, u8 act, u8 th
     }
 }
 
-/* the boxes the course has shown, and the star's text */
+/* the boxes the course has shown, the star's text, and the Data button's */
 static void pick_show(void) {
-    char text[140];
+    char text[140], data[32], label[40];
     u8 course = pick_course(), star = pick_star(), kind = course_kind(course);
     for (u8 k = 0; k < KINDS; k++) { djui_base_set_visible(&sPickStarBoxes[k]->base, k == kind); }
     djui_base_set_visible(&sPickThenBox->base, kind == KIND_MAIN && star == STAR_100_COINS);
@@ -598,10 +669,13 @@ static void pick_show(void) {
     }
     star_text(text, sizeof(text), course, star, sPickAct + 1, sPickThen, FALSE); /* the Course box shows its course */
     djui_text_set_text(sPickName, text);
+    data_text(data, sizeof(data), sPickCannon, sPickCap);
+    snprintf(label, sizeof(label), "Data%s%s", data[0] != '\0' ? ": " : "", data);
+    djui_text_set_text(sPickDataButton->text, label);
 }
 
 static void pick_changed(UNUSED struct DjuiBase *caller) {
-    u8 data[7] = { MSG_CHOICE, sShared.turn };
+    u8 data[10] = { MSG_CHOICE, sShared.turn };
     pick_choice(data + 2);
     send(data, sizeof(data));
     pick_show();
@@ -620,17 +694,26 @@ static void pick_star_changed(struct DjuiBase *caller) {
     pick_changed(caller);
 }
 
+/* The DATA panel, the setter's, over its pick panel (B or Back goes back to it): the star's course's cannons,
+ * and the caps' switches (apply_setting). */
+static void data_panel_create(struct DjuiBase *caller) {
+    struct DjuiThreePanel *panel = djui_panel_menu_create("DATA", false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    djui_selectionbox_create(body, "Cannon", sCannonChoices, 3, &sPickCannon, pick_changed);
+    djui_selectionbox_create(body, "Cap", sCapChoices, 3, &sPickCap, pick_changed);
+    djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
+    djui_panel_add(caller, panel, NULL);
+}
+
 static void pick_go(UNUSED struct DjuiBase *caller) {
-    u8 data[7] = { MSG_PICK, sShared.turn };
+    u8 data[10] = { MSG_PICK, sShared.turn };
     pick_choice(data + 2);
     send(data, sizeof(data));
-    sPicked = TRUE;
     djui_panel_shutdown();
 }
 
 static void pick_destroy(UNUSED struct DjuiBase *caller) {
-    if (!sPicked) { sPickClosedFrames = PICK_CLOSED_FRAMES; }
-    sPickOpen = sPicked = FALSE;
+    sPickOpen = FALSE;
 }
 
 /* the panel's values: the setter's choice so far, as the host has it */
@@ -644,18 +727,24 @@ static void pick_from_shared(void) {
     for (u32 j = 0; j < COURSE_SETTINGS; j++) {
         sPickSettings[j] = (s32) j == setting ? sShared.pickSetting : sCourseSettings[j].initial;
     }
+    sPickRetries = sShared.pickRetries;
+    sPickCannon = sShared.pickCannon;
+    sPickCap = sShared.pickCap;
 }
 
 static void pick_panel_create(bool setter) {
     static char *sThenChoices[7] = { "None", "1", "2", "3", "4", "5", "6" };
     static char *sActChoices[6] = { "Star 1", "Star 2", "Star 3", "Star 4", "Star 5", "Star 6" };
+    static char *sRetryChoices[RETRIES_MAX + 1] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" };
     static char sTitle[32];
     snprintf(sTitle, sizeof(sTitle), "%s PICKS", name_of(sShared.setter)); /* the others': who picks */
     for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
     pick_from_shared();
     struct DjuiThreePanel *panel = djui_panel_menu_create(setter ? "PICK A STAR" : sTitle, false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for the most a course shows */
+    /* room for the most a course shows (a course with a setting, its 100 coins' star): nine rows, its buttons a
+     * box's height */
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 2);
     void (*starChanged)(struct DjuiBase *) = setter ? pick_star_changed : NULL;
     void (*changed)(struct DjuiBase *) = setter ? pick_changed : NULL;
     sPickCourseBox = djui_selectionbox_create(body, "Course", sCourseShort, HORSE_COURSES, &sPickCourse, starChanged);
@@ -669,18 +758,24 @@ static void pick_panel_create(bool setter) {
         sPickSettingBoxes[i] = djui_selectionbox_create(body, sCourseSettings[i].name, (char **) sCourseSettings[i].values,
                                                         sCourseSettings[i].count, &sPickSettings[i], changed);
     }
+    sPickRetriesBox = djui_selectionbox_create(body, "Retries", sRetryChoices, RETRIES_MAX + 1, &sPickRetries, changed);
+    sPickDataButton = djui_button_create(body, "Data", DJUI_BUTTON_STYLE_NORMAL, data_panel_create);
+    djui_base_set_size(&sPickDataButton->base, 1.0f, 32);
     sPickName = djui_text_create(body, "");
     djui_base_set_size_type(&sPickName->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
-    djui_base_set_size(&sPickName->base, 1.0f, 64);
+    djui_base_set_size(&sPickName->base, 1.0f, 56);
     djui_base_set_color(&sPickName->base, 220, 220, 220, 255);
     djui_text_set_alignment(sPickName, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
     struct DjuiButton *go = djui_button_create(body, "Go", DJUI_BUTTON_STYLE_NORMAL, pick_go);
+    djui_base_set_size(&go->base, 1.0f, 32);
     if (!setter) {
         djui_base_set_enabled(&sPickCourseBox->base, false);
         for (u8 k = 0; k < KINDS; k++) { djui_base_set_enabled(&sPickStarBoxes[k]->base, false); }
         djui_base_set_enabled(&sPickThenBox->base, false);
         djui_base_set_enabled(&sPickActBox->base, false);
         for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_base_set_enabled(&sPickSettingBoxes[i]->base, false); }
+        djui_base_set_enabled(&sPickRetriesBox->base, false);
+        djui_base_set_enabled(&sPickDataButton->base, false);
         djui_base_set_enabled(&go->base, false);
     }
     struct DjuiPanel *p = djui_panel_add(NULL, panel, NULL);
@@ -693,7 +788,7 @@ static void pick_panel_create(bool setter) {
 
 /* the others' panels: the setter's choice, as it changes */
 static void pick_follow(void) {
-    u8 before[5], after[5];
+    u8 before[8], after[8];
     pick_choice(before);
     pick_from_shared();
     pick_choice(after);
@@ -703,32 +798,31 @@ static void pick_follow(void) {
     djui_selectionbox_update_value(&sPickThenBox->base);
     djui_selectionbox_update_value(&sPickActBox->base);
     for (u32 i = 0; i < COURSE_SETTINGS; i++) { djui_selectionbox_update_value(&sPickSettingBoxes[i]->base); }
+    djui_selectionbox_update_value(&sPickRetriesBox->base);
     pick_show();
 }
 
 /* The ready panel, everyone's while a run's runner gets ready, everyone in the castle: the star, and the
  * time to beat. The runner's Start takes everyone into the course together; the others' only shows whose
- * run's next. Closed (B), it stays closed a while, as the pick panel. */
-static bool sReadyOpen, sReadyRunner, sReadied;
-static u8 sReadyClosedFrames;
+ * run's next. Start on it pauses the game, as on the pick panel. */
+static bool sReadyOpen, sReadyRunner;
 static s16 sReadyTurn = -1; /* the turn this console's runner started, its panel not to open again */
 
 static void ready_start(UNUSED struct DjuiBase *caller) {
     u8 data[2] = { MSG_READY, sShared.turn };
     send(data, sizeof(data));
-    sReadied = TRUE;
     sReadyTurn = sShared.turn;
     djui_panel_shutdown();
 }
 
 static void ready_destroy(UNUSED struct DjuiBase *caller) {
-    if (!sReadied) { sReadyClosedFrames = PICK_CLOSED_FRAMES; }
-    sReadyOpen = sReadied = FALSE;
+    sReadyOpen = FALSE;
 }
 
 static void ready_panel_create(bool runner) {
-    static char sTitle[32], sText[180];
-    char star[140], time[16];
+    static char sTitle[32], sText[220];
+    char star[140], time[16], data[32], extra[64];
+    s32 n = 0;
     if (runner) {
         snprintf(sTitle, sizeof(sTitle), "YOUR RUN");
     } else {
@@ -736,19 +830,27 @@ static void ready_panel_create(bool runner) {
         for (char *c = sTitle; *c != '\0'; c++) { if (*c >= 'a' && *c <= 'z') { *c -= 'a' - 'A'; } }
     }
     star_text(star, sizeof(star), sShared.course, sShared.star, sShared.act, sShared.then, TRUE);
+    extra[0] = '\0'; /* the star's retries (or which this run is), and its DATA: a line each, where it has them */
+    if (sShared.retriesLeft != sShared.retries) {
+        n = snprintf(extra, sizeof(extra), "\nretry %u of %u", sShared.retries - sShared.retriesLeft, sShared.retries);
+    } else if (sShared.retries != 0) {
+        n = snprintf(extra, sizeof(extra), "\nretries: %u", sShared.retries);
+    }
+    data_text(data, sizeof(data), sShared.cannon, sShared.cap);
+    if (data[0] != '\0') { snprintf(extra + n, sizeof(extra) - n, "\n%s", data); }
     if (sShared.warmup) {
         snprintf(sText, sizeof(sText), "%s: %s\n\nthe warm-up", sCourseShort[sShared.course - COURSE_MIN], star);
     } else if (sShared.runner != sShared.setter) {
         format_hud_time(time, sizeof(time), sShared.setTime);
-        snprintf(sText, sizeof(sText), "%s\n\nto beat %s", star, time);
+        snprintf(sText, sizeof(sText), "%s\n\nto beat %s%s", star, time, extra);
     } else {
-        snprintf(sText, sizeof(sText), "%s", star);
+        snprintf(sText, sizeof(sText), "%s%s%s", star, extra[0] != '\0' ? "\n" : "", extra);
     }
     struct DjuiThreePanel *panel = djui_panel_menu_create(sTitle, false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
     struct DjuiText *text = djui_text_create(body, sText);
     djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
-    djui_base_set_size(&text->base, 1.0f, 128);
+    djui_base_set_size(&text->base, 1.0f, 192); /* six lines, at the most */
     djui_base_set_color(&text->base, 220, 220, 220, 255);
     djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
     struct DjuiButton *start = djui_button_create(body, "Start", DJUI_BUTTON_STYLE_NORMAL, ready_start);
@@ -762,9 +864,8 @@ static void ready_panel_create(bool runner) {
 
 #define FOLLOW_FRAMES 30
 /* The vote panel, everyone's while the warm-up's star is up: the star, the votes so far, and Accept and Veto
- * for those in (a player's last vote counts). Closed (B), it stays closed a while, as the pick panel. */
+ * for those in (a player's last vote counts). Start on it pauses the game, as on the pick panel. */
 static bool sVoteOpen, sVoteVoter;
-static u8 sVoteClosedFrames;
 static u32 sVoteShown; /* what its text shows: the star and the votes */
 static struct DjuiText *sVoteText;
 static bool sVoteRenew; /* another star up: the panel opened again, Accept selected as it opens */
@@ -783,7 +884,6 @@ static void vote_veto(UNUSED struct DjuiBase *caller) {
 }
 
 static void vote_destroy(UNUSED struct DjuiBase *caller) {
-    if (sShared.phase == PHASE_VOTE && !sVoteRenew) { sVoteClosedFrames = PICK_CLOSED_FRAMES; }
     sVoteOpen = sVoteRenew = FALSE;
 }
 
@@ -836,22 +936,28 @@ static void player_update(void) {
     if (sPickOpen && (!picking || sPickSetter != setting)) { djui_panel_shutdown(); }
     if (sReadyOpen && (!readying || sReadyRunner != myRun)) { djui_panel_shutdown(); }
     if (sVoteOpen && (!voting || sVoteVoter != is_in(me()) || sVoteRenew)) { djui_panel_shutdown(); }
-    if ((sPickOpen || sReadyOpen || sVoteOpen) && (gInteractablePad.button & B_BUTTON) && !(sPickButtons & B_BUTTON)) {
-        djui_panel_shutdown(); /* B: a root panel's back only closes the pause panel (djui_panel_back) */
+    /* Start on one of the panels (B does nothing: a root panel's back only closes the pause panel,
+     * djui_panel_back): the game paused as its own Start pauses it (play_mode_normal's, on pressed_pause's
+     * conditions), which a panel's controller doesn't reach; the panel closed, and back once it's unpaused. */
+    bool open = sPickOpen || sReadyOpen || sVoteOpen;
+    if (open && (gInteractablePad.button & START_BUTTON) && !(sPickButtons & START_BUTTON) && can_warp()
+        && get_dialog_id() == DIALOG_NONE && sDelayedWarpOp == WARP_OP_NONE) {
+        djui_panel_shutdown();
+        lower_background_noise(1);
+        cancel_rumble();
+        gCameraMovementFlags |= CAM_MOVE_PAUSE_SCREEN;
+        set_play_mode(PLAY_MODE_PAUSED);
     }
-    sPickButtons = gInteractablePad.button;
-    if (sPickClosedFrames != 0) { sPickClosedFrames--; }
-    if (picking && !sPickOpen && sPickClosedFrames == 0 && in_hub() && can_warp() && !djui_panel_is_active()) {
+    sPickButtons = open ? gInteractablePad.button : 0xFFFF; /* one held as a panel opens isn't pressed on it */
+    if (picking && !sPickOpen && in_hub() && can_warp() && !djui_panel_is_active()) {
         pick_panel_create(setting); /* not while paused (can_warp) */
     }
     if (sPickOpen && !sPickSetter) { pick_follow(); }
-    if (sVoteClosedFrames != 0) { sVoteClosedFrames--; }
-    if (voting && !sVoteOpen && sVoteClosedFrames == 0 && in_hub() && can_warp() && !djui_panel_is_active()) {
+    if (voting && !sVoteOpen && in_hub() && can_warp() && !djui_panel_is_active()) {
         vote_panel_create(is_in(me()));
     }
     if (sVoteOpen) { vote_show(); }
-    if (sReadyClosedFrames != 0) { sReadyClosedFrames--; }
-    if (readying && !sReadyOpen && sReadyClosedFrames == 0 && sReadyTurn != sShared.turn && in_hub() && can_warp()
+    if (readying && !sReadyOpen && sReadyTurn != sShared.turn && in_hub() && can_warp()
         && !djui_panel_is_active()) {
         ready_panel_create(myRun);
     }
@@ -869,7 +975,7 @@ static void player_update(void) {
         if (sEnterTurn != sShared.turn) { /* into the course, everyone at once */
             if (sShared.stage == STAGE_GO && can_warp()) {
                 sEnterTurn = sShared.turn;
-                sTiming = sReported = sDone = sGot100 = sSentPaused = FALSE;
+                sTiming = sReported = sDone = sGot100 = sSentPaused = sGrabbed = FALSE;
                 gCurrActNum = sShared.act;
                 warp(level, apply_setting(), 0x0A);
             }
@@ -884,7 +990,7 @@ static void player_update(void) {
                     send_time();
                 } else if (sTiming && sTime != 0xFFFF && sCurrPlayMode != PLAY_MODE_PAUSED) {
                     sTime++; /* not while paused, as the game's own course timer: some tricks buffer inputs in a pause */
-                    if (sTime % TIME_FRAMES == 0) { send_time(); }
+                    if (sTime % TIME_FRAMES == 0 && !grab_shown()) { send_time(); }
                 }
                 bool paused = sTiming && sCurrPlayMode == PLAY_MODE_PAUSED;
                 if (paused != sSentPaused) { /* the others' notice that the run's paused */
@@ -920,7 +1026,8 @@ static void setup_update(void);
 
 static bool update(void) {
     if (gNetworkType != NT_CLIENT) {
-        memcpy(sShared.word, sStorage, WORD_MAX);
+        memcpy(sShared.word, sStorage.word, WORD_MAX);
+        sShared.timerStop = sStorage.timerStop;
         host_update();
     }
     setup_update();
@@ -930,8 +1037,10 @@ static bool update(void) {
     if (sPlaying && n64_lobby_in_menus() == FALSE) { player_update(); }
     if (sPlaying) {
         shown_time_update();
+        gBehaviorValues.ShowStarDialog = gLastCompletedStarNum == 7; /* a star's save dialog: the 100 coins' only */
         if (!sWatching) {
             set_room_override(-1);
+            gViewPlayerIndex = 0;
             sRunnerSeen = FALSE;
         }
         for (u8 i = 0; i < MAX_PLAYERS; i++) { /* the letters, in the player list */
@@ -950,8 +1059,9 @@ static bool update(void) {
     return false;
 }
 
-/* A run's star doesn't take its runner out of the course (nor to the save's dialog, a save HORSE drops): the
- * run's over as it's grabbed, and after the dance the runner goes back to the castle grounds. A route's over
+/* A run's star doesn't take its runner out of the course: the run's over as it's grabbed, and after the dance
+ * the runner goes back to the castle grounds. Nor does it ask to save, a save HORSE drops, but the 100 coins',
+ * as in the game (update's ShowStarDialog). A route's over
  * at its course's warp to Bowser (BITDW's and BITS's pipes, BITFS's warp), which takes its runner nowhere: it
  * stays, for everyone to leave together. */
 static bool allow_interact(struct MarioState *m, struct Object *obj, u32 interactType, bool *allowInteract) {
@@ -985,9 +1095,13 @@ static bool before_mario_update(struct MarioState *m) {
 /* In a run, its watchers' Marios hidden on every console (an update shows a Mario, and fades in a player
  * arriving). A watcher's camera, and the room drawn, the runner's: after both its own Mario's update (whose
  * camera state it overwrites, update_mario_info_for_cam) and the runner's, whichever's last in the objects'
- * order. */
+ * order. Its view the runner's too (gViewPlayerIndex): what's drawn by its distance from the player, and a
+ * star's spawning's cutscene. */
 #define CAMERA_WARP 1000.0f
 static bool mario_update(struct MarioState *m) {
+    /* this console's run's star, grabbed in the air (on_interact): the run's over as Mario lands, or falls into
+     * water (act_fall_after_star_grab) */
+    if (m->playerIndex == 0 && sGrabbed && m->action != ACT_FALL_AFTER_STAR_GRAB) { report(TRUE); }
     if (in_run() && m->marioObj != NULL && gNetworkPlayers[m->playerIndex].globalIndex != sShared.runner) {
         m->marioObj->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
     }
@@ -995,10 +1109,12 @@ static bool mario_update(struct MarioState *m) {
         return false;
     }
     struct MarioState *runner = NULL;
+    gViewPlayerIndex = 0;
     for (u8 i = 1; i < MAX_PLAYERS; i++) {
         if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == sShared.runner
             && gNetworkPlayers[i].currAreaIndex == gCurrAreaIndex) {
             runner = &gMarioStates[i];
+            gViewPlayerIndex = i;
         }
     }
     if (runner == NULL) { return false; } /* not in this area: the camera where it was, until this console follows */
@@ -1038,21 +1154,34 @@ static bool on_warp(UNUSED u8 warpType, s16 levelNum, u8 areaIdx, u8 nodeId, UNU
 }
 
 /* This console's runner's star: the one picked, or a fail (a route's has none). With a second star after
- * the 100 coins', the 100 coins' first, which goes on to the second. */
+ * the 100 coins', the 100 coins' first, which goes on to the second. The star got in the air (the game's fall
+ * after a grab, the interaction's action by now): but for the host's Grab, the run's over as Mario lands
+ * (mario_update), its time the landing's; under GrabX the timers show the grab's until then. */
 static bool on_interact(struct MarioState *m, struct Object *obj, u32 interactType, bool interacted) {
     if (!sTiming || m->playerIndex != 0 || interactType != INTERACT_STAR_OR_KEY || !interacted) { return false; }
     u8 star = (obj->oBehParams >> 24) & 0x1F;
     bool here = gCurrCourseNum == sShared.course;
+    bool ok;
     if (sShared.star == STAR_ROUTE) {
-        report(FALSE);
+        ok = FALSE;
     } else if (sShared.star == STAR_100_COINS && sShared.then != 0) {
         if (here && star == STAR_100_COINS && !sGot100) {
             sGot100 = TRUE;
-        } else {
-            report(here && sGot100 && star == sShared.then - 1);
+            return false;
         }
+        ok = here && sGot100 && star == sShared.then - 1;
     } else {
-        report(here && star == sShared.star);
+        ok = here && star == sShared.star;
+    }
+    if (!ok || sShared.timerStop == TIMER_GRAB || m->action != ACT_FALL_AFTER_STAR_GRAB) {
+        report(ok);
+    } else {
+        sGrabbed = TRUE;
+        sGrabTime = sTime;
+        if (sShared.timerStop == TIMER_GRABX) {
+            u8 data[4] = { MSG_GRAB, sShared.turn, sTime >> 8, sTime & 0xFF };
+            send(data, sizeof(data));
+        }
     }
     return false;
 }
@@ -1087,8 +1216,8 @@ static u16 sShownTime; /* the others': the runner's time as last sent, counted o
 static void shown_time_update(void) {
     static u16 sSent;
     static bool sWasTiming;
-    if (!sShared.runTiming) {
-        sShownTime = sShared.runTime; /* the run's final, or none yet */
+    if (!sShared.runTiming || sShared.runStopped) {
+        sShownTime = sShared.runTime; /* the run's final, or none yet; or GrabX's grab's, until the landing */
     } else if (!sWasTiming || sShared.runTime != sSent) {
         sShownTime = sSent = sShared.runTime;
     } else if (sShownTime != 0xFFFF && sShownTime < sSent + TIME_FRAMES) {
@@ -1138,15 +1267,21 @@ static void hud_to_beat(void) {
 
 static bool hud_render(UNUSED void (*resetFunc)(void)) {
     if (!sPlaying || n64_lobby_in_menus()) { return false; }
-    char line[HUD_LINE_CHARS], time[16];
+    char line[HUD_LINE_CHARS], time[16], retry[24] = "";
     bool run = sShared.phase == PHASE_RUN;
     if (sShared.phase == PHASE_OVER) {
         snprintf(line, sizeof(line), "%s wins!", name_of(sShared.winner));
         hud_message(line);
     } else if (sMessageFrames != 0) {
         format_time(time, sizeof(time), sShared.lastTime);
-        snprintf(line, sizeof(line), sShared.lastOk ? "%s got it in %s" : "%s didn't get it",
-                 name_of(sShared.lastRunner), time);
+        if (sShared.lastRetry != 0) { /* missed, with a retry left (slower than the setter's, when it got it) */
+            snprintf(retry, sizeof(retry), ": retry %u of %u", sShared.lastRetry, sShared.retries);
+        }
+        if (sShared.lastOk) {
+            snprintf(line, sizeof(line), "%s got it in %s%s", name_of(sShared.lastRunner), time, retry);
+        } else {
+            snprintf(line, sizeof(line), "%s didn't get it%s", name_of(sShared.lastRunner), retry);
+        }
         hud_message(line);
     } else if (run && sShared.runPaused && sShared.runner != me()) { /* the runner's pause, which only it sees */
         snprintf(line, sizeof(line), "%s paused", name_of(sShared.runner));
@@ -1157,7 +1292,7 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
     /* the HUD font's labels, drawn now (render_text_labels: the game's own for this frame are drawn) */
     bool running = run && sShared.runner == me() && sTiming;
     if (running || (run && (sShared.runTiming || sShared.stage == STAGE_END))) {
-        format_hud_time(time, sizeof(time), running ? sTime : sShownTime);
+        format_hud_time(time, sizeof(time), running ? (grab_shown() ? sGrabTime : sTime) : sShownTime);
         print_text(266 - 12 * (s32) strlen(time) - 4, HUD_TIME_Y, time);
     }
     u8 length = word_length(), mine = sShared.letters[me()];
@@ -1173,10 +1308,11 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
 
 /* ---- the setup, which the file select's HORSE button opens (n64/src/menu/file_select.c): the host's to
  * change, the others' showing it as it goes; its Start starts the game for everyone, B goes back to the file
- * select. A letter each for the word. ---- */
+ * select. A letter each for the word, and when a run's time stops (enum HorseTimerStop). ---- */
 
 static unsigned int sLetters[WORD_MAX]; /* 0 none, else 1 + the letter's place in A to Z */
-static struct DjuiSelectionbox *sLetterBoxes[WORD_MAX];
+static unsigned int sTimerStop;
+static struct DjuiSelectionbox *sLetterBoxes[WORD_MAX], *sTimerStopBox;
 static bool sSetupOpen, sSetupHost, sSetupStarting, sSetupPending;
 
 static unsigned int letter_choice(char c) {
@@ -1190,7 +1326,11 @@ static void word_changed(UNUSED struct DjuiBase *caller) {
     for (u8 i = 0; i < WORD_MAX; i++) {
         if (sLetters[i] != 0) { word[n++] = 'A' + sLetters[i] - 1; }
     }
-    if (n != 0) { memcpy(sStorage, word, WORD_MAX); }
+    if (n != 0) { memcpy(sStorage.word, word, WORD_MAX); }
+}
+
+static void timer_stop_changed(UNUSED struct DjuiBase *caller) {
+    sStorage.timerStop = sTimerStop;
 }
 
 static void setup_start(UNUSED struct DjuiBase *caller) {
@@ -1209,10 +1349,13 @@ static void setup_destroy(UNUSED struct DjuiBase *caller) {
 static void setup_panel_create(bool host) {
     static char *sChoices[27] = { "-", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
                                   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
-    const char *word = host ? sStorage : sShared.word;
+    static char *sTimerChoices[3] = { "GrabX", "Grab", "XCam" };
+    const char *word = host ? sStorage.word : sShared.word;
     struct DjuiThreePanel *panel = djui_panel_menu_create("HORSE", false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for the letters and Start */
+    /* room for its ten rows: a lower header, the rows closer together, Start a box's height */
+    djui_three_panel_set_min_header_size(panel, 48);
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 2);
     for (u8 i = 0; i < WORD_MAX; i++) {
         char label[16];
         snprintf(label, sizeof(label), "Letter %u", i + 1);
@@ -1220,7 +1363,12 @@ static void setup_panel_create(bool host) {
         sLetterBoxes[i] = djui_selectionbox_create(body, label, sChoices, 27, &sLetters[i], host ? word_changed : NULL);
         if (!host) { djui_base_set_enabled(&sLetterBoxes[i]->base, false); }
     }
+    sTimerStop = host ? sStorage.timerStop : sShared.timerStop;
+    sTimerStopBox = djui_selectionbox_create(body, "Timer stop", sTimerChoices, 3, &sTimerStop,
+                                             host ? timer_stop_changed : NULL);
+    if (!host) { djui_base_set_enabled(&sTimerStopBox->base, false); }
     struct DjuiButton *start = djui_button_create(body, "Start", DJUI_BUTTON_STYLE_NORMAL, setup_start);
+    djui_base_set_size(&start->base, 1.0f, 32);
     if (!host) { djui_base_set_enabled(&start->base, false); }
     struct DjuiPanel *p = djui_panel_add(NULL, panel, host ? &start->base : NULL); /* A starts it straight away */
     if (p) { p->on_panel_destroy = setup_destroy; }
@@ -1236,8 +1384,8 @@ void n64_horse_setup(void) {
     sSetupPending = TRUE;
 }
 
-/* Each frame: the host's setup open for everyone, its word as it goes; B closes the host's (a root panel's
- * back only closes the pause panel, djui_panel_back). */
+/* Each frame: the host's setup open for everyone, its word and timer as they go; B closes the host's (a root
+ * panel's back only closes the pause panel, djui_panel_back). */
 static void setup_update(void) {
     static u16 sButtons;
     bool fileSelect = n64_lobby_in_file_select();
@@ -1260,6 +1408,10 @@ static void setup_update(void) {
             if (letter == sLetters[i]) { continue; }
             sLetters[i] = letter;
             djui_selectionbox_update_value(&sLetterBoxes[i]->base);
+        }
+        if (sTimerStop != sShared.timerStop) {
+            sTimerStop = sShared.timerStop;
+            djui_selectionbox_update_value(&sTimerStopBox->base);
         }
     }
     sButtons = gInteractablePad.button;
@@ -1314,7 +1466,7 @@ void n64_horse_begin(void) {
         memcpy(sHostSave, gOverrideEeprom, sizeof(sHostSave));
     }
     sEnterTurn = sReadyTurn = -1;
-    sTiming = sReported = sDone = sWatching = FALSE;
+    sTiming = sReported = sDone = sWatching = sGrabbed = FALSE;
     sMessageFrames = 0;
     sResults = sShared.results;
     sPlaying = TRUE;
@@ -1331,6 +1483,8 @@ void n64_horse_end(void) {
     }
     sWatching = FALSE;
     set_room_override(-1);
+    gViewPlayerIndex = 0;
+    gBehaviorValues.ShowStarDialog = TRUE;
     if (gOverrideEeprom == sHorseSave) {
         gOverrideEeprom = NULL; /* the host's own */
     } else if (gOverrideEeprom != NULL) {
@@ -1349,7 +1503,7 @@ const struct BuiltinMod gModHorse = {
                .HOOK_USE_ACT_SELECT = use_act_select, .HOOK_ON_HUD_RENDER = hud_render },
     .shared = &sShared,
     .sharedSize = sizeof(sShared),
-    .storage = sStorage,
+    .storage = &sStorage,
     .storageSize = sizeof(sStorage),
     .on_message = on_message,
 };

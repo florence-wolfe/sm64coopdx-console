@@ -47,7 +47,7 @@ void bhv_whirlpool_loop(void) {
     if (draw_distance_scalar_is_infinite()) {
         o->header.gfx.node.flags &= ~GRAPH_RENDER_INVISIBLE;
     } else {
-        f32 marioDist = dist_between_objects(o, gMarioStates[0].marioObj);
+        f32 marioDist = dist_between_objects(o, gMarioStates[gViewPlayerIndex].marioObj);
         if (marioDist < 5000.0f * draw_distance_scalar()) {
             o->header.gfx.node.flags &= ~GRAPH_RENDER_INVISIBLE;
         } else {

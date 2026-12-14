@@ -297,6 +297,8 @@ void thread6_rumble_loop(UNUSED void *a0) {
 }
 
 void cancel_rumble(void) {
+    block_until_rumble_pak_free(); // as start_rumble: called in the console's network update too (HORSE's pause)
+
     sRumblePakActive = osMotorInit(&gSIEventMesgQueue, &gRumblePakPfs, gPlayer1Controller->port) < 1;
 
     if (sRumblePakActive) {

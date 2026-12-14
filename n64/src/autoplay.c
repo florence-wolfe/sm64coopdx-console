@@ -36,6 +36,7 @@
 #include "lobby.h"
 #include "game/interaction.h"
 #include "game/obj_behaviors.h"
+#include "game/hardcoded.h"
 #include "mods.h"
 #include "mods/horse.h"
 #include "host_settings.h"
@@ -1064,9 +1065,10 @@ static s32 horse_word_part(u8 part) {
 
 /* N64_AUTOPLAY_DO=horse (consoles linked, the host with HORSE on before anyone joins, in BOB): the host's
  * Return to Menu, then its title and the file select's HORSE button, whose setup everyone sees; the host's
- * makes MARIO's first letter an N, which everyone gets, and its Start puts everyone in a game on HORSE's save,
- * file A's (every cap switch pressed, 120 stars); then Return to Menu again, and everyone back on the save
- * from before (the host's, its EEPROM's: a new one, no cap switch pressed), which none of it reached. */
+ * makes its timer stop Grab and MARIO's first letter an N, which everyone gets, and its Start puts everyone in
+ * a game on HORSE's save, file A's (every cap switch pressed, 120 stars); then Return to Menu again, and
+ * everyone back on the save from before (the host's, its EEPROM's: a new one, no cap switch pressed), which
+ * none of it reached. */
 static void horse_steps(OSContPad *pad, u32 t) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
     bool djui_panel_is_active(void);
@@ -1081,18 +1083,19 @@ static void horse_steps(OSContPad *pad, u32 t) {
         { 400, 403, A_BUTTON, "Return to Menu" },
         { 600, 603, START_BUTTON, "past the title" },
         { 750, 753, A_BUTTON, "HORSE: its setup" },
-        { 800, 801, U_JPAD, "to letter 8" }, { 820, 821, U_JPAD, "to letter 7" },
-        { 840, 841, U_JPAD, "to letter 6" }, { 860, 861, U_JPAD, "to letter 5" },
-        { 880, 881, U_JPAD, "to letter 4" }, { 900, 901, U_JPAD, "to letter 3" },
-        { 920, 921, U_JPAD, "to letter 2" }, { 940, 941, U_JPAD, "to letter 1" },
-        { 970, 971, R_JPAD, "first letter N" },
-        { 1000, 1001, D_JPAD, "to letter 2" }, { 1020, 1021, D_JPAD, "to letter 3" },
-        { 1040, 1041, D_JPAD, "to letter 4" }, { 1060, 1061, D_JPAD, "to letter 5" },
-        { 1080, 1081, D_JPAD, "to letter 6" }, { 1100, 1101, D_JPAD, "to letter 7" },
-        { 1120, 1121, D_JPAD, "to letter 8" }, { 1140, 1141, D_JPAD, "to Start" },
+        { 800, 801, U_JPAD, "to Timer stop" }, { 815, 816, R_JPAD, "timer stop Grab" },
+        { 830, 831, U_JPAD, "to letter 8" }, { 845, 846, U_JPAD, "to letter 7" },
+        { 860, 861, U_JPAD, "to letter 6" }, { 875, 876, U_JPAD, "to letter 5" },
+        { 890, 891, U_JPAD, "to letter 4" }, { 905, 906, U_JPAD, "to letter 3" },
+        { 920, 921, U_JPAD, "to letter 2" }, { 935, 936, U_JPAD, "to letter 1" },
+        { 955, 956, R_JPAD, "first letter N" },
+        { 975, 976, D_JPAD, "to letter 2" }, { 990, 991, D_JPAD, "to letter 3" },
+        { 1005, 1006, D_JPAD, "to letter 4" }, { 1020, 1021, D_JPAD, "to letter 5" },
+        { 1035, 1036, D_JPAD, "to letter 6" }, { 1050, 1051, D_JPAD, "to letter 7" },
+        { 1065, 1066, D_JPAD, "to letter 8" }, { 1080, 1081, D_JPAD, "to Timer stop" },
+        { 1095, 1096, D_JPAD, "to Start" },
         { 1170, 1173, A_BUTTON, "Start" },
-        { 1480, 1483, B_BUTTON, "the vote panel closed a while" },
-        { 1500, 1503, START_BUTTON, "paused" },
+        { 1500, 1503, START_BUTTON, "paused, the vote panel closed" },
         { 1540, 1543, R_TRIG, "pause panel" },
         { 1570, 1573, D_JPAD, "to Settings" },
         { 1590, 1593, D_JPAD, "to Mods" },
@@ -1128,7 +1131,11 @@ static void horse_steps(OSContPad *pad, u32 t) {
     if (sStage == 2 && (n64_horse_word()[0] == 'N' || t == 1400)) {
         check_same("HORSE word's first letters", horse_word_part(0));
         check_same("HORSE word's last letters", horse_word_part(1));
-        if (host) { check(strncmp(n64_horse_word(), "NARIO", 8) == 0, "its word NARIO", horse_word_part(0)); }
+        check_same("HORSE's timer stop", n64_horse_shared()->timerStop);
+        if (host) {
+            check(strncmp(n64_horse_word(), "NARIO", 8) == 0, "its word NARIO", horse_word_part(0));
+            check(n64_horse_shared()->timerStop == TIMER_GRAB, "its timer stop Grab", n64_horse_shared()->timerStop);
+        }
         sStage = 3;
     }
     sSince = sStage == 3 && !menus ? sSince + 1 : 0; /* in HORSE's game a second */
@@ -1218,33 +1225,38 @@ static u8 horse_vote(OSContPad *pad, const char *test, const u8 *accepts, u8 cou
 /* N64_AUTOPLAY_DO=horsegame (three consoles linked, the host with HORSE on and the word A before anyone
  * joins): a game of HORSE from its file select button and its setup's Start, where one letter puts a player
  * out. The setters pick in their panels: the host BOB's third star, player 1 TTC's as star 1 with its clock
- * random; each run's star is put on the runner (that star, at a time of the run: the setter's at 300 frames,
- * player 1's at 200, player 2's at 400). Everyone sees the setter's panel, its choice as it goes; everyone's
- * in a run's course from its start, and still for its star's dance; each console, watching a run, is in its
- * course, hidden from its objects, its camera on the runner; a run's course is as its setter set it. Round
- * one: the host sets, player 1 beats it (no letter, the next setter), player 2 is slower (A: out). Round two:
- * player 1 sets, the host gets another star (A: out). Player 1 wins, and the room goes back to the menus, on
- * its saves from before. Each run starts from its runner's Start on its ready panel (horse_ready), everyone's.
- * First the warm-up (horse_vote): player 2 alone accepts its first star (vetoed, two to one), the host and
- * player 1 its second (accepted, two to one); everyone runs it, no letters, the host fastest (its star at 100
- * frames, player 1's at 150, player 2's at 200), so the host sets first. At round one's end each holds L: its
- * player list has everyone's letters. Steps from the end of the lobby phase (lobby_phase, which takes the
- * host's cursor to HORSE). */
+ * random and, on its Data button's panel, its DATA's Cap On; each run's star is put on the runner (that star,
+ * at a time of the run: the setter's at 300 frames, player 1's at 200, player 2's at 400). BOB's are grabbed
+ * in the air, off a jump: the timer stop's GrabX, as it's made, so everyone's shown time stops at the grab's
+ * and holds there until the landing, whose time the run's is. Everyone sees the setter's panel, its choice as
+ * it goes; everyone's in a run's course from its start, and still for its star's dance; each console,
+ * watching a run, is in its course, hidden from its objects, its camera on the runner; a run's course is as
+ * its setter set it. Round one: the host sets, player 1 beats it (no letter, the next setter), player 2 is
+ * slower (A: out). Round two: player 1 sets, the host gets another star (A: out). Player 1 wins, and the room
+ * goes back to the menus, on its saves from before. Each run starts from its runner's Start on its ready
+ * panel (horse_ready), everyone's. First the warm-up (horse_vote): player 2 alone accepts its first star
+ * (vetoed, two to one), the host and player 1 its second (accepted, two to one); everyone runs it, no
+ * letters, the host fastest (its star at 100 frames, player 1's at 150, player 2's at 200), so the host sets
+ * first. At round one's end each holds L: its player list has everyone's letters. Steps from the end of the
+ * lobby phase (lobby_phase, which takes the host's cursor to HORSE). */
 static void horsegame_steps(OSContPad *pad) {
     bool djui_panel_is_active(void);
     /* a frame a press: DJUI repeats a direction held past a quarter second */
     static const struct { u16 at; u16 button; const char *what; } sPickHost[] = { /* BOB's third star */
         { 20, D_JPAD, "to Star" }, { 40, R_JPAD, "star 2" }, { 55, R_JPAD, "star 3" },
-        { 70, D_JPAD, "to Stage as" }, { 85, D_JPAD, "to Go" }, { 100, A_BUTTON, "Go" },
+        { 70, D_JPAD, "to Stage as" }, { 85, D_JPAD, "to Retries" }, { 100, D_JPAD, "to Data" },
+        { 115, D_JPAD, "to Go" }, { 130, A_BUTTON, "Go" },
     }, sPickPlayer1[] = { /* TTC (from BOB, back through the secret and Bowser courses and RR), as star 1, its
-                             * clock random */
+                             * clock random; its DATA: Cap On (the Data button's panel slides in, and out) */
         { 20, L_JPAD, "course SA" }, { 35, L_JPAD, "course WMOTR" }, { 50, L_JPAD, "course VCUTM" },
         { 65, L_JPAD, "course TOTWC" }, { 80, L_JPAD, "course COTMC" }, { 95, L_JPAD, "course PSS" },
         { 110, L_JPAD, "course BITS" }, { 125, L_JPAD, "course BITFS" }, { 140, L_JPAD, "course BITDW" },
         { 155, L_JPAD, "course RR" }, { 170, L_JPAD, "course TTC" }, { 190, D_JPAD, "to Star" },
         { 205, D_JPAD, "to Stage as" }, { 220, L_JPAD, "as star 2" }, { 235, L_JPAD, "as star 1" },
-        { 250, D_JPAD, "to Clock" }, { 265, L_JPAD, "clock random" }, { 280, D_JPAD, "to Go" },
-        { 300, A_BUTTON, "Go" },
+        { 250, D_JPAD, "to Clock" }, { 265, L_JPAD, "clock random" }, { 280, D_JPAD, "to Retries" },
+        { 295, D_JPAD, "to Data" }, { 310, A_BUTTON, "Data" }, { 340, D_JPAD, "to Cap" },
+        { 355, R_JPAD, "cap On" }, { 370, D_JPAD, "to Back" }, { 385, A_BUTTON, "Back" },
+        { 415, D_JPAD, "to Go" }, { 435, A_BUTTON, "Go" },
     };
     static const u8 sAccepts[] = { 0x4, 0x3 }; /* the warm-up's stars' accepts: player 2's; the host's and player 1's */
     static u32 sT, sPanelAt, sOverAt;
@@ -1252,7 +1264,11 @@ static void horsegame_steps(OSContPad *pad) {
     static u8 sResults;
     static u16 sWatchFrames, sCourseFrames, sListFrames;
     static bool sRoundChecked, sOverChecked, sWatchChecked, sPanelChecked, sDanceChecked, sBobChecked, sTtcChecked;
-    static bool sWarmChecked, sListChecked;
+    static bool sWarmChecked, sListChecked, sSawSave;
+    static u16 sStopTime, sStopFrames; /* GrabX: a run's time stopped at its grab's, and the frames it's shown so */
+    static bool sStopMoved;
+    static u8 sStops;
+    static u32 sStopSum;
     const struct HorseShared *h = n64_horse_shared();
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1299,8 +1315,8 @@ static void horsegame_steps(OSContPad *pad) {
         sBobChecked = TRUE;
     }
     if (sCourseFrames == 30 && h->course == COURSE_TTC && !h->warmup && !sTtcChecked) {
-        check(gCurrActNum == 1 && gTTCSpeedSetting == 2, "TTC's run: as star 1, its clock random",
-              gCurrActNum * 10 + gTTCSpeedSetting);
+        check(gCurrActNum == 1 && gTTCSpeedSetting == 2 && h->cap == CAP_ON,
+              "TTC's run: as star 1, its clock random, its DATA's Cap On", gCurrActNum * 10 + gTTCSpeedSetting);
         sTtcChecked = TRUE;
     }
     s32 time = n64_horse_run_time();
@@ -1314,16 +1330,24 @@ static void horsegame_steps(OSContPad *pad) {
             }
             check(others == connected, "everyone in its run's course from its start", others);
         }
-        if (time == (h->warmup ? 100 + 50 * player : setting ? 300 : player == 1 ? 200 : 400)) {
+        s32 at = h->warmup ? 100 + 50 * player : setting ? 300 : player == 1 ? 200 : 400;
+        /* BOB's, grabbed in the air: a jump, A held from four frames before */
+        if (h->course == COURSE_BOB && !h->warmup && time >= at - 4 && time <= at) { pad->button = A_BUTTON; }
+        if (time == at) {
             /* the host, matching: another */
             u8 star = !h->warmup && !setting && player == 0 ? (h->star + 1) % 6 : h->star;
             struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
             obj->oBehParams = star << 24;
             vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
             sGrabTurn = h->turn;
-            printf("autoplay: horsegame: player %u on star %u of course %u at %d, frame %u\n", player, star + 1,
-                   h->course, time, gGlobalTimer);
+            printf("autoplay: horsegame: player %u on star %u of course %u at %d, action %08x, frame %u\n", player,
+                   star + 1, h->course, time, m->action, gGlobalTimer);
         }
+    }
+    if (h->phase == PHASE_RUN && h->stage == STAGE_GO && h->runStopped) { /* the grab's time, held */
+        if (sStopFrames == 0) { sStopTime = h->runTime; }
+        sStopMoved |= n64_horse_shown_time() != sStopTime;
+        sStopFrames++;
     }
     if (!sPanelChecked && h->phase == PHASE_PICK && h->setter != player && djui_panel_is_active() && h->pickStar == 2) {
         check(TRUE, "its pick panel open, the setter choosing star 3", h->pickStar);
@@ -1354,6 +1378,7 @@ static void horsegame_steps(OSContPad *pad) {
               "watching a run: in its course, hidden, the camera on its runner", (s32) off);
         sWatchChecked = TRUE;
     }
+    if (get_dialog_id() == gBehaviorValues.dialogs.CollectedStarDialog) { sSawSave = TRUE; }
     if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
     if (sT % 60 == 0) {
         printf("autoplay: horsegame: frame %u: phase %u, turn %u, setter %u, runner %u, panel %d, level %d, "
@@ -1365,6 +1390,16 @@ static void horsegame_steps(OSContPad *pad) {
         printf("autoplay: horsegame: run %u: player %u %s in %u, letters %u %u %u, in %x, frame %u\n", h->results,
                h->lastRunner, h->lastOk ? "got it" : "missed", h->lastTime, h->letters[0], h->letters[1],
                h->letters[2], h->in, gGlobalTimer);
+        if (h->course == COURSE_BOB && !h->warmup) {
+            check(sStopFrames >= 5 && !sStopMoved, "GrabX: the shown time held at the grab's until the landing",
+                  sStopFrames);
+            check(h->lastOk && h->lastTime >= sStopTime + 5 && h->lastTime <= sStopTime + 60,
+                  "GrabX: the run's time its landing's, past the grab's", h->lastTime - sStopTime);
+            sStopSum += sStopTime;
+            sStops++;
+        }
+        sStopFrames = 0;
+        sStopMoved = FALSE;
     }
     /* round one over (the warm-up's three runs and its three): the player list, L held, has everyone's letters */
     sListFrames = h->results >= 6 && !sListChecked ? sListFrames + 1 : 0;
@@ -1388,6 +1423,8 @@ static void horsegame_steps(OSContPad *pad) {
         check_same("letters after round one: player 2's", h->letters[2]);
         check_same("players in after round one", h->in);
         check_same("setter after round one", h->setter);
+        check_same("GrabX: round one's grabs' times, summed", sStopSum);
+        check(sStops == 3, "GrabX: each of round one's runs stopped at its grab", sStops);
         if (player == 0) {
             check(h->letters[0] == 0 && h->letters[1] == 0 && h->letters[2] == 1 && h->in == 3 && h->setter == 1,
                   "round one: player 2 out, player 1 sets next", h->in);
@@ -1412,43 +1449,60 @@ static void horsegame_steps(OSContPad *pad) {
         check(sawReady, "saw a runner's ready panel", 0);
         check(sWarmChecked, "played the warm-up", 0);
         check(sListChecked, "held L for the player list", 0);
+        check(!sSawSave, "no save dialog after a run's star", sSawSave); /* everyone ran one */
         printf("autoplay: checks done\n");
     }
 }
 
-/* N64_AUTOPLAY_DO=horseroutes (two consoles linked, the host with HORSE on and the word AB before anyone
- * joins): a game of HORSE through a Bowser course's route and a 100 coins' star with a second. Round one: the
- * host picks BITDW's route (left nine courses, down, right, down, A); each runner walks a circle from its
- * start (six seconds, from a second in), is put down by the pipe, and three seconds later on the pipe, which
- * ends the run and keeps it in the course: the host at 300 frames, player 1 at 400 (slower: A). The watcher logs (and the launcher's SHOT_ON
+/* N64_AUTOPLAY_DO=horseroutes (two consoles linked, the host with HORSE on, the word AB and the timer stop
+ * Grab before anyone joins): a game of HORSE through a Bowser course's route and a 100 coins' star with a
+ * second, each with its DATA, the second with a retry. Round one: the host picks BITDW's route (left nine
+ * courses, down, right) with its DATA's Cannon Open and Cap Off (its Data button's panel), which each
+ * console's save has in its runs; each runner walks a circle from its start (six seconds, from a second in),
+ * is put down by the pipe, and three seconds later on the pipe, which ends the run and keeps it in the
+ * course: the host at 300 frames, player 1 at 400 (slower: A). The watcher logs (and the launcher's SHOT_ON
  * screenshots) the runner's place and its own camera's, the camera's focus to be on the runner as it walks
  * and soon after it's put by the pipe. Round two: the host picks THI's 100 coins then star 1 (left three
- * courses from BITDW), each runner put on one of the huge island's pipes at 60 frames, to the tiny island
- * (area 2), where the watcher follows it, its camera on the runner a second after; the host gets the 100
- * coins' star at 150 frames and star 1 at 400; player 1 gets star 1 first, at 250 (a fail: B, out). The
- * host wins. Each run from its runner's Start (horse_ready); first the warm-up, its first star accepted by
- * both (horse_vote: two is a majority of two), the host fastest (100 frames, player 1 150), so it sets first. */
+ * courses from BITDW) with one retry and its DATA's Cannon Close (the caps' switches pressed again); each
+ * runner's put on one of the huge island's pipes at 60 frames, to the tiny island (area 2), where the watcher
+ * follows it, its camera on the runner a second after; the host gets the 100 coins' star at 150 frames and
+ * star 1 at 400, off a jump: grabbed in the air, where its run ends (Grab). Player 1 pauses its run at 100
+ * frames and, three seconds on, takes its pause menu's second line, Retry (a miss, but no letter: its retry),
+ * then in its retry gets star 1 first, at 250 (a miss: B, out). The host wins. Each run from its runner's
+ * Start (horse_ready); first the warm-up, its first star accepted by both (horse_vote: two is a majority of
+ * two), the host fastest (100 frames, player 1 150), so it sets first. */
 #define ROUTE_FOCUS_NEAR 600.0f /* the camera's focus, on its runner: Mario's height above him, and some lag */
 static void horseroutes_steps(OSContPad *pad) {
+    extern s8 gDialogLineNum; /* src/game/ingame_menu.c */
     bool djui_panel_is_active(void);
-    /* a frame a press: DJUI repeats a direction held past a quarter second */
-    static const struct { u16 at; u16 button; const char *what; } sPickRoute[] = {
+    /* a frame a press: DJUI repeats a direction held past a quarter second; the Data button's panel slides in,
+     * and out */
+    static const struct { u16 at; u16 button; const char *what; } sPickRoute[] = { /* its DATA: Cannon Open, Cap Off */
         { 20, L_JPAD, "course SA" }, { 35, L_JPAD, "course WMOTR" }, { 50, L_JPAD, "course VCUTM" },
         { 65, L_JPAD, "course TOTWC" }, { 80, L_JPAD, "course COTMC" }, { 95, L_JPAD, "course PSS" },
         { 110, L_JPAD, "course BITS" }, { 125, L_JPAD, "course BITFS" }, { 140, L_JPAD, "course BITDW" },
-        { 160, D_JPAD, "to Star" }, { 175, R_JPAD, "the route" }, { 190, D_JPAD, "to Go" }, { 210, A_BUTTON, "Go" },
-    }, sPick100[] = {
+        { 160, D_JPAD, "to Star" }, { 175, R_JPAD, "the route" }, { 190, D_JPAD, "to Retries" },
+        { 205, D_JPAD, "to Data" }, { 220, A_BUTTON, "Data" }, { 250, L_JPAD, "cannon Open" },
+        { 265, D_JPAD, "to Cap" }, { 280, L_JPAD, "cap Off" }, { 295, D_JPAD, "to Back" },
+        { 310, A_BUTTON, "Back" }, { 340, D_JPAD, "to Go" }, { 360, A_BUTTON, "Go" },
+    }, sPick100[] = { /* one retry; its DATA: Cannon Close */
         { 20, L_JPAD, "course RR" }, { 35, L_JPAD, "course TTC" }, { 50, L_JPAD, "course THI" },
         { 70, D_JPAD, "to Star" }, { 85, L_JPAD, "100 coins" }, { 100, D_JPAD, "to Then star" },
         { 115, R_JPAD, "then star 1" }, { 130, D_JPAD, "to Stage as" }, { 145, D_JPAD, "to Island" },
-        { 160, D_JPAD, "to Go" }, { 180, A_BUTTON, "Go" },
+        { 160, D_JPAD, "to Retries" }, { 175, R_JPAD, "retries 1" }, { 190, D_JPAD, "to Data" },
+        { 205, A_BUTTON, "Data" }, { 235, R_JPAD, "cannon Close" }, { 250, D_JPAD, "to Cap" },
+        { 265, D_JPAD, "to Back" }, { 280, A_BUTTON, "Back" }, { 310, D_JPAD, "to Go" }, { 330, A_BUTTON, "Go" },
     };
     static const u8 sAccepts[] = { 0x3 }; /* the warm-up's first star: both accept */
-    static u32 sT, sPanelAt, sOverAt, sWatchFrames, sJumpAt, sAreaFrames;
+    static u32 sT, sPanelAt, sOverAt, sWatchFrames, sJumpAt, sAreaFrames, sRetryAt, sStarAt;
+    static u16 sCourseFrames;
+    static u8 sRetryStage; /* player 1's: its run paused for its Retry (1), its retry's run seen (2) */
+    static bool sRouteDataChecked, sThiDataChecked, sGrabChecked;
     static s16 sGrabTurn = -1, sSecondTurn = -1, sNearTurn = -1, sPipeTurn = -1;
     static u8 sResults;
     static Vec3f sRunnerWas;
     static bool sKeptChecked, sOverChecked, sWalkChecked, sJumpChecked, sAreaChecked, sWarmChecked;
+    static bool sSawSave, sSaw100;
     const struct HorseShared *h = n64_horse_shared();
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1477,6 +1531,24 @@ static void horseroutes_steps(OSContPad *pad) {
         check_same("the first setter, the warm-up's fastest", h->setter);
         if (player == 0) { check(h->setter == 0, "the warm-up: the fastest (the host) sets first", h->setter); }
         sWarmChecked = TRUE;
+    }
+    /* in a run's course a second: its save as the star's DATA has it */
+    sCourseFrames = h->phase == PHASE_RUN && gCurrLevelNum == get_level_num_from_course_num(h->course)
+                    && sCurrPlayMode == PLAY_MODE_NORMAL ? sCourseFrames + 1 : 0;
+    if (sCourseFrames == 30 && !h->warmup) {
+        u32 caps = SAVE_FLAG_HAVE_WING_CAP | SAVE_FLAG_HAVE_METAL_CAP | SAVE_FLAG_HAVE_VANISH_CAP;
+        u32 pressed = save_file_get_flags() & caps;
+        bool cannon = save_file_is_cannon_unlocked(gCurrSaveFileNum - 1, gCurrCourseNum);
+        if (h->star == STAR_ROUTE && !sRouteDataChecked) { /* a Bowser course's cannon is closed, as the save's made */
+            check(h->cannon == CANNON_OPEN && h->cap == CAP_OFF && cannon && pressed == 0,
+                  "BITDW's run: its DATA's Cannon Open, Cap Off", cannon * 10 + (pressed != 0));
+            sRouteDataChecked = TRUE;
+        }
+        if (h->star == STAR_100_COINS && !sThiDataChecked) { /* THI's is open, as the save's made */
+            check(h->cannon == CANNON_CLOSE && h->cap == CAP_NORMAL && !cannon && pressed == caps,
+                  "THI's run: its DATA's Cannon Close, the caps' switches pressed again", cannon * 10 + (pressed != 0));
+            sThiDataChecked = TRUE;
+        }
     }
     s32 time = n64_horse_run_time();
     if (h->phase == PHASE_RUN && h->runner == player && time >= 0 && h->warmup) { /* the warm-up's star */
@@ -1523,26 +1595,63 @@ static void horseroutes_steps(OSContPad *pad) {
             }
         }
         if (h->star == STAR_100_COINS) {
-            if (time == 60 && sPipeTurn != h->turn) { /* a pipe to the tiny island */
+            /* a pipe to the tiny island (but player 1's run with its retry left: paused where it starts, below) */
+            if (time == 60 && sPipeTurn != h->turn && (player == 0 || h->retriesLeft == 0)) {
                 struct Object *pipe = obj_get_first_with_behavior_id(id_bhvWarpPipe);
                 if (pipe != NULL) { vec3f_set(m->pos, pipe->oPosX, pipe->oPosY + 10.0f, pipe->oPosZ); }
                 sPipeTurn = h->turn;
                 printf("autoplay: horseroutes: player %u into a pipe (%d) from area %d at %d, frame %u\n", player,
                        pipe != NULL, gCurrAreaIndex, time, gGlobalTimer);
             }
-            /* the host: the 100 coins' star at 150, then star 1 at 400; player 1: star 1 at 250, first */
+            /* the host: the 100 coins' star at 150, then star 1 at 400, off a jump (A held from four frames
+             * before); player 1, in its retry: star 1 at 250, first */
             u8 star = 0xFF;
+            if (player == 0 && time >= 396 && time <= 400) { pad->button = A_BUTTON; }
             if (player == 0 && time == 150 && sGrabTurn != h->turn) { star = STAR_100_COINS; sGrabTurn = h->turn; }
-            if (player == 0 && time == 400 && sSecondTurn != h->turn) { star = h->then - 1; sSecondTurn = h->turn; }
+            if (player == 0 && time == 400 && sSecondTurn != h->turn) {
+                star = h->then - 1;
+                sSecondTurn = h->turn;
+                sStarAt = sT;
+            }
             if (player != 0 && time == 250 && sGrabTurn != h->turn) { star = h->then - 1; sGrabTurn = h->turn; }
             if (star != 0xFF) {
                 struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
                 obj->oBehParams = star << 24;
                 vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
-                printf("autoplay: horseroutes: player %u on star %u in area %d at %d, frame %u\n", player, star + 1,
-                       gCurrAreaIndex, time, gGlobalTimer);
+                printf("autoplay: horseroutes: player %u on star %u in area %d at %d, action %08x, frame %u\n", player,
+                       star + 1, gCurrAreaIndex, time, m->action, gGlobalTimer);
             }
         }
+    }
+    if (sStarAt != 0 && sT == sStarAt + 3) { /* the host's star 1, grabbed off its jump: its run over there */
+        check(m->action == ACT_FALL_AFTER_STAR_GRAB && time < 0,
+              "Grab: its star grabbed in the air, the run over at the grab (still falling)", m->action);
+        sGrabChecked = TRUE;
+    }
+    /* Player 1's run of THI's with its retry left: paused at 100 frames, three seconds on its pause menu, whose
+     * second line (the stick down once) reads Retry; A on it leaves the course: a miss, and the run's again.
+     * The run's clock stops with the pause, so these go by this test's frames. */
+    if (h->phase == PHASE_RUN && h->runner == player && player != 0 && h->star == STAR_100_COINS && time == 100) {
+        if (sRetryStage == 0 && h->retriesLeft != 0) {
+            check(n64_horse_can_retry(), "a run with a retry left: its pause menu has Retry", h->retriesLeft);
+            pad->button = START_BUTTON;
+            sRetryAt = sT;
+            sRetryStage = 1;
+            printf("autoplay: horseroutes: player %u pauses its run at %d, frame %u\n", player, time, gGlobalTimer);
+        }
+        if (sRetryStage == 1 && h->retriesLeft == 0) {
+            check(!n64_horse_can_retry(), "its retry's run: no retry left", h->retriesLeft);
+            sRetryStage = 2;
+        }
+    }
+    if (sRetryAt != 0 && sT - sRetryAt >= 10 && sT - sRetryAt < 12) { pad->stick_y = -80; }
+    if (sRetryAt != 0 && sT == sRetryAt + 20) {
+        check(sCurrPlayMode == PLAY_MODE_PAUSED && gDialogLineNum == 2,
+              "paused, on its pause menu's second line (Retry)", gDialogLineNum);
+    }
+    if (sRetryAt != 0 && sT == sRetryAt + 100) {
+        pad->button = A_BUTTON;
+        printf("autoplay: horseroutes: player %u takes its pause menu's Retry, frame %u\n", player, gGlobalTimer);
     }
     /* watching a run, in its runner's area: the runner's place, and this console's camera's focus, a second
      * apart; the focus on the runner as it walks, a second after it's put by the pipe, and a second after
@@ -1607,6 +1716,8 @@ static void horseroutes_steps(OSContPad *pad) {
             sJumpChecked = TRUE;
         }
     }
+    if (get_dialog_id() == gBehaviorValues.dialogs.CollectedStarDialog) { sSawSave = TRUE; }
+    if (get_dialog_id() == gBehaviorValues.dialogs.HundredCoinsDialog) { sSaw100 = TRUE; }
     if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
     if (h->results != sResults) {
         sResults = h->results;
@@ -1622,8 +1733,18 @@ static void horseroutes_steps(OSContPad *pad) {
         if (sResults == 4) {
             check(h->lastOk && h->letters[1] == 1, "player 1's route: done at its pipe, slower: a letter", h->letters[1]);
         }
-        if (sResults == 5) { check(h->lastOk, "the host's 100 coins, then star 1: got it", h->lastTime); }
-        if (sResults == 6) { check(!h->lastOk, "player 1's star 1 before the 100 coins': missed", h->lastOk); }
+        if (sResults == 5) {
+            check(h->lastOk && h->lastTime >= 400 && h->lastTime <= 402,
+                  "the host's 100 coins, then star 1: got it, its time the grab's (Grab)", h->lastTime);
+        }
+        if (sResults == 6) {
+            check(!h->lastOk && h->lastRunner == 1 && h->lastRetry == 1 && h->letters[1] == 1 && h->retriesLeft == 0,
+                  "player 1's run left by its pause menu's Retry: a miss, its retry's, no letter", h->letters[1]);
+        }
+        if (sResults == 7) {
+            check(!h->lastOk && h->lastRetry == 0 && h->letters[1] == 2,
+                  "player 1's retry, star 1 before the 100 coins': missed, a letter", h->letters[1]);
+        }
     }
     if (!sOverChecked && h->phase == PHASE_OVER) {
         check_same("HORSE's winner", h->winner);
@@ -1639,27 +1760,39 @@ static void horseroutes_steps(OSContPad *pad) {
         check(sAreaChecked, "followed a runner to another area", 0);
         check(sWarmChecked, "played the warm-up", 0);
         check(sawReady, "saw a runner's ready panel", 0);
+        check(!sSawSave, "no save dialog after a run's star", sSawSave); /* both ran the warm-up's; the host star 1 */
+        if (player == 0) { check(sSaw100, "the save dialog after the 100 coins' star", sSaw100); }
+        check(sRouteDataChecked && sThiDataChecked, "in each star's run, for its DATA",
+              sRouteDataChecked + sThiDataChecked);
+        if (player == 0) { check(sGrabChecked, "grabbed its star 1 in the air", 0); }
+        if (player == 1) { check(sRetryStage == 2, "took its pause menu's Retry, and ran its retry", sRetryStage); }
         printf("autoplay: checks done\n");
     }
 }
 
-/* N64_AUTOPLAY_DO=horselate (three consoles linked, RELAY_LATE=join2=105: player 2 joins 105 seconds in; the
- * host with HORSE on and the word A before anyone joins): a player joining a game of HORSE under way only
- * watches it. The host and player 1 play: the warm-up's star accepted by both, the host fastest (100 frames,
- * player 1 150), so the host picks: BOB's first star (down to Go, A); it gets it at 300 frames, and player 1
- * gives up at 300, as the pause menu's Exit Course does (a miss: A, out), and the host wins. The host pauses
- * its run three seconds at 100 frames (START, then START): its clock stops, the others' shown time never
- * runs more than 15 frames (the runner's sends' interval) past the runner's last sent, and player 1 sees
- * that it's paused. Player 2, joining while it's played, is playing HORSE but out of it,
- * never picks or runs, is "watching" in every console's player list, and watches a run, hidden in its course.
- * Back in the menus, the host starts another game (HORSE's button, its setup's Start), which all three are
- * in. */
+/* N64_AUTOPLAY_DO=horselate (three consoles linked, RELAY_LATE=join2=70: player 2 joins 70 seconds in; the
+ * host with HORSE on, the word A and the timer stop XCam before anyone joins): a player joining a game of
+ * HORSE under way only watches it. The host and player 1 play: the warm-up's star accepted by both, each
+ * grabbing it in the air, off a jump (the host at 100 frames, player 1 at 150; XCam: a run's time its
+ * landing's, no one's shown time stopped at the grab), the host fastest, so the host picks: BOB's first star
+ * (down to Go, A). On its pick panel first, B, which leaves it open, then Start, which pauses the game, the
+ * panel closed, and back once it's unpaused. In its run the host is put by King Bob-omb, a 1-up and the chain
+ * chomp's gate, two seconds each, then walks toward the gate, its star spawning on it at 300 frames as a
+ * boss's does: its own console and player 1's, watching it, each draw what it's by and play the spawning's
+ * cutscene, the runner still, and neither asks to save after the star. Player 1 gives up at 300, as the
+ * pause menu's Exit Course does (a miss: A, out), and the host wins. The host pauses its run three seconds at
+ * 100 frames (START, then START): its clock stops, the others' shown time never runs more than 15 frames (the
+ * runner's sends' interval) past the runner's last sent, and player 1 sees that it's paused. Player 2,
+ * joining while it's played, is playing HORSE but out of it, never picks or runs, is "watching" in every
+ * console's player list, and watches a run, hidden in its course. Back in the menus, the host starts another
+ * game (HORSE's button, its setup's Start), which all three are in. */
 static void horselate_steps(OSContPad *pad) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
     bool djui_panel_is_active(void);
     static const u8 sAccepts[] = { 0x3, 0x3, 0x3 }; /* the host's and player 1's: player 2 isn't in */
     static const struct { u16 at; u16 button; const char *what; } sPick[] = { /* BOB's first star, as it is */
-        { 20, D_JPAD, "to Star" }, { 35, D_JPAD, "to Stage as" }, { 50, D_JPAD, "to Go" }, { 70, A_BUTTON, "Go" },
+        { 20, D_JPAD, "to Star" }, { 35, D_JPAD, "to Stage as" }, { 50, D_JPAD, "to Retries" },
+        { 65, D_JPAD, "to Data" }, { 80, D_JPAD, "to Go" }, { 100, A_BUTTON, "Go" },
     };
     static u32 sT, sPanelAt, sMenusAt, sNextAt;
     static s16 sGrabTurn = -1;
@@ -1670,6 +1803,19 @@ static void horselate_steps(OSContPad *pad) {
     static u32 sPausedAt;
     static s32 sPausedTime = -1, sMostAhead;
     static Vec3f sOrigin;
+    /* what the host's run is put beside, each drawn only from near it; the gate's the one it walks to */
+    static struct { const BehaviorScript *behavior; Vec3f pos; f32 away; const char *what, *drawn; } sPlaces[] = {
+        { bhvKingBobomb, { 1636, 4242, -5567 }, 800, "King Bob-omb", "King Bob-omb drawn, the run's runner by him" },
+        { bhv1Up, { -2531, 0, -4201 }, 500, "a 1-up", "a 1-up drawn, the run's runner by it" },
+        { bhvChainChompGate, { 1456, 768, 446 }, 900, "the chain chomp's gate",
+          "the chain chomp's gate drawn, the run's runner by it" },
+    };
+    static u32 sBackAt;
+    static u16 sByFrames[ARRAY_COUNT(sPlaces)], sStarFrames;
+    static u8 sDrawn;
+    static f32 sStarMoved;
+    static Vec3f sStarWas;
+    static bool sStarChecked, sSawSave, sSawStopped;
     const struct HorseShared *h = n64_horse_shared();
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1686,11 +1832,33 @@ static void horselate_steps(OSContPad *pad) {
             sPanelAt = 0;
         } else {
             if (sPanelAt == 0) { sPanelAt = sT; }
+            if (sBackAt == 0 && sT - sPanelAt == 5) { /* B, once: the panel stays */
+                pad->button = B_BUTTON;
+                sBackAt = sT;
+                printf("autoplay: horselate: pick: B, frame %u\n", gGlobalTimer);
+            }
             for (u32 i = 0; i < ARRAY_COUNT(sPick); i++) {
                 if (sT - sPanelAt != sPick[i].at) { continue; }
                 pad->button = sPick[i].button;
                 printf("autoplay: horselate: pick: %s, frame %u\n", sPick[i].what, gGlobalTimer);
             }
+        }
+        if (sBackAt != 0 && sT == sBackAt + 10) {
+            check(h->phase == PHASE_PICK && djui_panel_is_active(), "the setter's pick panel still open after B",
+                  djui_panel_is_active());
+        }
+        /* Start on it: the game paused, the panel closed; Start again (the pause menu's): the panel back, and
+         * the pick on it */
+        if (sBackAt != 0 && ((sT >= sBackAt + 11 && sT < sBackAt + 14) || (sT >= sBackAt + 40 && sT < sBackAt + 43))) {
+            pad->button = START_BUTTON;
+        }
+        if (sBackAt != 0 && sT == sBackAt + 25) {
+            check(sCurrPlayMode == PLAY_MODE_PAUSED && !djui_panel_is_active(),
+                  "Start on the setter's pick panel: paused, the panel closed", sCurrPlayMode);
+        }
+        if (sBackAt != 0 && sT == sBackAt + 55) {
+            check(sCurrPlayMode == PLAY_MODE_NORMAL && h->phase == PHASE_PICK && djui_panel_is_active(),
+                  "unpaused: the setter's pick panel back", sCurrPlayMode);
         }
         s32 time = n64_horse_run_time();
         bool givingUp = !h->warmup && h->runner != h->setter; /* player 1's: Exit Course */
@@ -1699,15 +1867,110 @@ static void horselate_steps(OSContPad *pad) {
             sGrabTurn = h->turn;
             printf("autoplay: horselate: player %u gives up (Exit Course) at %d, frame %u\n", player, time, gGlobalTimer);
         }
+        /* the host's own run: beside each place two seconds, then walking to the gate, where its star spawns */
+        if (h->phase == PHASE_RUN && h->runner == 0 && player == 0 && !h->warmup && time >= 0) {
+            for (u32 i = 0; i < ARRAY_COUNT(sPlaces); i++) {
+                static const s8 sSides[4][2] = { { 0, 1 }, { -1, 0 }, { 1, 0 }, { 0, -1 } };
+                if (time != 130 + 60 * (s32) i) { continue; }
+                for (s32 side = 0; side < 4; side++) { /* on the floor, the first side with one */
+                    f32 x = sPlaces[i].pos[0] + sPlaces[i].away * sSides[side][0];
+                    f32 z = sPlaces[i].pos[2] + sPlaces[i].away * sSides[side][1];
+                    f32 y = find_floor_height(x, sPlaces[i].pos[1] + 300.0f, z);
+                    if (y < sPlaces[i].pos[1] - 300.0f) { continue; }
+                    vec3f_set(m->pos, x, y, z);
+                    vec3f_set(m->vel, 0, 0, 0);
+                    m->forwardVel = 0;
+                    break;
+                }
+                printf("autoplay: horselate: the host by %s at %.0f %.0f %.0f, time %d, frame %u\n", sPlaces[i].what,
+                       m->pos[0], m->pos[1], m->pos[2], time, gGlobalTimer);
+            }
+            if (time >= 285) {
+                s16 toward = atan2s(sPlaces[2].pos[2] - m->pos[2], sPlaces[2].pos[0] - m->pos[0]) - m->area->camera->yaw;
+                pad->stick_x = 45 * sins(toward);
+                pad->stick_y = -45 * coss(toward);
+            }
+        }
+        /* the warm-up's, grabbed in the air: a jump, A held from four frames before */
+        if (h->phase == PHASE_RUN && h->runner == player && h->warmup && time >= 100 + 50 * player - 4
+            && time <= 100 + 50 * player) {
+            pad->button = A_BUTTON;
+        }
+        sSawStopped |= h->runStopped;
         if (h->phase == PHASE_RUN && h->runner == player && !givingUp && time >= 0 && sGrabTurn != h->turn
             && time == (h->warmup ? 100 + 50 * player : 300)) {
-            struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
-            obj->oBehParams = h->star << 24;
-            vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
+            if (h->warmup) {
+                struct Object *obj = spawn_object(m->marioObj, MODEL_STAR, bhvStar);
+                obj->oBehParams = h->star << 24;
+                vec3f_set(&obj->oPosX, m->pos[0], m->pos[1] + 50.0f, m->pos[2]);
+            } else { /* as a boss's: spawning, in its cutscene, to where Mario is (as network_receive_spawn_star) */
+                struct Object *current = gCurrentObject;
+                u32 behParams = m->marioObj->oBehParams;
+                gCurrentObject = m->marioObj;
+                m->marioObj->oBehParams = h->star << 24;
+                spawn_default_star(m->pos[0], m->pos[1] + 30.0f, m->pos[2]);
+                m->marioObj->oBehParams = behParams;
+                gCurrentObject = current;
+            }
             sGrabTurn = h->turn;
-            printf("autoplay: horselate: player %u on star %u of course %u at %d, frame %u\n", player, h->star + 1,
-                   h->course, time, gGlobalTimer);
+            printf("autoplay: horselate: player %u on star %u of course %u at %d, action %08x, frame %u\n", player,
+                   h->star + 1, h->course, time, m->action, gGlobalTimer);
         }
+        /* The host's run as this console has it, its own Mario or player 1's copy of it, watching: a second by
+         * each place, the place's thing is drawn, and nothing else by the 1-up is too far away to draw
+         * (cur_obj_update's distance); half a second into its star's spawning, the spawning's cutscene plays,
+         * the game stopped for it, and the runner's still for the second after. */
+        struct MarioState *viewed = NULL;
+        if (h->phase == PHASE_RUN && h->runner == 0 && !h->warmup && gCurrLevelNum == LEVEL_BOB
+            && sCurrPlayMode == PLAY_MODE_NORMAL) {
+            if (player == 0) { viewed = m; }
+            for (s32 i = 1; player == 1 && m->action == ACT_DISAPPEARED && i < MAX_PLAYERS; i++) {
+                if (gNetworkPlayers[i].connected && gNetworkPlayers[i].globalIndex == 0
+                    && gNetworkPlayers[i].currAreaIndex == gCurrAreaIndex && gMarioStates[i].marioObj != NULL) {
+                    viewed = &gMarioStates[i];
+                }
+            }
+        }
+        for (u32 i = 0; i < ARRAY_COUNT(sPlaces); i++) {
+            bool by = viewed != NULL && vec3f_dist(viewed->pos, sPlaces[i].pos) < 1500.0f;
+            sByFrames[i] = by ? sByFrames[i] + 1 : 0;
+            if (sByFrames[i] != 30 || ((sDrawn >> i) & 1)) { continue; }
+            struct Object *obj = nearest_object(sPlaces[i].behavior, sPlaces[i].pos);
+            s16 flags = obj != NULL ? obj->header.gfx.node.flags : 0;
+            check((flags & (GRAPH_RENDER_ACTIVE | GRAPH_RENDER_INVISIBLE)) == GRAPH_RENDER_ACTIVE, sPlaces[i].drawn, flags);
+            sDrawn |= 1 << i;
+            if (i != 1) { continue; }
+            s32 nearby = 0, away = 0;
+            for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
+                struct ObjectNode *head = &gObjectLists[list];
+                for (struct ObjectNode *n = head->next; n != head; n = n->next) {
+                    struct Object *o = (struct Object *) n;
+                    if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || !(o->oFlags & OBJ_FLAG_COMPUTE_DIST_TO_MARIO)
+                        || (o->oFlags & OBJ_FLAG_ACTIVE_FROM_AFAR) || o->collisionData != NULL || o->oRoom != -1
+                        || o->oHeldState != HELD_FREE
+                        || dist_between_objects(o, viewed->marioObj) > o->oDrawingDistance - 200.0f) {
+                        continue; /* the 200: one crossing the distance's edge */
+                    }
+                    nearby++;
+                    away += (o->activeFlags & ACTIVE_FLAG_FAR_AWAY) != 0;
+                }
+            }
+            check(nearby != 0 && away == 0, "nothing by the run's runner too far away to draw", away);
+        }
+        bool spawning = viewed != NULL && obj_get_first_with_behavior_id(id_bhvStarSpawnCoordinates) != NULL;
+        sStarFrames = spawning ? sStarFrames + 1 : 0;
+        if (sStarFrames == 15 && !sStarChecked) {
+            check(gCamera->cutscene == CUTSCENE_STAR_SPAWN && (gTimeStopState & TIME_STOP_ENABLED),
+                  "a run's star's spawning: its cutscene plays, the game stopped for it", gCamera->cutscene);
+        }
+        if (sStarFrames <= 15) { sStarMoved = 0; }
+        if (sStarFrames > 15 && sStarFrames <= 45 && !sStarChecked) { sStarMoved += vec3f_dist(viewed->pos, sStarWas); }
+        if (spawning) { vec3f_copy(sStarWas, viewed->pos); }
+        if (sStarFrames == 45 && !sStarChecked) {
+            check(sStarMoved < 1, "a run's star's spawning: its runner still", (s32) sStarMoved);
+            sStarChecked = TRUE;
+        }
+        if (get_dialog_id() == gBehaviorValues.dialogs.CollectedStarDialog) { sSawSave = TRUE; }
         if (!picking && get_dialog_id() >= 0 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; }
         /* the host's run paused three seconds: its clock stopped; the others' shown time held near its last sent */
         if (player == 0 && h->phase == PHASE_RUN && h->runner == 0 && !h->warmup && time == 100 && sPausedTime < 0) {
@@ -1767,6 +2030,11 @@ static void horselate_steps(OSContPad *pad) {
             printf("autoplay: horselate: run %u: player %u %s in %u, letters %u %u %u, in %x, frame %u\n", h->results,
                    h->lastRunner, h->lastOk ? "got it" : "missed", h->lastTime, h->letters[0], h->letters[1],
                    h->letters[2], h->in, gGlobalTimer);
+            if (h->results == 1 || h->results == 2) { /* the warm-up's: its star grabbed off a jump, at 100 or 150 */
+                s32 grab = 100 + 50 * h->lastRunner;
+                check(h->lastOk && h->lastTime >= grab + 10 && h->lastTime <= grab + 40,
+                      "XCam: the run's time its landing's, past its star's grab in the air", h->lastTime - grab);
+            }
             if (h->results == 4) { check(!h->lastOk && h->lastRunner == 1, "player 1 gave up (Exit Course): missed", h->lastOk); }
         }
         if (!sOverChecked && h->phase == PHASE_OVER) {
@@ -1802,6 +2070,13 @@ static void horselate_steps(OSContPad *pad) {
             check(sLateChecked && sWatchChecked && sRoomChecked, "the late joiner watched the game it joined", 0);
         }
         if (player == 0) { check(sPauseChecked, "paused a run", 0); }
+        if (player == 0) { check(sBackAt != 0, "pressed B on its pick panel", 0); }
+        if (player <= 1) { /* the host's run: the host's own, and player 1's watching it */
+            check(sDrawn == 7, "was by each of the run's places", sDrawn);
+            check(sStarChecked, "saw the run's star's spawning", 0);
+        }
+        check(!sSawSave, "no save dialog after a run's star", sSawSave); /* the host and player 1 ran the warm-up's */
+        check(!sSawStopped, "XCam: no run's time shown stopped at its grab", sSawStopped);
         if (player == 1) { check(sSawPaused, "saw the runner's run paused", 0); }
         if (player != 0) {
             check(sMostAhead <= 15, "a watcher's shown time no more than 15 frames past the runner's sent", sMostAhead);
@@ -2493,11 +2768,17 @@ void n64_autoplay(OSContPad *pad) {
     host_before_joins(&gModHorse, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_DO_horseroutes
-    if (gNetworkType == NT_SERVER) { memcpy(gModHorse.storage, "AB\0\0\0\0\0", WORD_MAX); } /* two letters out */
+    if (gNetworkType == NT_SERVER) { /* two letters out; the timer stop Grab */
+        memcpy(gModHorse.storage, "AB\0\0\0\0\0", WORD_MAX);
+        ((u8 *) gModHorse.storage)[WORD_MAX] = TIMER_GRAB;
+    }
     host_before_joins(&gModHorse, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_DO_horselate
-    if (gNetworkType == NT_SERVER) { memcpy(gModHorse.storage, "A\0\0\0\0\0\0", WORD_MAX); } /* one letter out */
+    if (gNetworkType == NT_SERVER) { /* one letter out; the timer stop XCam */
+        memcpy(gModHorse.storage, "A\0\0\0\0\0\0", WORD_MAX);
+        ((u8 *) gModHorse.storage)[WORD_MAX] = TIMER_XCAM;
+    }
     host_before_joins(&gModHorse, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_LINKED

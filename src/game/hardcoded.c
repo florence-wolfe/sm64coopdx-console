@@ -168,8 +168,9 @@ struct BehaviorValues gDefaultBehaviorValues = {
     .RespawnShellBoxes        = TRUE,
     .MultipleCapCollection    = FALSE,
 #ifdef TARGET_N64
-    // vanilla's: an object out of its drawing distance (from this console's player) moves and collides no
-    // more (ACTIVE_FLAG_FAR_AWAY), as coopdx does with it off; on, every hidden object ran in full
+    // vanilla's: an object out of its drawing distance (from the player this console's view is on,
+    // gViewPlayerIndex) moves and collides no more (ACTIVE_FLAG_FAR_AWAY), as coopdx does with it off; on,
+    // every hidden object ran in full
     .InfiniteRenderDistance   = FALSE,
 #else
     .InfiniteRenderDistance   = TRUE,

@@ -18,6 +18,14 @@ enum HorsePhase { PHASE_NONE, PHASE_PICK, PHASE_RUN, PHASE_OVER, PHASE_VOTE /* o
 /* a run's: everyone out of its course (it loads fresh), its runner getting ready (its Start), everyone into
  * it, its star's dance or the runner's death, everyone out again */
 enum HorseStage { STAGE_WAIT, STAGE_READY, STAGE_GO, STAGE_END, STAGE_LEAVE };
+/* When a run's time stops (Usamune ROM's): GrabX, at the star's grab, then the time's the landing's (the dance's
+ * start, the camera's cut) once that comes; Grab, at the grab; XCam, at the landing. A star grabbed on the
+ * ground or in water lands as it's grabbed. */
+enum HorseTimerStop { TIMER_GRABX, TIMER_GRAB, TIMER_XCAM };
+/* A star's DATA (Usamune ROM's), set on HORSE's save before each run of it: its course's cannons, and the caps'
+ * switches. Normal is the save's own, as it's made (the 15 courses' cannons open, the switches pressed). */
+enum HorseCannon { CANNON_NORMAL, CANNON_CLOSE, CANNON_OPEN };
+enum HorseCap { CAP_NORMAL, CAP_ON, CAP_OFF };
 
 /* the game, the host's (its shared values) */
 struct HorseShared {
@@ -31,8 +39,15 @@ struct HorseShared {
     u8 course, star;           /* the star: its course, and its star's (STAR_ROUTE: to the pipe, no star) */
     u8 act, setting;           /* the act the course loads as (1-6), and its setting (horse.c's sCourseSettings) */
     u8 then;                   /* after the 100 coins' star, another (1 + its star), or none (0) */
+    u8 retries;                /* the star's: the runs again each runner has, on missing it */
+    u8 cannon, cap;            /* the star's DATA (enum HorseCannon, enum HorseCap) */
     u8 pickCourse, pickStar, pickAct, pickSetting, pickThen; /* the setter's choice so far, which every pick
                                                                   panel shows */
+    u8 pickRetries, pickCannon, pickCap;
+    u8 retriesLeft;            /* the runner's, on this star */
+    u8 lastRetry;              /* the last run missed with a retry left: its runner's next run is that retry
+                                  (the first is 1), and no letter; else 0 */
+    u8 timerStop;              /* the host's setting (enum HorseTimerStop) */
     u8 letters[MAX_PLAYERS];   /* by global index */
     u8 ran;                    /* the round's runners so far */
     u8 best;                   /* the round's fastest so far: the next setter */
@@ -40,6 +55,7 @@ struct HorseShared {
     u8 lastRunner, lastOk;     /* the last run, for its message */
     u8 runTiming;              /* the runner's run timed so far (runTime, sent every half second) */
     u8 runPaused;              /* the runner's game paused (its clock stopped): the others' notice */
+    u8 runStopped;             /* GrabX: the runner's star grabbed in the air, runTime the grab's until it lands */
     u8 runArea, runNode;       /* the runner's last warp in its course: its area and the node it came in by (0: none
                                   yet), for its watchers to follow */
     u16 runTime;
@@ -57,6 +73,8 @@ bool n64_horse_playing(void);
 s32 n64_horse_run_time(void);
 /* the run's time a console shows: the runner's last sent, counted on (frames; tests') */
 s32 n64_horse_shown_time(void);
+/* this console's run has a retry left: leaving its course is that retry (the pause menu's Exit Course, named so) */
+bool n64_horse_can_retry(void);
 
 /* the host's word: A to Z, not terminated at its full length (8) */
 const char *n64_horse_word(void);

@@ -378,7 +378,7 @@ void bhv_piranha_plant_loop(void) {
         if (draw_distance_scalar_is_infinite()) {
             cur_obj_unhide();
         } else {
-            struct Object* player = gMarioStates[0].marioObj;
+            struct Object* player = gMarioStates[gViewPlayerIndex].marioObj;
             f32 scalar = max(draw_distance_scalar(), 1.0f);
             if (player->oPosY > 3400.0f * scalar)
                 cur_obj_hide();

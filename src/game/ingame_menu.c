@@ -2587,6 +2587,12 @@ void render_pause_course_options(s16 x, s16 y, s8 *index, s16 yIndex) {
     INGAME_TEXT_COPY(textExitCourse, TEXT_EXIT_COURSE);
     INGAME_TEXT_COPY(textCameraAngleR, TEXT_CAMERA_ANGLE_R);
 #endif
+#ifdef TARGET_N64
+    // HORSE's run with a retry left (n64/src/mods/horse.c): leaving its course is that retry
+    bool n64_horse_can_retry(void);
+    u8 textRetry[8];
+    convert_string_ascii_to_sm64(textRetry, "RETRY", false);
+#endif
 
     handle_menu_scrolling(MENU_SCROLL_VERTICAL, index, 1, 4);
 
@@ -2594,7 +2600,11 @@ void render_pause_course_options(s16 x, s16 y, s8 *index, s16 yIndex) {
     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
 
     print_generic_string(x + 10, y - 2, textContinue);
+#ifdef TARGET_N64
+    print_generic_string(x + 10, y - 17, n64_horse_can_retry() ? textRetry : textExitCourse);
+#else
     print_generic_string(x + 10, y - 17, textExitCourse);
+#endif
     print_generic_string(x + 10, y - 32, TEXT_EXIT_TO_CASTLE);
 
     if (index[0] != 4) {

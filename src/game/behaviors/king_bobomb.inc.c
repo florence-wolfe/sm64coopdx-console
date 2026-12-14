@@ -371,7 +371,7 @@ void king_bobomb_move(void) {
         cur_obj_enable_rendering();
         return;
     }
-    s32 distanceToPlayer = dist_between_objects(o, gMarioStates[0].marioObj);
+    s32 distanceToPlayer = dist_between_objects(o, gMarioStates[gViewPlayerIndex].marioObj);
     if (distanceToPlayer < 5000.0f * draw_distance_scalar())
         cur_obj_enable_rendering();
     else

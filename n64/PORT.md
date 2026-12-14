@@ -109,8 +109,8 @@ Consoles in Ares on one computer: `[CONSOLES=3] [LINK_PORT=9301] n64/tools/link_
 runs the same ROM in two (or more) Ares instances at real-time speed and links them with
 `n64/tools/relay.py`, which has the first host and the others join, in a room it gives a code; SYMS is the build's
 `mips-linux-gnu-nm -n`, for the mailbox's address. An instance closed is gone for the others, as a player's
-app tells them when its player quits (`LINK_PEER_GONE`), and the rest carry on; `RELAY_LATE=join2=105` has
-a console told to join only 105 seconds in, a player joining a game under way. Three instances run at a
+app tells them when its player quits (`LINK_PEER_GONE`), and the rest carry on; `RELAY_LATE=join2=70` has
+a console told to join only 70 seconds in, a player joining a game under way. Three instances run at a
 quarter to a half of real time on a laptop. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
 console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across them: the
 two that joined stand by a goomba, the console owning it (the nearest player's) squishes it, and the
@@ -175,13 +175,16 @@ Resume closes it; then the host starts its file again, and everyone is back in a
 starts `gGlobalTimer` again (`src/engine/level_script.c`), so the tests count the tour's frames themselves.
 `N64_AUTOPLAY_DO=horse` (in BOB, consoles linked) checks HORSE's start: the host has it on before anyone joins;
 its Return to Menu, then its file select's HORSE button, whose setup every console shows; the host makes
-MARIO's first letter an N, and everyone gets NARIO; its Start: everyone in a game on file A on HORSE's save
+its timer stop Grab and MARIO's first letter an N, and everyone gets both; its Start: everyone in a game on file
+A on HORSE's save
 (every cap switch pressed, 120 stars); its Return to Menu again: everyone in the menus on the save from before
 (a new one's, no cap switch pressed), which none of it reached.
 `N64_AUTOPLAY_DO=horsegame` (consoles linked) plays a game of HORSE with the word A (one letter out), from the
 file select's HORSE button: the setters pick in their panels, the host BOB's third star, player 1 TTC's as star 1
-with its clock random (each console checks its run's course is so), and each run's star is put on its
-runner at a time of the run (another star for the host's second). Everyone sees the setter's panel, its
+with its clock random and, on its Data button's panel, its DATA's Cap On (each console checks its run's course is
+so), and each run's star is put on its runner at a time of the run (another star for the host's second). BOB's
+are grabbed in the air, off a jump, under the timer stop as it's made, GrabX: every console's shown time stops
+at the grab's and holds until the landing, whose time the run's is. Everyone sees the setter's panel, its
 choice as it goes; everyone's in a run's course from its start and still for its star's dance; each console
 checks, watching a run, that it's in its course, hidden, its camera on the runner; each run starts from its
 runner's Start on its ready panel, no one in the course before. First the warm-up: its first star vetoed
@@ -189,17 +192,26 @@ two to one, its second accepted two to one, everyone running it, the host fastes
 one: the host sets, player 1 beats it (the next setter), player 2 is slower (out), and each console's player
 list (L held) has everyone's letters; round two: the host gets another star (out); player 1 wins and
 everyone is back in the menus on the save from before.
-`N64_AUTOPLAY_DO=horseroutes` (two consoles linked) plays HORSE with the word AB: the host picks BITDW's route;
+`N64_AUTOPLAY_DO=horseroutes` (two consoles linked) plays HORSE with the word AB and the timer stop Grab: the
+host picks BITDW's route with its DATA's Cannon Open and Cap Off, which each console's save has in its runs;
 each runner walks a circle from the start, is put by the pipe and then on it, which ends the run and keeps it in
 the course, player 1 slower (a letter), the watcher checking its camera's focus (`gLakituState`) is on the runner
 walking and a second after it's put by the pipe (and logging both, for `SHOT_ON` screenshots); then the host
-picks THI's 100 coins then star 1, each runner takes a pipe to the tiny island (the watcher follows it there, its
-camera on the runner a second after), the host gets both stars, and player 1, getting star 1 first, fails and is
-out. `N64_AUTOPLAY_DO=horselate` (three consoles, `RELAY_LATE=join2=105`) has player 2 join while the host and
-player 1 play (word A): it plays HORSE out of its turns, is "watching" in everyone's player list, never picks or
-runs, and watches a run hidden in its course; the host pauses its run three seconds (its clock stopped, the
-others' shown time held, player 1 seeing it paused), player 1 gives up (Exit Course: a miss); back in the
-menus the host starts another game, which all three are in.
+picks THI's 100 coins then star 1 with one retry and its DATA's Cannon Close (the caps' switches pressed again),
+each runner takes a pipe to the tiny island (the watcher follows it there, its camera on the runner a second
+after), the host gets both stars, the second off a jump, its run over at the grab, still falling (Grab), and
+is asked to save after the 100 coins' only; player 1 pauses its run and takes its pause menu's second line,
+which reads Retry (a miss, no letter), then in its retry, getting star 1 first, fails and is out.
+`N64_AUTOPLAY_DO=horselate` (three consoles, `RELAY_LATE=join2=70`) has player 2 join while the host and
+player 1 play (word A, the timer stop XCam): it plays HORSE out of its turns, is "watching" in everyone's player
+list, never picks or runs, and watches a run hidden in its course; the warm-up's stars are grabbed in the air,
+each run's time its landing's and no one's shown time stopped at the grab (XCam); on the host's pick panel B
+does nothing and Start pauses the game, the panel back once it's unpaused; in its run the host is put by King
+Bob-omb, a 1-up and the chain chomp's gate, which its console and player 1's, watching, both draw, and its star
+spawns as a boss's does, its cutscene playing on both, the runner still, with no save dialog after; the host
+pauses its run three seconds (its clock stopped, the others' shown time held, player 1 seeing it paused),
+player 1 gives up (Exit Course: a miss); back in the menus the host starts another game, which all three are
+in.
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -326,8 +338,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
 - **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players. With the mod on,
   the file select's sound button is HORSE's: it opens HORSE's setup, the host's to change and the others'
   showing it as it goes, a box for each letter of the word (MARIO unless the host picks another, up to 8
-  letters A to Z, kept on its EEPROM and shared) and Start (focused, so A starts straight away; it opens once
-  the click's button is up, or that would; B goes back to the file select). Its Start starts a game for the
+  letters A to Z), the timer stop (when a run's time stops, below; GrabX unless the host picks another) and
+  Start (focused, so A starts straight away; it opens once the click's button is up, or that would; B goes
+  back to the file select); the word and the timer stop are kept on its EEPROM (the stop its storage's ninth
+  byte: a word saved before it is kept) and shared. Its Start starts a game for the
   room on a save of HORSE's own in file A's place, in memory only (120 stars, every cap switch pressed, every
   key and door: no course intros, nor most dialogs). The host makes it just before its start, which sends it
   to the players as it sends its save for a file (the lobby's file 5, `N64_HORSE_FILE`); a player keeps the
@@ -344,11 +358,22 @@ near a player would need coopdx's network spawning, so their ids agree between c
   star's own unless changed, WF as star 1 for its star 3 without the cannon, the bird and the fortress) and,
   for TTC, WDW, THI and DDD, what entering through their paintings would have set (TTC's clock, WDW's water,
   THI's island; whether DDD has Bowser's sub, which the save's Fire Sea key and upstairs door take away),
-  applied on every console before its warp in, in a panel, which everyone sees, the setter's choice as it goes
-  (B closes it for 3 seconds, time to pause); the runner goes straight into the star's act
+  applied on every console before its warp in; the retries each runner has (0 to 9, 0 unless changed: one who
+  misses the star, failing or slower than the setter, runs it again, from the castle and its ready panel,
+  before any letter; the setter too, whose miss otherwise passes the pick on); and, on its Data button's
+  panel, the star's DATA (Usamune ROM's: Cannon Normal, the course's cannons as HORSE's save has them, the 15
+  courses' open, or Close, or Open; Cap Normal or On, the three caps' switches pressed, as HORSE's save has
+  them, or Off, none), set in the save on every console before each run's warp in; all in a panel, which everyone
+  sees, the setter's choice as it goes (B does nothing on it; Start pauses the game, as on the vote and ready
+  panels, and the panel is back once it's unpaused); the runner goes straight into the star's act
   (`HOOK_USE_ACT_SELECT`, no act selector), timed from when the course has loaded to the star's grab, which
-  doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`: no save dialog); another star (any, in a route), a
-  death or leaving the course (the pause menu's Exit Course: giving up) fails; the clock stops while the
+  doesn't take it out of the course (`INT_SUBTYPE_NO_EXIT`) nor asks to save (`gBehaviorValues.ShowStarDialog`,
+  on for the 100 coins' star only, as in the game). A star grabbed in the air ends the run by the host's timer
+  stop (Usamune ROM's): Grab, at the grab; XCam, as Mario lands with it; GrabX likewise, its time the
+  landing's, everyone's shown time stopped at the grab's until then (the runner tells the host of the grab).
+  One grabbed on the ground or in water ends it at once. Another star (any, in a route), a
+  death or leaving the course (the pause menu's Exit Course: giving up; it reads Retry while the runner has a
+  retry left, `src/game/ingame_menu.c`) fails; the clock stops while the
   runner's game is paused, as the game's own course timer (some tricks buffer inputs in a pause), and the
   others', counting on from the runner's last sent time, never run more than its sends' interval past it, with
   "NAME paused" at their screen's top (the pause menu is the runner's own). If the setter fails, the next
@@ -357,11 +382,18 @@ near a player would need coopdx's network spawning, so their ids agree between c
   last one in wins, after which (its winner's message three seconds) the room goes back to the menus. Everyone
   watches the runs: a run's course loads fresh for it (a new star; coopdx keeps a level's state while anyone's
   in it), so the host waits for it to be empty; then, everyone in the castle, the runner gets a ready panel
-  (the star, the time to beat, and Start; the others' shows whose run it is, and B closes it a while), and its
+  (the star, the time to beat, its retries or which of them the run is, its DATA, and Start; the others' shows
+  whose run it is), and its
   Start takes everyone into the course at once, for a fair start, the others' Marios hidden on every console
   (`ACT_DISAPPEARED`, the graph node's invisible flag after each update, as coopdx shows a player and fades
   one arriving in) and unseen by the objects (`visibleToObjects`), their cameras and the room drawn the
-  runner's (`gPlayerCameraState`, `set_room_override`), the camera moved with the runner's warps as the game
+  runner's (`gPlayerCameraState`, `set_room_override`), and their view the runner's (`gViewPlayerIndex`,
+  `src/game/object_list_processor.c`: what a console shows or hides by its distance from its player, the
+  objects' drawing distances (`cur_obj_update`'s, and `load_object_collision_model`'s for those with
+  collision, as LLL's bridge), King Bob-omb, the piranha plants, the whirlpool, goes by the runner's, and a
+  star's spawning plays its cutscene and its time stop as on the runner's console:
+  without them a watcher's went on moving the runner, frozen on its own, and each packet snapped it back), the
+  camera moved with the runner's warps as the game
   moves the runner's own (`warp_camera`, as the runner goes further in a frame than Mario does: approaching,
   its height takes seconds); the watchers follow the runner into the course's other areas, by the node its
   warp took it to (`HOOK_ON_WARP`, through the host), and their cameras are put on it under the warp's fade

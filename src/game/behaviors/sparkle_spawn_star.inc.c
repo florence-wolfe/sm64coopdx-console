@@ -94,10 +94,11 @@ void bhv_spawned_star_loop(void) {
         // we didn't. We don't need the time stop.
         u8 playExclamationBoxCutscene = (is_nearest_mario_state_to_object(gMarioState, o) && o->oStarSpawnExtCutsceneFlags);
         u8 playGenericSpawnCutscene = (o->parentObj != NULL && o->parentObj == gMarioStates[0].marioObj);
-        u8 playCutscene = (playExclamationBoxCutscene || playGenericSpawnCutscene);
+        // on a console whose view is on another player, every star's: only that player's seen by objects there
+        u8 playCutscene = (playExclamationBoxCutscene || playGenericSpawnCutscene || gViewPlayerIndex != 0);
 
         if (o->oTimer == 0) {
-            if (playCutscene && ((gMarioStates[0].action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE)) {
+            if (playCutscene && ((gMarioStates[gViewPlayerIndex].action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE)) {
                 cutscene_object(CUTSCENE_STAR_SPAWN, o);
                 gMarioStates[0].freeze = 60;
                 set_time_stop_flags(TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS);

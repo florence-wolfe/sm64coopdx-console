@@ -112,6 +112,13 @@ struct Object *gMarioObject;
 struct Object *gMarioObjects[MAX_PLAYERS];
 
 /**
+ * The player this console's view is on (its local index): its own, 0, unless a mod shows it another's
+ * (HORSE's watchers, n64/src/mods/horse.c). What's drawn by its distance from the player is by that one's,
+ * and a star's spawning plays its cutscene as on that player's own console.
+ */
+u8 gViewPlayerIndex;
+
+/**
  * The object whose behavior script is currently being updated.
  * This object is used frequently in object behavior code, and so is often
  * aliased as "o".

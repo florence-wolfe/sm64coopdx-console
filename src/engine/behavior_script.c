@@ -1359,6 +1359,9 @@ cur_obj_update_begin:;
     if (objFlags & OBJ_FLAG_COMPUTE_DIST_TO_MARIO) {
         gCurrentObject->oDistanceToMario = dist_between_objects(gCurrentObject, gMarioObject);
         distanceFromMario = gCurrentObject->oDistanceToMario;
+        if (gViewPlayerIndex != 0) { // shown or hidden (below) by its distance from the player the view's on
+            distanceFromMario = dist_between_objects(gCurrentObject, gMarioStates[gViewPlayerIndex].marioObj);
+        }
     } else {
         distanceFromMario = 0.0f;
     }

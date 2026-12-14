@@ -712,7 +712,7 @@ void set_object_visibility(struct Object *obj, s32 dist) {
         obj->header.gfx.node.flags &= ~GRAPH_RENDER_INVISIBLE;
         return;
     }
-    s32 distanceToPlayer = dist_between_objects(obj, gMarioStates[0].marioObj);
+    s32 distanceToPlayer = dist_between_objects(obj, gMarioStates[gViewPlayerIndex].marioObj);
     if (distanceToPlayer < dist * draw_distance_scalar()) {
         obj->header.gfx.node.flags &= ~GRAPH_RENDER_INVISIBLE;
     } else {

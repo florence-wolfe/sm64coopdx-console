@@ -90,6 +90,7 @@ extern struct ObjectNode gFreeObjectList;
 
 extern struct Object *gMarioObject;
 extern struct Object *gMarioObjects[];
+extern u8 gViewPlayerIndex;
 extern struct Object *gCurrentObject;
 
 extern const BehaviorScript *gCurBhvCommand;

@@ -1150,7 +1150,7 @@ static void load_object_collision_model_internal(bool isSOC) {
     }
 
     if (!isSOC) {
-        f32 marioDist = dist_between_objects(gCurrentObject, gMarioStates[0].marioObj);
+        f32 marioDist = dist_between_objects(gCurrentObject, gMarioStates[gViewPlayerIndex].marioObj);
         if (draw_distance_scalar_is_infinite() ||
             marioDist < gCurrentObject->oDrawingDistance * draw_distance_scalar()
         ) {

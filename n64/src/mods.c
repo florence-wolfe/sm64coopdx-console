@@ -177,10 +177,11 @@ void n64_mods_init(void) {
         u8 *data = sSavedStorage[i] + 8;
         /* None saved: the first save writes every block that isn't the chip's already. (Taken for zeros,
          * the blocks a mod left zero stayed a blank chip's 0xFF: the sum never held, and each start had none
-         * saved again.) */
-        if (h->magic == STORAGE_MAGIC && h->mod == i && h->size == mod->storageSize
-            && h->sum == storage_sum(data, mod->storageSize)) {
-            memcpy(mod->storage, data, mod->storageSize);
+         * saved again.) A mod's storage that has grown since keeps what was saved of it, the rest as the mod
+         * has it. */
+        if (h->magic == STORAGE_MAGIC && h->mod == i && h->size <= mod->storageSize
+            && h->sum == storage_sum(data, h->size)) {
+            memcpy(mod->storage, data, h->size);
         }
     }
 }
