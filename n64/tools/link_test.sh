@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Consoles in Ares on this computer, one hosting and the others joining, linked by n64/tools/relay.py: the
 # same ROM in CONSOLES (default 2) Ares instances (each its own copy, for its own EEPROM) at real-time
-# speed, stacked on the second display. Logs go to OUTDIR/host, OUTDIR/join1 and on (ares.log, screenshots
-# at the SHOT seconds) and OUTDIR/relay.log. Uses sm64-splitscreen-online's Ares launcher (ARES_RUN,
+# speed, each in a corner of the main display in turn. Logs go to OUTDIR/host, OUTDIR/join1 and on (ares.log,
+# screenshots at the SHOT seconds) and OUTDIR/relay.log. Uses sm64-splitscreen-online's Ares launcher (ARES_RUN,
 # tools/run_ares.sh).
 # usage: [CONSOLES=3] [LINK_PORT=9301] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
 # LINK_PORT: the first console's debug server port, the others' the next ones (runs at once need their own).
@@ -36,5 +36,27 @@ for ((k = 0; k < consoles; k++)); do
     pids+=($!)
 done
 trap 'kill ${pids[*]} 2>/dev/null || true' EXIT
+# each window in a corner of the main display, in the consoles' order (top left, top right, bottom left, bottom
+# right, then the middle: n64/tools/ares_corner.swift), once every window is up and the launchers have placed
+# them as they do (its ares_place_window.js moves the first Ares's window, whichever instance it's for)
+(
+    ares_pids=()
+    for ((k = 0; k < consoles; k++)); do
+        name=host
+        ((k > 0)) && name=join$k
+        ares_pid=""
+        for _ in $(seq 150); do
+            ares_pid=$(pgrep -f "ares.app/Contents/MacOS/ares.*$out/$name/rom.z64" | head -1 || true)
+            [[ -n $ares_pid && -n $(osascript -l JavaScript "$(dirname "$run")/ares_window_id.js" "$ares_pid" 2>/dev/null) ]] &&
+                break
+            sleep 0.2
+        done
+        ares_pids+=("$ares_pid")
+    done
+    sleep 3
+    for ((k = 0; k < consoles; k++)); do
+        [[ -n ${ares_pids[$k]} ]] && swift "$here/ares_corner.swift" "${ares_pids[$k]}" "$k" > /dev/null 2>&1 || true
+    done
+) &
 python3 "$here/relay.py" "$syms" "$((seconds - 2))" "${ports[@]}" > "$out/relay.log" 2>&1 || true
 wait "${pids[@]}"

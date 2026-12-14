@@ -6,7 +6,9 @@
 # (ares.log, app.log, screenshots at the SHOT seconds) and OUTDIR/rooms.log. Uses
 # sm64-splitscreen-online's Ares launcher (ARES_RUN, tools/run_ares.sh). APP_OPTIONS adds options to
 # every app (say "--sim-latency-ms 40 --sim-loss 0.02"); JOIN_AFTER=N starts the guests' apps N seconds
-# after the host's, to join a game that's going on.
+# after the host's, to join a game that's going on. ROOM_SERVER=URL uses that room server instead of a local
+# one (the apps' own: https://sm64-online-rooms.simbojimbo.workers.dev). Each window goes in a corner of the
+# main display, in the consoles' order (n64/tools/ares_corner.swift).
 # usage: [CONSOLES=3] n64/tools/online_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
 set -euo pipefail
 
@@ -17,7 +19,7 @@ netplay="$here/../../netplay"
 run=${ARES_RUN:-$HOME/projects/sm64-splitscreen-online/tools/run_ares.sh}
 consoles=${CONSOLES:-2}
 rooms_port=8787
-server="http://127.0.0.1:$rooms_port"
+server=${ROOM_SERVER:-http://127.0.0.1:$rooms_port}
 
 (cd "$netplay" && cargo build -q --release)
 app="$netplay/target/release/sm64coopdx-console-online"
@@ -27,12 +29,14 @@ syms="$(cd "$(dirname "$syms")" && pwd)/$(basename "$syms")"
 
 pids=()
 trap 'kill ${pids[*]} 2>/dev/null || true' EXIT
-(cd "$netplay/worker" && WRANGLER_SEND_METRICS=false exec npx --yes wrangler dev --port $rooms_port --ip 127.0.0.1) > "$out/rooms.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 300); do
-    curl -s -o /dev/null "$server/rooms" && break
-    sleep 0.2
-done
+if [[ -z ${ROOM_SERVER:-} ]]; then
+    (cd "$netplay/worker" && WRANGLER_SEND_METRICS=false exec npx --yes wrangler dev --port $rooms_port --ip 127.0.0.1) > "$out/rooms.log" 2>&1 &
+    pids+=($!)
+    for _ in $(seq 300); do
+        curl -s -o /dev/null "$server/rooms" && break
+        sleep 0.2
+    done
+fi
 
 # Audio/Blocking: real time, as consoles play; Input/Defocus: the instances in the background keep running.
 debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true"
@@ -49,7 +53,15 @@ for ((k = 0; k < consoles; k++)); do
         "$run" "$out/$name/rom.z64" "$seconds" "$out/$name" "$@" > /dev/null 2>&1 &
     pids+=($!)
 done
-ares=("${pids[@]:1}")
+ares=("${pids[@]:$((${#pids[@]} - consoles))}")
+# each window in a corner, in the consoles' order, once the launchers have placed them (as link_test.sh does)
+(
+    sleep 8
+    for ((k = 0; k < consoles; k++)); do
+        ares_pid=$(pgrep -f "ares.app/Contents/MacOS/ares.*$out/${names[$k]}/rom.z64" | head -1 || true)
+        [[ -n $ares_pid ]] && swift "$here/ares_corner.swift" "$ares_pid" "$k" > /dev/null 2>&1 || true
+    done
+) &
 
 common=(--server "$server" --ares-symbols "$syms")
 # shellcheck disable=SC2086
