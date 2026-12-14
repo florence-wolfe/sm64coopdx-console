@@ -424,6 +424,13 @@ static bool start_match(u8 stage) {
     return true;
 }
 
+/* A round on a level's stage, now, on the host (tests': n64/src/autoplay.c's fps test) */
+void n64_hide_and_seek_start_level(s16 level) {
+    for (u8 i = 0; i < LEVELS; i++) {
+        if (sLevels[i].level == level) { start_match(STAGE_LEVEL + i); }
+    }
+}
+
 /* main.lua's auto_start: the next stage of the host's Autohost */
 static void auto_start(void) {
     u8 stage = sShared.stage, next = STAGE_FULL_GAME;

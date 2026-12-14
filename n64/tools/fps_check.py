@@ -10,8 +10,10 @@ import pathlib
 import re
 import sys
 
-NAMES = {5: "CCM", 7: "HMC", 8: "SSL", 9: "BOB", 10: "SL", 11: "WDW", 12: "JRB", 13: "THI", 14: "TTC", 15: "RR",
-         22: "LLL", 23: "DDD", 24: "WF", 36: "TTM"}
+NAMES = {4: "BBH", 5: "CCM", 6: "Castle", 7: "HMC", 8: "SSL", 9: "BOB", 10: "SL", 11: "WDW", 12: "JRB", 13: "THI",
+         14: "TTC", 15: "RR", 16: "Grounds", 17: "BITDW", 18: "VCUTM", 19: "BITFS", 20: "SA", 21: "BITS", 22: "LLL",
+         23: "DDD", 24: "WF", 26: "Courtyard", 27: "PSS", 28: "COTMC", 29: "TOTWC", 30: "Bowser 1", 31: "WMOTR",
+         33: "Bowser 2", 34: "Bowser 3", 36: "TTM"}
 TO_COURSE = re.compile(r"^autoplay: to course level (\d+),")
 FPS = re.compile(r"^autoplay: fps level (\d+): (\d+) frames, average ([\d.]+) fps, slowest second ([\d.]+) fps, "
                  r"(\d+)% late")

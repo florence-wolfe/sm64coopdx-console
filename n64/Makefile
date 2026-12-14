@@ -36,6 +36,8 @@ endif
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
+# N64_AUTOPLAY_MOD=hideseek|horse: the fps test with that mod's game on, which takes everyone to each course: a
+# Hide & Seek round on its stage, or a HORSE run of its first star, the host running and the others watching.
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
   comma := ,
@@ -45,7 +47,8 @@ ifeq ($(N64_AUTOPLAY),1)
                      $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1) \
                      $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER)) \
                      $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1) \
-                     $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS))
+                     $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS)) \
+                     $(if $(N64_AUTOPLAY_MOD),-DN64_AUTOPLAY_MOD_$(N64_AUTOPLAY_MOD)=1)
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).

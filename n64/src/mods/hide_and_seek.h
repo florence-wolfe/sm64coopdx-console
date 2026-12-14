@@ -57,6 +57,8 @@ bool n64_hide_and_seek_playing(void);
 const char *n64_hide_and_seek_splash(void);
 /* the game's start (n64/src/lobby.c), before the castle's load reads the save and the settings */
 void n64_hide_and_seek_game_begin(void);
+/* a round on a level's stage, now, on the host (tests') */
+void n64_hide_and_seek_start_level(s16 level);
 /* the settings the mod sets over the game's while it's on, as they'd be without it (n64/src/host_settings.c) */
 struct HostSettings;
 void n64_hide_and_seek_settings_beneath(struct HostSettings *s);

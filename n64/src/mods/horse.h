@@ -75,6 +75,8 @@ s32 n64_horse_run_time(void);
 s32 n64_horse_shown_time(void);
 /* this console's run has a retry left: leaving its course is that retry (the pause menu's Exit Course, named so) */
 bool n64_horse_can_retry(void);
+/* a run of a course's first star by the host, now (tests') */
+void n64_horse_test_run(u8 course);
 
 /* the host's word: A to Z, not terminated at its full length (8) */
 const char *n64_horse_word(void);

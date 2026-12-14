@@ -315,6 +315,24 @@ static void game_over(void) {
     sReturning = FALSE;
 }
 
+/* A run of a course's first star by the host, now, its setter (tests': n64/src/autoplay.c's fps test): from its
+ * ready panel, as any run, once its course is empty. */
+void n64_horse_test_run(u8 course) {
+    if (gNetworkType == NT_CLIENT || sShared.phase == PHASE_NONE || course < COURSE_MIN || course > HORSE_COURSES) {
+        return;
+    }
+    sShared.warmup = FALSE;
+    sShared.course = course;
+    sShared.star = 0;
+    sShared.act = star_act(0);
+    sShared.setting = default_setting(course);
+    sShared.then = sShared.retries = 0;
+    sShared.cannon = CANNON_NORMAL;
+    sShared.cap = CAP_NORMAL;
+    sShared.setter = 0;
+    start_run(0);
+}
+
 /* A run's result, as its runner gets the star or fails: the letters and the round's best now, for its
  * message; the next turn once everyone's out of the course (host_next). A run missed (the star not got, or
  * slower than the setter's) with a retry left is run again instead: no letter, nor a time for the round. */

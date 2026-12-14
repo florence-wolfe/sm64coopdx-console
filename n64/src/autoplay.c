@@ -61,8 +61,13 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
 #define N64_AUTOPLAY_LINKED 1
 #endif
 /* the tests of a whole HORSE game, from its file select button and setup (lobby_phase) */
-#if defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) || defined(N64_AUTOPLAY_DO_horselate)
+#if defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) || defined(N64_AUTOPLAY_DO_horselate) \
+    || defined(N64_AUTOPLAY_MOD_horse)
 #define N64_AUTOPLAY_HORSE_GAME 1
+#endif
+/* the fps test with a mod's game on (N64_AUTOPLAY_MOD=hideseek|horse): the mod takes everyone to each course */
+#if defined(N64_AUTOPLAY_MOD_hideseek) || defined(N64_AUTOPLAY_MOD_horse)
+#define N64_AUTOPLAY_MOD_GAME 1
 #endif
 
 /* whether the console boots into its title screen and file select (n64/src/n64_main.c): the lobby's test
@@ -2309,7 +2314,12 @@ static bool fps_all_running(u32 t) {
         struct MarioState *m = &gMarioStates[i];
         bool in = np->currLevelNum == gCurrLevelNum && np->currAreaIndex == gCurrAreaIndex && np->currLevelSyncValid;
         u32 group = m->action & ACT_GROUP_MASK;
-        all &= in && group != ACT_GROUP_STATIONARY && group != ACT_GROUP_CUTSCENE;
+#ifdef N64_AUTOPLAY_MOD_horse
+        bool watching = np->globalIndex != n64_horse_shared()->runner; /* hidden in the course, its camera the runner's */
+#else
+        bool watching = FALSE;
+#endif
+        all &= in && (watching || (group != ACT_GROUP_STATIONARY && group != ACT_GROUP_CUTSCENE));
         if (t % 150 == 0) {
             printf("autoplay: fps waiting, t %u: player %u in level %d area %d (sync %d), action %08x, speed %d\n", t,
                    np->globalIndex, np->currLevelNum, np->currAreaIndex, np->currLevelSyncValid, m->action,
@@ -2320,10 +2330,14 @@ static bool fps_all_running(u32 t) {
 }
 
 /* The host's course is over once it has measured its frames (or waited FPS_TIMEOUT for the others); a
- * player's once the host has gone on from it. */
-static bool fps_course_over(s32 level, u32 t) {
+ * player's once the host is in the next (not as soon as it isn't in this one: a fall takes it to the castle a
+ * while, and HORSE's runs go by the castle grounds), but the last once the host has gone from it. */
+static bool fps_course_over(s32 level, u32 t, s32 course) {
     if (gNetworkPlayerLocal == NULL || gNetworkPlayerLocal->globalIndex == 0) {
         return sFpsFrames == FPS_FRAMES || t == FPS_TIMEOUT;
+    }
+    if (course + 1 < (s32) ARRAY_COUNT(sCourses)) {
+        return gNetworkPlayerServer != NULL && gNetworkPlayerServer->currLevelNum == sCourses[course + 1];
     }
     return t >= 240 && gNetworkPlayerServer != NULL && gNetworkPlayerServer->currLevelNum != level;
 }
@@ -2489,10 +2503,49 @@ static void tour_courses(OSContPad *pad) {
     }
     if (!sTourDone || sCoursesDone) { return; }
     sFrames++;
+#ifdef N64_AUTOPLAY_MOD_horse
+    /* the runner's moves as a watcher's console shows them, while both are in one area: a frame whose move is far
+     * from the frame before's (its console's next datagram correcting it: one late or lost) is a snap, the stutter
+     * a watcher sees; counted for each course */
+    static u32 sRunnerFrames, sRunnerSnaps, sRunnerSeen;
+    static Vec3f sRunnerPos, sRunnerMove;
+    /* HORSE's run as a player's console has it never goes back (the host's values, as n64/src/mods.c sends them):
+     * a watcher that had its run's stage go back went back to the castle */
+    if (gNetworkType == NT_CLIENT) {
+        static u8 sTurn, sStage;
+        const struct HorseShared *h = n64_horse_shared();
+        if ((s8) (h->turn - sTurn) < 0 || (h->turn == sTurn && h->stage < sStage)) {
+            printf("autoplay: HORSE's run went back: turn %u stage %u after turn %u stage %u, frame %u\n", h->turn,
+                   h->stage, sTurn, sStage, gGlobalTimer);
+        }
+        sTurn = h->turn;
+        sStage = h->stage;
+    }
+    { /* on the runner's own console too, its Mario's own moves: the snaps the game's moves alone make */
+        const struct HorseShared *h = n64_horse_shared();
+        struct NetworkPlayer *runner = network_player_from_global_index(h->runner);
+        if (h->phase == PHASE_RUN && runner != NULL && runner->connected
+            && runner->currLevelNum == gCurrLevelNum && runner->currAreaIndex == gCurrAreaIndex
+            && sCurrPlayMode == PLAY_MODE_NORMAL) {
+            f32 *pos = gMarioStates[runner->localIndex].pos;
+            Vec3f move = { pos[0] - sRunnerPos[0], pos[1] - sRunnerPos[1], pos[2] - sRunnerPos[2] };
+            if (sRunnerSeen >= 2) {
+                f32 x = move[0] - sRunnerMove[0], y = move[1] - sRunnerMove[1], z = move[2] - sRunnerMove[2];
+                sRunnerFrames++;
+                if (x * x + y * y + z * z > 40.0f * 40.0f) { sRunnerSnaps++; }
+            }
+            sRunnerSeen++;
+            vec3f_copy(sRunnerPos, pos);
+            vec3f_copy(sRunnerMove, move);
+        } else {
+            sRunnerSeen = 0;
+        }
+    }
+#endif
     u32 objects = count_objects();
     if (objects > sObjectsPeak) { sObjectsPeak = objects; }
 #ifdef N64_AUTOPLAY_DO_fps
-    bool over = sCourse >= 0 && fps_course_over(sCourses[sCourse], sFrames - sWarped);
+    bool over = sCourse >= 0 && fps_course_over(sCourses[sCourse], sFrames - sWarped, sCourse);
 #else
     bool over = sCourse >= 0 && sFrames - sWarped == COURSE_FRAMES;
 #endif
@@ -2506,6 +2559,11 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_fps
             fps_log(sCourses[sCourse]);
 #endif
+#ifdef N64_AUTOPLAY_MOD_horse
+            printf("autoplay: HORSE's runner in level %d here: %u snaps in %u frames\n", sCourses[sCourse],
+                   sRunnerSnaps, sRunnerFrames);
+            sRunnerSnaps = sRunnerFrames = 0;
+#endif
         }
         if (++sCourse == ARRAY_COUNT(sCourses)) {
             if (!n64_lobby_in_menus()) { warp_to(LEVEL_CASTLE, 1, 0); } /* from the menus it would never end */
@@ -2513,7 +2571,13 @@ static void tour_courses(OSContPad *pad) {
             printf("autoplay: courses done, frame %u\n", gGlobalTimer);
             return;
         }
+#if defined(N64_AUTOPLAY_MOD_hideseek) /* a round on its stage, which takes everyone there */
+        if (gNetworkType == NT_SERVER) { n64_hide_and_seek_start_level(sCourses[sCourse]); }
+#elif defined(N64_AUTOPLAY_MOD_horse) /* a run of its first star, the host's: everyone in it once it starts */
+        if (gNetworkType == NT_SERVER) { n64_horse_test_run(get_level_course_num(sCourses[sCourse])); }
+#else
         warp_to(sCourses[sCourse], 1, 0x0A);
+#endif
         sWarped = sFrames;
         gN64GfxPeak = gHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
         printf("autoplay: to course level %d, frame %u\n", sCourses[sCourse], gGlobalTimer);
@@ -2585,6 +2649,7 @@ static void tour_courses(OSContPad *pad) {
     if (t >= 240) { return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_fps
+#ifndef N64_AUTOPLAY_MOD_GAME /* a mod's game takes its players where they go */
     /* a death (a fall) takes Mario to the castle: back into the course after 3 seconds there */
     static u32 sFpsOut;
     sFpsOut = t >= 240 && gCurrLevelNum != sCourses[sCourse] ? sFpsOut + 1 : 0;
@@ -2593,17 +2658,23 @@ static void tour_courses(OSContPad *pad) {
         warp_to(sCourses[sCourse], 1, 0x0A);
         sFpsOut = 0;
     }
-    if (t >= 240 && gCurrLevelNum == sCourses[sCourse] && sFpsFrames < FPS_FRAMES
-        && (sFpsMeasuring || fps_all_running(t))) {
+#endif
+    /* frames in the course since arriving: back from a fall, its load (TOTWC's 450 ms, under fps_measure's half
+     * second) and the fade in after it aren't the course's frames */
+    static u32 sFpsIn;
+    sFpsIn = gCurrLevelNum == sCourses[sCourse] ? sFpsIn + 1 : 0;
+    if (t >= 240 && sFpsIn > 30 && sFpsFrames < FPS_FRAMES && (sFpsMeasuring || fps_all_running(t))) {
         if (!sFpsMeasuring) {
             printf("autoplay: fps level %d: measuring, frame %u (t %u)\n", gCurrLevelNum, gGlobalTimer, t);
             sFpsMeasuring = TRUE;
         }
         fps_measure();
     }
+#ifndef N64_AUTOPLAY_MOD_GAME /* Hide & Seek's start everyone at the stage's start; HORSE's watchers are hidden */
     if (t == 250 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex != 0) {
         place_in_view(&gMarioStates[0], gNetworkPlayerLocal->globalIndex);
     }
+#endif
 #define PAUSE_IN_COURSES 0 /* its frames are the course's */
 #else
 #define PAUSE_IN_COURSES 1
@@ -2855,9 +2926,9 @@ static bool lobby_phase(OSContPad *pad) {
 #endif
         sMenusChecked = TRUE;
     }
-#if defined(N64_AUTOPLAY_HORSE_GAME) || defined(N64_AUTOPLAY_DO_hideseek)
+#if defined(N64_AUTOPLAY_HORSE_GAME) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_MOD_hideseek)
     sDone = TRUE; /* HORSE's save and Hide & Seek's have no intro: the test's steps from here, as the game may soon
-                     want this player */
+                     want this player (its round taking it away before it stood a second) */
     return TRUE;
 #endif
     struct MarioState *m = &gMarioStates[0];
@@ -2978,6 +3049,20 @@ void n64_autoplay(OSContPad *pad) {
         ((u8 *) gModHorse.storage)[WORD_MAX] = TIMER_XCAM;
     }
     host_before_joins(&gModHorse, FALSE);
+#endif
+#ifdef N64_AUTOPLAY_MOD_hideseek
+    if (gNetworkType == NT_SERVER) { /* rounds that last: Attack tags (none, running), no time limit, no split up */
+        struct HideSeekSettings *s = gModHideAndSeek.storage;
+        s->tagType = TAG_ATTACK;
+        s->roundTime = TIME_UNLIMITED;
+        s->splitUpTime = 0;
+        s->startingSeekers = 1;
+        s->afkDetection = FALSE;
+    }
+    host_before_joins(&gModHideAndSeek, TRUE);
+#endif
+#ifdef N64_AUTOPLAY_MOD_horse
+    host_before_joins(&gModHorse, TRUE);
 #endif
 #ifdef N64_AUTOPLAY_DO_hideseek
     if (gNetworkType == NT_SERVER) { /* Touch tags, ten seconds to split up, one starting seeker, no inactivity's */
