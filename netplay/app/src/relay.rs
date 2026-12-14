@@ -20,8 +20,10 @@ use std::net::SocketAddrV4;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// A host's guests at most: coopdx's console players (MAX_PLAYERS 4) less the host.
-pub const MAX_GUESTS: usize = 3;
+/// A host's guests at most: eight players, the room server's rooms (its own limit is eight guests, each knock
+/// counted, a declined one too). A console's game takes as many as its ROM's MAX_PLAYERS (include/types.h),
+/// and the host's console turns away the rest (coopdx's "party full").
+pub const MAX_GUESTS: usize = 7;
 const HELLO_EVERY: Duration = Duration::from_millis(100);
 const PING_EVERY: Duration = Duration::from_secs(1);
 const STATUS_EVERY: Duration = Duration::from_secs(5);

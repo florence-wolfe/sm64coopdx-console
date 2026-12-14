@@ -655,7 +655,7 @@ compile), and two casts into the packet buffer, now copies.
 
 Open:
 - **The app** (`netplay/`, December 2026): sm64-splitscreen-online's, forked: a room on the room server
-  is a lobby of up to four players, each guest's app connected to the host's, and the apps relay the
+  is a lobby of up to eight players (a console's game takes `MAX_PLAYERS` of them), each guest's app connected to the host's, and the apps relay the
   consoles' datagrams (`netplay/README.md`). Two and three consoles play the goomba test through it in
   Ares (`n64/tools/online_test.sh`, the room server run locally). The SummerCart64's side on the
   console is `n64/src/link_sc64.c` (datagrams over USB; `make LINK=sc64`, in `build/n64-sc64`; from

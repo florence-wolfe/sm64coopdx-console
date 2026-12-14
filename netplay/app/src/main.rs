@@ -1,7 +1,7 @@
 //! sm64coopdx console online: online play for sm64coopdx on the N64 (this repository's port), on real
 //! consoles with SummerCart64s or, for tests, in Ares. One player hosts: their app opens a room on the
 //! room server (netplay/worker) and gets a short code; the others type it in, the host accepts each, and
-//! each guest's app connects to the host's directly. Up to four players, a lobby: guests can join a game
+//! each guest's app connects to the host's directly. Up to eight players, a lobby: guests can join a game
 //! that's going on. The apps then relay the consoles' packets.
 //!
 //! With no arguments it opens its window, for a console on a SummerCart64. The command line links to

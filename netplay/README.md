@@ -5,7 +5,8 @@ console, and the room server that introduces them. Forked from
 [sm64-splitscreen-online](https://github.com/florence-wolfe/sm64-splitscreen-online)'s `netplay/` (its 70186a1).
 
 One player hosts: their app opens a room and gets a short code; the others type it in, and the host
-accepts each. The room is a lobby: up to four players, and guests can join a game that's going on.
+accepts each. The room is a lobby: up to eight players (a game takes as many as the ROM's `MAX_PLAYERS`),
+and guests can join a game that's going on.
 Each guest's app connects to the host's directly (UDP, through both routers); the guests don't connect
 to each other, as coopdx's own sockets don't. The apps then relay the consoles' packets: coopdx's,
 unreliable and unordered as UDP is, since coopdx's network sends again what must arrive.
