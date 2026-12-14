@@ -112,7 +112,9 @@ runs the same ROM in two (or more) Ares instances at real-time speed and links t
 `mips-linux-gnu-nm -n`, for the mailbox's address. An instance closed is gone for the others, as a player's
 app tells them when its player quits (`LINK_PEER_GONE`), and the rest carry on; `RELAY_LATE=join2=70` has
 a console told to join only 70 seconds in, a player joining a game under way. Three instances run at a
-quarter to a half of real time on a laptop. `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
+quarter to a half of real time on a laptop. The relay serves each console from a thread of its own (polled in
+turn, five busy instances let the host's ring fill); a console whose ring is full drops what it sends, which its
+log counts (`link: N datagrams dropped`). `N64_NETLOG=1` puts coopdx's own log (every join step, level sync and error) in the
 console's, and `N64_AUTOPLAY_DO=goomba` (with `N64_AUTOPLAY_LEVELS=9`) checks an object across them: the
 two that joined stand by a goomba, the console owning it (the nearest player's) squishes it, and the
 others (the host too far for its copy to run, the other through the host) log it following the owner's and

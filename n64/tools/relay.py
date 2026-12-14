@@ -19,13 +19,18 @@ order), RELAY_SEED (the random choices'; 1 by default). The computer's own messa
 are. An Ares that closes is gone for the others, as a player's app tells them when its player quits
 (netplay/app's LINK_PEER_GONE), and the rest carry on. RELAY_LATE (NAME=SECONDS, comma separated: join2=70)
 has a console told to join only that long after the relay starts, a player joining a game under way; till
-then it's in a game of its own."""
+then it's in a game of its own. RELAY_POKE (NAME=SECONDS:ADDRESS:HEX, comma separated: join1=40:80323a59:01)
+writes those bytes into a console's memory that long after the relay starts, a state forced for a test.
+
+Each console's exchanges run on a thread of their own: the debugger's answers wait on its Ares, and polled in
+turn, five busy instances held the host's ring up until it was full (its datagrams dropped)."""
 import collections
 import os
 import random
 import socket
 import struct
 import sys
+import threading
 import time
 
 MAGIC = 0x434C4E4B
@@ -135,8 +140,9 @@ class Console:
         self.vanished = False  # cut off (LINK_TEST_VANISH): only the computer's messages still reach it
         self.closed = False  # its Ares closed: nothing reaches it
         self.join_at = 0.0  # when it's told its role (RELAY_LATE), as time.time() has it
+        self.pokes = []  # (when, address, bytes): RELAY_POKE's, as time.time() has it
         self.out_tail = self.in_head = 0
-        self.to_console = collections.deque()  # datagrams for this console, waiting for room
+        self.to_console = collections.deque()  # datagrams for this console, waiting for room (others' threads add)
 
     def ring_read(self, ring, start, n):
         at = start % RING
@@ -235,6 +241,12 @@ def main():
             if c.name == name:
                 c.join_at = time.time() + float(late)
                 print(f"relay: {name}: joins {float(late):.0f}s in", flush=True)
+    for item in filter(None, os.environ.get("RELAY_POKE", "").split(",")):
+        name, spec = item.split("=")
+        at, address, data = spec.split(":")
+        for c in consoles:
+            if c.name == name:
+                c.pokes.append((time.time() + float(at), int(address, 16), bytes.fromhex(data)))
     counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
     loss = float(os.environ.get("RELAY_LOSS", 0))
     delay = float(os.environ.get("RELAY_DELAY_MS", 0)) / 1000
@@ -244,7 +256,10 @@ def main():
     if loss or delay or jitter:
         print(f"relay: losing {loss:.0%}, holding {delay * 1000:.0f} ms, give or take {jitter * 1000:.0f}", flush=True)
 
-    def send(console, peer, d):
+    lock = threading.Lock()  # the routing's: held, lost, rng and counts
+    stop = threading.Event()
+
+    def send(console, peer, d):  # with the lock held
         nonlocal lost
         if rng.random() < loss:
             lost += 1
@@ -252,19 +267,23 @@ def main():
             held.append((time.time() + max(0.0, delay + rng.uniform(-jitter, jitter)), console, (peer, d)))
         else:
             console.to_console.append((peer, d))
-    start = last = time.time()
-    while time.time() - start < seconds:
-        try:
-            for k, src in enumerate(consoles):
-                if src.closed:
-                    continue
-                was_there = not src.vanished
-                try:
-                    sent = src.exchange()
-                except (OSError, ConnectionError) as e:  # its Ares closed: gone, its peers told as a vanish's
-                    print(f"relay: {now_s(start)} {src.name}: {e}", flush=True)
-                    src.closed = src.vanished = True
-                    sent = []
+
+    def serve(k, src):
+        """A console's exchanges, its datagrams routed to the others: its thread's, its debugger connection only
+        this thread's."""
+        while not stop.is_set() and not src.closed:
+            was_there = not src.vanished
+            try:
+                for poke in [p for p in src.pokes if p[0] <= time.time()]:
+                    src.gdb.write(poke[1], poke[2])
+                    src.pokes.remove(poke)
+                    print(f"relay: {now_s(start)} {src.name}: wrote {poke[2].hex()} at {poke[1]:08x}", flush=True)
+                sent = src.exchange()
+            except (OSError, ConnectionError) as e:  # its Ares closed: gone, its peers told as a vanish's
+                print(f"relay: {now_s(start)} {src.name}: {e}", flush=True)
+                src.closed = src.vanished = True
+                sent = []
+            with lock:
                 if was_there and src.vanished:  # each side's computer tells it its peers are gone
                     gone = lambda peer: (PEER_COMPUTER, bytes([LINK_PEER_GONE, peer]))
                     if src is host:
@@ -287,28 +306,31 @@ def main():
                     c[0] += 1
                     c[1] += len(d)
                     c[2][d[0] if d else -1] += 1
-        except (OSError, ConnectionError) as e:
-            print(f"relay: {e}", flush=True)
-            break
-        if all(c.closed for c in consoles):
-            break
+            time.sleep(0.002)
+
+    start = last = time.time()
+    for k, c in enumerate(consoles):
+        threading.Thread(target=serve, args=(k, c), daemon=True).start()
+    while time.time() - start < seconds and not all(c.closed for c in consoles):
         now = time.time()
-        due = [h for h in held if h[0] <= now]
-        held = [h for h in held if h[0] > now]
-        for _, console, item in sorted(due, key=lambda h: h[0]):
-            if not console.vanished:
-                console.to_console.append(item)
-        if now - last >= 1:
-            if lost:
-                print(f"relay: {now - start:6.1f}s {lost} datagrams lost", flush=True)
-                lost = 0
-            for name, (n, b, types) in counts.items():
-                if n:
-                    kinds = " ".join(f"{t}:{k}" for t, k in sorted(types.items()))
-                    print(f"relay: {now - start:6.1f}s {name} sent {n} ({b} bytes): {kinds}", flush=True)
-            counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
-            last = now
+        with lock:
+            due = [h for h in held if h[0] <= now]
+            held = [h for h in held if h[0] > now]
+            for _, console, item in sorted(due, key=lambda h: h[0]):
+                if not console.vanished:
+                    console.to_console.append(item)
+            if now - last >= 1:
+                if lost:
+                    print(f"relay: {now - start:6.1f}s {lost} datagrams lost", flush=True)
+                    lost = 0
+                for name, (n, b, types) in counts.items():
+                    if n:
+                        kinds = " ".join(f"{t}:{k}" for t, k in sorted(types.items()))
+                        print(f"relay: {now - start:6.1f}s {name} sent {n} ({b} bytes): {kinds}", flush=True)
+                counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
+                last = now
         time.sleep(0.002)
+    stop.set()
 
 
 main()

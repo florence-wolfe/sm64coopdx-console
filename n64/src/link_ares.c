@@ -7,6 +7,7 @@
  * the head before the bytes. The relay reads and writes RAM, not the CPU's data cache: the counters are read
  * and written uncached, and the rings' bytes written back from the cache after they're written and
  * invalidated in it before they're read. */
+#include <stdio.h>
 #include <string.h>
 #include "link.h"
 
@@ -35,7 +36,13 @@ static void ring_range(u8 *ring, u32 start, u32 length, void (*fn)(void *, s32))
     if (length > first) { fn(ring, length - first); }
 }
 
-void link_report(void) {}
+static u32 sDropped; /* datagrams the out ring had no room for since the last report: the relay behind */
+
+void link_report(void) {
+    if (sDropped != 0) { printf("link: %u datagrams dropped, the ring full\n", sDropped); }
+    sDropped = 0;
+}
+
 void link_flush(void) {}
 
 void link_init(void) {
@@ -63,7 +70,10 @@ static void ring_copy(u8 *ring, u32 start, u8 *data, u32 length, bool toRing) {
 
 bool link_send(u8 peer, const u8 *data, u16 length) {
     u32 head = MAILBOX->outHead;
-    if (RING - (head - MAILBOX->outTail) < FRAME + length) { return false; }
+    if (RING - (head - MAILBOX->outTail) < FRAME + length) {
+        sDropped++;
+        return false;
+    }
     u8 *out = gN64LinkMailbox.out;
     out[head % RING] = length >> 8;
     out[(head + 1) % RING] = length;
