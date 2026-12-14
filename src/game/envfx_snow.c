@@ -433,6 +433,13 @@ Gfx *envfx_update_snow_internal(s32 snowMode, Vec3s marioPos, Vec3s camFrom, Vec
     vertex2 = gSnowFlakeVertex2;
     vertex3 = gSnowFlakeVertex3;
 
+    // The count before the list's room: vanilla's was the last frame's count, and water snow's grows with Mario's
+    // depth, so a frame of more flakes wrote past the room, over what was allocated before it (on the console, the
+    // scene's display list nodes: a crash in SA and JRB's ship)
+    if (!interpolated) {
+        envfx_update_snowflake_count(snowMode, marioPos);
+    }
+
     if (interpolated && sSnowGfxPos) {
         gfxStart = sSnowGfxPos;
     } else {
@@ -448,10 +455,6 @@ Gfx *envfx_update_snow_internal(s32 snowMode, Vec3s marioPos, Vec3s camFrom, Vec
 
     if (gfxStart == NULL) {
         return NULL;
-    }
-
-    if (!interpolated) {
-        envfx_update_snowflake_count(snowMode, marioPos);
     }
 
     // Note: to and from are inverted here, so the resulting vector goes towards the camera
