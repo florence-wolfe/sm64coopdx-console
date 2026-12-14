@@ -3,6 +3,7 @@
 #ifdef N64_AUTOPLAY
 #include <ultra64.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "types.h"
 #include "level_table.h"
@@ -20,6 +21,8 @@
 #include "game/object_helpers.h"
 #include "game/object_list_processor.h"
 #include "game/game_init.h"
+#include "game/main.h"
+#include "game/rumble_init.h"
 #include "game/save_file.h"
 #include "course_table.h"
 #include "pc/network/network_player.h"
@@ -631,6 +634,47 @@ static void check_same(const char *what, s32 value) {
     printf("autoplay: same %s: %d\n", what, value);
 }
 
+/* A star's collection must stall no console (the save written to the EEPROM at the touch stopped the host's
+ * game 0.4 s, a player's star 0.27 s, and with it what it passes on to the others): from the frame the star is in
+ * this console's save (the collector's at the touch, the others' when its message comes), the longest of the
+ * next 30 frames, which end before the collector's exit loads anything. */
+static void check_star_stall(u32 collected) {
+    extern u32 gN64FramePeriod; /* n64/src/frame.c */
+    static u32 sSince, sLongest;
+    if (!collected || sSince > 30) { return; }
+    if (sSince == 0) { printf("autoplay: star in the save, frame %u\n", gGlobalTimer); }
+    if (gN64FramePeriod > 46875 * 60) {
+        printf("autoplay: star: a frame of %u ms, %u after it, frame %u\n", gN64FramePeriod / 46875, sSince, gGlobalTimer);
+    }
+    if (gN64FramePeriod > sLongest) { sLongest = gN64FramePeriod; }
+    if (++sSince > 30) { check(sLongest < 46875 * 100, "no frame stalled at the star (its longest, ms)", sLongest / 46875); }
+}
+
+/* The host's star is in its EEPROM, read from the chip itself (a save reaches it a block a frame, n64/src/
+ * eeprom.c): the file's first copy whole, by its signature's sum as a start checks it, with the star. */
+static void check_star_in_eeprom(u8 star) {
+    struct SaveFile chip;
+    u16 sum = 0;
+    block_until_rumble_pak_free();
+    s32 status = osEepromLongRead(&gSIEventMesgQueue, (gCurrSaveFileNum - 1) * 14, (u8 *) &chip, sizeof(chip));
+    for (u32 i = 0; i < sizeof(chip) - 2; i++) { sum += ((u8 *) &chip)[i]; }
+    check(status == 0 && chip.signature.magic == 0x4441 && chip.signature.chksum == sum
+          && (chip.courseStars[COURSE_BOB - 1] & star), "the star is in the EEPROM, its file whole",
+          chip.courseStars[COURSE_BOB - 1]);
+}
+
+/* and a mod's storage, as the mod has it, under its header (n64/src/mods.c: from block 72, the first mod's
+ * that has any) */
+static void check_storage_in_eeprom(const struct BuiltinMod *mod) {
+    u32 bytes = 8 + (mod->storageSize + 7) / 8 * 8;
+    u8 *chip = malloc(bytes);
+    block_until_rumble_pak_free();
+    s32 status = osEepromLongRead(&gSIEventMesgQueue, 72, chip, bytes);
+    check(status == 0 && chip[0] == 'M' && chip[1] == 'S' && memcmp(chip + 8, mod->storage, mod->storageSize) == 0,
+          "the mod's storage is in the EEPROM", status);
+    free(chip);
+}
+
 /* The room code the player list shows (its header's text, src/pc/djui/djui_panel_playerlist.c), as last drawn. */
 static const char *player_list_room_code(void) {
     struct DjuiText *code = (struct DjuiText *) djui_three_panel_get_header(gDjuiPlayerList)->child->base;
@@ -725,9 +769,8 @@ static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
     static bool sDone;
     extern char gN64RoomCode[]; /* n64/src/net.c: set once the computer gave this console its role */
     if (sDone || gN64RoomCode[0] == '\0' || gNetworkType != NT_SERVER) { return; }
-    u8 mod = 0;
-    while (gBuiltinMods[mod] != on) { mod++; }
-    gBuiltinModsEnabled = 1u << mod;
+    gBuiltinModsEnabled = 0; /* none, with no mod given */
+    for (u8 i = 0; i < gBuiltinModCount; i++) { gBuiltinModsEnabled |= (u32) (gBuiltinMods[i] == on) << i; }
     gServerSettings.nametags = nametags;
     n64_host_settings_keep();
     printf("autoplay: the host's own: mods %x, nametags %d, with %u players, frame %u\n",
@@ -838,6 +881,7 @@ static void coop_steps(OSContPad *pad, u32 t) {
         printf("autoplay: coop: frame %u: level %d, play mode %d, action %08x, coins %d, stars %d\n", gGlobalTimer,
                gCurrLevelNum, sCurrPlayMode, m->action, m->numCoins, m->numStars);
     }
+    check_star_stall(save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1) & 1);
     if (t == 1300) {
         if (gCurrLevelNum == LEVEL_BOB) {
             check(!object_at(bhvYellowCoin, sCoin), "yellow coin gone", 0);
@@ -861,6 +905,7 @@ static void coop_steps(OSContPad *pad, u32 t) {
         u32 flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
         if (player == 0) {
             check(flags & 1, "the host's own save has the star", flags);
+            check_star_in_eeprom(1);
         } else {
             check(!(flags & 1), "its own save hasn't the host's star", flags);
         }
@@ -1893,11 +1938,12 @@ static void actselect_steps(OSContPad *pad, u32 t) {
 }
 
 /* N64_AUTOPLAY_DO=stars (in BOB, consoles linked; checks.py): the Personal Star Count mod
- * (n64/src/mods/personal_star_count.c), which the host has on before anyone joins. Player 1 gets BOB's third
- * star (one put on Mario: the same each run); after its dance, every console's player list counts it as
- * player 1's, and no one else's (the list held up a while). Then everyone goes to the castle and back into
- * BOB, where the act selector shows player 1's head over star 3 (to see: run with SHOT_ON='stars: the
- * player list|act selector', which run_ares.sh shoots on). */
+ * (n64/src/mods/personal_star_count.c), which the host has off when everyone joins: who gets a star is kept
+ * all the same, and the mod only shows it. Player 1 gets BOB's third star (one put on Mario: the same each
+ * run); after its dance no player list has a count, and the host switches the mod on: every console's player
+ * list counts the star as player 1's, and no one else's (the list held up a while). Then everyone goes to the
+ * castle and back into BOB, where the act selector shows player 1's head over star 3 (to see: run with
+ * SHOT_ON='stars: the player list|act selector', which run_ares.sh shoots on). */
 static void stars_steps(OSContPad *pad, u32 t) {
     struct MarioState *m = &gMarioStates[0];
     u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
@@ -1910,6 +1956,19 @@ static void stars_steps(OSContPad *pad, u32 t) {
         printf("autoplay: stars: BOB's star 3 on player 1, frame %u\n", gGlobalTimer);
     }
     if (player == 1 && t > 300 && t < 900 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* its dialogs */
+    check_star_stall(save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1) & 4);
+    if (t == 600) { /* well before the host's 700: the consoles come into the course some tens of frames apart */
+        u32 shown = 0;
+        for (s32 i = 0; i < MAX_PLAYERS; i++) { shown += gNetworkPlayers[i].connected && gNetworkPlayers[i].description[0] != '\0'; }
+        check(gBuiltinModsEnabled == 0 && shown == 0, "with the mod off, no player list has a count", shown);
+    }
+    if (t == 700 && gNetworkType == NT_SERVER) {
+        u8 mod = 0;
+        while (gBuiltinMods[mod] != &gModPersonalStarCount) { mod++; }
+        gBuiltinModsEnabled = 1u << mod;
+        n64_host_settings_keep();
+        printf("autoplay: stars: the host switched the mod on, frame %u\n", gGlobalTimer);
+    }
     if (t >= 870 && t < 960) { pad->button = L_TRIG; } /* the player list, for a screenshot */
     if (t == 930) { printf("autoplay: stars: the player list held\n"); }
     if (t == 900) {
@@ -1932,7 +1991,13 @@ static void stars_steps(OSContPad *pad, u32 t) {
         check(selecting && (flags & 4), "in BOB's act selector, star 3 collected", flags);
     }
     if (t >= 1340 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* on into the course */
-    if (t == 1400) { printf("autoplay: checks done\n"); }
+    if (t == 1400) {
+        if (player == 0) {
+            check_star_in_eeprom(4);
+            check_storage_in_eeprom(&gModPersonalStarCount);
+        }
+        printf("autoplay: checks done\n");
+    }
 }
 
 static void tour_courses(OSContPad *pad) {
@@ -2418,7 +2483,7 @@ void n64_autoplay(OSContPad *pad) {
     host_before_joins(&gModFasterSwimming, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
-    host_before_joins(&gModPersonalStarCount, TRUE);
+    host_before_joins(NULL, TRUE); /* its mod, switched on later (stars_steps) */
 #endif
 #ifdef N64_AUTOPLAY_DO_horse
     host_before_joins(&gModHorse, FALSE);

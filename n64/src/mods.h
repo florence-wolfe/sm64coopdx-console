@@ -31,6 +31,10 @@ struct BuiltinMod {
     u16 storageSize;
     /* on the host: a player's message (n64_mod_send_to_host), from its global index */
     void (*on_message)(u8 fromGlobalIndex, const u8 *data, u16 length);
+    /* For a mod that keeps something while it's off, to show once it's on (Personal Star Count: who got each
+     * star): called each frame, on or off, before the hooks; and the host takes its players' messages while
+     * it's off too. */
+    void (*keep)(void);
 };
 
 /* Every console's, in the same order (n64/src/mods.c): which are on is the host's choice. */

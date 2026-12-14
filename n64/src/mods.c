@@ -7,8 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "macros.h"
-#include "game/main.h"
-#include "game/rumble_init.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/packets/packet.h"
@@ -63,6 +61,9 @@ void n64_mods_update(void) {
     if (gBuiltinModsEnabled != sEnabled) { /* what the mods set in the player list is theirs to set again */
         for (u8 i = 0; i < MAX_PLAYERS; i++) { network_player_set_description(&gNetworkPlayers[i], NULL, 0, 0, 0, 0); }
         sEnabled = gBuiltinModsEnabled;
+    }
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        if (gBuiltinMods[i]->keep != NULL) { gBuiltinMods[i]->keep(); }
     }
     smlua_call_event_hooks(HOOK_UPDATE);
     if (gNetworkType != NT_SERVER) { return; }
@@ -119,14 +120,15 @@ void network_receive_n64_mod(struct Packet *p) {
     if (kind == MOD_SHARED && gNetworkType == NT_CLIENT && length == mod->sharedSize) {
         memcpy(mod->shared, sData, length);
     } else if (kind == MOD_TO_HOST && gNetworkType == NT_SERVER && mod->on_message != NULL
-               && ((gBuiltinModsEnabled >> i) & 1) && p->localIndex < MAX_PLAYERS) {
+               && (((gBuiltinModsEnabled >> i) & 1) || mod->keep != NULL) && p->localIndex < MAX_PLAYERS) {
         mod->on_message(gNetworkPlayers[p->localIndex].globalIndex, sData, length);
     }
 }
 
 /* ---- storage: a 16 kbit EEPROM's blocks after the console's settings (n64/src/settings.c's 64-69), each
  * mod's that has some in turn, a block of header (its magic, index, size and the data's sum) and its data;
- * with a 4 kbit EEPROM, none ---- */
+ * with a 4 kbit EEPROM, none. Read and written through the image of the chip (n64/src/eeprom.c), which gets
+ * a block a frame. ---- */
 
 #define STORAGE_BLOCK 72
 #define STORAGE_MAGIC 0x4D53 /* "MS" */
@@ -140,6 +142,8 @@ struct StorageHeader {
 STATIC_ASSERT(sizeof(struct StorageHeader) == 8, "a block");
 
 extern s8 gEepromProbe; /* src/game/game_init.c */
+s32 n64_eeprom_read(u16 block, void *buffer, u32 bytes); /* n64/src/eeprom.c */
+void n64_eeprom_write(u16 block, const void *buffer, u32 bytes);
 static u8 *sSavedStorage[32]; /* what the EEPROM has: header and data, whole blocks */
 
 static u16 storage_blocks(const struct BuiltinMod *mod) {
@@ -168,14 +172,15 @@ void n64_mods_init(void) {
         if (mod->storageSize == 0) { continue; }
         u16 bytes = storage_blocks(mod) * 8;
         if (storage_block(i) + storage_blocks(mod) > 256 || (sSavedStorage[i] = calloc(bytes, 1)) == NULL) { continue; }
-        if (osEepromLongRead(&gSIEventMesgQueue, storage_block(i), sSavedStorage[i], bytes) != 0) { continue; }
+        if (n64_eeprom_read(storage_block(i), sSavedStorage[i], bytes) != 0) { continue; }
         struct StorageHeader *h = (struct StorageHeader *) sSavedStorage[i];
         u8 *data = sSavedStorage[i] + 8;
+        /* None saved: the first save writes every block that isn't the chip's already. (Taken for zeros,
+         * the blocks a mod left zero stayed a blank chip's 0xFF: the sum never held, and each start had none
+         * saved again.) */
         if (h->magic == STORAGE_MAGIC && h->mod == i && h->size == mod->storageSize
             && h->sum == storage_sum(data, mod->storageSize)) {
             memcpy(mod->storage, data, mod->storageSize);
-        } else {
-            bzero(sSavedStorage[i], bytes); /* none saved: every block's written the first time */
         }
     }
 }
@@ -194,13 +199,11 @@ void n64_mod_storage_save(const struct BuiltinMod *mod) {
     h->sum = storage_sum(mod->storage, mod->storageSize);
     memcpy(now + 8, mod->storage, mod->storageSize);
     u16 written = 0;
-    block_until_rumble_pak_free(); /* the frame's controller read, if it's going on (src/game/game_init.c) */
     for (u16 b = 0; b < bytes / 8; b++) {
         if (memcmp(now + b * 8, sSavedStorage[i] + b * 8, 8) == 0) { continue; }
-        if (osEepromLongWrite(&gSIEventMesgQueue, storage_block(i) + b, now + b * 8, 8) == 0) {
-            memcpy(sSavedStorage[i] + b * 8, now + b * 8, 8);
-            written++;
-        }
+        n64_eeprom_write(storage_block(i) + b, now + b * 8, 8);
+        memcpy(sSavedStorage[i] + b * 8, now + b * 8, 8);
+        written++;
     }
     free(now);
     if (written != 0) { printf("mods: %s: saved %u blocks\n", mod->name, written); }

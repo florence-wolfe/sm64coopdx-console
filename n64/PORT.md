@@ -129,11 +129,13 @@ the host's sight; `n64/tools/fps_check.py OUTDIR` fails a run where a console's 
 fps or has a second under 20 (`--min-average`, `--min-slowest`), or one didn't measure a course.
 `N64_AUTOPLAY_DO=coop` (in BOB, likewise) checks what players share: the second and third collect a yellow
 and a red coin, then the host beats King Bob-omb (from beside him, so its console owns him) and collects
-his star, which takes it out of the course; at the course's end each console checks the coins gone, the
-star in its save and its count, the host gone and the others still there, and logs its coin count, which
-`n64/tools/checks.py OUTDIR` compares (and fails on a failed check, or a console that didn't finish); then
-the others leave, and each checks its own save: the host's has the star, the others' haven't (a guest saves
-into the host's, in memory).
+his star, which takes it out of the course; no console's frame is 100 ms long in the 30 after the star is
+in its save (written to the EEPROM when saved, it stopped the host's game for 0.4 s); at the course's end
+each console checks the coins gone, the star in its save and its count, the host gone and the others still
+there, and logs its coin count, which `n64/tools/checks.py OUTDIR` compares (and fails on a failed check,
+or a console that didn't finish); then the others leave, and each checks its own save: the host's has the
+star, and so has its EEPROM (read from the chip, the file whole), the others' haven't (a guest saves into
+the host's, in memory).
 `N64_AUTOPLAY_DO=leave` (likewise, `checks.py`) has players leave as coopdx's do (`network_shutdown`): the
 third once it sees all three, the host when it sees the third gone, which ends the second's game too; each
 console checks it's alone in a game of its own, on its own save, and the first two that they saw the third
@@ -161,10 +163,12 @@ its panels, through the pause menu, and everyone checks it has the change.
 `N64_AUTOPLAY_DO=actselect` (one console, in BOB) checks coopdx's head of a player in an act, over its number
 in the act selector: back into BOB from the castle, as if in act 1, the head's two triangles each have the
 head's pixels in the picture (without the fix, 12 in the upper left against 106).
-`N64_AUTOPLAY_DO=stars` (in BOB, consoles linked) checks Personal Star Count: the host has it on before anyone
-joins; player 1 gets BOB's third star (put on Mario), and every console's player list counts it as player 1's
-and no one else's; then everyone goes back into BOB through the act selector, which shows player 1's head over
-star 3 (its screenshots are to see).
+`N64_AUTOPLAY_DO=stars` (in BOB, consoles linked) checks Personal Star Count: the host has it off as the
+players join; player 1 gets BOB's third star (put on Mario), which stalls no console's frame (as `coop`'s),
+and no player list has a count; then the host switches the mod on, and every console's player list counts
+the star as player 1's and no one else's (the owners are kept while the mod is off); then everyone goes back
+into BOB through the act selector, which shows player 1's head over star 3 (its screenshots are to see), and
+the host's EEPROM has the star and the mod's storage (read from the chip).
 `N64_AUTOPLAY_DO=menus` (in BOB, consoles linked) checks Return to Menu: a player's own does nothing; the
 host's, from its pause panel, takes everyone back to the menus, where R opens everyone's pause panel and
 Resume closes it; then the host starts its file again, and everyone is back in a game on it. The Mario head
@@ -256,7 +260,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   2 in its version byte); libultra's EEPROM functions take one (SM64's knew 4 kbit only). Vanilla's save is
   its blocks 0-63, as on a 4 kbit one; from 64, the console's own settings (`n64/src/settings.c`): the
   player's character and colors, read at boot and written when the player's panels close. On a 4 kbit
-  EEPROM they last until power-off.
+  EEPROM they last until power-off. The game's saves and the mods' storage go to an image of the chip, and
+  from there to the chip a changed block a frame, while the frame is drawn (`n64/src/eeprom.c`): libultra's
+  write waits 12 ms a block, and a save is 22, so written when saved a star stopped the host's game for
+  0.4 s (a player's star for 0.27 s), and with it all the host passes on to its players; and the racing
+  penguin, whose race follows the clock, made up the time in the frame after. A save is on the chip a few
+  frames after it's made (a blank chip's first, 14; a mod's storage after it, Personal Star Count's 115 blocks
+  the first time).
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
@@ -298,7 +308,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   network_send and mod_storage, a built-in mod can have values the host shares (its players' copies are the
   host's, sent when they change and to anyone joining, `PACKET_N64_MOD`), messages to the host's copy, and
   storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
-  written by the 8-byte block, only those that changed). The player list shows coopdx's description column
+  written by the 8-byte block, only those that changed, and all of them the first time). A mod's `keep` is
+  called each frame whether the mod is on or off, and the host takes its messages then too, for what a mod
+  only shows (Personal Star Count's owners). The player list shows coopdx's description column
   (which only mods set) when a player has one, the names, locations and acts narrower to make room.
 - **Personal Star Count** (`n64/src/mods/personal_star_count.c`): sm64-splitscreen-online's whose stars for
   up to four: each save file remembers, by its players' names (up to 8), who first got each star. A console
@@ -308,6 +320,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   selector the owner's head over each collected star's number. A file's stars from before the host first
   played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
   file keeps the owners its place had. While the host isn't on its own save (HORSE's), it keeps no owners.
+  The owners are kept whether the mod is on or off (its `keep`, and the game's own call where a star is
+  collected, `src/game/interaction.c`): the mod only shows them, as nametags show names, so switched on in
+  the middle of a game it has every star's since the file began.
 - **HORSE** (`n64/src/mods/horse.c`): sm64-splitscreen-online's HORSE, for a room's players. With the mod on,
   the file select's sound button is HORSE's: it opens HORSE's setup, the host's to change and the others'
   showing it as it goes, a box for each letter of the word (MARIO unless the host picks another, up to 8

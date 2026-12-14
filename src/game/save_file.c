@@ -165,7 +165,13 @@ static s32 read_eeprom_data(void *buffer, s32 size) {
         do {
             block_until_rumble_pak_free();
             triesLeft--;
+#ifdef TARGET_N64
+            // the console's own: from its image of the chip (n64/src/eeprom.c)
+            s32 n64_eeprom_read(u16 block, void *buffer, u32 bytes);
+            status = n64_eeprom_read(offset, buffer, size);
+#else
             status = osEepromLongRead(&gSIEventMesgQueue, offset, buffer, size);
+#endif
             release_rumble_pak_control();
         } while (triesLeft > 0 && status != 0);
     }
@@ -197,7 +203,15 @@ static s32 write_eeprom_data(void *buffer, s32 size, const uintptr_t baseofs) {
         do {
             block_until_rumble_pak_free();
             triesLeft--;
+#ifdef TARGET_N64
+            // the console's own: to its image of the chip, which gets a block of it a frame (n64/src/eeprom.c);
+            // written here, a star's save stopped the host's game for 0.4 s
+            void n64_eeprom_write(u16 block, const void *buffer, u32 bytes);
+            n64_eeprom_write(offset, buffer, size);
+            status = 0;
+#else
             status = osEepromLongWrite(&gSIEventMesgQueue, offset, buffer, size);
+#endif
             release_rumble_pak_control();
         } while (triesLeft > 0 && status != 0);
     }

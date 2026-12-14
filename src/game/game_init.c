@@ -338,6 +338,9 @@ void display_and_vsync(void) {
     // sent there: waited for, when that frame was late and this one is short
     while (gNumVblanks == sSwapVblank) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
     send_display_list(&gGfxPool->spTask);
+    // while it's drawn: a block of a save to the EEPROM, if one's left to write (n64/src/eeprom.c)
+    void n64_eeprom_update(void);
+    n64_eeprom_update();
 #else
     //send_display_list(&gGfxPool->spTask);
 #endif

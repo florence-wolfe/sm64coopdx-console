@@ -5,7 +5,9 @@
  * on its EEPROM (the mod's storage), shared with its players for the file it plays. A console collecting a
  * star tells the host, which gives it to that player's name if no one has it yet. A file's stars from before
  * the host first played it are the host's; starting a file that doesn't exist (new, or erased) forgets its
- * owners. The host's owners are its own saves': on another (HORSE's, n64/src/mods/horse.c) it keeps none. */
+ * owners. The host's owners are its own saves': on another (HORSE's, n64/src/mods/horse.c) it keeps none.
+ * The owners are kept whether the mod's on or off (`keep`, n64_personal_star_count_collected): the mod only
+ * shows them, so switched on in the middle of a game it has every star's since the file began. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +16,6 @@
 #include "level_table.h"
 #include "game/area.h"
 #include "game/characters.h"
-#include "game/interaction.h"
 #include "game/save_file.h"
 #include "pc/djui/djui_hud_utils.h"
 #include "pc/lua/smlua.h"
@@ -105,11 +106,16 @@ static void host_update(s32 file) {
     sShared = *f;
 }
 
+/* each frame, the mod on or off */
+static void keep(void) {
+    s32 file = current_file();
+    if (file >= 0 && gNetworkType != NT_CLIENT && gOverrideEeprom == NULL) { host_update(file); }
+}
+
 /* each player's count, in the player list */
 static bool update(void) {
     s32 file = current_file();
     if (file < 0) { return false; }
-    if (gNetworkType != NT_CLIENT && gOverrideEeprom == NULL) { host_update(file); }
     u16 counts[NAMES + 1] = { 0 }; /* by owner */
     for (u16 course = 0; course < SLOTS / 7; course++) {
         u8 flags = save_file_get_star_flags(file, course - 1);
@@ -128,17 +134,16 @@ static bool update(void) {
     return false;
 }
 
-/* this console's player got a star (not a key, nor the grand star): the host's to give */
-static bool on_interact(struct MarioState *m, struct Object *obj, u32 interactType, bool interacted) {
-    if (m->playerIndex != 0 || interactType != INTERACT_STAR_OR_KEY || !interacted) { return false; }
+/* This console's player got a star (not a key, nor the grand star): the host's to give. The game's own call
+ * (src/game/interaction.c's interact_star_or_key), not a hook's, which only a mod that's on gets. */
+void n64_personal_star_count_collected(struct Object *obj) {
     if (gCurrLevelNum == LEVEL_BOWSER_1 || gCurrLevelNum == LEVEL_BOWSER_2 || gCurrLevelNum == LEVEL_BOWSER_3) {
-        return false;
+        return;
     }
     u8 star = (obj->oBehParams >> 24) & 0x1F;
-    if (star >= 7 || gCurrCourseNum < 0 || gCurrCourseNum > 25) { return false; }
+    if (star >= 7 || gCurrCourseNum < 0 || gCurrCourseNum > 25) { return; }
     u8 slot = gCurrCourseNum * 7 + star;
     n64_mod_send_to_host(&gModPersonalStarCount, &slot, sizeof(slot));
-    return false;
 }
 
 /* on the host: the star's the player's if no one has it */
@@ -180,10 +185,11 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
 const struct BuiltinMod gModPersonalStarCount = {
     .name = "Personal Star Count",
     .description = "Who got each star: counts in the player list, heads in the act selector.",
-    .hooks = { .HOOK_UPDATE = update, .HOOK_ON_INTERACT = on_interact, .HOOK_ON_HUD_RENDER = hud_render },
+    .hooks = { .HOOK_UPDATE = update, .HOOK_ON_HUD_RENDER = hud_render },
     .shared = &sShared,
     .sharedSize = sizeof(sShared),
     .storage = sStorage,
     .storageSize = sizeof(sStorage),
     .on_message = on_message,
+    .keep = keep,
 };
