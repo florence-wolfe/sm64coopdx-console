@@ -31,7 +31,8 @@ sync keeps the shared world close.
    the others watching (done); the room code on the player list (done); the host's settings and mods, built-in ones in C
    on coopdx's hook points (Lua's too big for the console; the hooks, Faster Swimming, and the host's
    Settings and Mods panels, synced to the others, done; mods' shared values, messages and storage, done);
-   then mods: a personal star count (sm64-splitscreen-online's whose stars, done), HORSE (done).
+   then mods: a personal star count (sm64-splitscreen-online's whose stars, done), HORSE (done), Hide & Seek
+   (Hide & Seek DX v2.5's, done).
 
 ## What coopdx is now (upstream 8cd6e59, May 2026)
 
@@ -212,6 +213,16 @@ spawns as a boss's does, its cutscene playing on both, the runner still, with no
 pauses its run three seconds (its clock stopped, the others' shown time held, player 1 seeing it paused),
 player 1 gives up (Exit Course: a miss); back in the menus the host starts another game, which all three are
 in.
+`N64_AUTOPLAY_DO=hideseek` (three consoles, `N64_AUTOPLAY_PLAYERS=3`) plays a round of Hide & Seek, the host
+with the mod on before anyone joins (Touch tags, one starting seeker, ten seconds to split up): once everyone has
+been in the waiting room three seconds, the host opens the mod's panel (Start), Start Game, steps its stage box
+to BOB (C-Left showing its help on the way) and presses Start; every console checks it has the same stage and roles (one seeker, at random, and two
+hiders), the mod's save (120 stars) and settings (no nametags or bubbles; the host's own nametags kept). Each
+hider is put to a side of BOB's start; the seeker, held in the air while they split up, pushes its stick and
+doesn't move, and as the round begins its stick takes it away; then it's put on the first hider until that one
+seeks (a touch, judged on the hider's console), then on the second: every console has both tags, the seeker's,
+in the host's events, and "Seekers Win!", and ten seconds later is back in the waiting room, everyone hiding;
+the host's own save is untouched on its EEPROM (file A never written).
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -407,6 +418,44 @@ near a player would need coopdx's network spawning, so their ids agree between c
   on a translucent box at the top; the time to beat, the one line that stays, is in DJUI's font on its own box
   in the bottom left corner. The others' pick panels say who picks. So far the turns go in the players' order,
   the host first.
+- **Hide & Seek** (`n64/src/mods/hide_and_seek.c`): Hide & Seek DX v2.5's (a Lua mod, mods.sm64coopdx.com), its
+  rules for up to four. Between rounds everyone is in the castle grounds, the waiting room. The host starts a
+  round from the mod's panel (Start, in place of the game's pause menu): a stage (the full game, one of its three
+  regions, a level, or one at random), or with Autohost one after another by itself; everyone goes to its start
+  (muted), the starting seekers (Custom, 1, 2 or 3: with four players the Lua's Scaled is always one) held in the
+  air while the hiders have the Split Up Time, then the seekers have the stage's time (Round Time) to tag the
+  hiders, each tag giving them more; a tagged hider seeks (with Elimination, is out). The hiders win when it's up
+  (the last one, by name; with Last Hider Wins as soon as one's left), the seekers once none is, and ten seconds
+  later everyone's back in the waiting room. A tag is a touch (Touch), an attack (Attack, the game's PvP), either
+  but for a few cases (Hybrid), or anyone's attack (Friendly Fire). Hiders have Hider Exits (a count, or a wait
+  after each warp), and a hider dying without one seeks, as does one stalling with invincibility or warps (Attack,
+  Friendly Fire); seekers are metal, with Seeker Wing Caps winged; lives never run out; the vanish and metal caps
+  don't work, the wing cap, shells, cannons and backward long jumps only with their settings; a cannon fires by
+  itself after three seconds; a seeker standing still a minute sits out (Inactivity Detection). The game is the
+  host's (its shared values: the round, stage, timer, each player's role and its settings), and what everyone's told
+  (splashes, "X tagged Y!" lines, a respawn) goes out as a few numbered events among them, in order, a player's
+  console showing those it hasn't (a joiner none from before). A player's console reports what happened to its own
+  player (tagged, by whom: judged on the tagged player's console, as the Lua's; dead; stalling; sitting out or back
+  in), which the host checks against the round, its number and the roles. The host's settings are on its EEPROM
+  (the mod's storage) and its panels: Start Game, Game Settings (its twelve in two panels, the second through More
+  Settings: the console's 480 lines don't fit them), Seeker Settings, Presets (the Lua's three), Sit Out in the
+  waiting room; in a round, Exit Course and Exit to Castle (by the Lua's rules), Join Back In, and the host's Force
+  Seeker and Stop Round (three presses each); and the game's pause panel (the Lua's R). C-Left on the panels shows
+  what the selected option does, in a box at the screen's bottom, until C-Left again. The Lua's chat lines
+  are popups, and players' moves between courses make none (they'd give hiders away), nor does the player list (L)
+  show where everyone is but in a level's round or between rounds (`gServerSettings.enablePlayerList`, as the Lua
+  sets it, which the console's L now honors). While it's on the mod sets some of the game's settings, as the Lua's: no bubbles on
+  death, nametags or bouncy bounds, the star's collection nonstop, no intro, interactions by the tag type; what it
+  set is the console's own again once it's off, and is never what the host keeps or sends (`host_settings.c` reads
+  what's under it). Its save is the Lua's, every door, cap switch and star (120), the cannons open or closed by the
+  Cannons setting, made the same on every console as bytes in memory (a player's own save would go to the host),
+  in place from the game's start (`lvl_n64_game_begin`, before the castle's load reads it), out when the mod is
+  off, the room back in the menus, or a HORSE game on; the console's own save is never touched, and a player
+  joining gets the host's from under it. Not as the Lua's: a player sitting out or out by Elimination is hidden
+  (`ACT_DISAPPEARED`, unseen by objects, invisible on every console), as HORSE's watchers, where the Lua's sleeps in
+  a bubble (the console has no hook to change an action's); doors, HMC's elevator, cannon lids and the castle
+  grounds' grill stay vanilla's, and DDD's sub, the Big Boo's balcony and the star and Bowser cutscenes too (the
+  console's mods have no behavior hooks); no romhacks' stages.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

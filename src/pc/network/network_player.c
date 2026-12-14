@@ -460,9 +460,11 @@ void network_player_update_course_level(struct NetworkPlayer* np, s16 courseNum,
     bool inCredits = (np->currActNum == 99);
 
     bool popup = !inCredits;
-#ifdef TARGET_N64 // HORSE's players go in and out of its courses together, to watch its runs (n64/src/mods/horse.c)
+#ifdef TARGET_N64 // HORSE's players go in and out of its courses together, to watch its runs (n64/src/mods/horse.c);
+                  // Hide & Seek's would give its hiders away (n64/src/mods/hide_and_seek.c)
     bool n64_horse_playing(void);
-    popup = popup && !n64_horse_playing();
+    bool n64_hide_and_seek_playing(void);
+    popup = popup && !n64_horse_playing() && !n64_hide_and_seek_playing();
 #endif
     if (np->currCourseNum != courseNum && np->localIndex != 0 && popup) {
         bool matchingLocal = (np->currCourseNum == gNetworkPlayerLocal->currCourseNum) && (np->currActNum == gNetworkPlayerLocal->currActNum);

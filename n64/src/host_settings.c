@@ -11,6 +11,7 @@
 #include "pc/network/packets/packet.h"
 #include "host_settings.h"
 #include "mods.h"
+#include "mods/hide_and_seek.h"
 
 STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole EEPROM blocks");
 
@@ -28,6 +29,7 @@ static void current(struct HostSettings *s) {
     s->bubbleDeath = gServerSettings.bubbleDeath;
     s->nametags = gServerSettings.nametags;
     s->pauseAnywhere = gServerSettings.pauseAnywhere;
+    n64_hide_and_seek_settings_beneath(s); /* not what Hide & Seek sets over them while it's on */
 }
 
 static void apply(const struct HostSettings *s) {

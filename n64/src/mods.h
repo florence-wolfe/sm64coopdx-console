@@ -32,8 +32,8 @@ struct BuiltinMod {
     /* on the host: a player's message (n64_mod_send_to_host), from its global index */
     void (*on_message)(u8 fromGlobalIndex, const u8 *data, u16 length);
     /* For a mod that keeps something while it's off, to show once it's on (Personal Star Count: who got each
-     * star): called each frame, on or off, before the hooks; and the host takes its players' messages while
-     * it's off too. */
+     * star), or puts back what it changed once it's off (Hide & Seek: its save and the game's settings): called
+     * each frame, on or off, before the hooks; and the host takes its players' messages while it's off too. */
     void (*keep)(void);
 };
 
@@ -50,3 +50,4 @@ void n64_mod_storage_save(const struct BuiltinMod *mod);
 extern const struct BuiltinMod gModFasterSwimming;
 extern const struct BuiltinMod gModPersonalStarCount;
 extern const struct BuiltinMod gModHorse;
+extern const struct BuiltinMod gModHideAndSeek;

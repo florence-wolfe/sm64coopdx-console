@@ -25,6 +25,7 @@
 #include "goddard/gd_main.h"
 #undef printf /* gd_main.h's: Goddard's own, which logs nothing */
 #include "mods/horse.h"
+#include "mods/hide_and_seek.h"
 #include "pc/debuglog.h"
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
@@ -377,11 +378,13 @@ s16 n64_lobby_file_selected(s16 file) {
 
 /* The game's start (levels/scripts.c's level_main_scripts_entry, before its models and Mario, set up in
  * the same frame): out of the menus, with no level change waiting (a join's): the game starts in the castle
- * grounds, where it would go. The script's register, the level to start, is the one it had. */
+ * grounds, where it would go; Hide & Seek's save and settings in place before its load reads them (its intro).
+ * The script's register, the level to start, is the one it had. */
 s32 lvl_n64_game_begin(UNUSED s16 arg, s32 level) {
     if (sScreen != LOBBY_GAME) {
         sScreen = LOBBY_GAME;
         gChangeLevel = -1;
     }
+    n64_hide_and_seek_game_begin();
     return level;
 }

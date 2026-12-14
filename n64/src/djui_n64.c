@@ -80,8 +80,10 @@ void djui_render(void) {
     /* the mods' HUD (n64/src/mods.c), as coopdx's djui_render has it */
     smlua_call_event_hooks(HOOK_ON_HUD_RENDER, djui_reset_hud_params);
 
-    /* The player list while L is held, as PC coopdx's while its key is (src/pc/djui/djui_interactable.c). */
-    bool playerList = (gPlayer1Controller->buttonDown & L_TRIG) && !gDjuiPanelPauseCreated;
+    /* The player list while L is held, as PC coopdx's while its key is (src/pc/djui/djui_interactable.c), where
+     * the game has one (a mod's, Hide & Seek's, may not: it would show where its hiders are). */
+    bool playerList = (gPlayer1Controller->buttonDown & L_TRIG) && !gDjuiPanelPauseCreated
+                      && gServerSettings.enablePlayerList;
     djui_base_set_visible(&gDjuiPlayerList->base, playerList && gNetworkType != NT_NONE);
 
     menus_panel();

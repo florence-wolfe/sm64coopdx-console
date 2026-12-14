@@ -16,6 +16,7 @@ const struct BuiltinMod *const gBuiltinMods[] = {
     &gModFasterSwimming,
     &gModPersonalStarCount,
     &gModHorse,
+    &gModHideAndSeek,
 };
 const u8 gBuiltinModCount = sizeof(gBuiltinMods) / sizeof(gBuiltinMods[0]);
 u32 gBuiltinModsEnabled = 0;

@@ -102,10 +102,13 @@ void network_send_join(struct Packet* joinRequestPacket) {
     network_player_connected(NPT_CLIENT, globalIndex, sJoinRequestPlayerModel, &sJoinRequestPlayerPalette, sJoinRequestPlayerName, sJoinRequestDiscordId);
 
 #ifdef TARGET_N64
-    // the console's save as its EEPROM has it, which the game keeps in memory
+    // the console's save as its EEPROM has it, which the game keeps in memory; not Hide & Seek's in its place,
+    // which the player makes itself (n64/src/mods/hide_and_seek.c)
     extern struct SaveBuffer gSaveBuffer;
+    const void *n64_hide_and_seek_save_beneath(void);
+    const void *save = n64_hide_and_seek_save_beneath();
     _Static_assert(sizeof(gSaveBuffer) == sizeof(eeprom), "the save is the EEPROM's 512 bytes");
-    memcpy(eeprom, &gSaveBuffer, sizeof(eeprom));
+    memcpy(eeprom, save != NULL ? save : &gSaveBuffer, sizeof(eeprom));
 #else
     fs_file_t* fp = fs_open(SAVE_FILENAME);
     if (fp != NULL) {

@@ -39,6 +39,7 @@
 #include "game/hardcoded.h"
 #include "mods.h"
 #include "mods/horse.h"
+#include "mods/hide_and_seek.h"
 #include "host_settings.h"
 #include "behavior_table.h"
 #include "pc/lua/smlua.h"
@@ -56,7 +57,7 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
     || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) \
-    || defined(N64_AUTOPLAY_DO_horselate)
+    || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 /* the tests of a whole HORSE game, from its file select button and setup (lobby_phase) */
@@ -2086,6 +2087,202 @@ static void horselate_steps(OSContPad *pad) {
     }
 }
 
+/* N64_AUTOPLAY_DO=hideseek (three consoles linked, the host with Hide & Seek on before anyone joins, Touch tags,
+ * one starting seeker, ten seconds to split up): a round of it. Once everyone's in the waiting room (the castle
+ * grounds) three seconds, the host opens the mod's panel (Start), Start Game, steps its stage box to BOB (its
+ * help shown on the way, C-Left, for the screenshots), and its Start starts the round. As the hiders split up, every console has the same stage and roles (one seeker,
+ * at random, and two hiders); each hider, a second in BOB, is put 600 units to a side of the start (the first
+ * by global index to one, the second to the other); the seeker, held in the air, pushes its stick a second and
+ * doesn't move; as the round begins it's let go, and its stick takes it away. Then it's put on the first
+ * hider (its console's copy of it) until that one seeks: a touch, judged on the hider's console; then on the
+ * second, the last: "Seekers Win!", and ten seconds later everyone's back in the waiting room, hiding again.
+ * Every console checks the tags in the host's events (the seeker's of the first hider, then of the second) and
+ * the mod's save and settings (120 stars, no nametags or bubbles; the host's own nametags kept, and its own
+ * save untouched on its EEPROM). */
+static void hideseek_steps(OSContPad *pad) {
+    bool djui_panel_is_active(void);
+    /* a frame a press: DJUI repeats a direction held past a quarter second */
+    static const struct { u16 at; u16 button; const char *what; } sMenu[] = {
+        { 0, START_BUTTON, "the mod's panel" }, { 30, D_JPAD, "to Start Game" }, { 50, A_BUTTON, "Start Game" },
+        { 70, L_CBUTTONS, "the stage box's help" },
+        { 80, R_JPAD, "stage First Floor" }, { 95, R_JPAD, "stage Basement" }, { 110, R_JPAD, "stage Upper Floor" },
+        { 125, R_JPAD, "stage Castle Grounds" }, { 140, R_JPAD, "stage BOB" }, { 150, L_CBUTTONS, "the help off" },
+        { 160, D_JPAD, "to Start" }, { 180, A_BUTTON, "Start" },
+    };
+    enum { DONE_STAGE, DONE_HELD, DONE_RELEASED, DONE_FIRST_TAG, DONE_LAST_TAG, DONE_SEEKERS_WIN, DONE_WAITING_ROOM,
+           DONES };
+    static const char *sDoneWhat[DONES] = {
+        "every console in the round's stage, BOB", "the starting seeker held while the hiders split up",
+        "the starting seeker let go as the round begins", "a touch tag: the first hider seeks",
+        "the last tag: the second hider seeks", "the round ends: Seekers Win!",
+        "back in the waiting room, everyone hiding",
+    };
+    static bool sDone[DONES], sChecked;
+    static u32 sT, sMenuAt, sHereFrames, sInBob, sHeld, sActiveFrames, sInactiveFrames;
+    static u8 sEvents, sTags, sSeeker = MAX_PLAYERS, sHiders[2];
+    static bool sEventsKnown, sRolesChecked, sMoved, sSawResults;
+    static Vec3f sHeldAt;
+    const struct HideSeekShared *h = n64_hide_and_seek_shared();
+    struct MarioState *m = &gMarioStates[0];
+    u8 player = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    sT++;
+    if (sChecked || !h->valid) { return; }
+
+    /* the host: the waiting room, everyone in it three seconds; then the mod's panel, its stage, and its Start */
+    u8 connected = 0, here = 0;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        connected += gNetworkPlayers[i].connected;
+        here += gNetworkPlayers[i].connected && gNetworkPlayers[i].currLevelNum == LEVEL_CASTLE_GROUNDS;
+    }
+    sHereFrames = host && connected >= 3 && here == connected && sCurrPlayMode == PLAY_MODE_NORMAL ? sHereFrames + 1 : 0;
+    if (host && sMenuAt == 0 && sHereFrames == 90) { sMenuAt = sT; }
+    for (u32 i = 0; host && sMenuAt != 0 && i < ARRAY_COUNT(sMenu); i++) {
+        if (sT - sMenuAt != sMenu[i].at) { continue; }
+        pad->button = sMenu[i].button;
+        printf("autoplay: hideseek: menu: %s, panel %d, frame %u\n", sMenu[i].what, djui_panel_is_active(), gGlobalTimer);
+    }
+
+    /* the host's events: the tags, in order */
+    if (!sEventsKnown) {
+        sEvents = h->events;
+        sEventsKnown = TRUE;
+    }
+    for (; sEvents != h->events; sEvents++) {
+        const struct HideSeekEvent *e = &h->ring[sEvents % HIDE_SEEK_EVENTS];
+        printf("autoplay: hideseek: event %u: kind %u, %u %u, state %u, frame %u\n", sEvents, e->kind, e->a, e->b,
+               h->state, gGlobalTimer);
+        if (e->kind != EVENT_TAGGED) { continue; }
+        sTags++;
+        if (sTags <= 2) {
+            check_same(sTags == 1 ? "the first tag's tagger" : "the last tag's tagger", e->a);
+            check_same(sTags == 1 ? "the first tag's tagged" : "the last tag's tagged", e->b);
+            sDone[sTags == 1 ? DONE_FIRST_TAG : DONE_LAST_TAG] = e->a == sSeeker && e->b == sHiders[sTags - 1];
+        }
+    }
+
+    /* the round's start: the same stage and roles everywhere; one seeker, two hiders */
+    if (!sRolesChecked && h->state == STATE_DISPERSE) {
+        u8 seekers = 0, hiders = 0;
+        for (u8 g = 0; g < MAX_PLAYERS; g++) {
+            if (network_player_from_global_index(g) == NULL) { continue; } /* no one's: a seeker's, in a round */
+            if (h->roles[g] == ROLE_SEEKER) {
+                seekers++;
+                sSeeker = g;
+            } else if (h->roles[g] == ROLE_HIDER && hiders < 2) {
+                sHiders[hiders++] = g;
+            }
+        }
+        check_same("the round's stage", h->stage);
+        check_same("the roles at the round's start", h->roles[0] | h->roles[1] << 4 | h->roles[2] << 8 | h->roles[3] << 12);
+        check(seekers == 1 && hiders == 2, "one starting seeker, two hiders", seekers * 10 + hiders);
+        check(!gServerSettings.nametags && !gServerSettings.bubbleDeath, "the mod's settings: no nametags, no bubbles",
+              gServerSettings.nametags);
+        check(save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1) == 120,
+              "on the mod's save: 120 stars", save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1));
+        if (host) {
+            struct HostSettings own;
+            n64_host_settings_own(&own);
+            check(own.nametags, "the host's own settings keep its nametags", own.nametags);
+        }
+        printf("autoplay: hideseek: round %u: seeker %u, hiders %u %u, player %u, frame %u\n", h->round, sSeeker,
+               sHiders[0], sHiders[1], player, gGlobalTimer);
+        sRolesChecked = TRUE;
+    }
+    bool seeker = sRolesChecked && player == sSeeker, inBob = gCurrLevelNum == LEVEL_BOB && sCurrPlayMode == PLAY_MODE_NORMAL
+                                                                && !gWarpTransition.isActive;
+    sInBob = inBob ? sInBob + 1 : 0;
+    if (h->state == STATE_ACTIVE && sInBob >= 30) { sDone[DONE_STAGE] = TRUE; }
+
+    /* a hider, a second in BOB as the hiders split up: put to a side of the start */
+    if (sRolesChecked && !seeker && h->state == STATE_DISPERSE && sInBob == 30 && !sMoved) {
+        struct Surface *floor;
+        f32 x = m->pos[0] + (player == sHiders[0] ? 600.0f : -600.0f), z = m->pos[2];
+        f32 y = find_floor(x, m->pos[1] + 300.0f, z, &floor);
+        if (floor != NULL) {
+            vec3f_set(m->pos, x, y, z);
+            vec3f_set(m->vel, 0, 0, 0);
+            m->forwardVel = 0;
+        }
+        sMoved = TRUE;
+        printf("autoplay: hideseek: hider %u put at %d %d %d (floor %d), frame %u\n", player, (s32) m->pos[0],
+               (s32) m->pos[1], (s32) m->pos[2], floor != NULL, gGlobalTimer);
+    }
+
+    /* the seeker, held: its stick a second (from half a second held), and it doesn't move */
+    bool held = seeker && inBob && h->state == STATE_DISPERSE && m->action == ACT_SPAWN_NO_SPIN_AIRBORNE;
+    sHeld = held ? sHeld + 1 : 0;
+    if (sHeld == 15) { vec3f_copy(sHeldAt, m->pos); }
+    if (sHeld > 15 && sHeld <= 45) { pad->stick_y = 80; }
+    if (sHeld == 45) {
+        f32 off = sqrtf(sqr(m->pos[0] - sHeldAt[0]) + sqr(m->pos[1] - sHeldAt[1]) + sqr(m->pos[2] - sHeldAt[2]));
+        sDone[DONE_HELD] = off < 1.0f;
+        printf("autoplay: hideseek: held a second, the stick pushed: moved %d, action %08x, frame %u\n", (s32) off,
+               m->action, gGlobalTimer);
+    }
+
+    /* the round: the seeker let go (its stick two seconds), then on the first hider until it seeks, then the last */
+    sActiveFrames = h->state == STATE_ACTIVE ? sActiveFrames + 1 : 0;
+    if (seeker && sActiveFrames > 0 && sActiveFrames <= 60) { pad->stick_y = 80; }
+    if (seeker && sActiveFrames == 60) {
+        f32 off = sqrtf(sqr(m->pos[0] - sHeldAt[0]) + sqr(m->pos[2] - sHeldAt[2]));
+        sDone[DONE_RELEASED] = off > 100.0f && m->action != ACT_SPAWN_NO_SPIN_AIRBORNE;
+        printf("autoplay: hideseek: let go: moved %d, action %08x, frame %u\n", (s32) off, m->action, gGlobalTimer);
+    }
+    if (seeker && sActiveFrames > 90) {
+        u8 target = h->roles[sHiders[0]] == ROLE_HIDER ? sHiders[0] : sHiders[1];
+        for (s32 i = 1; i < MAX_PLAYERS; i++) {
+            struct MarioState *t = &gMarioStates[i];
+            if (!gNetworkPlayers[i].connected || gNetworkPlayers[i].globalIndex != target
+                || h->roles[target] != ROLE_HIDER || gNetworkPlayers[i].currLevelNum != gCurrLevelNum) {
+                continue;
+            }
+            if (sActiveFrames % 30 == 0) {
+                printf("autoplay: hideseek: on hider %u at %d %d %d, frame %u\n", target, (s32) t->pos[0],
+                       (s32) t->pos[1], (s32) t->pos[2], gGlobalTimer);
+            }
+            vec3f_copy(m->pos, t->pos);
+            vec3f_set(m->vel, 0, 0, 0);
+            m->forwardVel = 0;
+        }
+    }
+
+    /* the round's end, and the waiting room after */
+    const char *splash = n64_hide_and_seek_splash();
+    if (splash != NULL && strcmp(splash, "Seekers Win!") == 0 && !sDone[DONE_SEEKERS_WIN]) {
+        sDone[DONE_SEEKERS_WIN] = TRUE;
+        printf("autoplay: hideseek: splash \"%s\", frame %u\n", splash, gGlobalTimer);
+    }
+    sSawResults |= h->state == STATE_RESULTS;
+    sInactiveFrames = sSawResults && h->state == STATE_INACTIVE ? sInactiveFrames + 1 : 0;
+    bool waiting = gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive;
+    if (sT % 60 == 0) {
+        printf("autoplay: hideseek: frame %u: state %u, timer %u, stage %u, roles %u %u %u, level %d, action %08x, "
+               "panel %d\n", gGlobalTimer, h->state, h->timer, h->stage, h->roles[0], h->roles[1], h->roles[2],
+               gCurrLevelNum, m->action, djui_panel_is_active());
+    }
+    if ((sInactiveFrames >= 30 && waiting) || sInactiveFrames == 600 || sT == 9000) {
+        sDone[DONE_WAITING_ROOM] = waiting && sInactiveFrames != 0 && h->roles[0] == ROLE_HIDER
+                                   && h->roles[1] == ROLE_HIDER && h->roles[2] == ROLE_HIDER;
+        check_same("the level after the round", gCurrLevelNum);
+        for (u8 i = 0; i < DONES; i++) {
+            if (!seeker && (i == DONE_HELD || i == DONE_RELEASED)) { continue; } /* the seeker's own */
+            check(sDone[i], sDoneWhat[i], i);
+        }
+        if (host) { /* its own save on its EEPROM, as it was: file A never saved (the lobby's new file) */
+            struct SaveFile chip;
+            block_until_rumble_pak_free();
+            s32 status = osEepromLongRead(&gSIEventMesgQueue, 0, (u8 *) &chip, sizeof(chip));
+            check(status == 0 && chip.signature.magic != 0x4441, "the host's own save untouched: file A not saved",
+                  chip.signature.magic);
+        }
+        printf("autoplay: checks done\n");
+        sChecked = TRUE;
+    }
+}
+
 /* N64_AUTOPLAY_DO=fps (consoles linked, n64/tools/link_test.sh, N64_AUTOPLAY_LEVELS the heavy courses): the
  * frame rate in each course's heaviest views, its first, the whole course in sight, the camera turned all
  * around and the players running in circles in sight of the first's (place_in_view), without the tour's
@@ -2658,8 +2855,9 @@ static bool lobby_phase(OSContPad *pad) {
 #endif
         sMenusChecked = TRUE;
     }
-#ifdef N64_AUTOPLAY_HORSE_GAME
-    sDone = TRUE; /* HORSE's save has no intro: the test's steps from here, as the game may soon want this player */
+#if defined(N64_AUTOPLAY_HORSE_GAME) || defined(N64_AUTOPLAY_DO_hideseek)
+    sDone = TRUE; /* HORSE's save and Hide & Seek's have no intro: the test's steps from here, as the game may soon
+                     want this player */
     return TRUE;
 #endif
     struct MarioState *m = &gMarioStates[0];
@@ -2781,9 +2979,23 @@ void n64_autoplay(OSContPad *pad) {
     }
     host_before_joins(&gModHorse, FALSE);
 #endif
+#ifdef N64_AUTOPLAY_DO_hideseek
+    if (gNetworkType == NT_SERVER) { /* Touch tags, ten seconds to split up, one starting seeker, no inactivity's */
+        struct HideSeekSettings *s = gModHideAndSeek.storage;
+        s->tagType = TAG_TOUCH;
+        s->splitUpTime = 10 / 5;
+        s->startingSeekers = 1;
+        s->afkDetection = FALSE;
+    }
+    host_before_joins(&gModHideAndSeek, TRUE); /* the host's own nametags on: the mod's off */
+#endif
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }
     sTourDone = TRUE;
+#endif
+#ifdef N64_AUTOPLAY_DO_hideseek
+    hideseek_steps(pad);
+    return;
 #endif
 #ifdef N64_AUTOPLAY_DO_horsegame
     horsegame_steps(pad);
