@@ -38,6 +38,8 @@ endif
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
 # N64_AUTOPLAY_MOD=hideseek|horse: the fps test with that mod's game on, which takes everyone to each course: a
 # Hide & Seek round on its stage, or a HORSE run of its first star, the host running and the others watching.
+# N64_AUTOPLAY_HORSE_STALE=1 (with N64_AUTOPLAY_MOD=horse): the second player's console has the first course's
+# run back at its ready once, as a value of the host's coming out of order would have it.
 ifeq ($(N64_AUTOPLAY),1)
   DEFINES += N64_AUTOPLAY=1
   comma := ,
@@ -48,7 +50,8 @@ ifeq ($(N64_AUTOPLAY),1)
                      $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER)) \
                      $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1) \
                      $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS)) \
-                     $(if $(N64_AUTOPLAY_MOD),-DN64_AUTOPLAY_MOD_$(N64_AUTOPLAY_MOD)=1)
+                     $(if $(N64_AUTOPLAY_MOD),-DN64_AUTOPLAY_MOD_$(N64_AUTOPLAY_MOD)=1) \
+                     $(if $(N64_AUTOPLAY_HORSE_STALE),-DN64_AUTOPLAY_HORSE_STALE=1)
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).

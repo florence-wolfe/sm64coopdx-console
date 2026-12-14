@@ -77,6 +77,8 @@ s32 n64_horse_shown_time(void);
 bool n64_horse_can_retry(void);
 /* a run of a course's first star by the host, now (tests') */
 void n64_horse_test_run(u8 course);
+/* a player's run back at its ready, as an older value of the host's would have it (tests') */
+void n64_horse_test_stale(void);
 
 /* the host's word: A to Z, not terminated at its full length (8) */
 const char *n64_horse_word(void);

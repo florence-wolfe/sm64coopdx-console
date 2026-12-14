@@ -333,6 +333,10 @@ void n64_horse_test_run(u8 course) {
     start_run(0);
 }
 
+void n64_horse_test_stale(void) {
+    if (gNetworkType == NT_CLIENT && sShared.phase == PHASE_RUN) { sShared.stage = STAGE_READY; }
+}
+
 /* A run's result, as its runner gets the star or fails: the letters and the round's best now, for its
  * message; the next turn once everyone's out of the course (host_next). A run missed (the star not got, or
  * slower than the setter's) with a retry left is run again instead: no letter, nor a time for the round. */
@@ -1028,6 +1032,14 @@ static void player_update(void) {
                     set_mario_action(m, ACT_DISAPPEARED, 0);
                 }
             }
+            return;
+        }
+        /* a watcher, or a runner not timed yet, in the castle during the run: its way into the course was lost (as
+         * when the run's stage reached it out of order and took it out), so in again */
+        if (sShared.stage == STAGE_GO && in_hub() && (!running || (!sTiming && !sReported)) && can_warp()
+            && sWarpDest.type == WARP_TYPE_NOT_WARPING) {
+            gCurrActNum = sShared.act;
+            warp(level, apply_setting(), 0x0A);
             return;
         }
         if (running && sTiming) { report(FALSE); } /* left the course */

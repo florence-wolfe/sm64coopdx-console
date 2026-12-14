@@ -2541,6 +2541,12 @@ static void tour_courses(OSContPad *pad) {
             sRunnerSeen = 0;
         }
     }
+#ifdef N64_AUTOPLAY_HORSE_STALE /* the first course's run back at its ready on the second player's console, once */
+    if (sCourse == 0 && sFrames - sWarped == 450 && gNetworkPlayerLocal != NULL && gNetworkPlayerLocal->globalIndex == 1) {
+        n64_horse_test_stale();
+        printf("autoplay: HORSE's run set back to its ready, frame %u\n", gGlobalTimer);
+    }
+#endif
 #endif
     u32 objects = count_objects();
     if (objects > sObjectsPeak) { sObjectsPeak = objects; }
