@@ -458,7 +458,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`ACT_DISAPPEARED`, unseen by objects, invisible on every console), as HORSE's watchers, where the Lua's sleeps in
   a bubble (the console has no hook to change an action's); doors, HMC's elevator, cannon lids and the castle
   grounds' grill stay vanilla's, and DDD's sub, the Big Boo's balcony and the star and Bowser cutscenes too (the
-  console's mods have no behavior hooks); no romhacks' stages.
+  console's mods have no behavior hooks); no romhacks' stages; a starting seeker's screen black from the start
+  (the Lua's fades to black over its first 4 seconds, the hiders seen splitting up).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

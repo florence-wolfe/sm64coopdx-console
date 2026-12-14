@@ -78,6 +78,22 @@ const Gfx dl_djui_simple_rect[] = {
     gsSPEndDisplayList(),
 };
 
+/* djui_hud's rect of alpha 255, nothing under it to show (djui_hud_utils.c): opaque, not blended. As the rect
+ * above, an alpha of 255 is the combiner's 254 (shade times environment), and the blender dithered that much of
+ * what's under it into the 16-bit frame buffer: Hide & Seek's starting seeker saw the hiders' ghosts. */
+const Gfx dl_djui_simple_rect_opaque[] = {
+    gsDPPipeSync(),
+    gsDPSetScissor(G_SC_NON_INTERLACE, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT),
+    gsSPClearGeometryMode(G_LIGHTING | G_CULL_BOTH),
+    gsSPSetGeometryMode(G_SHADE | G_SHADING_SMOOTH),
+    gsDPSetCycleType(G_CYC_1CYCLE),
+    gsDPSetCombineMode(G_CC_FADE, G_CC_FADE),
+    gsDPSetRenderMode(G_RM_OPA_SURF, G_RM_OPA_SURF2),
+    gsSPVertex(vertex_djui_simple_rect, 4, 0),
+    gsSP2Triangles(0, 1, 2, 0x0, 0, 2, 3, 0x0),
+    gsSPEndDisplayList(),
+};
+
 f32 djui_gfx_get_scale(void) {
     switch (configDjuiScale) {
         case 1:  return 0.5f;

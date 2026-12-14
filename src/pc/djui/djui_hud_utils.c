@@ -1011,7 +1011,13 @@ static void djui_hud_render_rect_internal(f32 x, f32 y, f32 width, f32 height, s
     create_dl_scale_matrix(DJUI_MTX_NOPUSH, translatedW, translatedH, 1.0f);
 
     // render
+#ifdef TARGET_N64
+    // the console's: one with nothing showing through opaque (n64/src/djui_gfx.c)
+    extern const Gfx dl_djui_simple_rect_opaque[];
+    gSPDisplayList(gDisplayListHead++, sHudUtilsState.color.a == 255 ? dl_djui_simple_rect_opaque : dl_djui_simple_rect);
+#else
     gSPDisplayList(gDisplayListHead++, dl_djui_simple_rect);
+#endif
 
     // pop
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);

@@ -30,8 +30,9 @@
  * puts it in a sleeping bubble (the console has no hook to change an action's); doors and HMC's elevator are
  * vanilla's, cannon lids and the castle grounds' grill too (the Cannons setting opens or closes the save's
  * cannons), and DDD's sub, the Big Boo's balcony and the star and Bowser cutscenes as well: the console's mods
- * have no behavior hooks; and there are no romhacks' stages. With four players at most, the Lua's "Scaled"
- * starting seekers is always one, so the choices are Custom, 1, 2 and 3. */
+ * have no behavior hooks; there are no romhacks' stages; and a starting seeker's screen is black from the start
+ * (the Lua's fades to black over its first 4 seconds, the hiders seen going). With four players at most, the
+ * Lua's "Scaled" starting seekers is always one, so the choices are Custom, 1, 2 and 3. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <string.h>
@@ -1748,12 +1749,14 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
     sBreathe = (sBreathe + 1) % 14; /* hud.lua's breathe: a period of 14 frames */
     u8 breathe = (u8) (128 + 96 * sins(sBreathe * 0x10000 / 14));
 
-    /* out of the round, or a starting seeker held: the screen dark */
+    /* out of the round, or a starting seeker held: the screen dark (a starting seeker's black, none of the hiders
+     * seen splitting up: the Lua's fades to black over its first 4 seconds) */
     const char *dark[2] = { NULL, NULL };
-    u8 grey = 255;
+    u8 grey = 255, darkness = 192;
     if (sShared.state == STATE_DISPERSE && is_seeker(role)) {
         dark[0] = "You are a Starting Seeker.";
         dark[1] = "Please wait to be released.";
+        darkness = 255;
     } else if (sShared.state > STATE_DISPERSE && role == ROLE_DEAD) {
         dark[0] = "You are Eliminated";
     } else if (role == ROLE_IDLE) {
@@ -1761,7 +1764,7 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
         dark[1] = "You can join back in from the Start menu.";
         grey = 128;
     }
-    if (dark[0] != NULL) { rect(0, 0, w, h, 0, 0, 0, 192); } /* its lines last, over the rest */
+    if (dark[0] != NULL) { rect(0, 0, w, h, 0, 0, 0, darkness); } /* its lines last, over the rest */
 
     /* the stage, and a hider's exits, at the top; the round's state under it */
     stage_name(stage, sizeof(stage), sShared.stage);
