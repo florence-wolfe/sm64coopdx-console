@@ -472,4 +472,10 @@ void render_text_labels(void) {
     gSPDisplayList(gDisplayListHead++, dl_hud_img_end);
 
     sTextLabelsCount = 0;
+#ifdef TARGET_N64
+    // The labels' memory back, which is the display list heap's: only an area's scene frees it otherwise
+    // (geo_process_root), and the title's "PRESS START", where there's none, took 80 bytes a frame for good, the
+    // whole heap in minutes. Nothing else of the frame is in it on the console.
+    if (gDisplayListHeap != NULL) { growing_pool_init(gDisplayListHeap, 0); }
+#endif
 }
