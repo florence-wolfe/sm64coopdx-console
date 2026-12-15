@@ -222,9 +222,13 @@ ULTRA_INC := $(foreach i,$(ULTRA_INCLUDE_DIRS),-I$(i)) $(C_DEFINES)
 # after the project's.
 GCC_INCLUDE := $(shell $(CC) -print-file-name=include)
 TARGET_CFLAGS := -nostdinc -isystem $(GCC_INCLUDE) -DTARGET_N64 -D_LANGUAGE_C
-ARCH_CFLAGS := -G 0 -mno-shared -march=vr4300 -mfix4300 -mabi=32 -mhard-float -mdivide-breaks \
+# -ffixed-fp: $fp is gDisplayListHead's (src/game/game_init.h), no other code's. -G 8: variables of 8 bytes or
+# less in small data (.sdata, .sbss), reached in one instruction from $gp (n64/sm64.ld's _gp), not two, as Kaze
+# Emanuar's engine has them; from their own file only (-mno-extern-sdata): coopdx declares assets in other
+# segments as small (an AnimationTable is 4 bytes), which $gp can't reach.
+ARCH_CFLAGS := -G 8 -mno-extern-sdata -mno-shared -march=vr4300 -mfix4300 -mabi=32 -mhard-float -mdivide-breaks \
                -fno-stack-protector -fno-common -fno-zero-initialized-in-bss -fno-PIC -mno-abicalls \
-               -fno-strict-aliasing -fno-inline-functions -ffreestanding -fwrapv -fno-builtin
+               -fno-strict-aliasing -fno-inline-functions -ffreestanding -fwrapv -fno-builtin -ffixed-fp
 OPT_FLAGS := -O2
 # profiling: line numbers for n64/tools/profile.py's addresses (the code is the same)
 ifeq ($(N64_PROFILE),1)
@@ -262,6 +266,11 @@ ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIR
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
             rom_assets n64gen n64gen/actors) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
+# Every object made again when the compiler's flags change, which make doesn't see: one made with others than the
+# rest's (-ffixed-fp's register, -G's small data) breaks the game.
+CFLAGS_STAMP := $(BUILD_DIR)/cflags.txt
+DUMMY != echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' | cmp -s - $(CFLAGS_STAMP) || echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' > $(CFLAGS_STAMP)
+$(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES): $(CFLAGS_STAMP)
 
 $(BUILD_DIR)/$(N64)/lib/rsp.o: $(BUILD_DIR)/rsp/rspboot.bin $(BUILD_DIR)/rsp/$(if $(filter 1,$(N64_F3DEX3)),f3dex3,fast3d).bin $(BUILD_DIR)/rsp/audio.bin
 $(BUILD_DIR)/$(N64)/asm/boot.o: $(BUILD_DIR)/ipl3.bin

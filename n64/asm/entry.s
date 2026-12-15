@@ -45,6 +45,7 @@ glabel entry_point
     bnez  $at, .Lzero_loop
      nop
 
+    la    $gp, _gp                // small data's (n64/sm64.ld), as each thread's context has it
     la    $sp, gIdleThreadStack + 0x800
     la    $t2, main_func
     jr    $t2

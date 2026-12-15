@@ -19,6 +19,9 @@ void osCreateThread(OSThread *thread, OSId id, void (*entry)(void *), void *arg,
     thread->context.a0 = (u64) arg;
     thread->context.sp = (u64) sp - 16;
     thread->context.ra = (u64) __osCleanupThread;
+    /* the console's small data (n64/sm64.ld's _gp, n64/Makefile's -G 8): reached from $gp in every thread */
+    extern char _gp[];
+    thread->context.gp = (u64) _gp;
 
     mask = OS_IM_ALL;
     thread->context.sr = (mask & OS_IM_CPU) | SR_EXL;

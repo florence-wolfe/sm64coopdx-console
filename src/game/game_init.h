@@ -34,7 +34,14 @@ extern uintptr_t gPhysicalFrameBuffers[3];
 extern uintptr_t gPhysicalZBuffer;
 extern void *gDemoTargetAnim;
 extern struct SPTask *gGfxSPTask;
+#ifdef TARGET_N64
+// The console's: in a register of its own, $fp, which no other code uses (n64/Makefile's -ffixed-fp), as Kaze
+// Emanuar's engine keeps it: each of the thousands of commands a frame writes reads and writes it, a load and a
+// store of memory a command as a variable. Only the game's thread writes display lists.
+register Gfx *gDisplayListHead asm("$fp");
+#else
 extern Gfx *gDisplayListHead;
+#endif
 extern u8 *gGfxPoolEnd;
 extern struct GfxPool *gGfxPool;
 extern u8 gControllerBits;

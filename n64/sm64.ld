@@ -89,6 +89,9 @@ SECTIONS
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
         EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
+        /* small data (n64/Makefile's -G 8), here and the noload's .sbss right after: $gp (entry.s, each thread's
+           context, osCreateThread) points into the middle of 64 KB from its start, which each reaches */
+        _gp = . + 0x7FF0;
         EXCLUDE_FILE(NOT_MAIN) *(.sdata*);
         /* C constructors (coopdx's AT_STARTUP), which n64/src/n64_main.c runs: no C runtime does here */
         . = ALIGN(4);

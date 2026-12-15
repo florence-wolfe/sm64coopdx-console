@@ -35,7 +35,9 @@
 
 struct Controller gControllers[MAX_PLAYERS] = { 0 };
 struct SPTask *gGfxSPTask = NULL;
+#ifndef TARGET_N64 // the console's in a register (game_init.h)
 Gfx *gDisplayListHead = NULL;
+#endif
 u8 *gGfxPoolEnd = NULL;
 struct GfxPool *gGfxPool = NULL;
 OSContStatus gControllerStatuses[4] = { 0 };

@@ -843,6 +843,17 @@ Open:
       each material by loading a texture from address 0 into both halves of TMEM: on a console 2 KB
       twice, of the exception vectors and the game's first code. Left out on the console, the tiles
       still set.
+    - Two registers for what's used most (December 2026, as Kaze Emanuar's engine has them): `gDisplayListHead`
+      in `$fp`, which no other code uses (`-ffixed-fp`, `src/game/game_init.h`), and each file's own variables
+      of 8 bytes or less in small data, reached from `$gp` in one instruction, not two (`-G 8
+      -mno-extern-sdata`; `n64/sm64.ld`'s `_gp`, in every thread's context: `osCreateThread`, `entry.s`). Not
+      other files' small variables: coopdx declares assets in other segments as small (an AnimationTable is 4
+      bytes), which `$gp` can't reach. The tour's sums the same; drawing 0.55-0.74 ms a frame less, logic
+      within the code order's noise (the same code without them, with the order and without). A change of the
+      compiler's flags makes every object again (the build directory's `cflags.txt`): one made with other
+      flags than the rest's breaks the game. Tried and left out: the object header's fields that only PC's
+      interpolation reads moved after the ones drawing reads (13 data cache lines an object to 9), no gain.
+      The order, searched on older code, now costs logic 0.22 ms a frame against no order at all.
 
   The ones after v0.0.1 give the same game by the tour's sums (`n64/src/autoplay.c`'s `state_sum`, one
   player, against v0.0.1's code with the same test code): every frame's (the random seed, the Marios, the
