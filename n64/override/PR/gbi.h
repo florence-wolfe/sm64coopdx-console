@@ -52,6 +52,13 @@ uintptr_t n64_vp_f3dex3(uintptr_t vp);
 
 #include <PR/gbi_extension.h>
 
+/* coopdx's player part colors for a material's primitive or environment color, which a pack's characters use
+ * (n64/tools/dynos_to_c.py): not on the console yet, the material's own color stands. */
+#undef gsSPCopyPlayerPartToColor
+#define gsSPCopyPlayerPartToColor(color, part, offset) gsSPNoOp()
+#undef gsDPSetEnvRGB
+#define gsDPSetEnvRGB(r, g, b) gsDPSetEnvColor(r, g, b, 255)
+
 #undef gSPVertexNonGlobal
 #define gSPVertexNonGlobal(pkt, v, n, v0) gSPVertex(pkt, v, n, v0)
 #undef gsSPVertexNonGlobal

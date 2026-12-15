@@ -15,6 +15,18 @@
 
 extern Gfx mario_cap_seg3_dl_03022F48[];
 extern Gfx mario_cap_m_logo_decal[];
+#ifdef TARGET_N64
+// The other characters' caps are in their blocks, which n64/src/characters.c loads as players pick them and
+// points these at; until one is, an enemy wears Mario's.
+#define luigi_cap_seg3_dl_03022F48 mario_cap_seg3_dl_03022F48
+#define luigi_cap_l_logo_decal mario_cap_m_logo_decal
+#define toad_cap_mesh_layer_1 mario_cap_seg3_dl_03022F48
+#define toad_cap_mesh_layer_5 mario_cap_m_logo_decal
+#define waluigi_cap_seg3_dl_03022F48 mario_cap_seg3_dl_03022F48
+#define waluigi_cap_r_logo_decal mario_cap_m_logo_decal
+#define wario_cap_seg3_dl_03022F48 mario_cap_seg3_dl_03022F48
+#define wario_cap_w_logo_decal mario_cap_m_logo_decal
+#else
 extern Gfx luigi_cap_seg3_dl_03022F48[];
 extern Gfx luigi_cap_l_logo_decal[];
 extern Gfx toad_cap_mesh_layer_1[];
@@ -23,6 +35,7 @@ extern Gfx waluigi_cap_seg3_dl_03022F48[];
 extern Gfx waluigi_cap_r_logo_decal[];
 extern Gfx wario_cap_seg3_dl_03022F48[];
 extern Gfx wario_cap_w_logo_decal[];
+#endif
 
 extern ALIGNED8 const u8 texture_hud_char_mario_head[];
 extern ALIGNED8 const u8 texture_hud_char_luigi_head[];

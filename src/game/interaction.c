@@ -416,7 +416,11 @@ void mario_blow_off_cap(struct MarioState *m, f32 capSpeed) {
 
     m->flags &= ~(MARIO_NORMAL_CAP | MARIO_CAP_ON_HEAD);
 
+#ifdef TARGET_N64 // a pack character's cap's id is past 255 (n64/src/characters.h)
+    u32 capModel = m->character->capModelId;
+#else
     u8 capModel = m->character->capModelId;
+#endif
     struct Object *capObject = spawn_object(m->marioObj, capModel, bhvNormalCap);
     if (capObject == NULL) { return; }
     capObject->globalPlayerIndex = gNetworkPlayers[m->playerIndex].globalIndex;

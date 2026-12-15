@@ -4,6 +4,7 @@
  * coopdx's host's (djui_panel_host_settings.c, djui_panel_host_mods.c), which only the host changes and its
  * players see. The pause screen opens the pause panel with R (src/game/ingame_menu.c). */
 #include <ultra64.h>
+#include <stdio.h>
 #include <string.h>
 #include "sm64.h"
 #include "pc/djui/djui.h"
@@ -21,6 +22,7 @@
 #include "host_settings.h"
 #include "lobby.h"
 #include "mods.h"
+#include "characters.h"
 
 /* ---- pause ---- */
 
@@ -140,14 +142,30 @@ void djui_panel_pause_create(struct DjuiBase *caller) {
 /* ---- player: character and colors ---- */
 
 /* coopdx's presets (palettes/*.ini), in its order (the characters'). */
-static const struct PresetPalette sPresetPalettes[] = {
+/* Each character's own colors, by its index in gCharacters: coopdx's five, then a pack's (its first palette,
+ * n64/src/characters.c), which presets_init adds. */
+static struct PresetPalette sPresetPalettes[CT_MAX] = {
     { "Mario", { { { 0x00, 0x00, 0xff }, { 0xff, 0x00, 0x00 }, { 0xff, 0xff, 0xff }, { 0x72, 0x1c, 0x0e }, { 0x73, 0x06, 0x00 }, { 0xfe, 0xc1, 0x79 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 } } } },
     { "Luigi", { { { 0x00, 0x00, 0xff }, { 0x00, 0xff, 0x00 }, { 0xff, 0xff, 0xff }, { 0x72, 0x1c, 0x0e }, { 0x73, 0x06, 0x00 }, { 0xfe, 0xc1, 0x79 }, { 0x00, 0xff, 0x00 }, { 0x00, 0xff, 0x00 } } } },
     { "Toad", { { { 0xff, 0xff, 0xff }, { 0x4c, 0x2c, 0xd3 }, { 0xff, 0xff, 0xff }, { 0x68, 0x40, 0x1b }, { 0x73, 0x06, 0x00 }, { 0xfe, 0xd5, 0xa1 }, { 0xff, 0x00, 0x00 }, { 0xff, 0x00, 0x00 } } } },
     { "Waluigi", { { { 0x16, 0x16, 0x27 }, { 0x61, 0x26, 0xb0 }, { 0xff, 0xff, 0xff }, { 0xfe, 0x76, 0x00 }, { 0x73, 0x53, 0x00 }, { 0xfe, 0xc1, 0x79 }, { 0x61, 0x26, 0xb0 }, { 0xff, 0xde, 0x00 } } } },
     { "Wario", { { { 0x7f, 0x20, 0x7a }, { 0xff, 0xbd, 0x00 }, { 0xff, 0xff, 0xff }, { 0x0e, 0x72, 0x1c }, { 0x73, 0x53, 0x00 }, { 0xfe, 0xc1, 0x79 }, { 0xff, 0xbd, 0x00 }, { 0x00, 0x00, 0xff } } } },
 };
-#define PRESET_COUNT (sizeof(sPresetPalettes) / sizeof(sPresetPalettes[0]))
+#define PRESET_COUNT CT_MAX
+
+static void presets_init(void) {
+    for (u32 i = 0; i < gN64CharacterAssetCount; i++) {
+        const struct N64CharacterAsset *a = &gN64CharacterAssets[i];
+        if (!a->hasPalette) { continue; }
+        struct PresetPalette *p = &sPresetPalettes[a->character];
+        snprintf(p->name, sizeof(p->name), "%s", a->name);
+        for (s32 part = 0; part < PLAYER_PART_MAX; part++) {
+            p->palette.parts[part][0] = a->palette[part] >> 16;
+            p->palette.parts[part][1] = a->palette[part] >> 8;
+            p->palette.parts[part][2] = a->palette[part];
+        }
+    }
+}
 
 static unsigned int sPalettePresetIndex = 0;
 static unsigned int sCurrentPlayerPart = PANTS;
@@ -283,6 +301,15 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
 
     if (configPlayerModel >= CT_MAX) { configPlayerModel = CT_MARIO; }
     if (gNetworkPlayers[0].overrideModelIndex == gNetworkPlayers[0].modelIndex) { gNetworkPlayers[0].overrideModelIndex = configPlayerModel; }
+    /* a preset's colors follow the character, to its own; colors the player made stay */
+    if (djui_panel_player_palette_index() != 0) {
+        configPlayerPalette = sPresetPalettes[configPlayerModel].palette;
+        djui_panel_player_update_palette_display();
+        if (sPalettePresetSelection) {
+            sPalettePresetIndex = djui_panel_player_palette_index();
+            djui_selectionbox_update_value(&sPalettePresetSelection->base);
+        }
+    }
 
     gNetworkPlayers[0].modelIndex = configPlayerModel;
     network_player_update_model(0);
@@ -311,6 +338,7 @@ void djui_panel_player_create(struct DjuiBase *caller) {
 
     struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(PLAYER, PLAYER_TITLE), true);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
+    presets_init();
 
     char *characterChoices[CT_MAX] = { 0 };
     for (int i = 0; i < CT_MAX; i++) { characterChoices[i] = gCharacters[i].name; }

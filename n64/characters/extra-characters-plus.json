@@ -1,0 +1,248 @@
+{
+ "pack": "[OFFICIAL] [CS] Extra Characters PLUS, github.com/coop-deluxe/extra-characters-plus: its main.lua's characters, each palette its first (Default)",
+ "characters": [
+  {
+   "name": "Toadette",
+   "base": "CT_TOAD",
+   "model": "ec_toadette_geo",
+   "caps": {
+    "normal": "ec_toadette_cap_geo",
+    "metal": "ec_toadette_metal_cap_geo",
+    "wing": "ec_toadette_wing_cap_geo",
+    "metalWing": "ec_toadette_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ffffff",
+    "SHIRT": "ff0000",
+    "GLOVES": "ffffff",
+    "SHOES": "68401b",
+    "HAIR": "730600",
+    "SKIN": "fed5a1",
+    "CAP": "f30080",
+    "EMBLEM": "f30080"
+   },
+   "camScale": 0.8
+  },
+  {
+   "name": "Peach",
+   "base": "CT_MARIO",
+   "model": "ec_peach_player_geo",
+   "caps": {
+    "normal": "ec_peach_player_cap_geo",
+    "metal": "ec_peach_player_metal_cap_geo",
+    "wing": "ec_peach_player_wing_cap_geo",
+    "metalWing": "ec_peach_player_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ee6283",
+    "SHIRT": "ffc5bd",
+    "GLOVES": "ffffff",
+    "SHOES": "1635ce",
+    "HAIR": "ffbf18",
+    "SKIN": "ffe6a4",
+    "CAP": "ffde00",
+    "EMBLEM": "0883d5"
+   },
+   "camScale": 1.0
+  },
+  {
+   "name": "Daisy",
+   "base": "CT_MARIO",
+   "model": "ec_daisy_geo",
+   "caps": {
+    "normal": "ec_daisy_cap_geo",
+    "metal": "ec_daisy_metal_cap_geo",
+    "wing": "ec_daisy_wing_cap_geo",
+    "metalWing": "ec_daisy_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ffffff",
+    "SHIRT": "efca11",
+    "GLOVES": "ffffff",
+    "SHOES": "0000ff",
+    "HAIR": "ff6100",
+    "SKIN": "fdae82",
+    "CAP": "ff0000",
+    "EMBLEM": "00ffff"
+   },
+   "camScale": 1.0
+  },
+  {
+   "name": "Yoshi",
+   "base": "CT_MARIO",
+   "model": "ec_yoshi_player_geo",
+   "caps": {
+    "normal": "ec_yoshi_player_cap_geo",
+    "metal": "ec_yoshi_player_metal_cap_geo",
+    "wing": "ec_yoshi_player_wing_cap_geo",
+    "metalWing": "ec_yoshi_player_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ff0000",
+    "SHIRT": "00ff00",
+    "GLOVES": "ffffff",
+    "SHOES": "ff0000",
+    "HAIR": "ff0000",
+    "SKIN": "ffde39",
+    "CAP": "00ff00",
+    "EMBLEM": "ff0000"
+   },
+   "camScale": 1.1
+  },
+  {
+   "name": "Birdo",
+   "base": "CT_MARIO",
+   "model": "ec_birdo_geo",
+   "caps": {
+    "normal": "ec_birdo_cap_geo",
+    "metal": "ec_birdo_metal_cap_geo",
+    "wing": "ec_birdo_wing_cap_geo",
+    "metalWing": "ec_birdo_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ff0000",
+    "SHIRT": "fe4d7f",
+    "GLOVES": "ffffff",
+    "SHOES": "fe4d7f",
+    "HAIR": "ff0000",
+    "SKIN": "942245",
+    "CAP": "fe4d7f",
+    "EMBLEM": "942245"
+   },
+   "camScale": 1.1
+  },
+  {
+   "name": "Spike",
+   "base": "CT_MARIO",
+   "model": "ec_foreman_spike_geo",
+   "caps": {
+    "normal": "ec_foreman_spike_cap_geo",
+    "metal": "ec_foreman_spike_metal_cap_geo",
+    "wing": "ec_foreman_spike_wing_cap_geo",
+    "metalWing": "ec_foreman_spike_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "0000ff",
+    "SHIRT": "568eff",
+    "GLOVES": "613e21",
+    "SHOES": "613e21",
+    "HAIR": "000000",
+    "SKIN": "fec179",
+    "CAP": "568eff",
+    "EMBLEM": "ffff00"
+   },
+   "camScale": 1.1
+  },
+  {
+   "name": "Pauline",
+   "base": "CT_MARIO",
+   "model": "ec_pauline_geo",
+   "caps": {
+    "normal": "ec_pauline_cap_geo",
+    "metal": "ec_pauline_metal_cap_geo",
+    "wing": "ec_pauline_wing_cap_geo",
+    "metalWing": "ec_pauline_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "cf4239",
+    "SHIRT": "cf4239",
+    "GLOVES": "ffff00",
+    "SHOES": "cf4239",
+    "HAIR": "793127",
+    "SKIN": "f8c1ac",
+    "CAP": "cf4239",
+    "EMBLEM": "ffff00"
+   },
+   "camScale": 1.1
+  },
+  {
+   "name": "Rosalina",
+   "base": "CT_MARIO",
+   "model": "ec_rosalina_geo",
+   "caps": {
+    "normal": "ec_rosalina_cap_geo",
+    "metal": "ec_rosalina_metal_cap_geo",
+    "wing": "ec_rosalina_wing_cap_geo",
+    "metalWing": "ec_rosalina_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "8feff6",
+    "SHIRT": "8feff6",
+    "GLOVES": "ffffff",
+    "SHOES": "ffff00",
+    "HAIR": "fcc69a",
+    "SKIN": "fce3cd",
+    "CAP": "b7b7bb",
+    "EMBLEM": "ffff00"
+   },
+   "camScale": 1.5
+  },
+  {
+   "name": "WaPeach",
+   "base": "CT_MARIO",
+   "model": "ec_wapeach_geo",
+   "caps": {
+    "normal": "ec_wapeach_cap_geo",
+    "metal": "ec_wapeach_metal_cap_geo",
+    "wing": "ec_wapeach_wing_cap_geo",
+    "metalWing": "ec_wapeach_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "6c3aac",
+    "SHIRT": "6c3aac",
+    "GLOVES": "6c3aac",
+    "SHOES": "6c3aac",
+    "HAIR": "ff8145",
+    "SKIN": "bf9468",
+    "CAP": "efca11",
+    "EMBLEM": "ff0000"
+   },
+   "camScale": 1.0
+  },
+  {
+   "name": "Donkey Kong",
+   "base": "CT_MARIO",
+   "model": "ec_donkeykong_geo",
+   "caps": {
+    "normal": "ec_donkeykong_cap_geo",
+    "metal": "ec_donkeykong_metal_cap_geo",
+    "wing": "ec_donkeykong_wing_cap_geo",
+    "metalWing": "ec_donkeykong_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "ff0000",
+    "SHIRT": "831e14",
+    "GLOVES": "6c3aac",
+    "SHOES": "fec179",
+    "HAIR": "831e14",
+    "SKIN": "fec179",
+    "CAP": "831e14",
+    "EMBLEM": "ffe900"
+   },
+   "camScale": 1.5
+  },
+  {
+   "name": "Sonic",
+   "base": "CT_MARIO",
+   "model": "ec_segasonic_geo",
+   "caps": {
+    "normal": "ec_segasonic_cap_geo",
+    "metal": "ec_segasonic_metal_cap_geo",
+    "wing": "ec_segasonic_wing_cap_geo",
+    "metalWing": "ec_segasonic_metal_wing_cap_geo"
+   },
+   "palette": {
+    "PANTS": "0000ff",
+    "SHIRT": "fec179",
+    "GLOVES": "ffffff",
+    "SHOES": "ff0000",
+    "HAIR": "ffff00",
+    "SKIN": "fec179",
+    "CAP": "0000ff",
+    "EMBLEM": "000000"
+   },
+   "camScale": 0.9,
+   "omit": "his block's 409 KB of data (F3DEX3's build) is more than the character pool's 389 KB: most of it his spin ball, spin dash and insta-shield, which his Lua moveset switches to"
+  }
+ ]
+}

@@ -65,7 +65,7 @@ OUTPUT_ARCH (mips)
 
 /* What isn't the code segment's: the boot code, the buffers and the ROM-only data. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
-                 *sound_data.o *.mio0.o
+                 *sound_data.o *.mio0.o *characters.bin.o
 
 SECTIONS
 {
@@ -141,7 +141,14 @@ SECTIONS
     STANDARD_OBJECTS(common0, 0x08000000)
     STANDARD_OBJECTS(common1, 0x03000000)
     STANDARD_OBJECTS(custom0, 0x1A000000)
-    STANDARD_OBJECTS(zcustom0, 0x1B000000)
+    /* the characters but Mario, which n64/src/characters.c reads into its pool as players pick them (the
+     * address only names it) */
+    BEGIN_SEG(n64_characters, 0x1F000000)
+    {
+        KEEP(BUILD_DIR/n64gen/characters.bin.o(.data));
+        . = ALIGN(0x10);
+    }
+    END_SEG(n64_characters)
 
     BEGIN_SEG(intro_segment_7, 0x07000000)
     {

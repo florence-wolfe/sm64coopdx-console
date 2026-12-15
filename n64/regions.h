@@ -9,8 +9,9 @@
  *
  * A region holds the largest of its segments, with some room to spare; the build checks they fit.
  * They're at the top of RAM, below the frame buffers; the heap is between the code and them
- * (n64/sm64.ld). Segment numbers 0x1A and 0x1B are coopdx's characters (actors/custom0, zcustom0),
- * which only the console loads (levels/scripts.c). Read by the Makefile too: one define a line. */
+ * (n64/sm64.ld). Segment number 0x1A is coopdx's error model (actors/custom0), which only the console loads
+ * (levels/scripts.c); from REGION_1B, the character pool, which the characters but Mario are loaded into as
+ * players pick them (n64/src/characters.c). Read by the Makefile too: one define a line. */
 #ifndef REGIONS_H
 #define REGIONS_H
 
@@ -24,8 +25,8 @@
 #define REGION_09 0x806F1800 /* a texture bin, largest spooky 0xC820 */
 #define REGION_0A 0x806FF800 /* a skybox, 0x20170 */
 #define REGION_0B 0x80721800 /* effect, 0x6DC0 */
-#define REGION_1A 0x80729800 /* custom0: the error model and character caps, 0x5FD0 */
-#define REGION_1B 0x80730800 /* zcustom0: the characters, 0x5D9B0 */
+#define REGION_1A 0x80729800 /* custom0: the error model, 0x5FD0 */
+#define REGION_1B 0x80730800 /* the character pool, to REGIONS_END */
 #define REGIONS_END 0x8078F800 /* the frame buffers */
 
 #endif

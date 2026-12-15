@@ -23,16 +23,20 @@ runs on this output too, for its one-cycle combines):
 - Textures in their formats: a CI texture's palette made from its PNG's colors (with those of every texture
   that loads the same palette); IA and I from the PNG's grey as stb_image makes it (n64graphics's IA and I); a
   texture read in two formats, a copy in each.
-- TMEM: the textures loaded for a triangle that don't fit together (4 KB, 2 KB with a palette) have their 32-bit
-  ones made 16-bit, then their largest ones halved along the longer side until they do (each texel the mean of
-  the two, a CI one's the first; the tile's mask one less and shift one more on that side, so the vertices'
-  coordinates cover it), placed one after another from TMEM's start. A texture loaded as a rectangle isn't made
+- 32-bit textures 16-bit, as the console's Toad's faces (n64/tools/rdp_models.py, which takes no other).
+- TMEM: the textures loaded for a triangle that don't fit together (4 KB, 2 KB with a palette) have their
+  largest ones halved along the longer side until they do (each texel the mean of the two, a CI one's the
+  first; the tile's mask one less and shift one more on that side, so the vertices' coordinates cover it),
+  placed one after another from TMEM's start, as are those that overlap there (fast64's PC exports put a second
+  texture at 512, which the command's 9 bits make 0). A texture loaded as a rectangle isn't made
   smaller: one that doesn't fit is reported.
 - Vertex loads: a display list loading past the RSP's buffer (--vertex-buffer: 16, Fast3D's, unless given;
   F3DEX3's holds 56; coopdx's PC renderer 64) draws its triangles in batches that fit, each loading the vertices
   it uses. fast64's skinned joints draw triangles between a bone's vertices and those its parent's list left at
   the buffer's start: a skinned list's batches load after those slots, and a parent's load its last vertices
   there again at its end. Each list is checked to draw the same triangles with the same vertices.
+- Two textures in a one-cycle combine (fast64's eyes, metal), which only two-cycle mode reads: the material made
+  two-cycle, and the layer's render mode set again after its triangles (gsSPN64LayerMode, n64/port.h).
 - A load sync before each load (DynOS's PC renderer needs none and fast64's PC exports leave them out), and
   fast64's load of a texture from address 0 at a material's end left out, as for coopdx's own characters.
 - One copy of each texture, vertex array and display list: a character's body and caps are files of their own,
@@ -478,6 +482,7 @@ def drawn(cmds, pinned, keep):
 class Converter:
     def __init__(self, paths, vertex_buffer):
         self.funcs, self.vertex_buffer, self.alias = builtin_functions(), vertex_buffer, {}
+        self.lua_usage = {}  # each Lua function's use: a switch's or a geo function's (GEO_ASM)
         self.issues = {}
         self.lights, self.lights_t, self.ambients_t, self.vertices, self.dls, self.geos = {}, {}, {}, {}, {}, {}
         self.pngs, self.refs, self.palettes, self.texlists, self.tops = {}, {}, set(), {}, {}
@@ -559,17 +564,21 @@ class Converter:
         keep, inherited = self.vertex_chains()
         for name, cmds in self.cmds.items():
             self.cmds[name] = self.batch_vertices(name, cmds, self.vertex_buffer, keep.get(name), inherited[name])
+        self.two_cycles()
 
     def simulate(self, dl, cmds):
         """The textures dl loads: which texture each load loads (the last texture image's) into which TMEM
         address, and the render tile that then reads that address, whose format is the texture's (a texture
         read in two formats is two textures). The loads before each triangle are a group, in TMEM together."""
-        timg, tiles, loaded, tlut, group, seen = None, {}, {}, None, [], set()
+        timg, tiles, loaded, tlut, group, read_by = None, {}, {}, None, [], set()
         def read(i, tile):
-            src, load, load_tile, image = loaded[tile.f["tmem"]]
-            if (id(load), id(tile)) in seen:
+            """tile reads the texture the last load at its TMEM address loaded: the one before it, or (a tile set
+            before its texture's load) the next. fast64's PC exports put a second texture at 512, which the
+            command's 9 bits make 0, the first's: a tile reads only one."""
+            if id(tile) in read_by:
                 return
-            seen.add((id(load), id(tile)))
+            read_by.add(id(tile))
+            src, load, load_tile, image = loaded[tile.f["tmem"]]
             size = next((d for d in cmds[i + 1:] if d.op == "tilesize" and d.f["tile"] == tile.f["tile"]), None)
             tex = src
             if tex in self.textures and (self.textures[tex]["fmt"], self.textures[tex]["siz"]) != \
@@ -757,6 +766,45 @@ class Converter:
             sys.exit(f"{dl}: its batches draw other triangles than it did (a bug here)")
         return out
 
+    def two_cycles(self):
+        """fast64's one-cycle combines that read a second texture (TEXEL1), which the RDP has only in two-cycle mode
+        (in one, TEXEL1 is the next pixel's TEXEL0): the material made two-cycle, its second cycle passing the
+        first's through (n64/tools/rdp_models.py then passes the blender's first cycle). fast64's lists set a
+        material in a list of its own and draw its triangles in the next its mesh list calls: after those, the
+        mesh list sets the layer's render mode again, in one cycle (n64/port.h's gsSPN64LayerMode), or the
+        materials it draws next would be in two cycles, blending in the first."""
+        PASS = ["0", "0", "0", "COMBINED", "0", "0", "0", "COMBINED"]
+        two = set()
+        for name, cmds in self.cmds.items():
+            cycles2, out = False, []
+            for c in cmds:
+                if c.op == "othermode" and c.f["high"] and (c.f["shift"], c.f["n"]) == (20, 2):
+                    cycles2 = c.f["data"] == 0x100000
+                    if cycles2:
+                        two.add(name)
+                elif c.op == "combine" and not cycles2 and any(a in ("TEXEL1", "TEXEL1_ALPHA") for a in c.f["lerp"][:8]):
+                    out.append(Cmd("othermode", high=True, shift=20, n=2, data=0x100000))
+                    c.f["lerp"][8:] = PASS
+                    cycles2 = True
+                    two.add(name)
+                    self.issue("one-cycle combines with two textures, drawn in two cycles", name)
+                out.append(c)
+            self.cmds[name] = out
+        for name, cmds in self.cmds.items():
+            out, after = [], False
+            for c in cmds:
+                if c.op == "end" and (after or (name in two and any(d.op == "tri" for d in cmds))):
+                    out.append(Cmd("layermode"))
+                    after = False
+                out.append(c)
+                if c.op == "dl" and c.f["ptr"] and c.f["ptr"][0] == "ptr":
+                    if c.f["ptr"][1] in two:
+                        after = True
+                    elif after:
+                        out.append(Cmd("layermode"))
+                        after = False
+            self.cmds[name] = out
+
     def make_palettes(self):
         """Each palette's colors, from the CI textures read through it; each CI texture's palette."""
         users, self.palette_count = {}, {}
@@ -797,6 +845,8 @@ class Converter:
         """Textures made 16-bit, then halved, until each group's fit TMEM (the module's comment)."""
         for t in self.textures.values():
             t["was"] = (t["w"], t["h"], BITS[t["siz"]])
+            if t["fmt"] == 0 and t["siz"] == 3 and all(u[0].op == "loadblock" for u in t["uses"]):
+                t["siz"] = 2  # 16-bit, as the console's Toad's faces (and rdp_models.py, which takes no other)
         changed = set()
         for g, (dl, group) in enumerate(self.groups):
             uses = {}
@@ -805,13 +855,12 @@ class Converter:
             limit = 2048 if any(self.textures[n]["fmt"] == 2 for n in uses) else 4096
             def total():
                 return sum((self.tmem_bytes(self.textures[n], u) + 7) // 8 * 8 for n, u in uses.items())
-            if total() <= limit:
+            spans = sorted((u[1].f["tmem"] * 8, u[1].f["tmem"] * 8 + self.tmem_bytes(self.textures[n], u))
+                           for n, u in uses.items())
+            overlap = any(a[1] > b[0] for a, b in zip(spans, spans[1:]))
+            if total() <= limit and not overlap:
                 continue
             changed.add(g)
-            for n, u in uses.items():
-                t = self.textures[n]
-                if total() > limit and t["fmt"] == 0 and t["siz"] == 3 and u[0].op == "loadblock":
-                    t["siz"] = 2
             while total() > limit:
                 blocks = [n for n, u in uses.items() if u[0].op == "loadblock" and self.textures[n]["w"] *
                           self.textures[n]["h"] > 64]
@@ -984,6 +1033,8 @@ class Converter:
             return ["gsSPNoOp()"]
         if c.op == "dropped":
             return []
+        if c.op == "layermode":
+            return ["gsSPN64LayerMode()"]
         raise ValueError(c.op)
 
     def write(self, out):
@@ -1139,6 +1190,8 @@ class Converter:
             elif op == 0x0D:
                 put("GEO_RENDER_RANGE({}, {})".format(*hh(words[i + 1][0]))); i += 2
             elif op in (0x0E, 0x22):
+                if words[i + 1][1] and words[i + 1][1][0] == "lua":
+                    self.lua_usage[words[i + 1][1][1]] = "switch"
                 put(f"GEO_SWITCH_CASE({half}, {ptr(i + 1)})"); i += 2
             elif op == 0x10:
                 kind, dl = (b >> 4) & 7, b & 0x80
@@ -1175,6 +1228,8 @@ class Converter:
             elif op == 0x17:
                 put("GEO_RENDER_OBJ()"); i += 1
             elif op in (0x18, 0x23):
+                if words[i + 1][1] and words[i + 1][1][0] == "lua":
+                    self.lua_usage.setdefault(words[i + 1][1][1], "asm")
                 put(f"GEO_ASM({half}, {ptr(i + 1)})"); i += 2
             elif op == 0x1C:
                 put(f"GEO_HELD_OBJECT({b}, {half}, " + ", ".join(map(str, hh(words[i + 1][0]))) +

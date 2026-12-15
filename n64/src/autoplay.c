@@ -41,6 +41,8 @@
 #include "mods/horse.h"
 #include "mods/hide_and_seek.h"
 #include "host_settings.h"
+#include "data/dynos.c.h"
+#include "characters.h"
 #include "behavior_table.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
@@ -263,6 +265,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 2400 /* its steps, and its checks' last deadline */
 #elif defined(N64_AUTOPLAY_DO_credits)
 #define COURSE_FRAMES 1500 /* a few of its scenes */
+#elif defined(N64_AUTOPLAY_DO_characters)
+#define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + 60) /* each character's turn */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -535,12 +539,14 @@ static void place_in_view(struct MarioState *m, u8 player) {
  * (DJUI). Each player's Mario stands 250 units further than the last's ahead and to the right of the
  * start, so the host sees the others, nametags over them; their arrivals show as popups. Then the player
  * list (L held), the game paused, the pause panel (R), the player panel (A on its first button), the next
- * character (right on the player panel's first box), the palette editor (down twice, A), its part box left
- * (to its last, the emblem) and right twice (the shirt), its green slider (down twice, A) moved up for 40 frames more for each player than the last's (the
- * stick held right) and let go (B), the cap toggled (Z), and back to the game (B twice, then START, which
+ * character (right on the player panel's first box: Luigi, whose preset the colors then are), the palette editor
+ * (down twice, A), its part box left (to its last, the emblem) and right twice (the shirt), its red slider (down,
+ * A: Luigi's shirt has none) moved up for 40 frames more for each player than the last's (the stick held right),
+ * checked raised, and let go (B), the cap toggled (Z), and back to the game (B twice, then START, which
  * closes the panels and unpauses, as on PC). Each step logs its frame, for screenshots, and the heap; the
  * panels' state and the players' characters every 20 frames after, and from the editor on, their shirts
  * and caps. */
+static void check(bool ok, const char *what, s32 value);
 static void djui_steps(OSContPad *pad, u32 t) {
     /* its own results are the log's (checks.py: the lobby's, and no hang), the shirts there by now */
     if (t == 1340) { printf("autoplay: checks done\n"); }
@@ -557,9 +563,8 @@ static void djui_steps(OSContPad *pad, u32 t) {
         { 810, 813, R_JPAD, "next part (the overalls)" },
         { 820, 823, R_JPAD, "next part (the shirt)" },
         { 830, 833, D_JPAD, "to red" },
-        { 845, 848, D_JPAD, "to green" },
-        { 860, 863, A_BUTTON, "green focused" },
-        { 1020, 1023, B_BUTTON, "green let go" },
+        { 860, 863, A_BUTTON, "red focused" },
+        { 1020, 1023, B_BUTTON, "red let go" },
         { 1060, 1063, Z_TRIG, "cap toggled" },
         { 1160, 1163, B_BUTTON, "back to the player panel" },
         { 1200, 1203, B_BUTTON, "back to the pause panel" },
@@ -578,6 +583,7 @@ static void djui_steps(OSContPad *pad, u32 t) {
         }
     }
     if (t >= 880 && t < 880 + 40 * (player + 1)) { pad->stick_x = 80; }
+    if (t == 1010) { check(configPlayerPalette.parts[SHIRT][0] > 0, "the shirt's red raised", configPlayerPalette.parts[SHIRT][0]); }
     if (t >= 740 && t % 20 == 0) {
         extern struct DjuiText *gDjuiPaletteToggle;
         char shirts[48] = "", caps[24] = ""; /* each connected player's, by local index */
@@ -771,6 +777,68 @@ static void swim_steps(OSContPad *pad, u32 t) {
         f32 ratio = sDistance[0] > 0 ? sDistance[1] / sDistance[0] : 0;
         check(ratio > 1.8f && ratio < 2.2f, "Faster Swimming swims twice as far", (s32) (ratio * 100));
         printf("autoplay: checks done\n");
+    }
+}
+
+/* N64_AUTOPLAY_DO=characters (one console, N64_AUTOPLAY_LEVELS=9, built with a pack or without): every
+ * character in turn, loaded into the character pool as a player picking it would have it (n64/src/characters.c):
+ * each one's CHARACTER_FRAMES, Mario standing, turned to the camera (a pack's in its own palette); then running a
+ * circle; then in his metal cap. Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
+ * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running and metal. */
+#define CHARACTER_FRAMES 180
+static void characters_steps(OSContPad *pad, u32 t) {
+    static u32 sLoaded;
+    static Vec3f sStart;
+    struct MarioState *m = &gMarioStates[0];
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 240) { vec3f_copy(sStart, m->pos); }
+    u32 k = (t - 240) / CHARACTER_FRAMES, at = (t - 240) % CHARACTER_FRAMES;
+    if (k >= CT_MAX) {
+        if (k == CT_MAX && at == 0) {
+            check(sLoaded == CT_MAX, "every character loaded", sLoaded);
+            printf("autoplay: checks done\n");
+        }
+        return;
+    }
+    gNetworkPlayers[0].overrideModelIndex = k;
+    if (at == 0) { network_player_reset_override_palette(&gNetworkPlayers[0]); }
+    for (u32 i = 0; i < gN64CharacterAssetCount; i++) { /* a pack's in its own palette, to see it as made */
+        if (gN64CharacterAssets[i].character == k && gN64CharacterAssets[i].hasPalette && at == 0) {
+            for (s32 part = 0; part < PLAYER_PART_MAX; part++) {
+                u32 rgb = gN64CharacterAssets[i].palette[part];
+                Color c = { rgb >> 16, (rgb >> 8) & 255, rgb & 255 };
+                network_player_set_override_palette_color(&gNetworkPlayers[0], part, c);
+            }
+        }
+    }
+    if (at < 60) { /* standing where the test began, turned to the camera */
+        vec3f_copy(m->pos, sStart);
+        vec3f_set(m->vel, 0, 0, 0);
+        m->forwardVel = 0;
+        if (m->action != ACT_IDLE) { set_mario_action(m, ACT_IDLE, 0); }
+        m->faceAngle[1] = atan2s(gLakituState.curPos[2] - m->pos[2], gLakituState.curPos[0] - m->pos[0]);
+        m->flags &= ~MARIO_METAL_CAP;
+    } else if (at < 120) { /* a small circle, the stick turning a full turn in 30 frames */
+        s16 toward = (s16) (at * 0x888) - m->area->camera->yaw;
+        pad->stick_x = 40 * sins(toward);
+        pad->stick_y = -40 * coss(toward);
+    } else if (at == 120) {
+        m->flags |= MARIO_METAL_CAP | MARIO_CAP_ON_HEAD;
+        m->capTimer = 90;
+    }
+    if (at == 30) {
+        bool drawn = m->character == &gCharacters[k] && m->marioObj != NULL
+                     && m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[k].modelId);
+        sLoaded += drawn;
+        check(drawn, gCharacters[k].name, k);
+    }
+    /* the game held a second after each line, the frame on the screen, for the screenshot the line asks for (Ares
+     * runs unthrottled, and the screenshot comes a moment after) */
+    if (at == 20 || at == 75 || at == 130) {
+        printf("autoplay: characters: shot %u %s %s, frame %u\n", k, gCharacters[k].name,
+               at == 20 ? "standing" : at == 75 ? "running" : "metal", gGlobalTimer);
+        for (u32 start = osGetCount(); osGetCount() - start < 46875000;) {}
     }
 }
 
@@ -2621,6 +2689,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_hostmods
     if (t >= 240) { hostmods_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_characters
+    if (t >= 240) { characters_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     if (t >= 240) { stars_steps(pad, t); return; }

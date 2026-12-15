@@ -238,6 +238,28 @@ u32 dynos_model_get_id_from_asset(void *asset) {
     return lowest < 9999 ? lowest : MODEL_ERROR_MODEL;
 }
 
+/* Every model whose asset or graph node is between start and end, forgotten: a character's block let go
+ * (n64/src/characters.c). An id asked for after gets the error model. */
+void n64_models_forget(void *start, void *end) {
+    u8 *s = start, *e = end;
+#define IN_RANGE(info) (((u8 *) (info)->asset >= s && (u8 *) (info)->asset < e) \
+                        || ((u8 *) (info)->graphNode >= s && (u8 *) (info)->graphNode < e))
+    u32 kept = 0;
+    for (u32 i = 0; i < sModelCount; i++) {
+        if (!IN_RANGE(&sModels[i])) { sModels[kept++] = sModels[i]; }
+    }
+    sModelCount = kept;
+    for (s32 pool = 0; pool < MODEL_POOL_MAX; pool++) {
+        kept = 0;
+        for (u32 i = 0; i < sAssetCount[pool]; i++) {
+            if (!IN_RANGE(&sAssets[pool][i])) { sAssets[pool][kept++] = sAssets[pool][i]; }
+        }
+        sAssetCount[pool] = kept;
+    }
+#undef IN_RANGE
+    lookups_changed();
+}
+
 void dynos_model_clear_pool(enum ModelPool aModelPool) {
     if (!sModelPools[aModelPool]) { return; }
     dynamic_pool_free_pool(sModelPools[aModelPool]);

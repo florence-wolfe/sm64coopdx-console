@@ -151,7 +151,12 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 `RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these.
 `N64_AUTOPLAY_DO=bubble` (in RR, `N64_AUTOPLAY_LEVELS=15`, likewise) puts the others in coopdx's bubble,
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
-it, with its bubble. `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
+it, with its bubble. `N64_AUTOPLAY_DO=characters` (one console, in BOB, `N64_AUTOPLAY_LEVELS=9`, with a pack built in or without) plays as
+every character in turn, each loaded into the character pool as a player picking it would have it: standing turned to
+the camera (a pack's in its own palette), running a circle, then in its metal cap, checking each is the one drawn,
+not Mario's model for one that didn't load; `SHOT_ON='autoplay: characters: shot'` screenshots each, the game held a
+second at each line for it (in Ares a stutter, on purpose).
+`N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
 file select, as a console not built for a test does, and checks that Start and Start start the game on file A
 (the single console tours start in the castle grounds on file 1, as coopdx does after its own menu); then
 the castle's intro with nothing pressed through Peach's letter, which ends on its own (A for Lakitu's dialog
@@ -461,6 +466,34 @@ near a player would need coopdx's network spawning, so their ids agree between c
   grounds' grill stay vanilla's, and DDD's sub, the Big Boo's balcony and the star and Bowser cutscenes too (the
   console's mods have no behavior hooks); no romhacks' stages; a starting seeker's screen black from the start
   (the Lua's fades to black over its first 4 seconds, the hiders seen splitting up).
+- **Characters** (`n64/src/characters.c`): the characters but Mario, coopdx's other four and a Character Select
+  pack's, are each a block in the ROM that's loaded when a player picks it, into the 389 KB that held coopdx's four
+  all the time (`REGION_1B` on, `n64/regions.h`), where there's room: its pointers made to point there (the build
+  lists them: each block is linked twice, at 0 and at 0x01000000, and the words that differ by that are its
+  pointers into itself; its uses of the game's functions are placeholders that `gN64CharacterImports` fills, so no
+  block needs the game's addresses), its body's and caps' geo layouts made into graph nodes right after its data,
+  and registered under its characters' model ids. A character is used while a player has it
+  (`network_player_update_model` asks for it every frame) or an object is drawn with one of its models (a cap in a
+  box, on the ground); one that isn't is kept until its room is wanted, then let go, its models forgotten, and its
+  memory reused three frames later, when the RSP has drawn the frames that drew it. One that doesn't fit while the
+  others are in use is drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-70
+  ms (Ares; the graph nodes 14-41 KB), one long frame where a player changes character. A pack's characters come
+  after coopdx's in the character list (`CT_N64_PACK`, `src/game/characters.h`, sized by the pack), each its base
+  character's (`forceChar`: sounds, animations) but for its name and models (ids from 5000,
+  `N64_PACK_MODEL_ID`). Each character's palette is a preset (coopdx's five, then each pack character's first), and
+  a preset's colors follow the character a player picks; colors the player made stay (`n64/src/djui_panels.c`).
+  A pack is built in with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
+  directory, with its `actors/*.bin`; under the repository, which the container sees): its manifest lists each
+  character as its Lua gives it to Character Select (name, base, model, caps, first palette), or why it's
+  omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
+  into the GBI's macros, textures into their formats and TMEM, vertex loads into the RSP's buffer, fast64's skinned
+  joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`),
+  makes the blocks and packs them into one ROM segment with the table the game reads them by. Extra Characters
+  PLUS (`n64/characters/extra-characters-plus.json`): 11 of its 12, 101-269 KB each, every one drawn standing,
+  running and metal in the `characters` test; Sonic omitted (his 409 KB is more than the pool). Their Lua geo
+  functions are a switch's case 0 until the game has them in C (weak, `character_table.c`), coopdx's player color
+  commands (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`) the material's own color (`n64/override/PR/gbi.h`), and
+  their voices, icons and movesets aren't in.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

@@ -188,6 +188,8 @@ s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
 }
 
 void n64_game_init(void) {
+    void n64_characters_init(void); /* n64/src/characters.c */
+    n64_characters_init();
     dialog_table_init();
     sync_objects_init_system();
     network_player_init();

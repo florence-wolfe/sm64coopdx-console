@@ -2331,6 +2331,10 @@ void init_single_mario(struct MarioState* m) {
     // set character model
     u8 modelIndex = gNetworkPlayers[playerIndex].overrideModelIndex;
     if (modelIndex >= CT_MAX) { modelIndex = 0; }
+#ifdef TARGET_N64 // loaded into the character pool, or Mario while it can't be (n64/src/characters.c)
+    u8 n64_character_use(u8 index);
+    modelIndex = n64_character_use(modelIndex);
+#endif
     m->character = &gCharacters[modelIndex];
     obj_set_model(m->marioObj, m->character->modelId);
 }

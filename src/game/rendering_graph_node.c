@@ -596,6 +596,15 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
             bool prevMarked = FALSE;
 #endif
             gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
+#ifdef TARGET_N64
+            // the layer's mode in a list of its own, for a model to set again after it drew in two cycles
+            // (n64/port.h's gsSPN64LayerMode)
+            Gfx *layerMode = n64_alloc_display_list_uninit(3 * sizeof(Gfx));
+            gDPSetCycleType(&layerMode[0], G_CYC_1CYCLE);
+            gDPSetRenderMode(&layerMode[1], modeList->modes[i], mode2List->modes[i]);
+            gSPEndDisplayList(&layerMode[2]);
+            gSPSegment(gDisplayListHead++, N64_LAYER_MODE_SEGMENT, VIRTUAL_TO_PHYSICAL(layerMode));
+#endif
             while (currList != NULL) {
 #ifdef TARGET_N64
                 // the layer's render mode again around a display list that changes its blender, which

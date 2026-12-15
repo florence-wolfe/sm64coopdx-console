@@ -1,0 +1,227 @@
+/* The character pool: the characters but Mario (coopdx's other four and a pack's, n64/characters/), each a block
+ * in the ROM (n64/tools/characters.py) that's loaded when a player picks it, into the RAM that held coopdx's
+ * four all the time (REGION_1B to REGIONS_END, n64/regions.h). A block is put where there's room, its pointers
+ * made to point there (the build lists them), and its body's and caps' geo layouts made into graph nodes, which
+ * go right after its data: its block is all the memory a character takes, and goes as a whole.
+ *
+ * A character is used while a player has it (network_player_update_model asks for it every frame) or an object
+ * is drawn with one of its models (a cap on the ground, in a box). One that isn't is kept until its room is
+ * wanted for another; then it's let go, its models forgotten (objects asking for them get the error model),
+ * and its memory reused three frames later, when the RSP has finished the frames that drew it. A character
+ * that doesn't fit while the others are in use is drawn as Mario until something's let go. */
+#include <ultra64.h>
+#include <stdio.h>
+#include "sm64.h"
+#include "types.h"
+#include "n64/regions.h"
+#include "n64/src/characters.h"
+#include "engine/graph_node.h"
+#include "engine/geo_layout.h"
+#include "game/characters.h"
+#include "game/memory.h"
+#include "game/object_list_processor.h"
+#include "game/mario_misc.h"
+#include "data/dynos.c.h"
+
+extern u8 _n64_charactersSegmentRomStart[];
+extern Gfx mario_cap_seg3_dl_03022F48[];
+extern Gfx mario_cap_m_logo_decal[];
+void n64_models_forget(void *start, void *end); /* n64/src/models.c */
+
+#define ALIGN16(val) (((val) + 0xF) & ~0xF)
+#define POOL_START ((u8 *) REGION_1B)
+#define POOL_END ((u8 *) REGIONS_END)
+#define MAX_LOADED 16
+#define FREE_AFTER 3 /* frames: the RSP draws a frame's lists while the next is made */
+
+static struct Loaded {
+    const struct N64CharacterAsset *asset; /* NULL: a free slot */
+    u8 *start, *end;                       /* its block: its data, then its graph nodes */
+    u32 used;                              /* the frame it was last used */
+    u32 letGo;                             /* the frame it was let go, its memory free FREE_AFTER frames after; 0: kept */
+} sLoaded[MAX_LOADED];
+static const struct N64CharacterAsset *sAssetOf[CT_MAX];
+static struct Loaded *sLoadedOf[CT_MAX];
+static u32 sFrame = 1;
+/* The pool's state changes (a block let go or freed): a character that didn't fit is tried again then, or
+ * RETRY_AFTER frames on (another player's that it waited for may have stopped being used). */
+#define RETRY_AFTER 8
+static u32 sPoolChanges;
+static struct { u32 changes, frame; } sFailed[CT_MAX];
+
+static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
+    struct Character *c = &gCharacters[character];
+    c->capEnemyGfx = (data != NULL && a->capEnemy[0]) ? (Gfx *) (data + a->capEnemy[0]) : mario_cap_seg3_dl_03022F48;
+    c->capEnemyDecalGfx = (data != NULL && a->capEnemy[1]) ? (Gfx *) (data + a->capEnemy[1]) : mario_cap_m_logo_decal;
+}
+
+void n64_characters_init(void) {
+    for (u32 i = 0; i < gN64CharacterAssetCount; i++) {
+        const struct N64CharacterAsset *a = &gN64CharacterAssets[i];
+        sAssetOf[a->character] = a;
+        if (a->character >= CT_N64_PACK) { /* its base's character, but for its name and models */
+            struct Character *c = &gCharacters[a->character];
+            u32 k = a->character - CT_N64_PACK;
+            *c = gCharacters[a->base];
+            c->type = a->character;
+            c->name = (char *) a->name;
+            c->modelId = N64_PACK_MODEL_ID(k, 0);
+            c->capModelId = N64_PACK_MODEL_ID(k, 1);
+            c->capMetalModelId = N64_PACK_MODEL_ID(k, 2);
+            c->capWingModelId = N64_PACK_MODEL_ID(k, 3);
+            c->capMetalWingModelId = N64_PACK_MODEL_ID(k, 4);
+        }
+        set_cap_enemy(a->character, a, NULL);
+    }
+}
+
+static void rom_read(u8 *dst, u32 rom, u32 size) {
+    OSIoMesg io;
+    OSMesgQueue queue;
+    OSMesg mesg;
+    osCreateMesgQueue(&queue, &mesg, 1);
+    osInvalDCache(dst, size);
+    while (size != 0) {
+        u32 n = size < 0x4000 ? size : 0x4000;
+        osPiStartDma(&io, OS_MESG_PRI_NORMAL, OS_READ, rom, dst, n, &queue);
+        osRecvMesg(&queue, NULL, OS_MESG_BLOCK);
+        dst += n, rom += n, size -= n;
+    }
+}
+
+/* Whether an object is drawn with one of a block's models: its graph nodes are in the block. */
+static bool block_drawn(struct Loaded *l) {
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *o = &gObjectPool[i];
+        u8 *node = (u8 *) o->header.gfx.sharedChild;
+        if (o->activeFlags != ACTIVE_FLAG_DEACTIVATED && node >= l->start && node < l->end) { return true; }
+    }
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        u8 *node = (u8 *) gMirrorMario[i].sharedChild;
+        if (node >= l->start && node < l->end) { return true; }
+    }
+    return false;
+}
+
+static void let_go(struct Loaded *l) {
+    n64_models_forget(l->start, l->end);
+    set_cap_enemy(l->asset->character, l->asset, NULL);
+    sLoadedOf[l->asset->character] = NULL;
+    l->letGo = sFrame;
+    sPoolChanges++;
+    printf("characters: %s let go (%u KB)\n", l->asset->name, (u32) (l->end - l->start) / 1024);
+}
+
+/* The biggest stretch of the pool no block has (one let go still has its memory until it's freed). */
+static u8 *biggest_gap(u32 *size) {
+    u8 *at = POOL_START, *best = NULL;
+    *size = 0;
+    while (at < POOL_END) {
+        u8 *next = POOL_END;
+        for (s32 i = 0; i < MAX_LOADED; i++) {
+            if (sLoaded[i].asset != NULL && sLoaded[i].start >= at && sLoaded[i].start < next) { next = sLoaded[i].start; }
+        }
+        if ((u32) (next - at) > *size) { *size = next - at; best = at; }
+        if (next == POOL_END) { break; }
+        u8 *end = next;
+        for (s32 i = 0; i < MAX_LOADED; i++) {
+            if (sLoaded[i].asset != NULL && sLoaded[i].start == next) { end = sLoaded[i].end; }
+        }
+        at = end;
+    }
+    return best;
+}
+
+static struct Loaded *load(const struct N64CharacterAsset *a) {
+    u32 tables = a->relocs * 4 + a->imports * 8;
+    u32 need = ALIGN16(a->size + tables);
+    u32 gapSize;
+    u8 *gap = biggest_gap(&gapSize);
+    /* its graph nodes' room too: a quarter of its data (the pack's take 7-12%, n64/tools/characters.py) */
+    if (gap == NULL || gapSize < need + a->size / 4) {
+        /* let go the unused, the oldest first, until none is left; their memory is free FREE_AFTER frames on */
+        while (TRUE) {
+            struct Loaded *oldest = NULL;
+            for (s32 i = 0; i < MAX_LOADED; i++) {
+                struct Loaded *l = &sLoaded[i];
+                if (l->asset == NULL || l->letGo || l->used + 1 >= sFrame || block_drawn(l)) { continue; }
+                if (oldest == NULL || l->used < oldest->used) { oldest = l; }
+            }
+            if (oldest == NULL) { break; }
+            let_go(oldest);
+        }
+        return NULL;
+    }
+    struct Loaded *slot = NULL;
+    for (s32 i = 0; i < MAX_LOADED && slot == NULL; i++) {
+        if (sLoaded[i].asset == NULL) { slot = &sLoaded[i]; }
+    }
+    if (slot == NULL) { return NULL; }
+
+    OSTime start = osGetTime();
+    rom_read(gap, (u32) _n64_charactersSegmentRomStart + a->rom, need);
+    u32 *relocs = (u32 *) (gap + a->size);
+    for (u32 i = 0; i < a->relocs; i++) {
+        *(u32 *) (gap + relocs[i]) += (u32) gap;
+    }
+    u32 *imports = relocs + a->relocs;
+    for (u32 i = 0; i < a->imports; i++) {
+        *(u32 *) (gap + imports[2 * i]) = (u32) gN64CharacterImports[imports[2 * i + 1] >> 16];
+    }
+    osWritebackDCache(gap, a->size); /* for the RSP, which reads the memory */
+
+    /* its graph nodes, after its data, where its tables were */
+    struct DynamicPool nodes = { 0 };
+    nodes.arena = gap + ALIGN16(a->size);
+    nodes.arenaEnd = gap + gapSize;
+    struct Character *c = &gCharacters[a->character];
+    u32 ids[5] = { c->modelId, c->capModelId, c->capMetalModelId, c->capWingModelId, c->capMetalWingModelId };
+    for (s32 k = 0; k < 5 && !nodes.overflowed; k++) {
+        struct GraphNode *node = process_geo_layout(&nodes, gap + a->geos[k]);
+        if (node != NULL && !nodes.overflowed) { dynos_model_store_geo(&ids[k], MODEL_POOL_PERMANENT, gap + a->geos[k], node); }
+    }
+    if (nodes.overflowed) {
+        n64_models_forget(gap, gap + gapSize);
+        printf("characters: %s's graph nodes don't fit (%u KB free after its %u KB)\n", a->name,
+               (gapSize - ALIGN16(a->size)) / 1024, a->size / 1024);
+        return NULL;
+    }
+    *slot = (struct Loaded) { .asset = a, .start = gap, .end = (u8 *) ALIGN16((u32) nodes.arena), .used = sFrame };
+    sLoadedOf[a->character] = slot;
+    set_cap_enemy(a->character, a, gap);
+    u32 free;
+    biggest_gap(&free);
+    printf("characters: %s loaded at %08x, %u KB (graph nodes %u), %u us; %u KB free\n", a->name, (u32) gap,
+           (u32) (slot->end - slot->start) / 1024, (u32) (slot->end - gap) - ALIGN16(a->size),
+           (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */, free / 1024);
+    return slot;
+}
+
+u8 n64_character_use(u8 index) {
+    if (index >= CT_MAX) { return CT_MARIO; }
+    const struct N64CharacterAsset *a = sAssetOf[index];
+    if (a == NULL) { return index; } /* Mario's, always loaded */
+    struct Loaded *l = sLoadedOf[index];
+    if (l == NULL) {
+        if (sFailed[index].changes == sPoolChanges + 1 && sFrame - sFailed[index].frame < RETRY_AFTER) { return CT_MARIO; }
+        l = load(a);
+        if (l == NULL) {
+            sFailed[index].changes = sPoolChanges + 1;
+            sFailed[index].frame = sFrame;
+            return CT_MARIO;
+        }
+    }
+    l->used = sFrame;
+    return index;
+}
+
+void n64_characters_update(void) {
+    for (s32 i = 0; i < MAX_LOADED; i++) {
+        struct Loaded *l = &sLoaded[i];
+        if (l->asset != NULL && l->letGo && sFrame - l->letGo >= FREE_AFTER) {
+            l->asset = NULL;
+            sPoolChanges++;
+        }
+    }
+    sFrame++;
+}

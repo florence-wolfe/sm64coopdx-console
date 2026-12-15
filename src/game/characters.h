@@ -6,6 +6,10 @@
 #include "mario_animation_ids.h"
 // NOTE: do not include any additional headers
 
+#ifdef TARGET_N64
+#include "n64gen/n64_characters.h" // N64_PACK_CHARACTERS, a pack's (n64/tools/characters.py, n64/Makefile)
+#endif
+
 enum CharacterType {
     CT_MARIO,
     CT_LUIGI,
@@ -13,8 +17,14 @@ enum CharacterType {
     CT_WALUIGI,
     CT_WARIO,
 
+#ifdef TARGET_N64
+    // a pack's characters, built in (n64/src/characters.c): CT_N64_PACK + its place in the pack's manifest
+    CT_N64_PACK,
+    CT_MAX = CT_N64_PACK + N64_PACK_CHARACTERS
+#else
     // must be last
     CT_MAX
+#endif
 };
 
 enum CharacterSound {

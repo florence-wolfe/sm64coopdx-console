@@ -445,6 +445,27 @@ struct ModelUtilsInfo sModels[E_MODEL_MAX] = {
 #else
     MODEL_UTIL_GEO_PERM(E_MODEL_BUBBLE_PLAYER,             water_bomb_geo,                MODEL_BUBBLE_PLAYER),
 #endif
+#ifdef TARGET_N64 // in the characters' blocks, which n64/src/characters.c loads and registers under these ids
+#define luigi_geo NULL
+#define luigis_cap_geo NULL
+#define luigis_metal_cap_geo NULL
+#define luigis_wing_cap_geo NULL
+#define luigis_winged_metal_cap_geo NULL
+#define toad_player_geo NULL
+#define toads_cap_geo NULL
+#define toads_metal_cap_geo NULL
+#define toads_wing_cap_geo NULL
+#define waluigi_geo NULL
+#define waluigis_cap_geo NULL
+#define waluigis_metal_cap_geo NULL
+#define waluigis_wing_cap_geo NULL
+#define waluigis_winged_metal_cap_geo NULL
+#define wario_geo NULL
+#define warios_cap_geo NULL
+#define warios_metal_cap_geo NULL
+#define warios_wing_cap_geo NULL
+#define warios_winged_metal_cap_geo NULL
+#endif
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGI,                     luigi_geo,                     MODEL_LUIGI),
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGIS_CAP,                luigis_cap_geo,                MODEL_LUIGIS_CAP),
     MODEL_UTIL_GEO_PERM(E_MODEL_LUIGIS_METAL_CAP,          luigis_metal_cap_geo,          MODEL_LUIGIS_METAL_CAP),

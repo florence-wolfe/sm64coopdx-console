@@ -155,6 +155,8 @@ u32 gN64Frame; /* game frames begun, for n64/src/n64_main.c's watchdog */
 /* Before the game's frame (pc_main.c: patch_interpolations_before). */
 void n64_frame_begin(void) {
     gN64Frame++;
+    void n64_characters_update(void); /* n64/src/characters.c */
+    n64_characters_update();
     frame_stats();
     patch_mtx_before();
     patch_screen_transition_before();

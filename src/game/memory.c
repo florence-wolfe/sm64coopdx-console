@@ -21,11 +21,28 @@ struct DynamicPool* dynamic_pool_init(void) {
     pool->usedSpace = 0;
     pool->tail = NULL;
     pool->nextFree = NULL;
+#ifdef TARGET_N64
+    pool->arena = pool->arenaEnd = NULL;
+    pool->overflowed = false;
+#endif
     return pool;
 }
 
 void* dynamic_pool_alloc(struct DynamicPool *pool, u32 size) {
     if (!pool) { return NULL; }
+#ifdef TARGET_N64
+    if (pool->arena != NULL) {
+        u8 *p = (u8 *) ALIGN_UP((uintptr_t) pool->arena, 8);
+        if (p + size > pool->arenaEnd) {
+            pool->overflowed = true;
+            return NULL;
+        }
+        pool->arena = p + size;
+        pool->usedSpace += size;
+        memset(p, 0, size);
+        return p;
+    }
+#endif
 
     size_t header = ALIGN_UP(sizeof(struct DynamicPoolNode), sizeof(void*));
     struct DynamicPoolNode* node = malloc(header + size);

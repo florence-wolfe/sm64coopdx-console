@@ -25,6 +25,8 @@ else
   DEFINES += F3D_OLD=1
 endif
 
+# N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR: a Character Select pack's characters built in,
+# from the pack's directory (its actors/*.bin; Characters, below).
 # Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
 N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
@@ -32,7 +34,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
@@ -141,20 +143,21 @@ GODDARD_SRC_DIRS := src/goddard src/goddard/dynlists
 include Makefile.split
 
 # Not in the console build: coopdx's PC menus' font. Its extra HUD textures (custom_textures) go into
-# segment 2 with the HUD's (below).
+# segment 2 with the HUD's (below). Nor coopdx's characters' group (zcustom0): each character is a block of its
+# own (Characters, below).
 SEGMENTS := $(filter-out custom_font custom_textures,$(SEGMENTS))
+ACTOR_GROUPS := $(filter-out zcustom0,$(ACTOR_GROUPS))
 SEG_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.elf) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.elf) \
              $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.elf)
 MIO0_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.mio0) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.mio0) \
               $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.mio0)
 MIO0_OBJ_FILES := $(MIO0_FILES:.mio0=.mio0.o)
 
-# Each asset segment is linked at its RAM region (n64/regions.h), by its segment number. coopdx's
-# characters (custom0, zcustom0) get their own, which they share with nothing.
+# Each asset segment is linked at its RAM region (n64/regions.h), by its segment number. coopdx's error model
+# (custom0) gets its own, which it shares with nothing.
 $(foreach d,$(shell sed -nE 's/^#define (REGION_[0-9A-F]+) +(0x[0-9A-F]+).*/\1:=\2/p' $(N64)/regions.h),$(eval $(d)))
 REGION = $(REGION_$(patsubst 0x%000000,%,$(SEGMENT_ADDRESS)))
 $(BUILD_DIR)/actors/custom0.elf: SEGMENT_ADDRESS := 0x1A000000
-$(BUILD_DIR)/actors/zcustom0.elf: SEGMENT_ADDRESS := 0x1B000000
 
 LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c) $(wildcard levels/*/geo.c)
 # The parts of coopdx's PC platform the game needs on the console too: the players and their network
@@ -172,9 +175,9 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c
-C_FILES         := $(filter-out src/menu/ingame_text.c $(N64)/src/link_$(LINK_OUT).c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
+C_FILES         := $(filter-out src/menu/ingame_text.c $(N64)/src/link_$(LINK_OUT).c actors/zcustom0.c actors/zcustom0_geo.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
                    $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c $(BUILD_DIR)/n64gen/mod_hooks.c \
-                   $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c
+                   $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c $(BUILD_DIR)/n64gen/character_table.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s))
 ULTRA_C_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
 ULTRA_S_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.s))
@@ -343,7 +346,7 @@ $(foreach f,$(VANILLA_LEVEL_MODELS),$(eval $(BUILD_DIR)/levels/$(word 2,$(subst 
 # the groups that include them are compiled from copies next to the rewritten models.
 RDP_MODELS := $(sort mario mario_cap luigi luigi_cap toad_player toad_cap wario wario_cap waluigi waluigi_cap \
               impact_smoke bowser_flame $(VANILLA_ACTORS))
-RDP_GROUPS := $(sort group0 group12 common1 custom0 zcustom0 $(VANILLA_GROUPS))
+RDP_GROUPS := $(sort group0 group12 common1 custom0 $(VANILLA_GROUPS))
 RDP_GROUP_O_FILES := $(RDP_GROUPS:%=$(BUILD_DIR)/actors/%.o)
 $(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py \
                                           $(N64)/vanilla_dls.txt
@@ -366,6 +369,79 @@ $(RDP_GROUP_O_FILES): $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $
 $(RDP_GROUP_O_FILES): GAME_INC += -Iactors
 $(RDP_GROUP_O_FILES): $(BUILD_DIR)/actors/%.o: $(BUILD_DIR)/n64gen/actors/%.c
 	$(compile_game)
+
+#==============================================================================#
+# Characters                                                                   #
+#==============================================================================#
+
+# The characters but Mario, each a block in the ROM that the game loads into its character pool when a player
+# picks it (n64/src/characters.c): coopdx's other four (n64/characters/coopdx.json) and, with
+# N64_CHARACTERS=MANIFEST N64_CHARACTER_PACK=DIR, a pack's: a Character Select pack's DynOS models
+# (n64/characters/*.json, the pack's actors/*.bin), made C by n64/tools/dynos_to_c.py. Each is linked twice, at 0
+# and at 0x01000000, the game's symbols it uses at placeholders, and n64/tools/characters.py makes a block from
+# the two: its data and the places of its pointers.
+CHARACTERS_PY := $(PYTHON) -B $(TOOLS_DIR)/characters.py
+CHAR_DIR      := $(BUILD_DIR)/characters
+CHAR_BUILTIN  := luigi toad waluigi wario
+CHAR_PACK     := $(if $(N64_CHARACTERS),$(shell $(CHARACTERS_PY) ids $(N64_CHARACTERS)))
+CHAR_ALL      := $(CHAR_BUILTIN) $(CHAR_PACK)
+ifneq ($(N64_CHARACTERS),)
+  ifeq ($(wildcard $(N64_CHARACTER_PACK)/actors),)
+    $(error N64_CHARACTERS needs N64_CHARACTER_PACK, the pack's directory (its actors/*.bin))
+  endif
+endif
+# F3DEX3's vertex buffer holds 56, Fast3D's 16.
+CHAR_VERTEX_BUFFER := $(if $(filter 1,$(N64_F3DEX3)),56,16)
+DUMMY != mkdir -p $(CHAR_ALL:%=$(CHAR_DIR)/%)
+
+# The pack's count, which the game's character list is sized by (src/game/characters.h): written when it changes.
+$(BUILD_DIR)/n64gen/n64_characters.h: FORCE
+	$(V)$(CHARACTERS_PY) header "$(N64_CHARACTERS)" $@
+$(O_FILES): | $(BUILD_DIR)/n64gen/n64_characters.h
+
+$(CHAR_PACK:%=$(CHAR_DIR)/%/model.inc.c): $(CHAR_DIR)/%/model.inc.c: $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
+                                          $(TOOLS_DIR)/dynos_to_c.py $(TOOLS_DIR)/model_cost.py
+	$(call print,Converting:,$(N64_CHARACTER_PACK)/actors/$*_*geo.bin,$@)
+	$(V)$(CHARACTERS_PY) convert $(N64_CHARACTERS) $(N64_CHARACTER_PACK) $* $(CHAR_DIR) $(CHAR_VERTEX_BUFFER)
+$(CHAR_DIR)/%/model.rdp.inc.c: $(CHAR_DIR)/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py
+	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
+$(CHAR_PACK:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/model.rdp.inc.c $(CFLAGS_STAMP) \
+                                          | $(BUILD_DIR)/n64gen/n64_characters.h
+	$(call print,Compiling:,$(@D)/character.c,$@)
+	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $(@D)/character.c
+# coopdx's: its models as the console draws them (Models, above), and its geo layouts, each compiled on its own
+# (n64/characters/NAME.c, NAME_geo.c).
+CHAR_BUILTIN_O := $(foreach c,$(CHAR_BUILTIN),$(CHAR_DIR)/$(c)/models.o $(CHAR_DIR)/$(c)/geo.o)
+$(CHAR_BUILTIN_O): GAME_INC += -I$(BUILD_DIR)/n64gen/actors -Iactors
+$(CHAR_BUILTIN_O): $(CFLAGS_STAMP) | $(COOPDX_TEXTURES) $(BUILD_DIR)/n64gen/n64_characters.h
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/models.o): $(CHAR_DIR)/%/models.o: $(N64)/characters/%.c \
+        $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $(METAL_HALVES) $(FACES_16B)
+	$(compile_game)
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/geo.o): $(CHAR_DIR)/%/geo.o: $(N64)/characters/%_geo.c
+	$(call print,Compiling:,$<,$@)
+	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/models.o $(CHAR_DIR)/%/geo.o
+	$(V)$(LD) -r -o $@ $^
+
+$(CHAR_DIR)/%/provide-a.ld: $(CHAR_DIR)/%/character.o $(TOOLS_DIR)/characters.py
+	$(V)$(CHARACTERS_PY) provide $< 0xF0000000 $@
+$(CHAR_DIR)/%/provide-b.ld: $(CHAR_DIR)/%/character.o $(TOOLS_DIR)/characters.py
+	$(V)$(CHARACTERS_PY) provide $< 0xF8000000 $@
+$(CHAR_DIR)/%/a.elf: $(CHAR_DIR)/%/character.o $(CHAR_DIR)/%/provide-a.ld $(BUILD_DIR)/actors/group0.elf
+	$(V)$(LD) -T $(N64)/asset.ld --section-start=.data=0 --just-symbols=$(BUILD_DIR)/actors/group0.elf -o $@ $< $(@D)/provide-a.ld
+$(CHAR_DIR)/%/b.elf: $(CHAR_DIR)/%/character.o $(CHAR_DIR)/%/provide-b.ld $(BUILD_DIR)/actors/group0.elf
+	$(V)$(LD) -T $(N64)/asset.ld --section-start=.data=0x01000000 --just-symbols=$(BUILD_DIR)/actors/group0.elf -o $@ $< $(@D)/provide-b.ld
+$(CHAR_DIR)/%/a.syms: $(CHAR_DIR)/%/a.elf
+	$(V)$(CROSS)nm $< > $@
+$(CHAR_DIR)/%/character.json: $(CHAR_DIR)/%/a.bin $(CHAR_DIR)/%/b.bin $(CHAR_DIR)/%/a.syms $(TOOLS_DIR)/characters.py
+	$(V)$(CHARACTERS_PY) block $(@D)/a.bin $(@D)/b.bin $(@D)/provide-a.ld $(@D)/a.syms $(@D)/character.blk $@
+$(BUILD_DIR)/n64gen/character_table.c: $(CHAR_ALL:%=$(CHAR_DIR)/%/character.json) $(N64)/characters/coopdx.json \
+                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py
+	$(call print,Packing characters:,$(CHAR_DIR),$@)
+	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "$(N64_CHARACTERS)" $(CHAR_DIR) $(BUILD_DIR)/n64gen/characters.bin $@
+$(BUILD_DIR)/n64gen/characters.bin: $(BUILD_DIR)/n64gen/character_table.c ;
+$(BUILD_DIR)/n64gen/characters.bin.o: $(BUILD_DIR)/n64gen/characters.bin
+	$(V)$(LD) -r -b binary $< -o $@
 
 # A binary file as a C list of bytes.
 $(BUILD_DIR)/%.inc.c: $(BUILD_DIR)/%
@@ -410,14 +486,11 @@ $(BUILD_DIR)/levels/%/leveldata.elf: $(BUILD_DIR)/levels/%/leveldata.o $(BUILD_D
 $(BUILD_DIR)/bin/segment2.elf: $(BUILD_DIR)/bin/segment2.o $(BUILD_DIR)/bin/custom_textures.o
 	$(call link_asset)
 # coopdx's Mario cap model (segment 3) and characters use Mario's own textures, which his group keeps in
-# segment 4 in every level, where vanilla had copies in segment 3; the character caps (custom0) use the
-# characters' (zcustom0).
+# segment 4 in every level, where vanilla had copies in segment 3.
 $(BUILD_DIR)/actors/common1.elf: $(BUILD_DIR)/actors/common1.o $(BUILD_DIR)/actors/group0.elf
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
-$(BUILD_DIR)/actors/zcustom0.elf: $(BUILD_DIR)/actors/zcustom0.o $(BUILD_DIR)/actors/group0.elf
+$(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
-$(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf $(BUILD_DIR)/actors/zcustom0.elf
-	$(call link_asset,$(BUILD_DIR)/actors/group0.elf $(BUILD_DIR)/actors/zcustom0.elf)
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(V)$(OBJCOPY) -O binary --only-section=.data $< $@
 $(BUILD_DIR)/levels/%/leveldata.bin: $(BUILD_DIR)/levels/%/leveldata.elf
@@ -499,10 +572,11 @@ $(BUILD_DIR)/libgoddard.a: $(GODDARD_O_FILES)
 	$(V)$(AR) rcs -o $@ $^
 
 $(ELF): $(MAIN_O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N64)/undefined_syms.txt \
-        $(BUILD_DIR)/libultra.a $(BUILD_DIR)/libgoddard.a
+        $(BUILD_DIR)/libultra.a $(BUILD_DIR)/libgoddard.a $(BUILD_DIR)/n64gen/characters.bin.o
 	@printf "Linking ELF file: %s\n" "$@"
 	$(V)$(LD) -L $(BUILD_DIR) -T $(N64)/undefined_syms.txt -T $(BUILD_DIR)/sm64.ld -Map $(BUILD_DIR)/$(TARGET).map \
 	    --no-check-sections --gc-sections $(addprefix -R ,$(SEG_FILES)) -o $@ $(MAIN_O_FILES) $(MIO0_OBJ_FILES) \
+	    $(BUILD_DIR)/n64gen/characters.bin.o \
 	    --start-group -lultra -lgoddard $(LIBGCC) --end-group
 
 $(ROM): $(ELF)

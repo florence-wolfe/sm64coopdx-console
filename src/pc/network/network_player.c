@@ -57,6 +57,10 @@ void network_player_update_model(u8 localIndex) {
 
     u8 index = np->overrideModelIndex;
     if (index >= CT_MAX) { index = 0; }
+#ifdef TARGET_N64 // loaded into the character pool, or Mario while it can't be (n64/src/characters.c)
+    u8 n64_character_use(u8 index);
+    index = n64_character_use(index);
+#endif
     m->character = &gCharacters[index];
 
     if (m->marioObj == NULL || m->marioObj->behavior != bhvMario) { return; }

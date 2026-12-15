@@ -71,9 +71,9 @@ const LevelScript level_main_scripts_entry[] = {
     LOAD_MIO0(/*seg*/ 0x04, _group0_mio0SegmentRomStart, _group0_mio0SegmentRomEnd),
     LOAD_MIO0(/*seg*/ 0x03, _common1_mio0SegmentRomStart, _common1_mio0SegmentRomEnd),
 #ifdef TARGET_N64
-    // the characters, which only the console loads: into regions of their own (n64/regions.h)
+    // the error model, into a region of its own (n64/regions.h); the other characters are loaded as players
+    // pick them (n64/src/characters.c)
     LOAD_MIO0(/*seg*/ 0x1A, _custom0_mio0SegmentRomStart, _custom0_mio0SegmentRomEnd),
-    LOAD_MIO0(/*seg*/ 0x1B, _zcustom0_mio0SegmentRomStart, _zcustom0_mio0SegmentRomEnd),
 #endif
     LOAD_RAW( /*seg*/ 0x17, _group0_geoSegmentRomStart, _group0_geoSegmentRomEnd),
     LOAD_RAW( /*seg*/ 0x16, _common1_geoSegmentRomStart, _common1_geoSegmentRomEnd),
@@ -135,6 +135,7 @@ const LevelScript level_main_scripts_entry[] = {
     LOAD_MODEL_FROM_GEO(MODEL_BUBBLE_PLAYER,             water_bomb_geo),
 #endif
 
+#ifndef TARGET_N64 // on the console, loaded as players pick them (n64/src/characters.c)
     LOAD_MODEL_FROM_GEO(MODEL_LUIGI,                     luigi_geo),
     LOAD_MODEL_FROM_GEO(MODEL_LUIGIS_CAP,                luigis_cap_geo),
     LOAD_MODEL_FROM_GEO(MODEL_LUIGIS_METAL_CAP,          luigis_metal_cap_geo),
@@ -158,6 +159,7 @@ const LevelScript level_main_scripts_entry[] = {
     LOAD_MODEL_FROM_GEO(MODEL_WARIOS_METAL_CAP,          warios_metal_cap_geo),
     LOAD_MODEL_FROM_GEO(MODEL_WARIOS_WING_CAP,           warios_wing_cap_geo),
     LOAD_MODEL_FROM_GEO(MODEL_WARIOS_WINGED_METAL_CAP,   warios_winged_metal_cap_geo),
+#endif
 
     LOAD_MODEL_FROM_GEO(MODEL_ERROR_MODEL,               error_model_geo),
 

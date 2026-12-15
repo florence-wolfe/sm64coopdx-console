@@ -22,6 +22,13 @@ struct DynamicPool
     u32 usedSpace;
     struct DynamicPoolNode* nextFree;
     struct DynamicPoolNode* tail;
+#ifdef TARGET_N64
+    // An arena its allocations are taken from in turn, if it has one, which is never freed by the pool: a
+    // character's graph nodes, in its block (n64/src/characters.c). One that doesn't fit gets NULL, and the pool
+    // is marked overflowed.
+    u8 *arena, *arenaEnd;
+    bool overflowed;
+#endif
 };
 
 struct DynamicPoolNode

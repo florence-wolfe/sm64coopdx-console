@@ -42,6 +42,12 @@
     gsSPSetOtherMode(G_SETOTHERMODE_L, 22, 2, G_BL_CLR_IN << 22), \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 18, 2, G_BL_1 << 18)
 
+/* The layer's render mode again, in one cycle: a display list that segment N64_LAYER_MODE_SEGMENT points to while a
+ * layer's lists are drawn (src/game/rendering_graph_node.c's master list), which a converted model calls after
+ * triangles it drew in two-cycle mode (n64/tools/dynos_to_c.py), so its next materials blend as the layer does. */
+#define N64_LAYER_MODE_SEGMENT 0x0D
+#define gsSPN64LayerMode() gsSPDisplayList(N64_LAYER_MODE_SEGMENT << 24)
+
 /* Slot 2 * (part + 1) + 1 is a part's directional light, the next its ambient. */
 #define gsSPCopyLightEXT(dst, src) \
     gsSPNumLights(NUMLIGHTS_1), \
