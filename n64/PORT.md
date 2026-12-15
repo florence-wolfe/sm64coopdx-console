@@ -425,7 +425,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   rules for up to four. Between rounds everyone is in the castle grounds, the waiting room. The host starts a
   round from the mod's panel (Start, in place of the game's pause menu): a stage (the full game, one of its three
   regions, a level, or one at random), or with Autohost one after another by itself; everyone goes to its start
-  (muted), the starting seekers (Custom, 1, 2 or 3: with four players the Lua's Scaled is always one) held in the
+  (muted), the starting seekers (Custom, Scaled: one, two above four players, or 1 to 7) held in the
   air while the hiders have the Split Up Time, then the seekers have the stage's time (Round Time) to tag the
   hiders, each tag giving them more; a tagged hider seeks (with Elimination, is out). The hiders win when it's up
   (the last one, by name; with Last Hider Wins as soon as one's left), the seekers once none is, and ten seconds

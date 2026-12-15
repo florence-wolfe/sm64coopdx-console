@@ -31,8 +31,8 @@
  * vanilla's, cannon lids and the castle grounds' grill too (the Cannons setting opens or closes the save's
  * cannons), and DDD's sub, the Big Boo's balcony and the star and Bowser cutscenes as well: the console's mods
  * have no behavior hooks; there are no romhacks' stages; and a starting seeker's screen is black from the start
- * (the Lua's fades to black over its first 4 seconds, the hiders seen going). With four players at most, the
- * Lua's "Scaled" starting seekers is always one, so the choices are Custom, 1, 2 and 3. */
+ * (the Lua's fades to black over its first 4 seconds, the hiders seen going). With eight players at most, the
+ * starting seekers are Custom, Scaled (the Lua's three above ten players never comes) and 1 to 7, not 15. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <string.h>
@@ -82,7 +82,8 @@ enum Message { MSG_TAGGED, MSG_DIED, MSG_STALL, MSG_SIT };
 /* the host's settings, on its EEPROM (the Lua's mod storage), as data.lua's defaults */
 static struct HideSeekSettings sStorage = {
     .autohost = AUTOHOST_OFF, .splitUpTime = 30 / 5, .roundTime = TIME_NORMAL, .exits = EXITS_1,
-    .afkDetection = TRUE, .tagType = TAG_HYBRID, .seekerCaps = CAPS_NONE, .courseList = TRUE, .startingSeekers = 1,
+    .afkDetection = TRUE, .tagType = TAG_HYBRID, .seekerCaps = CAPS_NONE, .courseList = TRUE,
+    .startingSeekers = STARTING_SCALED,
 };
 static struct HideSeekShared sShared; /* the host's, for everyone */
 
@@ -406,7 +407,8 @@ static void assign_roles(void) {
         players[k - 1] = players[j];
         players[j] = t;
     }
-    for (u8 k = 0; k < sShared.settings.startingSeekers && k + 1 < n; k++) { sShared.roles[players[k]] = starter; }
+    u8 count = sShared.settings.startingSeekers == STARTING_SCALED ? (n > 4 ? 2 : 1) : sShared.settings.startingSeekers;
+    for (u8 k = 0; k < count && k + 1 < n; k++) { sShared.roles[players[k]] = starter; }
 }
 
 /* data.lua's start_match: false with fewer than two players */
@@ -963,7 +965,8 @@ static void settings_to_boxes(void) {
     sBoxes.exits = s->exits;
     sBoxes.tagType = s->tagType;
     sBoxes.seekerCaps = s->seekerCaps;
-    sBoxes.startingSeekers = s->startingSeekers;
+    sBoxes.startingSeekers = s->startingSeekers == STARTING_SCALED ? 1 /* its place in the list */
+                             : s->startingSeekers == 0 ? 0 : s->startingSeekers + 1;
     sBoxes.elimination = s->elimination;
     sBoxes.lastHider = s->lastHider;
     sBoxes.playerList = s->playerList;
@@ -989,7 +992,8 @@ static void settings_changed(UNUSED struct DjuiBase *caller) {
     s->exits = sBoxes.exits;
     s->tagType = sBoxes.tagType;
     s->seekerCaps = sBoxes.seekerCaps;
-    s->startingSeekers = sBoxes.startingSeekers;
+    s->startingSeekers = sBoxes.startingSeekers == 1 ? STARTING_SCALED
+                         : sBoxes.startingSeekers == 0 ? 0 : sBoxes.startingSeekers - 1;
     s->elimination = sBoxes.elimination;
     s->lastHider = sBoxes.lastHider;
     s->playerList = sBoxes.playerList;
@@ -1064,7 +1068,7 @@ static void game_settings_create(struct DjuiBase *caller) {
 static void seeker_settings_create(struct DjuiBase *caller) {
     static char *sTags[4] = { "Attack", "Touch", "Hybrid", "Friendly Fire" };
     static char *sCaps[3] = { "Disabled", "Starters Only", "All Seekers" };
-    static char *sStarting[4] = { "Custom", "1", "2", "3" };
+    static char *sStarting[9] = { "Custom", "Scaled", "1", "2", "3", "4", "5", "6", "7" };
     static char *sCustom[2] = { "Hider", "Seeker" };
     settings_to_boxes();
     struct DjuiThreePanel *panel = child_panel("SEEKER SETTINGS");
@@ -1077,9 +1081,9 @@ static void seeker_settings_create(struct DjuiBase *caller) {
                  "Seekers wear a wing cap: none, the starting seekers only, or every seeker.");
     checkbox(body, "Course List", &sBoxes.courseList, settings_changed,
              "Seekers see the places hiders are, in Full Game and Region rounds.");
-    selectionbox(body, "Starting Seekers", sStarting, 4, &sBoxes.startingSeekers, settings_changed,
-                 "How many start seeking, picked at random (always one hider left). Custom: the host picks each "
-                 "player below.");
+    selectionbox(body, "Starting Seekers", sStarting, 9, &sBoxes.startingSeekers, settings_changed,
+                 "How many start seeking, picked at random (always one hider left). Scaled: one, two with more "
+                 "than four players. Custom: the host picks each player below.");
     for (u8 i = 0; i < MAX_PLAYERS; i++) { /* Custom: each player's, as the host has it */
         struct NetworkPlayer *np = &gNetworkPlayers[i];
         sCustomBoxes[i] = NULL;
@@ -1099,7 +1103,7 @@ static void preset(u8 which) {
     static const struct HideSeekSettings sPresets[3] = {
         { .autohost = AUTOHOST_OFF, .splitUpTime = 30 / 5, .roundTime = TIME_NORMAL, .exits = EXITS_1, .wingCaps = TRUE,
           .cannons = TRUE, .afkDetection = TRUE, .tagType = TAG_HYBRID, .seekerCaps = CAPS_NONE, .courseList = TRUE,
-          .startingSeekers = 1 },
+          .startingSeekers = STARTING_SCALED },
         { .autohost = AUTOHOST_FULL_GAME, .splitUpTime = 30 / 5, .roundTime = TIME_NORMAL, .exits = EXITS_30_S,
           .playerList = TRUE, .wingCaps = TRUE, .cannons = TRUE, .tagType = TAG_ATTACK, .seekerCaps = CAPS_NONE,
           .startingSeekers = 1 },
@@ -1683,7 +1687,7 @@ static void short_name(char *out, size_t size, u8 globalIndex) {
 }
 
 /* the hiders and seekers, at the left under the top lines, each name in its player's color */
-static f32 hud_players(f32 y) {
+static f32 hud_players(f32 y, f32 *bottom) {
     char line[32];
     f32 width = 0;
     u8 connected = connected_mask(), hiders = count_role(ROLE_HIDER, connected), seekers = count_seekers(connected);
@@ -1694,6 +1698,7 @@ static f32 hud_players(f32 y) {
     }
     if (text_width("Seekers: 0", 1.0f) > width) { width = text_width("Seekers: 0", 1.0f); }
     rect(HUD_MARGIN - 4, y - 4, width + 8, (hiders + seekers + 2) * HUD_LINE + 8, 0, 0, 0, 192);
+    *bottom = y + 4 + (hiders + seekers + 2) * HUD_LINE;
     for (u8 seeking = 0; seeking < 2; seeking++) {
         snprintf(line, sizeof(line), "%s: %u", seeking ? "Seekers" : "Hiders", seeking ? seekers : hiders);
         print(line, HUD_MARGIN, y, 1.0f, 255, 255, 255, false);
@@ -1820,7 +1825,8 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
     }
     y += HUD_LINE + 12;
 
-    f32 right = hud_players(y);
+    f32 listBottom;
+    f32 right = hud_players(y, &listBottom);
     if (is_seeker(role) && sShared.settings.courseList && sShared.stage < STAGE_LEVEL && sShared.state != STATE_INACTIVE) {
         hud_course_list(right + 4, y);
     }
@@ -1838,8 +1844,9 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
         print_centered(splash, h / 2 - 84, scale, 255, 255, 255, false);
     }
 
-    for (u8 i = 0; i < 2 && dark[i] != NULL; i++) { /* under the player list (four players' at the most) */
-        print_centered(dark[i], h / 2 + 52 + i * 80, big_scale(dark[i]), grey, role == ROLE_DEAD ? 128 : grey,
+    f32 darkTop = MAX(h / 2 + 52, listBottom + 16); /* under the player list, however long */
+    for (u8 i = 0; i < 2 && dark[i] != NULL; i++) {
+        print_centered(dark[i], darkTop + i * 80, big_scale(dark[i]), grey, role == ROLE_DEAD ? 128 : grey,
                        role == ROLE_DEAD ? 128 : grey, true);
     }
 

@@ -23,8 +23,9 @@ struct HideSeekSettings {
     u8 roundTime, exits;
     u8 playerList, wingCaps, shells, cannons, bljs, afkDetection;
     u8 tagType, seekerCaps, courseList;
-    u8 startingSeekers; /* 0: the host's own choice of each (Custom), else that many at random */
+    u8 startingSeekers; /* 0: the host's own choice of each (Custom), STARTING_SCALED, else that many at random */
 };
+#define STARTING_SCALED 8 /* the Lua's Scaled: one starting seeker, two with more than four players */
 
 /* what the host tells everyone, in order: a splash (a), or a line about players (a, b: global indices) */
 enum HideSeekEventKind { EVENT_SPLASH, EVENT_TAGGED, EVENT_DIED, EVENT_STALL_INVINCIBILITY, EVENT_STALL_WARPS,
