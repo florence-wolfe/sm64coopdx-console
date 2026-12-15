@@ -48,6 +48,14 @@
 #define N64_LAYER_MODE_SEGMENT 0x0D
 #define gsSPN64LayerMode() gsSPDisplayList(N64_LAYER_MODE_SEGMENT << 24)
 
+/* A player's color for the primitive or environment color, its alpha the material's (primitive) or the player's
+ * (environment: the vanish cap's), where coopdx's models copy a part's color (gsSPCopyPlayerPartToColor) or set the
+ * environment's but its alpha (gsDPSetEnvRGB), which the RDP can't: a list of segment N64_PLAYER_COLORS_SEGMENT,
+ * which points to those of the player drawn, made with its lights (src/game/mario_misc.c) from its model's table
+ * (n64/tools/dynos_to_c.py's n64_color_sites). */
+#define N64_PLAYER_COLORS_SEGMENT 0x0E
+#define gsSPN64PlayerColor(i) gsSPDisplayList((N64_PLAYER_COLORS_SEGMENT << 24) + (i) * 2 * sizeof(Gfx))
+
 /* Slot 2 * (part + 1) + 1 is a part's directional light, the next its ambient. */
 #define gsSPCopyLightEXT(dst, src) \
     gsSPNumLights(NUMLIGHTS_1), \

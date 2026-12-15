@@ -4,11 +4,12 @@
  * made to point there (the build lists them), and its body's and caps' geo layouts made into graph nodes, which
  * go right after its data: its block is all the memory a character takes, and goes as a whole.
  *
- * A character is used while a player has it (network_player_update_model asks for it every frame) or an object
- * is drawn with one of its models (a cap on the ground, in a box). One that isn't is kept until its room is
- * wanted for another; then it's let go, its models forgotten (objects asking for them get the error model),
- * and its memory reused three frames later, when the RSP has finished the frames that drew it. A character
- * that doesn't fit while the others are in use is drawn as Mario until something's let go. */
+ * A character is used while a player has picked it (network_player_update_model asks for it every frame) or an
+ * object is drawn with one of its models (a cap on the ground, in a box). One that isn't is kept until its room
+ * is wanted for another; then it's let go, its models forgotten (objects asking for them get the error model),
+ * and its memory reused once the RSP and RDP have drawn the frames sent (waited for, which a character's load
+ * costs anyway), so a player switching characters goes from one to the other. A character that doesn't fit
+ * while the others are in use is drawn as Mario until something's let go. */
 #include <ultra64.h>
 #include <stdio.h>
 #include "sm64.h"
@@ -22,6 +23,8 @@
 #include "game/object_list_processor.h"
 #include "game/mario_misc.h"
 #include "data/dynos.c.h"
+#include "behavior_data.h"
+#include "pc/network/network_player.h"
 
 extern u8 _n64_charactersSegmentRomStart[];
 extern Gfx mario_cap_seg3_dl_03022F48[];
@@ -89,27 +92,49 @@ static void rom_read(u8 *dst, u32 rom, u32 size) {
     }
 }
 
-/* Whether an object is drawn with one of a block's models: its graph nodes are in the block. */
-static bool block_drawn(struct Loaded *l) {
+/* Whether a block's character is used: a player has picked it (a player's Mario is given its picked character's
+ * model each frame, network_player_update_model, so the one switching away from it no longer uses it), or an object
+ * but a player's Mario is drawn with one of its models (a cap in a box, on the ground): its graph nodes are in the
+ * block. */
+static bool block_used(struct Loaded *l) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if ((i == 0 || gNetworkPlayers[i].connected) && gNetworkPlayers[i].overrideModelIndex == l->asset->character) {
+            return true;
+        }
+    }
     for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
         struct Object *o = &gObjectPool[i];
         u8 *node = (u8 *) o->header.gfx.sharedChild;
-        if (o->activeFlags != ACTIVE_FLAG_DEACTIVATED && node >= l->start && node < l->end) { return true; }
-    }
-    for (s32 i = 0; i < MAX_PLAYERS; i++) {
-        u8 *node = (u8 *) gMirrorMario[i].sharedChild;
-        if (node >= l->start && node < l->end) { return true; }
+        if (o->activeFlags != ACTIVE_FLAG_DEACTIVATED && o->behavior != bhvMario && node >= l->start && node < l->end) {
+            return true;
+        }
     }
     return false;
 }
 
 static void let_go(struct Loaded *l) {
+    void n64_bodies_forget(void); /* src/game/rendering_graph_node.c: the Marios drawn again, from last frame's lists */
     n64_models_forget(l->start, l->end);
+    n64_bodies_forget();
     set_cap_enemy(l->asset->character, l->asset, NULL);
     sLoadedOf[l->asset->character] = NULL;
     l->letGo = sFrame;
     sPoolChanges++;
     printf("characters: %s let go (%u KB)\n", l->asset->name, (u32) (l->end - l->start) / 1024);
+}
+
+/* Whether the RSP and RDP have drawn every frame sent, waited for (src/game/main.c's scheduler, which empties its
+ * display tasks as the RDP finishes each): then nothing reads a block let go, and its memory is free at once. Up
+ * to 100 ms; after that, it's free FREE_AFTER frames on. */
+static bool drawn_all_sent(void) {
+    extern struct SPTask *sCurrentDisplaySPTask, *sNextDisplaySPTask;
+    for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 10;) {
+        if (*(struct SPTask *volatile *) &sCurrentDisplaySPTask == NULL
+            && *(struct SPTask *volatile *) &sNextDisplaySPTask == NULL) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /* The biggest stretch of the pool no block has (one let go still has its memory until it's freed). */
@@ -138,19 +163,22 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     u32 gapSize;
     u8 *gap = biggest_gap(&gapSize);
     /* its graph nodes' room too: a quarter of its data (the pack's take 7-12%, n64/tools/characters.py) */
-    if (gap == NULL || gapSize < need + a->size / 4) {
-        /* let go the unused, the oldest first, until none is left; their memory is free FREE_AFTER frames on */
-        while (TRUE) {
-            struct Loaded *oldest = NULL;
-            for (s32 i = 0; i < MAX_LOADED; i++) {
-                struct Loaded *l = &sLoaded[i];
-                if (l->asset == NULL || l->letGo || l->used + 1 >= sFrame || block_drawn(l)) { continue; }
-                if (oldest == NULL || l->used < oldest->used) { oldest = l; }
-            }
-            if (oldest == NULL) { break; }
-            let_go(oldest);
+    /* not enough room: the unused let go, the longest unused first, until there is; their memory reused once the
+     * frames sent are drawn (or FREE_AFTER frames on) */
+    bool waited = FALSE;
+    while (gap == NULL || gapSize < need + a->size / 4) {
+        struct Loaded *oldest = NULL;
+        for (s32 i = 0; i < MAX_LOADED; i++) {
+            struct Loaded *l = &sLoaded[i];
+            if (l->asset == NULL || l->letGo || block_used(l)) { continue; }
+            if (oldest == NULL || l->used < oldest->used) { oldest = l; }
         }
-        return NULL;
+        if (oldest == NULL) { return NULL; }
+        let_go(oldest);
+        if (!waited && !drawn_all_sent()) { return NULL; }
+        waited = TRUE;
+        oldest->asset = NULL;
+        gap = biggest_gap(&gapSize);
     }
     struct Loaded *slot = NULL;
     for (s32 i = 0; i < MAX_LOADED && slot == NULL; i++) {
@@ -195,6 +223,16 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
            (u32) (slot->end - slot->start) / 1024, (u32) (slot->end - gap) - ALIGN16(a->size),
            (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */, free / 1024);
     return slot;
+}
+
+const u32 *n64_character_color_sites(const void *node) {
+    for (s32 i = 0; i < MAX_LOADED; i++) {
+        struct Loaded *l = &sLoaded[i];
+        if (l->asset != NULL && (const u8 *) node >= l->start && (const u8 *) node < l->end) {
+            return l->asset->colorSites ? (const u32 *) (l->start + l->asset->colorSites) : NULL;
+        }
+    }
+    return NULL;
 }
 
 u8 n64_character_use(u8 index) {

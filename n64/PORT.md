@@ -474,10 +474,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   block needs the game's addresses), its body's and caps' geo layouts made into graph nodes right after its data,
   and registered under its characters' model ids. A character is used while a player has it
   (`network_player_update_model` asks for it every frame) or an object is drawn with one of its models (a cap in a
-  box, on the ground); one that isn't is kept until its room is wanted, then let go, its models forgotten, and its
-  memory reused three frames later, when the RSP has drawn the frames that drew it. One that doesn't fit while the
-  others are in use is drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-70
-  ms (Ares; the graph nodes 14-41 KB), one long frame where a player changes character. A pack's characters come
+  box, on the ground); one that isn't is kept until its room is wanted, then let go, its models forgotten (and the
+  Marios drawn again from last frame's lists, `body_again`), and its memory reused once the RSP and RDP have drawn
+  the frames sent (the scheduler's display tasks, waited for up to 100 ms; after that, three frames on), so a player
+  switching goes straight from one character to the next. One that doesn't fit while the others are in use is
+  drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-70 ms (Ares; the graph
+  nodes 14-41 KB), one long frame where a player changes character. A pack's characters come
   after coopdx's in the character list (`CT_N64_PACK`, `src/game/characters.h`, sized by the pack), each its base
   character's (`forceChar`: sounds, animations) but for its name and models (ids from 5000,
   `N64_PACK_MODEL_ID`). Each character's palette is a preset (coopdx's five, then each pack character's first), and
@@ -487,13 +489,17 @@ near a player would need coopdx's network spawning, so their ids agree between c
   character as its Lua gives it to Character Select (name, base, model, caps, first palette), or why it's
   omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
   into the GBI's macros, textures into their formats and TMEM, vertex loads into the RSP's buffer, fast64's skinned
-  joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`),
+  joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`;
+  triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
+  depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one),
   makes the blocks and packs them into one ROM segment with the table the game reads them by. Extra Characters
   PLUS (`n64/characters/extra-characters-plus.json`): 11 of its 12, 101-269 KB each, every one drawn standing,
-  running and metal in the `characters` test; Sonic omitted (his 409 KB is more than the pool). Their Lua geo
-  functions are a switch's case 0 until the game has them in C (weak, `character_table.c`), coopdx's player color
-  commands (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`) the material's own color (`n64/override/PR/gbi.h`), and
-  their voices, icons and movesets aren't in.
+  running, metal, vanish and up close in the `characters` test; Sonic omitted (his 409 KB is more than the pool).
+  coopdx's player color commands, which set the primitive or environment color but its alpha
+  (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
+  (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
+  so the vanish cap fades every part (`src/game/mario_misc.c`). Their Lua geo functions are a switch's case 0
+  until the game has them in C (weak, `character_table.c`); their voices, icons and movesets aren't in.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

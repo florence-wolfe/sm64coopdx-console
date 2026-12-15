@@ -1197,6 +1197,11 @@ static struct BodyPart sRecorded[BODY_PARTS_MAX];
 static u16 sRecordedCount;
 u32 gN64BodiesAgain; // over the log's 60 frames (n64/src/frame.c)
 
+/* The bodies' records forgotten: a character's block let go, whose lists they may have (n64/src/characters.c). */
+void n64_bodies_forget(void) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) { sBodies[i].count = 0; }
+}
+
 static void body_record(Mtx *transform, void *displayList, s16 layer) {
     if (sRecording == NULL) { return; }
     if (sRecordedCount < BODY_PARTS_MAX) {

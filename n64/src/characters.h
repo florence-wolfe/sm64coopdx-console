@@ -19,6 +19,7 @@ struct N64CharacterAsset {
                          cap, the wing cap and the metal wing cap (gCharacters' model ids in that order) */
     u32 capEnemy[2];  /* the cap's display lists an enemy wears it as (capEnemyGfx, capEnemyDecalGfx), or 0 for
                          Mario's */
+    u32 colorSites;   /* its player colors' table (n64/tools/dynos_to_c.py's n64_color_sites), or 0 */
     u8 hasPalette;
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
 };
@@ -37,5 +38,7 @@ void n64_characters_init(void);
 u8 n64_character_use(u8 index);
 /* Each frame: frees what was let go a few frames ago (the RSP may still have been drawing it). */
 void n64_characters_update(void);
+/* The player colors table of the character whose graph node this is (one of its models'), or NULL. */
+const u32 *n64_character_color_sites(const void *node);
 
 #endif

@@ -138,8 +138,8 @@ def cmd_pack(builtin, path, build, out_bin, out_c):
             index = imports.setdefault(name, len(imports))
             blob += struct.pack(">IHH", off, index, 0)
         blob += bytes(-len(blob) % 16)
-        def sym(name):
-            if name is None:
+        def sym(name, optional=False):
+            if name is None or (optional and name not in info["symbols"]):
                 return "0"
             if name not in info["symbols"]:
                 sys.exit(f"{cid}: no {name}")
@@ -147,7 +147,8 @@ def cmd_pack(builtin, path, build, out_bin, out_c):
         pal = "{ " + ", ".join(f"0x{int(palette[p], 16):06X}" for p in PARTS) + " }" if palette else "{ 0 }"
         rows.append(f'    {{ "{c["name"]}", {character}, {base}, 0x{offset:X}, 0x{len(data):X}, {len(info["relocs"])}, '
                     f'{len(info["imports"])}, {{ {", ".join(sym(g) for g in geos)} }}, '
-                    f'{{ {", ".join(sym(g) for g in cap_enemy)} }}, {bool(palette):d}, {pal} }},\n')
+                    f'{{ {", ".join(sym(g) for g in cap_enemy)} }}, {sym("n64_color_sites", True)}, {bool(palette):d}, '
+                    f'{pal} }},\n')
     open(out_bin, "wb").write(bytes(blob))
     stubs = "".join(
         f"__attribute__((weak)) Gfx *{f}(s32 callContext, struct GraphNode *node, UNUSED void *context) {{\n" +

@@ -783,11 +783,14 @@ static void swim_steps(OSContPad *pad, u32 t) {
 /* N64_AUTOPLAY_DO=characters (one console, N64_AUTOPLAY_LEVELS=9, built with a pack or without): every
  * character in turn, loaded into the character pool as a player picking it would have it (n64/src/characters.c):
  * each one's CHARACTER_FRAMES, Mario standing, turned to the camera (a pack's in its own palette); then running a
- * circle; then in his metal cap. Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
- * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running and metal. */
-#define CHARACTER_FRAMES 180
+ * circle; then in his metal cap; then his vanish cap, standing; then up close, the palette editor's camera on him.
+ * A switch must show the character picked in the frame it's picked or the next (not Mario's model while the
+ * one before is let go). Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
+ * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running, metal, vanish and
+ * up close. */
+#define CHARACTER_FRAMES 300
 static void characters_steps(OSContPad *pad, u32 t) {
-    static u32 sLoaded;
+    static u32 sLoaded, sSwitchFrames, sShownAt;
     static Vec3f sStart;
     struct MarioState *m = &gMarioStates[0];
     pad->button = 0;
@@ -797,6 +800,7 @@ static void characters_steps(OSContPad *pad, u32 t) {
     if (k >= CT_MAX) {
         if (k == CT_MAX && at == 0) {
             check(sLoaded == CT_MAX, "every character loaded", sLoaded);
+            check(sSwitchFrames <= 1, "a switch shows the character picked at once", sSwitchFrames);
             printf("autoplay: checks done\n");
         }
         return;
@@ -812,13 +816,30 @@ static void characters_steps(OSContPad *pad, u32 t) {
             }
         }
     }
-    if (at < 60) { /* standing where the test began, turned to the camera */
+    bool shown = m->character == &gCharacters[k] && m->marioObj != NULL
+                 && m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[k].modelId);
+    if (at == 0) { sShownAt = shown ? 0 : (u32) -1; }
+    if (shown && sShownAt == (u32) -1) {
+        sShownAt = at;
+        if (at > sSwitchFrames) { sSwitchFrames = at; }
+    }
+    extern bool gDjuiInPlayerMenu;
+    if (at == 240) { /* the palette editor's camera, up close (src/game/camera.c), without its panel */
+        gDjuiInPlayerMenu = TRUE;
+        gCamera->cutscene = CUTSCENE_PALETTE_EDITOR;
+    }
+    if (at == CHARACTER_FRAMES - 1) { gDjuiInPlayerMenu = FALSE; }
+    if (at < 60 || at >= 180) { /* standing where the test began, turned to the camera */
         vec3f_copy(m->pos, sStart);
         vec3f_set(m->vel, 0, 0, 0);
         m->forwardVel = 0;
         if (m->action != ACT_IDLE) { set_mario_action(m, ACT_IDLE, 0); }
         m->faceAngle[1] = atan2s(gLakituState.curPos[2] - m->pos[2], gLakituState.curPos[0] - m->pos[0]);
-        m->flags &= ~MARIO_METAL_CAP;
+        m->flags &= ~(MARIO_METAL_CAP | MARIO_VANISH_CAP);
+        if (at >= 180 && at < 240) {
+            m->flags |= MARIO_VANISH_CAP | MARIO_CAP_ON_HEAD;
+            m->capTimer = 60;
+        }
     } else if (at < 120) { /* a small circle, the stick turning a full turn in 30 frames */
         s16 toward = (s16) (at * 0x888) - m->area->camera->yaw;
         pad->stick_x = 40 * sins(toward);
@@ -828,17 +849,17 @@ static void characters_steps(OSContPad *pad, u32 t) {
         m->capTimer = 90;
     }
     if (at == 30) {
-        bool drawn = m->character == &gCharacters[k] && m->marioObj != NULL
-                     && m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[k].modelId);
-        sLoaded += drawn;
-        check(drawn, gCharacters[k].name, k);
+        sLoaded += shown;
+        check(shown, gCharacters[k].name, sShownAt);
     }
-    /* the game held a second after each line, the frame on the screen, for the screenshot the line asks for (Ares
-     * runs unthrottled, and the screenshot comes a moment after) */
-    if (at == 20 || at == 75 || at == 130) {
+    /* the game held 2.5 seconds after each line, the frame on the screen, for the screenshot the line asks for (Ares
+     * runs unthrottled, some three times a console's speed, and a window's screenshot takes a while; under the
+     * watchdog's 3 seconds) */
+    if (at == 20 || at == 75 || at == 130 || at == 200 || at == 280) {
         printf("autoplay: characters: shot %u %s %s, frame %u\n", k, gCharacters[k].name,
-               at == 20 ? "standing" : at == 75 ? "running" : "metal", gGlobalTimer);
-        for (u32 start = osGetCount(); osGetCount() - start < 46875000;) {}
+               at == 20 ? "standing" : at == 75 ? "running" : at == 130 ? "metal" : at == 200 ? "vanish" : "close",
+               gGlobalTimer);
+        for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
     }
 }
 

@@ -29,6 +29,7 @@
 #include "pc/mods/mods.h"
 #ifdef TARGET_N64
 #include "n64/src/lobby.h"
+#include "n64/src/characters.h"
 #endif
 
 #define TOAD_STAR_1_REQUIREMENT gBehaviorValues.ToadStar1Requirement
@@ -876,12 +877,42 @@ s32 player_color_is_mario_default(u8 index, u8 part) {
 }
 #endif
 
+#ifdef TARGET_N64
+/* A pack character's player colors (n64/port.h's gsSPN64PlayerColor): for each of its model's (sites, its table,
+ * n64/tools/dynos_to_c.py's n64_color_sites), a list setting the primitive color to a part's light or ambient
+ * color with the material's alpha, or the environment color to one or to a color of the model's with the player's
+ * alpha (the vanish cap's, as geo_mirror_mario_set_alpha has it). */
+#define N64_PLAYER_COLORS_MAX 64 /* a model's (n64/tools/dynos_to_c.py) */
+static Gfx *player_colors(s32 index, const u32 *sites, u8 alpha) {
+    /* each list ending at once, for a frame without the memory (data the RSP reads as built: no cache to write back) */
+    static const Gfx sNone[N64_PLAYER_COLORS_MAX * 2] = { [0 ... N64_PLAYER_COLORS_MAX * 2 - 1] = gsSPEndDisplayList() };
+    Gfx *lists = n64_alloc_display_list_uninit(sites[0] * 2 * sizeof(Gfx));
+    if (lists == NULL) { return (Gfx *) sNone; }
+    for (u32 i = 0; i < sites[0]; i++) {
+        u32 what = sites[1 + 3 * i], rgb = sites[2 + 3 * i] >> 8, ml = sites[3 + 3 * i];
+        Lights1 *part = &gNetworkPlayerColors[index].parts[(what >> 16) & 0xFF];
+        u8 *col = ((what >> 8) & 0xFF) ? part->a.l.col : part->l[0].l.col;
+        Gfx *g = &lists[2 * i];
+        switch (what >> 24) {
+            case 0: gDPSetPrimColor(g, ml >> 8, ml & 0xFF, col[0], col[1], col[2], what & 0xFF); break;
+            case 1: gDPSetEnvColor(g, col[0], col[1], col[2], alpha); break;
+            default: gDPSetEnvColor(g, rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF, alpha); break;
+        }
+        gSPEndDisplayList(g + 1);
+    }
+    return lists;
+}
+#endif
+
 static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *capEnemyDecalGfx) {
 #ifdef TARGET_N64
     /* The console's Fast3D has no light slots past the second and no command to copy lights, so the
      * player's part lights go in a table that segment N64_PLAYER_LIGHTS_SEGMENT points to while this
-     * player is drawn; the models' gsSPCopyLightsPlayerPart loads from it (n64/port.h). */
-    Gfx *gfx = n64_alloc_display_list_uninit((2 + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL)) * sizeof(Gfx));
+     * player is drawn; the models' gsSPCopyLightsPlayerPart loads from it (n64/port.h). A pack character's
+     * model has its player colors too (player_colors), in segment N64_PLAYER_COLORS_SEGMENT. */
+    const u32 *sites = gCurGraphNodeObject != NULL ? n64_character_color_sites(gCurGraphNodeObject->sharedChild) : NULL;
+    Gfx *gfx = n64_alloc_display_list_uninit((2 + (sites != NULL) + (capEnemyGfx != NULL) + (capEnemyDecalGfx != NULL))
+                                             * sizeof(Gfx));
     if (gfx == NULL) { return NULL; }
     // The table made once a frame for the player's three layers (geo_mario_set_player_colors) and cap, while
     // its colors aren't made again
@@ -899,6 +930,12 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
     }
     Gfx *gfxp = gfx;
     gSPSegment(gfxp++, N64_PLAYER_LIGHTS_SEGMENT, VIRTUAL_TO_PHYSICAL(lights));
+    if (sites != NULL) {
+        /* made again for each of the player's layers, as its alpha may have changed (a Mario drawn) */
+        u16 state = geo_get_mario_object() != NULL ? gBodyStates[index].modelState : 0;
+        Gfx *colors = player_colors(index, sites, (state & 0x100) ? (state & 0xFF) : 255);
+        gSPSegment(gfxp++, N64_PLAYER_COLORS_SEGMENT, VIRTUAL_TO_PHYSICAL(colors));
+    }
     if (capEnemyGfx) { gSPDisplayList(gfxp++, capEnemyGfx); }
     if (capEnemyDecalGfx) { gSPDisplayList(gfxp++, capEnemyDecalGfx); }
     gSPEndDisplayList(gfxp);

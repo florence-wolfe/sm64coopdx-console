@@ -42,9 +42,12 @@ runs on this output too, for its one-cycle combines):
 - One copy of each texture, vertex array and display list: a character's body and caps are files of their own,
   which have their own copies.
 
+- coopdx's gsSPCopyPlayerPartToColor and gsDPSetEnvRGB, which set a color but its alpha (the RDP sets all four):
+  each a call to one of the player's colors the game makes for the player drawn, with its alpha (n64_color_sites,
+  gsSPN64PlayerColor).
+
 Not done here, and reported (the report's "issues"), for the console's code to have before the model is drawn:
-Lua geo functions (the C function of the same name is referenced), coopdx's gsSPCopyPlayerPartToColor and
-gsDPSetEnvRGB (written as they are: the console has neither yet), pointers to names the files don't have (the
+Lua geo functions (the C function of the same name is referenced), pointers to names the files don't have (the
 game's own, by name), animations."""
 import json
 import math
@@ -365,6 +368,7 @@ OTHER_H = {(4, 2): ("gsDPSetAlphaDither", {0: "G_AD_PATTERN", 0x10: "G_AD_NOTPAT
 OTHER_L = {(0, 2): ("gsDPSetAlphaCompare", {0: "G_AC_NONE", 1: "G_AC_THRESHOLD", 3: "G_AC_DITHER"}),
            (2, 1): ("gsDPSetDepthSource", {0: "G_ZS_PIXEL", 4: "G_ZS_PRIM"})}
 PART = ["PANTS", "SHIRT", "GLOVES", "SHOES", "HAIR", "SKIN", "CAP", "EMBLEM"]
+SITE_PRIM_PART, SITE_ENV_PART, SITE_ENV_RGB = 0, 1, 2  # n64_color_sites' kinds (src/game/mario_misc.c)
 LAYERS = ["LAYER_FORCE", "LAYER_OPAQUE", "LAYER_OPAQUE_DECAL", "LAYER_OPAQUE_INTER", "LAYER_ALPHA",
           "LAYER_TRANSPARENT", "LAYER_TRANSPARENT_DECAL", "LAYER_TRANSPARENT_INTER"]
 
@@ -483,6 +487,7 @@ class Converter:
     def __init__(self, paths, vertex_buffer):
         self.funcs, self.vertex_buffer, self.alias = builtin_functions(), vertex_buffer, {}
         self.lua_usage = {}  # each Lua function's use: a switch's or a geo function's (GEO_ASM)
+        self.color_sites = {}  # the player colors the lists set (color_site)
         self.issues = {}
         self.lights, self.lights_t, self.ambients_t, self.vertices, self.dls, self.geos = {}, {}, {}, {}, {}, {}
         self.pngs, self.refs, self.palettes, self.texlists, self.tops = {}, {}, set(), {}, {}
@@ -565,6 +570,7 @@ class Converter:
         for name, cmds in self.cmds.items():
             self.cmds[name] = self.batch_vertices(name, cmds, self.vertex_buffer, keep.get(name), inherited[name])
         self.two_cycles()
+        self.decals()
 
     def simulate(self, dl, cmds):
         """The textures dl loads: which texture each load loads (the last texture image's) into which TMEM
@@ -636,6 +642,113 @@ class Converter:
                             read(i, tiles[t])
         if group:
             self.groups.append((dl, group))
+
+    def decals(self):
+        """Triangles drawn on others (fast64's eyes and lashes, on a face: the same plane), which coopdx's PC
+        renderer draws over them (its depth test passes an equal depth) and the RDP's z-buffer doesn't, but in its
+        decal mode: a list of triangles lying on a list drawn before it in the same frame (under the same bone, in
+        an earlier layer or earlier in its mesh list, not another case of a switch they're under), in every place
+        it's drawn, drawn in decal mode, and the layer's render mode set again after it (gsSPN64LayerMode). Not
+        the same triangles drawn again in the same order (one material over another), whose depths are the same."""
+        TRANSFORMS = ("GEO_ANIMATED_PART", "GEO_BONE", "GEO_BONE_WITH_SCALE", "GEO_TRANSLATE_ROTATE", "GEO_TRANSLATE",
+                      "GEO_ROTATE", "GEO_ROTATE_Y", "GEO_TRANSLATE_NODE", "GEO_ROTATION_NODE", "GEO_SCALE",
+                      "GEO_SCALE_XYZ", "GEO_BILLBOARD_WITH_PARAMS", "GEO_HELD_OBJECT")
+        files = model_cost.Files(texts=["".join(f"const GeoLayout {n}[] = {{\n{''.join(self.emit_geo(n, w))}}};\n"
+                                                for n, w in self.geos.items())])
+        branched = {a[-1] for body in files.geos.values() for m, a in body if m in ("GEO_BRANCH", "GEO_BRANCH_AND_LINK")}
+        drawn = []  # each display list node: (its bone, its layer, its order, its switch cases, its list)
+        def walk(nodes, bone, cases):
+            for macro, args, children in nodes:
+                dl = None
+                if macro in ("GEO_DISPLAY_LIST", "GEO_ANIMATED_PART", "GEO_BONE", "GEO_BONE_WITH_SCALE") or \
+                        macro.endswith("_WITH_DL") or macro.endswith("_AND_DL"):
+                    dl = model_cost.target(args[-1])
+                here = id(children) if macro.split("_WITH")[0].split("_AND")[0] in TRANSFORMS else bone
+                if dl in self.cmds:
+                    drawn.append((here, args[0], len(drawn), cases, dl))
+                if macro == "GEO_SWITCH_CASE":
+                    for k, child in enumerate(children):
+                        walk([child], here, {**cases, id(children): k})
+                else:
+                    walk(children, here, cases)
+        for root in self.geos:
+            if root not in branched:
+                walk(files.geo_children(root, {}), None, {})
+        layer = {name: i for i, name in enumerate(LAYERS)}
+        positions = {}  # a triangle list's triangles, by their vertices' places
+        def triangles(dl):
+            if dl not in positions:
+                slots, out = {}, []
+                for c in self.cmds[dl]:
+                    if c.op == "vtx":
+                        a, i = c.f["ptr"][1], c.f["ptr"][2]
+                        for k in range(c.f["n"]):
+                            slots[c.f["v0"] + k] = self.vertices[a][i + k][:3]
+                    elif c.op == "tri":
+                        out += [tuple(slots[v] for v in t) for t in c.f["tris"] if all(v in slots for v in t)]
+                positions[dl] = out
+            return positions[dl]
+        def calls(dl):  # the triangle lists a mesh list calls, in order, with its call's place
+            return [(i, c.f["ptr"][1]) for i, c in enumerate(self.cmds[dl]) if c.op == "dl" and c.f["ptr"]
+                    and c.f["ptr"][0] == "ptr" and c.f["ptr"][1] in self.cmds and triangles(c.f["ptr"][1])]
+        def lies_on(top, base):
+            """Whether most of top's triangles lie in base's: each one's middle and corners on the plane of one of
+            base's and inside it (a triangle beside base's in their plane, as a face beside a cheek, isn't)."""
+            planes = []
+            for a, b, c in triangles(base):
+                u = [b[i] - a[i] for i in range(3)]
+                v = [c[i] - a[i] for i in range(3)]
+                n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                length = math.sqrt(sum(x * x for x in n))
+                if length:
+                    planes.append(([x / length for x in n], a, b, c))
+            def inside(p, n, a, b, c):
+                """p on the triangle's plane, and within its edges (by half a unit)"""
+                if abs(sum((p[i] - a[i]) * n[i] for i in range(3))) > 0.6:
+                    return False
+                for e0, e1 in ((a, b), (b, c), (c, a)):
+                    edge = [e1[i] - e0[i] for i in range(3)]
+                    out = [edge[1] * n[2] - edge[2] * n[1], edge[2] * n[0] - edge[0] * n[2], edge[0] * n[1] - edge[1] * n[0]]
+                    size = math.sqrt(sum(x * x for x in out)) or 1
+                    if sum((p[i] - e0[i]) * out[i] for i in range(3)) / size > 0.5:
+                        return False
+                return True
+            def covered(p):
+                return any(inside(p, *plane) for plane in planes)
+            tris = triangles(top)
+            mids = [tuple(sum(v[i] for v in t) / 3 for i in range(3)) for t in tris]
+            return sum(covered(m) and all(covered(p) for p in t) for m, t in zip(mids, tris)) * 2 >= len(tris) > 0
+        on, uses = {}, {}  # (a mesh list, a call's place): the times it's drawn on an earlier list, and drawn
+        for bone, lay, order, cases, mesh in drawn:
+            for pos, top in calls(mesh):
+                uses[(mesh, pos)] = uses.get((mesh, pos), 0) + 1
+                for bone2, lay2, order2, cases2, mesh2 in drawn:
+                    if bone2 != bone or any(cases2.get(s, k) != k for s, k in cases.items()):
+                        continue
+                    # (the same triangles again, in the same order, as a material drawn over another, have the same
+                    # depths: the RDP passes them, and a decal over a base that's a cutout would miss where it's cut)
+                    earlier = [base for pos2, base in calls(mesh2)
+                               if (layer.get(lay2, 9), order2, pos2) < (layer.get(lay, 9), order, pos) and base != top
+                               and triangles(base) != triangles(top)]
+                    if any(lies_on(top, base) for base in earlier):
+                        on[(mesh, pos)] = on.get((mesh, pos), 0) + 1
+                        break
+        # a mesh list is drawn in several places (a vanish cap's copy, all one layer): in decal mode only where it's
+        # drawn on an earlier list in every one, or the base it's on would be drawn after it somewhere, unseen
+        found = {}
+        for (mesh, pos), n in on.items():
+            if n == uses[(mesh, pos)]:
+                found.setdefault(mesh, set()).add(pos)
+        for mesh, places in found.items():
+            out = []
+            for i, c in enumerate(self.cmds[mesh]):
+                if i in places:
+                    out.append(Cmd("othermode", high=False, shift=10, n=2, data=0xC00))  # ZMODE_DEC
+                out.append(c)
+                if i in places:
+                    out.append(Cmd("layermode"))
+                    self.issue("triangles drawn on others, in decal mode", c.f["ptr"][1])
+            self.cmds[mesh] = out
 
     def vertex_chains(self):
         """Which display lists leave vertices that a skinned one draws with: fast64's joints draw triangles
@@ -806,7 +919,10 @@ class Converter:
             self.cmds[name] = out
 
     def make_palettes(self):
-        """Each palette's colors, from the CI textures read through it; each CI texture's palette."""
+        """Each palette's colors, from the CI textures read through it; each CI texture's palette. A palette has no
+        more colors than its TLUT load loads (fast64's count, past which the RDP reads whatever TMEM has): the PNG's
+        transparent texels, of several colors (the RDP's 16-bit colors make any transparent), one color, the most
+        common of theirs, and then, if there are still too many, the colors quantized to that many."""
         users, self.palette_count = {}, {}
         for name, t in self.textures.items():
             if t["fmt"] != 2:
@@ -819,13 +935,22 @@ class Converter:
             self.palette_count[pal] = max(self.palette_count.get(pal, 0), count)
         self.palette_data = {}
         for pal, names in users.items():
-            n = 16 if all(BITS[self.textures[t]["siz"]] == 4 for t in names) else 256
+            n = min(16 if all(BITS[self.textures[t]["siz"]] == 4 for t in names) else 256, self.palette_count[pal])
+            clear = {}
+            for t in names:
+                for p in self.textures[t]["px"]:
+                    if not rgba16(p) & 1:
+                        clear[rgba16(p)] = clear.get(rgba16(p), 0) + 1
+            if len(clear) > 1:
+                one = rgba_from16(max(clear, key=clear.get))
+                for t in names:
+                    self.textures[t]["px"] = [p if rgba16(p) & 1 else one for p in self.textures[t]["px"]]
             colors = {}
             for t in names:
                 for p in self.textures[t]["px"]:
                     colors[rgba16(p)] = colors.get(rgba16(p), 0) + 1
             if len(colors) > n:
-                self.issue("palettes quantized (more colors than a CI texture has)", f"{pal}: {len(colors)} to {n}")
+                self.issue("palettes quantized (more colors than its TLUT load loads)", f"{pal}: {len(colors)} to {n}")
                 mapping = quantize(colors, n)
                 for t in names:
                     self.textures[t]["px"] = [rgba_from16(mapping[rgba16(p)]) for p in self.textures[t]["px"]]
@@ -958,14 +1083,14 @@ class Converter:
                 return ["gsSP1Triangle({}, {}, {}, 0)".format(*f["tris"][0])]
             return ["gsSP2Triangles({}, {}, {}, 0, {}, {}, {}, 0)".format(*f["tris"][0], *f["tris"][1])]
         if c.op == "envrgb":
-            self.issue("coopdx commands the console doesn't have", "gsDPSetEnvRGB")
-            return ["gsDPSetEnvRGB({}, {}, {})".format(*f["rgb"])]
+            r, g, b = f["rgb"]
+            return [f"gsSPN64PlayerColor({self.color_site((SITE_ENV_RGB, 0, 0, 0, r << 16 | g << 8 | b, 0))})"]
         if c.op == "copylight":
             return [f"gsSPCopyLightEXT({f['dst']}, {f['src']})"]
         if c.op == "ppart":
-            self.issue("coopdx commands the console doesn't have", "gsSPCopyPlayerPartToColor")
-            return [f"gsSPCopyPlayerPartToColor({['G_COL_PRIM', 'G_COL_ENV'][f['color']]}, {PART[f['part']]}, "
-                    f"{['G_CP_LIGHT', 'G_CP_AMBIENT'][f['offset']]})"]
+            m, l, alpha = self.prim if f["color"] == 0 else (0, 0, 0)
+            kind = SITE_PRIM_PART if f["color"] == 0 else SITE_ENV_PART
+            return [f"gsSPN64PlayerColor({self.color_site((kind, f['part'], f['offset'], alpha, 0, m << 8 | l))})"]
         if c.op == "texture":
             return [f"gsSPTexture({f['s']}, {f['t']}, {f['level']}, {f['tile']}, {f['on']})"]
         if c.op == "geometry":
@@ -1097,6 +1222,20 @@ class Converter:
             seen[tuple(lines)] = name
             model.append(f"static const Gfx {name}[] = {{\n" + "".join(f"    {m},\n" for m in lines) + "};\n")
             sizes["display lists"] += len(lines) * 8
+        if len(self.color_sites) > 64:
+            sys.exit(f"{len(self.color_sites)} player colors, more than the game makes (src/game/mario_misc.c's 64)")
+        if self.color_sites:
+            words = [len(self.color_sites)]
+            for kind, part, offset, alpha, rgb, ml in self.color_sites:
+                words += [kind << 24 | part << 16 | offset << 8 | alpha, rgb << 8, ml]
+            model.append("/* The player colors the lists set (gsSPN64PlayerColor, n64/port.h), each where a list of coopdx's\n"
+                         " * copied a player part's color into the primitive or environment color (gsSPCopyPlayerPartToColor)\n"
+                         " * or set the environment's but its alpha (gsDPSetEnvRGB): a count, then each one's kind << 24 | part\n"
+                         " * << 16 | light or ambient << 8 | the primitive's alpha, its RGB << 8, the primitive's level << 8 |\n"
+                         " * fraction. src/game/mario_misc.c makes them for the player drawn, with its alpha (the vanish cap). */\n"
+                         "const u32 n64_color_sites[] = {\n" +
+                         "".join(f"    0x{w:08X},\n" for w in words) + "};\n")
+            sizes["display lists"] += len(words) * 4
         open(os.path.join(out, "model.inc.c"), "w").write("\n".join(model))
         geo = [f"// Made by n64/tools/dynos_to_c.py from {', '.join(sorted(self.sources))}\n"]
         self.alias.update(self.tops)
@@ -1141,11 +1280,18 @@ class Converter:
             visit(name)
         return order
 
+    def color_site(self, site):
+        """The index of one of the player colors the lists set (n64_color_sites, written after them)."""
+        return self.color_sites.setdefault(site, len(self.color_sites))
+
     def emit_dl(self, name):
         """name's commands as macros, a player part's two light copies as coopdx's models write them."""
         cmds, lines, i = self.cmds[name], [], 0
+        self.prim = (0, 0, 255)  # the primitive color's level, fraction and alpha, which a player's color keeps
         while i < len(cmds):
             c = cmds[i]
+            if c.op == "primcolor":
+                self.prim = (c.f["m"], c.f["l"], c.f["rgba"][3])
             n = cmds[i + 1] if i + 1 < len(cmds) else None
             if (c.op == "copylight" and n and n.op == "copylight" and c.f["dst"] == 1 and n.f["dst"] == 2 and
                     c.f["src"] % 2 == 1 and n.f["src"] == c.f["src"] + 1 and 3 <= c.f["src"] <= 17):
