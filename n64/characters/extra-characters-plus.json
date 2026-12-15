@@ -241,8 +241,7 @@
     "CAP": "0000ff",
     "EMBLEM": "000000"
    },
-   "camScale": 0.9,
-   "omit": "his block's 409 KB of data (F3DEX3's build) is more than the character pool's 389 KB: most of it his spin ball, spin dash and insta-shield, which his Lua moveset switches to"
+   "camScale": 0.9
   }
  ]
 }

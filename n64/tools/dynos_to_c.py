@@ -481,6 +481,29 @@ def drawn(cmds, pinned, keep):
     return tris, [slots.get(v) for v in range(keep + 1)] if keep is not None else None
 
 
+# --- Geo layouts ----------------------------------------------------------------------------------------------
+
+def geo_length(words, i):
+    """The words of the geo command at words[i] (as Converter.emit_geo reads them)."""
+    op, b = words[i][0] & 255, (words[i][0] >> 8) & 255
+    if op in (0x01, 0x03, 0x04, 0x05, 0x0B, 0x0C, 0x17, 0x20):
+        return 1
+    if op in (0x00, 0x02, 0x0D, 0x0E, 0x15, 0x16, 0x18, 0x22, 0x23):
+        return 2
+    if op == 0x10:
+        kind = (b >> 4) & 7
+        return (4 if kind == 0 else 2 if kind in (1, 2) else 1) + (b >> 7)
+    if op in (0x11, 0x12, 0x14):
+        return 2 + (b >> 7)
+    if op in (0x13, 0x1C):
+        return 3
+    if op == 0x1D:
+        return (4 if b & 0x40 else 2) + (b >> 7)
+    if op == 0x24:
+        return 8 if b & 0x80 else 5
+    sys.exit(f"geo command 0x{op:02X}, which this doesn't read")
+
+
 # --- Converting ------------------------------------------------------------------------------------------------
 
 class Converter:
@@ -494,6 +517,8 @@ class Converter:
         self.anims = 0
         for path in paths:
             self.add(Model(path))
+        self.first_cases()
+        self.drop_unreached()
         self.textures = {}  # name: {fmt, siz, w, h, px, palette (CI), loads}
         self.analyze()
 
@@ -540,6 +565,53 @@ class Converter:
         self.anims += m.anims
         if m.anims:
             self.issue("animations", os.path.basename(m.path))
+
+    def first_cases(self):
+        """A switch picked by a Lua function keeps its first case alone: the console's stand-ins for a pack's Lua
+        functions pick case 0 (n64/tools/characters.py), so the others (Sonic's spin ball, spin dash, mouths and
+        hands, which his moveset and Lua pick) are never drawn, and what only they draw is left out
+        (drop_unreached). A function the game gets in C would need its switches' cases kept."""
+        for name, words in self.geos.items():
+            drop, i = [], 0
+            while i < len(words):
+                n = geo_length(words, i)
+                func = words[i + 1][1] if n > 1 else None
+                if (words[i][0] & 255 in (0x0E, 0x22) and func and func[0] == "lua" and i + n < len(words)
+                        and words[i + n][0] & 255 == 0x04):
+                    starts, depth, j = [], 0, i + n  # each case's first command, at the switch's own depth
+                    while True:
+                        op = words[j][0] & 255
+                        depth += (op == 0x04) - (op == 0x05)
+                        if depth == 0:
+                            break
+                        if depth == 1 and op not in (0x04, 0x05):
+                            starts.append(j)
+                        j += geo_length(words, j)
+                    if len(starts) > 1:
+                        drop.append((starts[1], j))
+                        self.issue("Lua switches, their first case alone", f"{func[1]} ({len(starts)} cases)")
+                i += n
+            if drop:
+                self.geos[name] = [w for k, w in enumerate(words) if not any(a <= k < b for a, b in drop)]
+
+    def drop_unreached(self):
+        """Only what the files' geo layouts (self.tops) draw."""
+        seen, todo = set(), list(self.tops)
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            ptrs = ([p for _, p in self.geos.get(name, [])] + [p for _, _, p in self.dls.get(name, [])] +
+                    list(self.texlists.get(name, [])))
+            todo += [p[1] for p in ptrs if p and p[0] == "ptr"]
+            if name in self.refs:
+                todo.append(self.refs[name])
+        for table in (self.lights, self.lights_t, self.ambients_t, self.vertices, self.dls, self.geos, self.texlists,
+                      self.pngs, self.refs):
+            for name in [n for n in table if n not in seen]:
+                del table[name]
+        self.palettes &= seen
 
     def tex_name(self, name):
         while name in self.refs:

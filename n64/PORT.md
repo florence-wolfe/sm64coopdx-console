@@ -491,10 +491,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   into the GBI's macros, textures into their formats and TMEM, vertex loads into the RSP's buffer, fast64's skinned
   joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`;
   triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
-  depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one),
+  depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch
+  a Lua function picks for only its first case, which is all the console draws, and what nothing draws left out),
   makes the blocks and packs them into one ROM segment with the table the game reads them by. Extra Characters
-  PLUS (`n64/characters/extra-characters-plus.json`): 11 of its 12, 101-269 KB each, every one drawn standing,
-  running, metal, vanish and up close in the `characters` test; Sonic omitted (his 409 KB is more than the pool).
+  PLUS (`n64/characters/extra-characters-plus.json`): all 11, 91-224 KB each, every one drawn standing, running,
+  metal, vanish and up close in the `characters` test (Sonic was 399 KB, more than the pool, until his spin ball,
+  spin dash, mouths and hands past the first were left out).
   coopdx's player color commands, which set the primitive or environment color but its alpha
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
