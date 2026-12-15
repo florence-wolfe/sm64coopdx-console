@@ -672,8 +672,10 @@ from the camera has his body (what `geo_mirror_mario_set_alpha`'s node has under
 nametag) made anew every other frame, each Mario on his own frames; in between its parts are drawn as last made,
 their matrices copied into the frame's pool and multiplied on the RSP by how his object's matrix moved since
 (`body_again`, `src/game/rendering_graph_node.c`): where he is, in last frame's pose, 15 poses a second. Not the
-local player's, one holding something or a character with an animation offset (the game reads back what their
-drawing writes: `heldObjLastPosition`, `minimumBoneY`). The game the same: with the player's own Mario drawn so
+local player's, one holding something, a character with an animation offset, or one within 1000 units of the
+local player's Mario (the game reads back what their drawing writes: `heldObjLastPosition`, `minimumBoneY`, and
+`torsoPos`, which the players' collisions and attacks read within a few hitboxes). His nametag's place, his
+head's, is moved with his object on a frame drawn again (a nametag is drawn only when its head was this frame). The game the same: with the player's own Mario drawn so
 (`N64_AUTOPLAY_BODY_AGAIN=2`, test builds) the tour's milestones are, and a Mario's drawing goes from 2258 to
 1775 us a frame, a frame drawn again some 1300; drawn anew every 8th frame (`=8`), its pictures show him whole and
 in his place. In the three-console tests the Marios stay near one another, and a console drew one again 0.03-0.04

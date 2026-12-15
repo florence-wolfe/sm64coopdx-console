@@ -26,6 +26,7 @@
 #include "n64/src/stages.h"
 #include "behavior_data.h"
 #include "mario_misc.h"
+#include "object_helpers.h"
 #include "buffers/buffers.h"
 #include <string.h>
 #endif
@@ -1166,8 +1167,11 @@ static void geo_process_display_list(struct GraphNodeDisplayList *node) {
  * into this frame's pool, multiplied by how his object's matrix moved since (the RSP's G_MTX_MUL, with
  * the correction loaded first). He's where he is, in last frame's pose: his body's 15 poses a second, at half its
  * drawing's cost (most of a Mario's), for Marios too far away to tell. Not a Mario whose drawing the game reads
- * back: the local player's, one holding something (heldObjLastPosition), or a character with an animation offset
- * (minimumBoneY), nor a body with a list made in the frame's pool (an earlier frame's isn't kept). */
+ * back: the local player's, one holding something (heldObjLastPosition), a character with an animation offset
+ * (minimumBoneY), or one near the local player's Mario (torsoPos, which the players' collisions and attacks
+ * read, a body drawn again not updating it: those need the two within a few hitboxes, so 1000 units away it's
+ * read for nothing), nor a body with a list made in the frame's pool (an earlier frame's isn't kept). His
+ * nametag's place, his head's (headPos), is last made's, moved as his object has. */
 #define BODY_AGAIN_DISTANCE 1000.0f
 #define BODY_PARTS_MAX 48
 struct BodyPart { Mtx *transform; Gfx *displayList; s16 layer; };
@@ -1176,6 +1180,8 @@ static struct BodyRecord {
     Mat4 world;               // the body's parent matrix when made
     u16 count;
     struct BodyPart *parts;   // in that frame's pool
+    bool headMade;            // the head's place from his object's then (head)
+    Vec3f head;
 } sBodies[MAX_PLAYERS];
 static struct BodyRecord *sRecording;
 static struct BodyPart sRecorded[BODY_PARTS_MAX];
@@ -1217,7 +1223,8 @@ static struct BodyRecord *body_again_record(u32 *every) {
     if (gMarioStates[index].heldObj != NULL || (obj->header.gfx.node.flags & GRAPH_RENDER_PLAYER)) { return NULL; }
     if (!test) {
         f32 *p = obj->header.gfx.cameraToObject;
-        if (index == 0 || p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < BODY_AGAIN_DISTANCE * BODY_AGAIN_DISTANCE) {
+        if (index == 0 || p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < BODY_AGAIN_DISTANCE * BODY_AGAIN_DISTANCE
+            || dist_between_objects(obj, gMarioStates[0].marioObj) < BODY_AGAIN_DISTANCE) {
             return NULL;
         }
     }
@@ -1246,6 +1253,11 @@ static void body_again(struct BodyRecord *body, Mat4 world) {
     }
     body->parts = parts; // this frame's pool's, for a next frame drawing it again
     body->frame = gGlobalTimer;
+    struct MarioBodyState *bodyState = gMarioStates[body - sBodies].marioBodyState;
+    if (body->headMade && bodyState != NULL) { // for his nametag (src/pc/nametags.c), drawn only if it's this frame's
+        vec3f_sum(bodyState->headPos, gCurGraphNodeObject->pos, body->head);
+        bodyState->updateHeadPosTime = gGlobalTimer;
+    }
     gN64BodiesAgain++;
 }
 #endif
@@ -1281,6 +1293,9 @@ static void geo_process_generated_list(struct GraphNodeGenerated *node) {
             memcpy(body->parts, sRecorded, sRecordedCount * sizeof(struct BodyPart));
             mtxf_copy(body->world, gMatStack[gMatStackIndex]);
         }
+        struct MarioBodyState *bodyState = gMarioStates[body - sBodies].marioBodyState;
+        body->headMade = bodyState != NULL && bodyState->updateHeadPosTime == gGlobalTimer;
+        if (body->headMade) { vec3f_dif(body->head, bodyState->headPos, gCurGraphNodeObject->pos); }
         body->frame = gGlobalTimer;
         return;
     }
