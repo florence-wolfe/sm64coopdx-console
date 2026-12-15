@@ -214,7 +214,8 @@ Bob-omb, a 1-up and the chain chomp's gate, which its console and player 1's, wa
 spawns as a boss's does, its cutscene playing on both, the runner still, with no save dialog after; the host
 pauses its run three seconds (its clock stopped, the others' shown time held, player 1 seeing it paused),
 player 1 gives up (Exit Course: a miss); back in the menus the host starts another game, which all three are
-in.
+in, and the test stops there, the consoles left at its warm-up's vote (its steps again would play that game as
+the first, its late-joiner checks failing).
 `N64_AUTOPLAY_DO=hideseek` (three consoles, `N64_AUTOPLAY_PLAYERS=3`) plays a round of Hide & Seek, the host
 with the mod on before anyone joins (Touch tags, one starting seeker, ten seconds to split up): once everyone has
 been in the waiting room three seconds, the host opens the mod's panel (Start), Start Game, steps its stage box

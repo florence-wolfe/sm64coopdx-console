@@ -1791,7 +1791,8 @@ static void horseroutes_steps(OSContPad *pad) {
  * runner's sends' interval) past the runner's last sent, and player 1 sees that it's paused. Player 2,
  * joining while it's played, is playing HORSE but out of it, never picks or runs, is "watching" in every
  * console's player list, and watches a run, hidden in its course. Back in the menus, the host starts another
- * game (HORSE's button, its setup's Start), which all three are in. */
+ * game (HORSE's button, its setup's Start), which all three are in, and the test's over: no more input nor
+ * checks (the steps again would play that game as the first, player 2 no longer late, till the run's end). */
 static void horselate_steps(OSContPad *pad) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
     bool djui_panel_is_active(void);
@@ -1809,6 +1810,8 @@ static void horselate_steps(OSContPad *pad) {
     static u32 sPausedAt;
     static s32 sPausedTime = -1, sMostAhead;
     static Vec3f sOrigin;
+    static bool sDone;
+    if (sDone) { return; }
     /* what the host's run is put beside, each drawn only from near it; the gate's the one it walks to */
     static struct { const BehaviorScript *behavior; Vec3f pos; f32 away; const char *what, *drawn; } sPlaces[] = {
         { bhvKingBobomb, { 1636, 4242, -5567 }, 800, "King Bob-omb", "King Bob-omb drawn, the run's runner by him" },
@@ -2089,6 +2092,7 @@ static void horselate_steps(OSContPad *pad) {
         }
         check(sListChecked, "saw the late joiner in the player list", 0);
         printf("autoplay: checks done\n");
+        sDone = TRUE;
     }
 }
 
