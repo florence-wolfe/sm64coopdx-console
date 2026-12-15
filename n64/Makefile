@@ -51,7 +51,8 @@ ifeq ($(N64_AUTOPLAY),1)
                      $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1) \
                      $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS)) \
                      $(if $(N64_AUTOPLAY_MOD),-DN64_AUTOPLAY_MOD_$(N64_AUTOPLAY_MOD)=1) \
-                     $(if $(N64_AUTOPLAY_HORSE_STALE),-DN64_AUTOPLAY_HORSE_STALE=1)
+                     $(if $(N64_AUTOPLAY_HORSE_STALE),-DN64_AUTOPLAY_HORSE_STALE=1) \
+                     $(if $(N64_AUTOPLAY_BODY_AGAIN),-DN64_AUTOPLAY_BODY_AGAIN=$(N64_AUTOPLAY_BODY_AGAIN))
 endif
 # N64_PROFILE=1: where the CPU is, sampled 1000 times a second, in the log (n64/src/profile.c,
 # n64/tools/profile.py).

@@ -130,7 +130,11 @@ struct GraphNodePerspective
 struct DisplayListNode
 {
     Mtx *transform;
+#ifdef TARGET_N64
+    Mtx *correction; // the console's (no interpolation's transformPrev): loaded first, transform multiplied into it
+#else
     Mtx *transformPrev;
+#endif
     Gfx *displayList;
     struct DisplayListNode *next;
     u8 usingCamSpace;

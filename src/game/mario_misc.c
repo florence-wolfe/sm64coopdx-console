@@ -353,8 +353,18 @@ static u8 geo_get_processing_object_index(void) {
     }
     if (gCurGraphNodeProcessingObject == NULL) { return 0; }
 
+#ifdef TARGET_N64
+    // The last player found, if it's still the one: a Mario's geo functions ask a dozen times as he's drawn, each
+    // a walk through every slot's player (a cache line each); the player with a global index is the only one.
+    static u8 sLast;
+    struct NetworkPlayer *last = &gNetworkPlayers[sLast];
+    if (last->connected && last->globalIndex == gCurGraphNodeProcessingObject->globalPlayerIndex) { return sLast; }
+#endif
     struct NetworkPlayer* np = network_player_from_global_index(gCurGraphNodeProcessingObject->globalPlayerIndex);
     index = (np == NULL) ? 0 : np->localIndex;
+#ifdef TARGET_N64
+    if (np != NULL && index < MAX_PLAYERS) { sLast = index; }
+#endif
     return (index >= MAX_PLAYERS) ? 0 : index;
 }
 

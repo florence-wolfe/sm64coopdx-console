@@ -7,7 +7,8 @@ at each log line matching it and each is counted on its own (say "autoplay: to c
 the test build's tour); samples are logged 1024 at a time, so a section's edges are a second off. Under
 each function, the functions its samples' return addresses are in, other than itself: for one that calls
 none (memcpy, memset), its callers. With FUNCTION, its most sampled addresses too, for
-`mips-linux-gnu-addr2line -e ELF`. PROFILE_TAG=d counts only the game thread's samples while it draws, g its others."""
+`mips-linux-gnu-addr2line -e ELF`. PROFILE_TAG=d counts only the game thread's samples while it draws, but a player's Mario, m while it draws
+that, g its others."""
 import bisect
 import os
 import re

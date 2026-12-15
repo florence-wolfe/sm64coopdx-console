@@ -3,8 +3,8 @@
  * highest-priority thread ready to run (libultra saved its context to switch to this one); the idle
  * thread when everything waits. With it, the thread's return address register: in a function that
  * calls none (memcpy), its caller. Every 1024 samples it logs them as "prof:" lines of pc:ra, which
- * n64/tools/profile.py names and counts; pc:ra:d for the game's thread while it draws (render_game), pc:ra:g
- * for it otherwise. */
+ * n64/tools/profile.py names and counts; pc:ra:d for the game's thread while it draws (render_game), pc:ra:m
+ * while it draws a player's Mario (geo_process_object), pc:ra:g for it otherwise. */
 #ifdef N64_PROFILE
 #include <ultra64.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ static OSMesgQueue sQueue;
 static OSMesg sMesg;
 static OSTimer sTimer;
 static u32 sSamples[SAMPLES][3];
-u8 gN64ProfileDrawing; /* src/game/area.c's render_game */
+u8 gN64ProfileDrawing; /* src/game/area.c's render_game; 2 in a player's Mario (rendering_graph_node.c) */
 
 static void profile_thread(UNUSED void *arg) {
     s32 count = 0;
@@ -40,7 +40,7 @@ static void profile_thread(UNUSED void *arg) {
         }
         sSamples[count][0] = ran != NULL ? ran->context.pc : 0;
         sSamples[count][1] = ran != NULL ? (u32) ran->context.ra : 0;
-        sSamples[count][2] = ran == NULL || ran->id != 5 ? 0 : gN64ProfileDrawing ? 'd' : 'g';
+        sSamples[count][2] = ran == NULL || ran->id != 5 ? 0 : gN64ProfileDrawing == 2 ? 'm' : gN64ProfileDrawing ? 'd' : 'g';
         count++;
         if (count == SAMPLES) {
             for (s32 i = 0; i < SAMPLES; i += PER_LINE) {

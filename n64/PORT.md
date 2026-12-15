@@ -663,6 +663,22 @@ frame for each Mario before). With two players the network update went from 2.2-
 the heaviest frames from 41-46 ms to 35-40; with three, from 2.4-4.4 ms to 1.6-2.1, and frames from
 45-50 ms to 34-48. Alone they save up to 0.2 ms of logic and 0.3-0.8 ms of drawing a frame.
 
+A Mario's drawing (December 2026): the log's stages line has the players' Marios' (`marios N, D drawn, A again`:
+us a frame, how many were in view, how many drawn again), and the profiler tags samples taken drawing one
+(`PROFILE_TAG=m`). One Mario is 1.9-2.5 ms a frame in the tour, a quarter to a third of the scene: his bones'
+matrices and animation some 40%, his shadow 19% (ten floor searches, its own and each of its nine vertices'),
+the player's colors and index 4.5%, the rest his object's and nodes' own. A remote Mario more than 1000 units
+from the camera has his body (what `geo_mirror_mario_set_alpha`'s node has under it: not his shadow, colors or
+nametag) made anew every other frame, each Mario on his own frames; in between its parts are drawn as last made,
+their matrices copied into the frame's pool and multiplied on the RSP by how his object's matrix moved since
+(`body_again`, `src/game/rendering_graph_node.c`): where he is, in last frame's pose, 15 poses a second. Not the
+local player's, one holding something or a character with an animation offset (the game reads back what their
+drawing writes: `heldObjLastPosition`, `minimumBoneY`). The game the same: with the player's own Mario drawn so
+(`N64_AUTOPLAY_BODY_AGAIN=2`, test builds) the tour's milestones are, and a Mario's drawing goes from 2258 to
+1775 us a frame, a frame drawn again some 1300; drawn anew every 8th frame (`=8`), its pictures show him whole and
+in his place. In the three-console tests the Marios stay near one another, and a console drew one again 0.03-0.04
+times a frame.
+
 Found on the way, coopdx's code assuming a little-endian CPU that takes unaligned loads: byte fields
 written from wider variables (every packet's type and course, objects' extra field counts), now written
 from variables of their size (and on the console, a constant length smaller than its variable doesn't
@@ -874,7 +890,8 @@ Open:
   place, `create_shadow_below_xyz` then `init_shadow`: since done, above), walls 4%, water levels 3%, the ownership test
   2.5%. Drawing: bones' matrices, `mtxf_mul` 8%, fixed-point copies 5%, display list memory 5%,
   animations 7%. Not done, as it would change the game: deciding each object's owner less often than
-  every frame, or simulating or drawing the other Marios less. `-Os` was tried: 9% less code, logic a
+  every frame, or simulating the other Marios less (drawing distant ones less, which doesn't, is: a Mario's
+  drawing, above). `-Os` was tried: 9% less code, logic a
   little faster and drawing slower, no gain.
 
 ## Later

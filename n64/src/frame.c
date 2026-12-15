@@ -53,6 +53,7 @@ u32 gN64FramePeriod;                     /* the last whole frame's time, begin t
 u32 gN64AudioDry, gN64AudioLate, gN64AudioFull, gN64AudioDmaLate; /* src/audio/external.c's, 0 without sound */
 u32 gN64StageCycles[N64_STAGE_COUNT];                             /* n64/src/stages.h */
 u32 gN64SoundCycles;
+u32 gN64MariosDrawn;
 
 /* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
  * level script or a hook gets a context (spawn_object.c), and only then a sync ID, which coopdx's behaviors
@@ -127,11 +128,14 @@ static void frame_stats(void) {
                gN64AudioTasksDropped);
         u32 *s = gN64StageCycles;
         printf("stages: us/frame: objects %u (terrain %u, collisions %u, marios %u), camera %u; scene %u "
-               "(shadows %u), djui %u; sound %u\n",
+               "(shadows %u, marios %u, %u.%u drawn, %u.%u again), djui %u; sound %u\n",
                s[N64_STAGE_OBJECTS] / 60 / 47, s[N64_STAGE_TERRAIN] / 60 / 47, s[N64_STAGE_COLLISIONS] / 60 / 47,
                s[N64_STAGE_MARIOS] / 60 / 47, s[N64_STAGE_CAMERA] / 60 / 47, s[N64_STAGE_SCENE] / 60 / 47,
-               s[N64_STAGE_SHADOWS] / 60 / 47, s[N64_STAGE_DJUI] / 60 / 47, s[N64_STAGE_SOUND] / 60 / 47);
+               s[N64_STAGE_SHADOWS] / 60 / 47, s[N64_STAGE_MARIO_DRAWS] / 60 / 47, gN64MariosDrawn / 60,
+               gN64MariosDrawn % 60 / 6, gN64BodiesAgain / 60, gN64BodiesAgain % 60 / 6, s[N64_STAGE_DJUI] / 60 / 47,
+               s[N64_STAGE_SOUND] / 60 / 47);
         for (s32 i = 0; i < N64_STAGE_COUNT; i++) { s[i] = 0; }
+        gN64MariosDrawn = gN64BodiesAgain = 0;
         void link_report(void); /* n64/src/link.h */
         link_report();
 #ifdef N64_DLCOUNT

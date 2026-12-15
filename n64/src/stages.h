@@ -16,6 +16,8 @@ enum N64Stage {
     N64_STAGE_CAMERA,     /* update_camera */
     N64_STAGE_SCENE,      /* geo_process_root: the scene graph, its objects and shadows */
     N64_STAGE_SHADOWS,    /* within it: create_shadow_below_xyz */
+    N64_STAGE_MARIO_DRAWS, /* within it: the players' Marios (bhvMario's objects), their shadows among them, hidden
+                            * ones too; gN64MariosDrawn of them in view */
     N64_STAGE_DJUI,       /* DJUI's drawing: nametags and its panels and HUD */
     N64_STAGE_SOUND,      /* the sound thread's (create_next_audio_frame_task) */
     N64_STAGE_COUNT
@@ -23,6 +25,7 @@ enum N64Stage {
 
 extern u32 gN64StageCycles[N64_STAGE_COUNT]; /* n64/src/frame.c */
 extern u32 gN64SoundCycles;                  /* the sound thread's since boot (src/game/sound_init.c) */
+extern u32 gN64MariosDrawn, gN64BodiesAgain; /* over the log's 60 frames (src/game/rendering_graph_node.c) */
 
 #define n64_game_clock() (osGetCount() - gN64SoundCycles)
 

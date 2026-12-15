@@ -86,6 +86,15 @@ bool gN64AutoplayFrameClock = FALSE;
 bool gN64AutoplayFrameClock = TRUE;
 #endif
 
+/* N64_AUTOPLAY_BODY_AGAIN=N: every Mario's body, the local player's too and however near, drawn anew only every Nth
+ * frame and as last drawn in between (src/game/rendering_graph_node.c's body_again), for its pictures; 0: as a
+ * game has it */
+#ifdef N64_AUTOPLAY_BODY_AGAIN
+u8 gN64BodyAgainEvery = N64_AUTOPLAY_BODY_AGAIN;
+#else
+u8 gN64BodyAgainEvery = 0;
+#endif
+
 static const struct { u32 until; u16 button; s8 x, y; } sScript[] = {
     { 3000, 0, 0, 0 },          /* the intro and its dialogs: A every 20 frames (below) */
     { 3030, 0, 0, -80 },        /* run toward the camera, then stand facing it */

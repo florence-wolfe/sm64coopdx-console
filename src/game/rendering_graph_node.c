@@ -24,6 +24,10 @@
 #include "hardcoded.h"
 #ifdef TARGET_N64
 #include "n64/src/stages.h"
+#include "behavior_data.h"
+#include "mario_misc.h"
+#include "buffers/buffers.h"
+#include <string.h>
 #endif
 
 /**
@@ -603,8 +607,15 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
                 prevMarked = marked;
-                gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
-                               G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+                if (currList->correction != NULL) { // a Mario's body part drawn again (body_again)
+                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->correction),
+                                   G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
+                                   G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+                } else {
+                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
+                                   G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+                }
 #else
                 detect_and_skip_mtx_interpolation(&currList->transform, &currList->transformPrev);
 
@@ -636,6 +647,10 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
  * parameter. Look at the RenderModeContainer struct to see the corresponding
  * render modes of layers.
  */
+#ifdef TARGET_N64
+static void body_record(Mtx *transform, void *displayList, s16 layer);
+#endif
+
 static void geo_append_display_list(void *displayList, s16 layer) {
 
 #if defined(F3DEX_GBI_2) && !defined(TARGET_N64) // the console's: geo_process_master_list_sub
@@ -651,7 +666,12 @@ static void geo_append_display_list(void *displayList, s16 layer) {
 #endif
 
         listNode->transform = gMatStackFixed[gMatStackIndex];
+#ifdef TARGET_N64
+        listNode->correction = NULL;
+        body_record(listNode->transform, displayList, layer);
+#else
         listNode->transformPrev = gMatStackPrevFixed[gMatStackIndex];
+#endif
         listNode->displayList = displayList;
         listNode->next = 0;
         listNode->usingCamSpace = sUsingCamSpace;
@@ -1140,6 +1160,96 @@ static void geo_process_display_list(struct GraphNodeDisplayList *node) {
  * Process a generated list. Instead of storing a pointer to a display list,
  * the list is generated on the fly by a function.
  */
+#ifdef TARGET_N64
+/* A distant remote Mario's body (what his geo_mirror_mario_set_alpha node has under it: his parts, not his shadow,
+ * colors or nametag) made anew every other frame, and in between drawn as last made: each part's matrix, copied
+ * into this frame's pool, multiplied by how his object's matrix moved since (the RSP's G_MTX_MUL, with
+ * the correction loaded first). He's where he is, in last frame's pose: his body's 15 poses a second, at half its
+ * drawing's cost (most of a Mario's), for Marios too far away to tell. Not a Mario whose drawing the game reads
+ * back: the local player's, one holding something (heldObjLastPosition), or a character with an animation offset
+ * (minimumBoneY), nor a body with a list made in the frame's pool (an earlier frame's isn't kept). */
+#define BODY_AGAIN_DISTANCE 1000.0f
+#define BODY_PARTS_MAX 48
+struct BodyPart { Mtx *transform; Gfx *displayList; s16 layer; };
+static struct BodyRecord {
+    u32 frame;                // the gGlobalTimer of its parts' pool, which the next frame's doesn't write
+    Mat4 world;               // the body's parent matrix when made
+    u16 count;
+    struct BodyPart *parts;   // in that frame's pool
+} sBodies[MAX_PLAYERS];
+static struct BodyRecord *sRecording;
+static struct BodyPart sRecorded[BODY_PARTS_MAX];
+static u16 sRecordedCount;
+u32 gN64BodiesAgain; // over the log's 60 frames (n64/src/frame.c)
+
+static void body_record(Mtx *transform, void *displayList, s16 layer) {
+    if (sRecording == NULL) { return; }
+    if (sRecordedCount < BODY_PARTS_MAX) {
+        sRecorded[sRecordedCount] = (struct BodyPart) { transform, displayList, layer };
+    }
+    sRecordedCount++;
+}
+
+static bool in_gfx_pool(const void *p) {
+    uintptr_t a = (uintptr_t) p & 0x1FFFFFFF;
+    for (s32 i = 0; i < GFX_NUM_POOLS; i++) {
+        uintptr_t start = VIRTUAL_TO_PHYSICAL(gGfxPools[i].buffer);
+        if (a >= start && a < start + sizeof(gGfxPools[i].buffer)) { return true; }
+    }
+    return false;
+}
+
+/* the record for the Mario whose body this is, if it's one to draw again; and how often it's made anew (each
+ * Mario's frames for it his own, so a frame makes some of the Marios' anew, not all or none) */
+static struct BodyRecord *body_again_record(u32 *every) {
+#ifdef N64_AUTOPLAY
+    extern u8 gN64BodyAgainEvery; /* n64/src/autoplay.c */
+    bool test = gN64BodyAgainEvery != 0;
+#else
+    bool test = false;
+#endif
+    struct Object *obj = (struct Object *) gCurGraphNodeObject;
+    if (obj == NULL || ((struct GraphNodeObject *) obj - gMirrorMario >= 0
+                        && (struct GraphNodeObject *) obj - gMirrorMario < MAX_PLAYERS)) { return NULL; } // a mirror's
+    if (obj->behavior != bhvMario) { return NULL; }
+    s32 index = obj->oBehParams - 1;
+    if (index < 0 || index >= MAX_PLAYERS || gMarioStates[index].marioObj != obj) { return NULL; }
+    if (gMarioStates[index].heldObj != NULL || (obj->header.gfx.node.flags & GRAPH_RENDER_PLAYER)) { return NULL; }
+    if (!test) {
+        f32 *p = obj->header.gfx.cameraToObject;
+        if (index == 0 || p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < BODY_AGAIN_DISTANCE * BODY_AGAIN_DISTANCE) {
+            return NULL;
+        }
+    }
+#ifdef N64_AUTOPLAY
+    *every = test ? gN64BodyAgainEvery : 2;
+#else
+    *every = 2;
+#endif
+    return &sBodies[index];
+}
+
+static void body_again(struct BodyRecord *body, Mat4 world) {
+    Mat4 inverse, correction;
+    mtxf_inverse(inverse, body->world);
+    mtxf_mul(correction, inverse, world); // the made body's parent to the one now
+    Mtx *fixed = n64_mtx_fixed_from(correction);
+    struct BodyPart *parts = n64_alloc_display_list_uninit(body->count * sizeof(struct BodyPart));
+    for (u16 i = 0; i < body->count; i++) {
+        parts[i] = body->parts[i];
+        parts[i].transform = n64_alloc_display_list_uninit(sizeof(Mtx));
+        memcpy(parts[i].transform, body->parts[i].transform, sizeof(Mtx));
+        geo_append_display_list(parts[i].displayList, parts[i].layer);
+        struct DisplayListNode *node = gCurGraphNodeMasterList->listTails[parts[i].layer];
+        node->transform = parts[i].transform;
+        node->correction = fixed;
+    }
+    body->parts = parts; // this frame's pool's, for a next frame drawing it again
+    body->frame = gGlobalTimer;
+    gN64BodiesAgain++;
+}
+#endif
+
 static void geo_process_generated_list(struct GraphNodeGenerated *node) {
     if (node->fnNode.func != NULL) {
         Gfx *list = node->fnNode.func(GEO_CONTEXT_RENDER, &node->fnNode.node, gMatStack[gMatStackIndex]);
@@ -1148,6 +1258,33 @@ static void geo_process_generated_list(struct GraphNodeGenerated *node) {
             geo_append_display_list((void *) VIRTUAL_TO_PHYSICAL(list), node->fnNode.node.flags >> 8);
         }
     }
+#ifdef TARGET_N64
+    u32 every;
+    struct BodyRecord *body;
+    if (node->fnNode.func == (GraphNodeFunc) geo_mirror_mario_set_alpha && node->fnNode.node.children != NULL
+        && gCurGraphNodeMasterList != NULL && sRecording == NULL && (body = body_again_record(&every)) != NULL) {
+        if (body->frame == gGlobalTimer - 1 && body->count != 0 && (gGlobalTimer + (body - sBodies)) % every != 0) {
+            body_again(body, gMatStack[gMatStackIndex]);
+            return;
+        }
+        sRecording = body;
+        sRecordedCount = 0;
+        geo_process_node_and_siblings(node->fnNode.node.children);
+        sRecording = NULL;
+        bool whole = sRecordedCount <= BODY_PARTS_MAX;
+        for (u16 i = 0; whole && i < sRecordedCount; i++) {
+            whole = sRecorded[i].transform != NULL && !in_gfx_pool(sRecorded[i].displayList); // virtual or physical
+        }
+        body->count = whole ? sRecordedCount : 0;
+        if (whole && sRecordedCount != 0) {
+            body->parts = n64_alloc_display_list_uninit(sRecordedCount * sizeof(struct BodyPart));
+            memcpy(body->parts, sRecorded, sRecordedCount * sizeof(struct BodyPart));
+            mtxf_copy(body->world, gMatStack[gMatStackIndex]);
+        }
+        body->frame = gGlobalTimer;
+        return;
+    }
+#endif
     if (node->fnNode.node.children != NULL) {
         geo_process_node_and_siblings(node->fnNode.node.children);
     }
@@ -1671,6 +1808,14 @@ static void geo_process_object(struct Object *node) {
 
     // Sanity check our stack index, If we above or equal to our stack size. Return to prevent OOB.
     if ((gMatStackIndex + 1) >= MATRIX_STACK_SIZE) { LOG_ERROR("Preventing attempt to exceed the maximum size %i for our matrix stack with size of %i.", MATRIX_STACK_SIZE - 1, gMatStackIndex); return; }
+#ifdef TARGET_N64
+    bool n64Player = node->behavior == bhvMario; // a player's Mario, timed (n64/src/stages.h)
+    u32 n64Start = n64Player ? n64_game_clock() : 0;
+#ifdef N64_PROFILE
+    extern u8 gN64ProfileDrawing; // n64/src/profile.c: its samples here tagged a Mario's
+    if (n64Player) { gN64ProfileDrawing = 2; }
+#endif
+#endif
 
     if (!node->header.gfx.inited) {
         node->header.gfx.inited = true;
@@ -1884,6 +2029,15 @@ static void geo_process_object(struct Object *node) {
         node->header.gfx.throwMatrix = NULL;
         node->header.gfx.throwMatrixPrev = NULL;
     }
+#ifdef TARGET_N64
+    if (n64Player) {
+        gN64StageCycles[N64_STAGE_MARIO_DRAWS] += n64_game_clock() - n64Start;
+        gN64MariosDrawn += inView > 0;
+#ifdef N64_PROFILE
+        gN64ProfileDrawing = 1;
+#endif
+    }
+#endif
     gCurGraphNodeProcessingObject = lastProcessingObject;
     gCurGraphNodeMarioState = lastMarioState;
 }
