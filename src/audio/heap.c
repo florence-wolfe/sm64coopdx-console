@@ -2,6 +2,9 @@
 #include <stdio.h>
 
 #include "heap.h"
+#ifdef TARGET_N64
+#include "n64/src/characters.h"
+#endif
 #include "data.h"
 #include "load.h"
 #include "synthesis.h"
@@ -1345,6 +1348,14 @@ void audio_reset_session(void) {
     persistentMem = DOUBLE_SIZE_ON_64_BIT(preset->persistentBankMem + preset->persistentSeqMem);
     temporaryMem = DOUBLE_SIZE_ON_64_BIT(preset->temporaryBankMem + preset->temporarySeqMem);
 #endif
+#ifdef TARGET_N64
+    // A pack's voices' channel, after the sound player (n64/tools/characters.py): the persistent sequences' memory,
+    // which vanilla's sound player and its three jingles fill but for 16 bytes, that much bigger (from the notes'
+    // and buffers', what's left).
+    extern const u16 gN64VoiceScript;
+    u32 n64VoiceRoom = gN64VoiceScript != 0 ? N64_VOICE_SCRIPT_ROOM : 0;
+    persistentMem += n64VoiceRoom;
+#endif
     totalMem = persistentMem + temporaryMem;
     wantMisc = gAudioSessionPool.size - totalMem - 0x100;
     sSessionPoolSplit.wantSeq = wantMisc;
@@ -1354,6 +1365,9 @@ void audio_reset_session(void) {
     sSeqAndBankPoolSplit.wantTemporary = temporaryMem;
     seq_and_bank_pool_init(&sSeqAndBankPoolSplit);
     sPersistentCommonPoolSplit.wantSeq = DOUBLE_SIZE_ON_64_BIT(preset->persistentSeqMem);
+#ifdef TARGET_N64
+    sPersistentCommonPoolSplit.wantSeq += n64VoiceRoom;
+#endif
     sPersistentCommonPoolSplit.wantBank = DOUBLE_SIZE_ON_64_BIT(preset->persistentBankMem);
 #ifdef VERSION_SH
     sPersistentCommonPoolSplit.wantUnused = preset->unk18;

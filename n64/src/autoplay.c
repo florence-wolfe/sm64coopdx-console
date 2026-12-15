@@ -41,6 +41,10 @@
 #include "mods/horse.h"
 #include "mods/hide_and_seek.h"
 #include "host_settings.h"
+#include "audio/internal.h"
+#include "audio/heap.h"
+#include "audio/load.h"
+#include "audio/external.h"
 #include "data/dynos.c.h"
 #include "characters.h"
 #include "behavior_table.h"
@@ -780,10 +784,21 @@ static void swim_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* Whether the sound player's sequence is in its persistent memory (as vanilla's is, a pack's voices' channel added
+ * or not, n64/tools/characters.py), and how many sequences that memory holds (the sound player and, but in the
+ * credits, three jingles: sound_reset, src/audio/external.c). */
+static bool sound_player_persistent(u32 *count) {
+    struct SoundAllocPool *pool = &gSeqLoadedPool.persistent.pool;
+    u8 *data = gSequencePlayers[SEQ_PLAYER_SFX].seqData;
+    *count = gSeqLoadedPool.persistent.numEntries;
+    return data >= pool->start && data < pool->start + pool->size;
+}
+
 /* N64_AUTOPLAY_DO=characters (one console, N64_AUTOPLAY_LEVELS=9, built with a pack or without): every
  * character in turn, loaded into the character pool as a player picking it would have it (n64/src/characters.c):
  * each one's CHARACTER_FRAMES, Mario standing, turned to the camera (a pack's in its own palette); then running a
  * circle; then in his metal cap; then his vanish cap, standing; then up close, the palette editor's camera on him.
+ * A pack character with voices says "yahoo" standing, which must sound from its own (n64/src/characters.c).
  * A switch must show the character picked in the frame it's picked or the next (not Mario's model while the
  * one before is let go). Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
  * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running, metal, vanish and
@@ -829,7 +844,7 @@ static void characters_menu_steps(OSContPad *pad, u32 t) {
 }
 
 static void characters_steps(OSContPad *pad, u32 t) {
-    static u32 sLoaded, sSwitchFrames, sShownAt;
+    static u32 sLoaded, sSwitchFrames, sShownAt, sVoiced, sVoices, sVoiceFrames;
     static Vec3f sStart;
     struct MarioState *m = &gMarioStates[0];
     pad->button = 0;
@@ -840,6 +855,10 @@ static void characters_steps(OSContPad *pad, u32 t) {
         if (k == CT_MAX && at == 0) {
             check(sLoaded == CT_MAX, "every character loaded", sLoaded);
             check(sSwitchFrames <= 1, "a switch shows the character picked at once", sSwitchFrames);
+            check(sVoiced == sVoices, "each pack character's voice sounds from its own", sVoiced);
+            u32 sequences;
+            bool persistent = sound_player_persistent(&sequences);
+            check(persistent && sequences == 4, "the sound player and its jingles in their memory", sequences);
         }
         if (t - 240 - CT_MAX * CHARACTER_FRAMES < MENU_FRAMES) {
             characters_menu_steps(pad, t - 240 - CT_MAX * CHARACTER_FRAMES);
@@ -892,6 +911,20 @@ static void characters_steps(OSContPad *pad, u32 t) {
     if (at == 30) {
         sLoaded += shown;
         check(shown, gCharacters[k].name, sShownAt);
+    }
+    bool voiced = false;
+    for (u32 i = 0; i < gN64CharacterAssetCount; i++) {
+        voiced |= gN64CharacterAssets[i].character == k && gN64CharacterAssets[i].voices != 0;
+    }
+    if (voiced && at == 32) {
+        sVoices++;
+        sVoiceFrames = 0;
+        play_character_sound(m, CHAR_SOUND_YAHOO);
+    }
+    if (voiced && at > 32 && at < 60) { sVoiceFrames += n64_character_voice_sounding(k); }
+    if (voiced && at == 60) {
+        sVoiced += sVoiceFrames > 0;
+        printf("autoplay: characters: %s's yahoo sounded %u frames\n", gCharacters[k].name, sVoiceFrames);
     }
     /* the game held 2.5 seconds after each line, the frame on the screen, for the screenshot the line asks for (Ares
      * runs unthrottled, some three times a console's speed, and a window's screenshot takes a while; under the
@@ -2777,6 +2810,13 @@ static void tour_courses(OSContPad *pad) {
     if (t >= 240) { menus_steps(pad, t); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_credits
+    if (t == 1000) { /* their sound preset's memory holds the sound player (a pack's voices make it bigger) */
+        u32 sequences;
+        bool persistent = sound_player_persistent(&sequences);
+        bool playing = gCurrCreditsEntry != NULL && IS_SEQUENCE_CHANNEL_VALID(gSequencePlayers[SEQ_PLAYER_SFX].channels[0]);
+        check(playing && persistent, "the sound player plays in the credits, in its memory", sequences);
+        printf("autoplay: checks done\n");
+    }
     if (t >= 300) { pad->button = 0; pad->stick_x = pad->stick_y = 0; return; } /* Start would skip them */
 #endif
 #ifdef N64_AUTOPLAY_DO_horse

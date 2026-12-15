@@ -26,7 +26,8 @@ else
 endif
 
 # N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR: a Character Select pack's characters built in,
-# from the pack's directory (its actors/*.bin; Characters, below).
+# from the pack's directory (its actors/*.bin, and its voices, which n64/tools/characters.py voices decodes on the
+# computer first; Characters, below).
 # Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
 N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
@@ -301,7 +302,7 @@ $(BUILD_DIR)/sound/sequences.bin: $(BASEROM)
 $(BUILD_DIR)/sound/bank_sets: $(BASEROM)
 	$(V)dd if=$< of=$@ bs=1 skip=$$((0x7CC620)) count=160 status=none
 $(BUILD_DIR)/$(N64)/src/sound_data.o: $(BUILD_DIR)/sound/sound_data.ctl.inc.c $(BUILD_DIR)/sound/sound_data.tbl.inc.c \
-                                 $(BUILD_DIR)/sound/sequences.bin.inc.c $(BUILD_DIR)/sound/bank_sets.inc.c
+                                 $(BUILD_DIR)/n64gen/sequences.bin.inc.c $(BUILD_DIR)/sound/bank_sets.inc.c
 
 # coopdx's menu text arrays have a placeholder initializer and are filled from the ROM at runtime; the
 # console's copy leaves them uninitialized so that their ROM asset lines define them.
@@ -405,8 +406,24 @@ $(CHAR_PACK:%=$(CHAR_DIR)/%/model.inc.c): $(CHAR_DIR)/%/model.inc.c: $(N64_CHARA
 	$(V)$(CHARACTERS_PY) convert $(N64_CHARACTERS) $(N64_CHARACTER_PACK) $* $(CHAR_DIR) $(CHAR_VERTEX_BUFFER)
 $(CHAR_DIR)/%/model.rdp.inc.c: $(CHAR_DIR)/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py
 	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
-$(CHAR_PACK:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/model.rdp.inc.c $(CFLAGS_STAMP) \
-                                          | $(BUILD_DIR)/n64gen/n64_characters.h
+# Its voices: the pack's clips, which n64/tools/characters.py voices decodes into DIR/voices/*.aiff on the
+# computer (with ffmpeg, which the container hasn't), each given a codebook and encoded as the game's samples are
+# (tabledesign, vadpcm_enc), and each character's made a bank of the sound engine's in its block.
+VOICE_CLIPS := $(if $(N64_CHARACTERS),$(shell $(CHARACTERS_PY) clips $(N64_CHARACTERS) $(N64_CHARACTER_PACK)))
+VOICE_DIR   := $(BUILD_DIR)/voices
+VOICE_AIFCS := $(VOICE_CLIPS:%=$(VOICE_DIR)/%.aifc)
+DUMMY != mkdir -p $(VOICE_DIR)
+$(N64_CHARACTER_PACK)/voices/%.aiff:
+	$(error $@ is missing: decode the pack's voices on the computer, n64/tools/characters.py voices $(N64_CHARACTERS) $(N64_CHARACTER_PACK) (it needs ffmpeg))
+$(VOICE_DIR)/%.table: $(N64_CHARACTER_PACK)/voices/%.aiff
+	$(V)$(TOOLS_DIR)/tabledesign -s 1 $< > $@
+$(VOICE_DIR)/%.aifc: $(VOICE_DIR)/%.table $(N64_CHARACTER_PACK)/voices/%.aiff
+	$(V)$(TOOLS_DIR)/vadpcm_enc -c $^ $@
+$(CHAR_PACK:%=$(CHAR_DIR)/%/voice.inc.c): $(CHAR_DIR)/%/voice.inc.c: $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
+                                          $(VOICE_AIFCS)
+	$(V)$(CHARACTERS_PY) voice $(N64_CHARACTERS) $* $(VOICE_DIR) $(CHAR_DIR)
+$(CHAR_PACK:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/model.rdp.inc.c $(CHAR_DIR)/%/voice.inc.c \
+                                          $(CFLAGS_STAMP) | $(BUILD_DIR)/n64gen/n64_characters.h
 	$(call print,Compiling:,$(@D)/character.c,$@)
 	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $(@D)/character.c
 # coopdx's: its models as the console draws them (Models, above), and its geo layouts, each compiled on its own
@@ -436,12 +453,14 @@ $(CHAR_DIR)/%/a.syms: $(CHAR_DIR)/%/a.elf
 $(CHAR_DIR)/%/character.json: $(CHAR_DIR)/%/a.bin $(CHAR_DIR)/%/b.bin $(CHAR_DIR)/%/a.syms $(TOOLS_DIR)/characters.py
 	$(V)$(CHARACTERS_PY) block $(@D)/a.bin $(@D)/b.bin $(@D)/provide-a.ld $(@D)/a.syms $(@D)/character.blk $@
 $(BUILD_DIR)/n64gen/character_table.c: $(CHAR_ALL:%=$(CHAR_DIR)/%/character.json) $(N64)/characters/coopdx.json \
-                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
+                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py $(BUILD_DIR)/sound/sequences.bin \
                                        $(if $(N64_CHARACTERS),$(wildcard $(N64_CHARACTER_PACK)/textures/*.png))
 	$(call print,Packing characters:,$(CHAR_DIR),$@)
 	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "$(N64_CHARACTERS)" "$(N64_CHARACTER_PACK)" $(CHAR_DIR) \
-	    $(BUILD_DIR)/n64gen/characters.bin $@
+	    $(BUILD_DIR)/n64gen/characters.bin $@ $(BUILD_DIR)/sound/sequences.bin $(BUILD_DIR)/n64gen/sequences.bin
 $(BUILD_DIR)/n64gen/characters.bin: $(BUILD_DIR)/n64gen/character_table.c ;
+# vanilla's sequences, the sound player's with the pack's voices' channel added (vanilla's when there are none)
+$(BUILD_DIR)/n64gen/sequences.bin: $(BUILD_DIR)/n64gen/character_table.c ;
 $(BUILD_DIR)/n64gen/characters.bin.o: $(BUILD_DIR)/n64gen/characters.bin
 	$(V)$(LD) -r -b binary $< -o $@
 

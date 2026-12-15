@@ -3,10 +3,17 @@
 (n64/src/characters.c), built in (n64/Makefile):
 
     characters.py ids MANIFEST                      the pack characters' ids (their models' names)
+    characters.py voices MANIFEST PACK              on the computer, with ffmpeg: the pack characters' voice clips
+                                                    (PACK/sound/NAME.ogg) as AIFF, PACK/voices/NAME.aiff, which
+                                                    the build (in the container, without ffmpeg) encodes
+    characters.py clips MANIFEST PACK               the voice clips the pack has (their names)
     characters.py header MANIFEST OUT.h             N64_PACK_CHARACTERS, their count (written if it changes)
     characters.py convert MANIFEST PACK ID OUTDIR VERTEX_BUFFER
                                                     a pack character's models as C (n64/tools/dynos_to_c.py):
                                                     OUTDIR/ID/character.c, which includes them
+    characters.py voice MANIFEST ID AIFCDIR OUTDIR  a pack character's voices (AIFCDIR/NAME.aifc, the build's
+                                                    encoding of its clips) as a bank of the game's sound engine:
+                                                    OUTDIR/ID/voice.inc.c, voice.bin (their ADPCM), voice.json
     characters.py provide OBJ BASE OUT.ld           a linker script giving each symbol OBJ needs a placeholder
                                                     address from BASE (those another ELF doesn't have: the game's)
     characters.py block A.bin B.bin A.ld A.syms OUT.blk OUT.json
@@ -14,18 +21,22 @@
                                                     as a block the game can put anywhere: its data, the places
                                                     of its pointers into itself and of those to the game's
                                                     symbols (imports)
-    characters.py pack BUILTIN MANIFEST PACK BUILD OUT.bin OUT.c
-                                                    every character's block in one ROM segment, and the table
-                                                    the game reads it by (OUT.c), with the pack characters'
-                                                    icons (PACK/textures/ICON.png)
+    characters.py pack BUILTIN MANIFEST PACK BUILD OUT.bin OUT.c SEQS SEQS_OUT
+                                                    every character's block in one ROM segment, then their
+                                                    voices' ADPCM, and the table the game reads it by (OUT.c),
+                                                    with the pack characters' icons (PACK/textures/ICON.png);
+                                                    the sound player sequence (SEQS, vanilla's sequences) with
+                                                    their voices' channel added (SEQS_OUT)
 
 A manifest (n64/characters/*.json) lists a pack's characters as its Lua gives them to Character Select: each
 one's name, the coopdx character it plays as ("base": its sounds and animations), its model and caps (DynOS's
-names, the pack's actors/NAME.bin), its life icon (the pack's textures/NAME.png, 16x16) and its first palette;
+names, the pack's actors/NAME.bin), its life icon (the pack's textures/NAME.png, 16x16), its voices (each of
+coopdx's CharacterSound but the CHAR_SOUND_, its clip or clips, the pack's sound/NAME.ogg) and its first palette;
 "omit": why, for one left out. The built-in one (n64/characters/coopdx.json) lists
 coopdx's own characters but Mario, whose models are C sources of the game's."""
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -50,6 +61,162 @@ def char_id(c):
 def write_if_changed(path, text):
     if not os.path.exists(path) or open(path).read() != text:
         open(path, "w").write(text)
+
+
+VOICE_RATE_MAX = 22050  # the pack's clips are 16 kHz but for a few; a higher one is resampled to this
+
+
+def voice_files(c):
+    """A manifest character's voices: each one's clips (a list), by its CharacterSound name."""
+    return {k: v if isinstance(v, list) else [v] for k, v in c.get("voices", {}).items()}
+
+
+def pack_clips(path, pack):
+    """Every voice clip the manifest's characters name and the pack has (a manifest may name one it hasn't)."""
+    names = {f for c in manifest(path) for files in voice_files(c).values() for f in files}
+    return sorted(n[:-len(".ogg")] for n in names if os.path.exists(os.path.join(pack, "sound", n)))
+
+
+def cmd_clips(path, pack):
+    print(" ".join(pack_clips(path, pack)))
+
+
+def cmd_voices(path, pack):
+    os.makedirs(os.path.join(pack, "voices"), exist_ok=True)
+    made = 0
+    for name in pack_clips(path, pack):
+        src, dst = os.path.join(pack, "sound", name + ".ogg"), os.path.join(pack, "voices", name + ".aiff")
+        if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+            continue
+        rate = int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                   "stream=sample_rate", "-of", "csv=p=0", src],
+                                  capture_output=True, text=True, check=True).stdout.strip())
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-ac", "1", "-ar", str(min(rate, VOICE_RATE_MAX)),
+                        "-f", "aiff", "-acodec", "pcm_s16be", dst], check=True)
+        made += 1
+    print(f"{made} clips decoded into {os.path.join(pack, 'voices')}")
+
+
+# A pack character's voices are each a sound of the console's channel for them (src/audio/external.c), in
+# CharacterSound's order (src/game/characters.h), its id its instrument's in the character's bank; those the game
+# plays as a random one of the next few ids (src/game/mario.c, mario_actions_*.c) take that many, each a clip of the
+# voice's in turn. Each plays a note as long as its clip, in the sound player's ticks.
+VOICE_VARIANTS = {"YAH_WAH_HOO": 3, "PANTING": 3, "YAHOO_WAHA_YIPPEE": 5}
+VOICE_TICKS_PER_SECOND = 96  # the sound player's: 120 beats a minute, 48 ticks a beat
+
+
+def voice_ids():
+    """Each CharacterSound's first sound id (by its name but CHAR_SOUND_), and how many there are."""
+    text = open(os.path.join(HERE, "..", "..", "src", "game", "characters.h")).read()
+    names = re.findall(r"CHAR_SOUND_(\w+),", text[text.index("enum CharacterSound {"):text.index("CHAR_SOUND_MAX")])
+    ids, n = {}, 0
+    for name in names:
+        ids[name] = n
+        n += VOICE_VARIANTS.get(name, 1)
+    return ids, names, n
+
+
+def cmd_voice(path, cid, aifcs, outdir):
+    """A pack character's voices: for each sound id one of its voices has (voice_ids), an instrument of its clip,
+    each clip's sample, codebook and loop as the game's banks have them (n64/tools/assemble_sound.py), in its
+    block (n64_voice_bank), with each id's note's length, its clip's; the clips' ADPCM in voice.bin, which the
+    pack puts after the blocks, each sample's address its place there (n64/src/characters.c makes it the ROM's).
+    voice.json: the kinds it has."""
+    import assemble_sound
+    c = next(c for c in manifest(path) if char_id(c) == cid)
+    ids, names, count = voice_ids()
+    slots, kinds = {}, []
+    for kind, files in voice_files(c).items():
+        clips = [f[:-len(".ogg")] for f in files if os.path.exists(os.path.join(aifcs, f[:-len(".ogg")] + ".aifc"))]
+        if kind not in ids or not clips:
+            continue
+        kinds.append(kind)
+        for j in range(VOICE_VARIANTS.get(kind, 1)):
+            slots[ids[kind] + j] = clips[j % len(clips)]
+    out = os.path.join(outdir, cid)
+    data, lines, seconds, index = bytearray(), [], {}, {}
+    for clip in sorted(set(slots.values())):
+        a = assemble_sound.parse_aifc(open(os.path.join(aifcs, clip + ".aifc"), "rb").read(), clip, clip)
+        i = index[clip] = len(index)
+        size = len(a.data)
+        end = size // 9 * 16 + size % 2 + size % 9  # its samples (assemble_sound's, for a sample without a loop)
+        seconds[clip] = end / a.sample_rate
+        lines.append(f"/* {clip}: {a.sample_rate:g} Hz, {seconds[clip]:.2f} s */\n"
+                     f"static struct {{ s32 order, npredictors; s16 book[{len(a.book.table)}]; }} ALIGNED8 "
+                     f"n64_voice_book_{i} = {{ {a.book.order}, {a.book.npredictors}, {{ " +
+                     ", ".join(map(str, a.book.table)) + " } };\n"
+                     f"static struct AdpcmLoop ALIGNED8 n64_voice_loop_{i} = {{ 0, {end}, 0, 0, {{ 0 }} }};\n"
+                     f"static struct AudioBankSample n64_voice_sample_{i} = {{ 0, 1, (u8 *) 0x{len(data):X}, "
+                     f"&n64_voice_loop_{i}, (struct AdpcmBook *) &n64_voice_book_{i}, {size + size % 2} }};\n")
+        data += a.data + bytes(-len(a.data) % 16)
+        lines.append(f"static struct Instrument n64_voice_instrument_{i} = {{ 1, 0, 127, 208, n64_voice_envelope, "
+                     f"{{ NULL, 0.0f }}, {{ &n64_voice_sample_{i}, {a.sample_rate / 32000:.6f}f }}, "
+                     f"{{ NULL, 0.0f }} }};\n")
+    text = f"/* {c['name']}'s voices (n64/tools/characters.py voice) */\n"
+    if slots:
+        text += ("#include \"audio/internal.h\"\n#include \"audio/effects.h\"\n#include \"n64/src/characters.h\"\n\n"
+                 "/* coopdx's characters' voices' envelope and release (sound/sound_banks/26_custom_luigi.json) */\n"
+                 "static struct AdsrEnvelope n64_voice_envelope[] = { { 2, 32700 }, { 1, 32700 }, { 32700, 29430 }, "
+                 "{ ADSR_HANG, 0 } };\n" + "".join(lines) +
+                 f"static struct Instrument *n64_voice_instruments[{count}] = {{\n" +
+                 "".join(f"    [{s}] = &n64_voice_instrument_{index[clip]},\n" for s, clip in sorted(slots.items())) +
+                 "};\nstatic struct AudioBankSample *n64_voice_samples[] = { " +
+                 ", ".join(f"&n64_voice_sample_{i}" for i in range(len(index))) + " };\n"
+                 f"static u16 n64_voice_ticks[{count}] = {{ " +
+                 ", ".join(str(min(0x7FFF, int(seconds[slots[s]] * VOICE_TICKS_PER_SECOND + 0.999) + 2))
+                           if s in slots else "0" for s in range(count)) + " };\n"
+                 f"struct N64VoiceBank n64_voice_bank = {{ {count}, {len(index)}, n64_voice_instruments, "
+                 "n64_voice_samples, n64_voice_ticks };\n")
+    write_if_changed(os.path.join(out, "voice.inc.c"), text)
+    open(os.path.join(out, "voice.bin"), "wb").write(bytes(data))
+    json.dump({"kinds": kinds}, open(os.path.join(out, "voice.json"), "w"), indent=1)
+
+
+def voice_sequence(seqs, seqs_out, work):
+    """Vanilla's sequences with the sound player's (sequence 0) voices' channel added after its end, where none of
+    its offsets moves, and the sound player's entry pointing at the copy, at the file's end. One script for every
+    voice, 47 bytes (the sound player shares its memory with three jingles, which vanilla's left 80 bytes of, the
+    credits' 48): as a voice starts the game gives the channel its sound id, which is its instrument in the
+    character's bank, and its clip's length (src/audio/external.c), which the script writes into its own commands
+    (chan_writeseq) before it plays them. The script is vanilla's sound player's length into it (gN64VoiceScript)."""
+    raw = open(seqs, "rb").read()
+    _, n = struct.unpack(">HH", raw[:4])
+    entries = [struct.unpack_from(">II", raw, 4 + 8 * i) for i in range(n)]
+    player = raw[entries[0][0]:entries[0][0] + entries[0][1]]
+    os.makedirs(work, exist_ok=True)
+    open(os.path.join(work, "sound_player.bin"), "wb").write(player)
+    s = ['#include "seq_macros.inc"', ".section .rodata", ".align 0", "sequence_start:",
+         '.incbin "sound_player.bin"',
+         "chan_largenoteson", "chan_setnotepriority 14", "chan_setval 0", "chan_iowriteval 5",
+         ".voice_wait:",  # io 0: 1 a voice starts (io 4 its id, io 6 and 7 its length's high and low byte), 0 stop
+         "chan_delay1", "chan_ioreadval 0", "chan_bltz .voice_wait", "chan_beqz .voice_stop",
+         "chan_freelayer 0",
+         "chan_ioreadval 4", "chan_writeseq 0, .voice_instrument, 1",
+         "chan_ioreadval 6", "chan_writeseq 0x80, .voice_note, 1",
+         "chan_ioreadval 7", "chan_writeseq 0, .voice_note, 2",
+         ".voice_instrument:", "chan_setinstr 0", "chan_setlayer 0, .voice_note", "chan_jump .voice_wait",
+         ".voice_stop:", "chan_freelayer 0", "chan_jump .voice_wait",
+         ".voice_note:", "layer_note1 39, 0x100, 127", "layer_end"]  # its length two bytes, written as it starts
+    open(os.path.join(work, "voices.s"), "w").write("\n".join(s) + "\n")
+    pre = subprocess.run(["mips-linux-gnu-cpp", "-P", "-undef", "-DVERSION_US", "-I",
+                          os.path.join(HERE, "..", "include"), os.path.join(work, "voices.s")],
+                         capture_output=True, text=True, check=True).stdout
+    subprocess.run(["mips-linux-gnu-as", "-I", work, "-o", os.path.join(work, "voices.o"), "-"], input=pre,
+                   text=True, check=True)
+    subprocess.run(["mips-linux-gnu-objcopy", "-O", "binary", "-j", ".rodata", os.path.join(work, "voices.o"),
+                    os.path.join(work, "voices.bin")], check=True)
+    seq = open(os.path.join(work, "voices.bin"), "rb").read()
+    if seq[:len(player)] != player:
+        sys.exit("the voices' sound player doesn't start with vanilla's")
+    room = int(re.search(r"#define N64_VOICE_SCRIPT_ROOM (\w+)",
+                         open(os.path.join(HERE, "..", "src", "characters.h")).read()).group(1), 0)
+    if -(-len(seq) // 16) * 16 - -(-len(player) // 16) * 16 > room:
+        sys.exit(f"the voices' channel takes {len(seq) - len(player)} bytes, more than N64_VOICE_SCRIPT_ROOM's {room}")
+    out = bytearray(raw) + bytes(-len(raw) % 16)
+    struct.pack_into(">II", out, 4, len(out), len(seq))
+    out += seq
+    open(seqs_out, "wb").write(bytes(out))
+    return len(player)
 
 
 def cmd_ids(path):
@@ -78,7 +245,7 @@ def cmd_convert(path, pack, cid, outdir, vertex_buffer):
                      "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"geo_commands.h\"\n"
                      "#include \"make_const_nonconst.h\"\n#include \"game/mario_misc.h\"\n"
                      "#include \"game/rendering_graph_node.h\"\n" + lua +
-                     "#include \"model.rdp.inc.c\"\n#include \"geo.inc.c\"\n")
+                     "#include \"model.rdp.inc.c\"\n#include \"geo.inc.c\"\n#include \"voice.inc.c\"\n")
 
 
 def cmd_provide(obj, base, out):
@@ -118,7 +285,7 @@ def cmd_block(a_bin, b_bin, a_ld, a_syms, out_blk, out_json):
     json.dump({"size": len(a), "relocs": relocs, "imports": imports, "symbols": syms}, open(out_json, "w"))
 
 
-def cmd_pack(builtin, path, pack, build, out_bin, out_c):
+def cmd_pack(builtin, path, pack, build, out_bin, out_c, seqs, seqs_out):
     import dynos_to_c
     entries = []
     for c in manifest(builtin):
@@ -127,7 +294,8 @@ def cmd_pack(builtin, path, pack, build, out_bin, out_c):
         geos = [c["model"]] + [c["caps"][k] for k in ("normal", "metal", "wing", "metalWing")]
         entries.append((c, char_id(c), f"CT_N64_PACK + {i}", c["base"], geos, [None, None], c["palette"]))
     imports = {}
-    blob, rows, lua, icons = bytearray(), [], {}, []
+    blob, rows, lua, icons, voices = bytearray(), [], {}, [], []
+    ids, names, _ = voice_ids()
     for c, cid, character, base, geos, cap_enemy, palette in entries:
         info = json.load(open(os.path.join(build, cid, "character.json")))
         report = os.path.join(build, cid, "report.json")
@@ -156,11 +324,25 @@ def cmd_pack(builtin, path, pack, build, out_bin, out_c):
             icon = f"n64_icon_{len(icons)}"
             icons.append(f"ALIGNED8 static const u8 {icon}[] = {{ " +
                           ", ".join(f"0x{b:02X}" for b in dynos_to_c.encode(0, 2, px)) + " };\n")
+        voice = os.path.join(build, cid, "voice.json")
+        kinds = 0
+        if os.path.exists(voice):  # its ADPCM after every block (its place filled in below)
+            v = json.load(open(voice))
+            kinds = sum(1 << names.index(k) for k in v["kinds"])
+            voices.append((len(rows), open(os.path.join(build, cid, "voice.bin"), "rb").read()))
         rows.append(f'    {{ "{c["name"]}", {character}, {base}, 0x{offset:X}, 0x{len(data):X}, {len(info["relocs"])}, '
                     f'{len(info["imports"])}, {{ {", ".join(sym(g) for g in geos)} }}, '
                     f'{{ {", ".join(sym(g) for g in cap_enemy)} }}, {sym("n64_color_sites", True)}, {bool(palette):d}, '
-                    f'{pal}, {icon} }},\n')
+                    f'{pal}, {icon}, {sym("n64_voice_bank", True)}, @VOICE{len(rows)}@, 0x{kinds:X}ull }},\n')
+    voice_rom = {}
+    for row, data in voices:
+        voice_rom[row] = len(blob)
+        blob += data
+    rows = [r.replace(f"@VOICE{i}@", f"0x{voice_rom.get(i, 0):X}") for i, r in enumerate(rows)]
     open(out_bin, "wb").write(bytes(blob))
+    script = voice_sequence(seqs, seqs_out, os.path.join(build, "voices")) if voices else 0
+    if not voices:
+        open(seqs_out, "wb").write(open(seqs, "rb").read())
     stubs = "".join(
         f"__attribute__((weak)) Gfx *{f}(s32 callContext, struct GraphNode *node, UNUSED void *context) {{\n" +
         ("    if (callContext == GEO_CONTEXT_RENDER) { ((struct GraphNodeSwitchCase *) node)->selectedCase = 0; }\n"
@@ -178,12 +360,17 @@ def cmd_pack(builtin, path, pack, build, out_bin, out_c):
         f"\nvoid *const gN64CharacterImports[] = {{\n" + "".join(f"    n64_import_{i},\n" for i in imports.values()) +
         "};\n\n"
         f"const struct N64CharacterAsset gN64CharacterAssets[] = {{\n" + "".join(rows) + "};\n"
-        f"const u32 gN64CharacterAssetCount = {len(rows)};\n")
+        f"const u32 gN64CharacterAssetCount = {len(rows)};\n\n"
+        "/* A pack character's voices: each CharacterSound's sound id on their channel (n64/tools/characters.py), and\n"
+        " * the channel's script, its offset in the sound player sequence (0 for none). */\n"
+        "const u8 gN64VoiceIds[CHAR_SOUND_MAX] = { " + ", ".join(str(ids[n]) for n in names) + " };\n"
+        f"const u16 gN64VoiceScript = 0x{script:X};\n")
 
 
 if __name__ == "__main__":
-    commands = {"ids": cmd_ids, "header": cmd_header, "convert": cmd_convert, "provide": cmd_provide,
-                "block": cmd_block, "pack": cmd_pack}
+    commands = {"ids": cmd_ids, "voices": cmd_voices, "clips": cmd_clips, "header": cmd_header,
+                "convert": cmd_convert, "voice": cmd_voice, "provide": cmd_provide, "block": cmd_block,
+                "pack": cmd_pack}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](*sys.argv[2:])

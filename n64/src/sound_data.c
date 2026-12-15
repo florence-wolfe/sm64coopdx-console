@@ -8,8 +8,8 @@ unsigned char gSoundDataRaw[] = {
 #include "sound/sound_data.tbl.inc.c"
 };
 
-unsigned char gMusicData[] = {
-#include "sound/sequences.bin.inc.c"
+unsigned char gMusicData[] = { /* with a pack's voices' channel in the sound player (n64/tools/characters.py) */
+#include "n64gen/sequences.bin.inc.c"
 };
 
 unsigned char gBankSetsData[] = {

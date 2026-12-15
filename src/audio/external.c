@@ -20,6 +20,9 @@
 #include "pc/lua/smlua_hooks.h"
 #include "pc/dialog_table.h"
 #include "dialog_ids.h"
+#ifdef TARGET_N64
+#include "n64/src/characters.h"
+#endif
 
 #if defined(VERSION_EU) || defined(VERSION_SH)
 #define EU_FLOAT(x) x##f
@@ -1515,6 +1518,18 @@ static void update_game_sound(void) {
     if (gSequencePlayers[SEQ_PLAYER_SFX].channels[0] == &gSequenceChannelNone) {
         return;
     }
+#ifdef TARGET_N64
+    // A pack's characters' voices' channel, SOUND_BANK_LUIGI_VOICE's (vanilla's sound player has none for the
+    // bank): its script, which the pack's build added after vanilla's sound player (n64/tools/characters.py),
+    // started once the sound player is.
+    void sequence_player_init_channels(struct SequencePlayer *seqPlayer, u16 channelBits); // src/audio/seqplayer.c
+    void sequence_channel_enable(struct SequencePlayer *seqPlayer, u8 channelIndex, void *script);
+    struct SequencePlayer *sfx = &gSequencePlayers[SEQ_PLAYER_SFX];
+    if (gN64VoiceScript != 0 && !IS_SEQUENCE_CHANNEL_VALID(sfx->channels[SOUND_BANK_LUIGI_VOICE])) {
+        sequence_player_init_channels(sfx, 1 << SOUND_BANK_LUIGI_VOICE);
+        sequence_channel_enable(sfx, SOUND_BANK_LUIGI_VOICE, sfx->seqData + gN64VoiceScript);
+    }
+#endif
 
     for (bank = 0; bank < SOUND_BANK_COUNT; bank++) {
         select_current_sounds(bank);
@@ -1538,6 +1553,25 @@ static void update_game_sound(void) {
                     sSoundBanks[bank][soundIndex].soundBits++;
                     sSoundBanks[bank][soundIndex].soundStatus = SOUND_STATUS_PLAYING;
 
+#ifdef TARGET_N64
+                    // A voice on the voices' channel: its instruments are the bank of the character whose Mario
+                    // it's at, in the bank table's slot past the ROM's banks (src/audio/load.c), and its note as
+                    // long as its clip (the channel's script writes it in, n64/tools/characters.py); one with none
+                    // (no voices: coopdx's Luigi's) finds no instrument, and nothing plays.
+                    if (bank == SOUND_BANK_LUIGI_VOICE) {
+                        const struct N64VoiceBank *voice = n64_character_voice(sSoundBanks[bank][soundIndex].x);
+                        struct SequenceChannel *channel = gSequencePlayers[SEQ_PLAYER_SFX].channels[channelIndex];
+                        struct CtlEntry *slot = &gCtlEntries[gAlCtlHeader->seqCount];
+                        u16 ticks = voice != NULL && soundId < voice->instrumentCount ? voice->ticks[soundId] : 2;
+                        slot->numInstruments = voice != NULL ? voice->instrumentCount : 0;
+                        slot->instruments = voice != NULL ? voice->instruments : NULL;
+                        slot->numDrums = 0;
+                        gBankLoadStatus[gAlCtlHeader->seqCount] = SOUND_LOAD_STATUS_COMPLETE;
+                        channel->bankId = gAlCtlHeader->seqCount;
+                        channel->soundScriptIO[6] = (s8) (ticks >> 8);
+                        channel->soundScriptIO[7] = (s8) (ticks & 0xFF);
+                    }
+#endif
                     // Begin playing the sound
                     gSequencePlayers[SEQ_PLAYER_SFX].channels[channelIndex]->soundScriptIO[4] = soundId;
                     gSequencePlayers[SEQ_PLAYER_SFX].channels[channelIndex]->soundScriptIO[0] = 1;

@@ -9,7 +9,10 @@
  * is wanted for another; then it's let go, its models forgotten (objects asking for them get the error model),
  * and its memory reused once the RSP and RDP have drawn the frames sent (waited for, which a character's load
  * costs anyway), so a player switching characters goes from one to the other. A character that doesn't fit
- * while the others are in use is drawn as Mario until something's let go. */
+ * while the others are in use is drawn as Mario until something's let go.
+ *
+ * A pack character's voices are a bank in its block, its samples' ADPCM in the ROM after the blocks: they play
+ * on their own channel (src/audio/external.c), and a character is used while one of them sounds. */
 #include <ultra64.h>
 #include <stdio.h>
 #include "sm64.h"
@@ -22,9 +25,12 @@
 #include "game/memory.h"
 #include "game/object_list_processor.h"
 #include "game/mario_misc.h"
+#include "game/level_update.h"
 #include "data/dynos.c.h"
 #include "behavior_data.h"
 #include "pc/network/network_player.h"
+#include "audio/internal.h"
+#include "audio/load.h"
 
 extern u8 _n64_charactersSegmentRomStart[];
 extern Gfx mario_cap_seg3_dl_03022F48[];
@@ -74,6 +80,12 @@ void n64_characters_init(void) {
             c->capWingModelId = N64_PACK_MODEL_ID(k, 3);
             c->capMetalWingModelId = N64_PACK_MODEL_ID(k, 4);
             if (a->icon != NULL) { c->hudHeadTexture.texture = a->icon; }
+            for (s32 k = 0; k < CHAR_SOUND_MAX; k++) { /* its voices on their channel, as loud and urgent as Mario's */
+                if (!(a->voices >> k & 1)) { continue; }
+                c->sounds[k] = (gCharacters[CT_MARIO].sounds[k] & ~(SOUNDARGS_MASK_BANK | SOUNDARGS_MASK_SOUNDID))
+                               | (SOUND_BANK_LUIGI_VOICE << SOUNDARGS_SHIFT_BANK)
+                               | (gN64VoiceIds[k] << SOUNDARGS_SHIFT_SOUNDID);
+            }
         }
         set_cap_enemy(a->character, a, NULL);
     }
@@ -97,6 +109,18 @@ static void rom_read(u8 *dst, u32 rom, u32 size) {
  * model each frame, network_player_update_model, so the one switching away from it no longer uses it), or an object
  * but a player's Mario is drawn with one of its models (a cap in a box, on the ground): its graph nodes are in the
  * block. */
+static bool in_block(struct Loaded *l, const void *p) {
+    return (const u8 *) p >= l->start && (const u8 *) p < l->end;
+}
+
+/* Whether a voice of the block's sounds: a note playing one of its samples (or releasing it). */
+static bool voice_sounding(struct Loaded *l) {
+    for (s32 i = 0; l->asset->voices != 0 && gNotes != NULL && i < gMaxSimultaneousNotes; i++) {
+        if (gNotes[i].enabled && in_block(l, gNotes[i].sound)) { return true; }
+    }
+    return false;
+}
+
 static bool block_used(struct Loaded *l) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if ((i == 0 || gNetworkPlayers[i].connected) && gNetworkPlayers[i].overrideModelIndex == l->asset->character) {
@@ -110,13 +134,17 @@ static bool block_used(struct Loaded *l) {
             return true;
         }
     }
-    return false;
+    return voice_sounding(l);
 }
 
 static void let_go(struct Loaded *l) {
     void n64_bodies_forget(void); /* src/game/rendering_graph_node.c: the Marios drawn again, from last frame's lists */
     n64_models_forget(l->start, l->end);
     n64_bodies_forget();
+    /* a voice of its started on the voices' channel and not yet sounding finds no instrument (src/audio/external.c) */
+    if (gCtlEntries != NULL && in_block(l, gCtlEntries[gAlCtlHeader->seqCount].instruments)) {
+        gCtlEntries[gAlCtlHeader->seqCount].numInstruments = 0;
+    }
     set_cap_enemy(l->asset->character, l->asset, NULL);
     sLoadedOf[l->asset->character] = NULL;
     l->letGo = sFrame;
@@ -197,7 +225,13 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     for (u32 i = 0; i < a->imports; i++) {
         *(u32 *) (gap + imports[2 * i]) = (u32) gN64CharacterImports[imports[2 * i + 1] >> 16];
     }
-    osWritebackDCache(gap, a->size); /* for the RSP, which reads the memory */
+    if (a->voices != 0) { /* its voices' samples, in the ROM after the blocks */
+        struct N64VoiceBank *v = (struct N64VoiceBank *) (gap + a->voiceBank);
+        for (u32 i = 0; i < v->sampleCount; i++) {
+            v->samples[i]->sampleAddr += (u32) _n64_charactersSegmentRomStart + a->voiceRom;
+        }
+    }
+    osWritebackDCache(gap, a->size); /* for the RSP, which reads the memory (display lists, the voices' codebooks) */
 
     /* its graph nodes, after its data, where its tables were */
     struct DynamicPool nodes = { 0 };
@@ -234,6 +268,25 @@ const u32 *n64_character_color_sites(const void *node) {
         }
     }
     return NULL;
+}
+
+const struct N64VoiceBank *n64_character_voice(const f32 *pos) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct MarioState *m = &gMarioStates[i];
+        if (m->marioObj == NULL || m->marioObj->header.gfx.cameraToObject != pos || m->character == NULL) { continue; }
+        struct Loaded *l = m->character->type < CT_MAX ? sLoadedOf[m->character->type] : NULL;
+        return (l != NULL && l->asset->voices != 0) ? (const struct N64VoiceBank *) (l->start + l->asset->voiceBank)
+                                                      : NULL;
+    }
+    return NULL;
+}
+
+bool n64_character_voice_sounding(u8 character) {
+    return character < CT_MAX && sLoadedOf[character] != NULL && voice_sounding(sLoadedOf[character]);
+}
+
+bool n64_character_memory(const void *p) {
+    return (const u8 *) p >= POOL_START && (const u8 *) p < POOL_END;
 }
 
 u8 n64_character_use(u8 index) {

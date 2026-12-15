@@ -1949,7 +1949,13 @@ void audio_init() {
     patch_seq_file(gAlCtlHeader, gSoundDataADSR, D_SH_80315EF8);
     patch_seq_file(gAlTbl, gSoundDataRaw, D_SH_80315EFC);
     seqCount = gAlCtlHeader->seqCount;
+#ifdef TARGET_N64
+    // and one past them: the bank of the pack character whose voice the voices' channel plays (src/audio/external.c)
+    gCtlEntries = sound_alloc_uninitialized(&gAudioInitPool, (seqCount + 1) * sizeof(struct CtlEntry));
+    gCtlEntries[seqCount].numInstruments = gCtlEntries[seqCount].numDrums = 0;
+#else
     gCtlEntries = sound_alloc_uninitialized(&gAudioInitPool, seqCount * sizeof(struct CtlEntry));
+#endif
     for (i = 0; i < seqCount; i++) {
         gCtlEntries[i].bankId1 = (u8) ((gAlCtlHeader->seqArray[i].ctl.as_s16.bankAndFf >> 8) & 0xff);
         gCtlEntries[i].bankId2 = (u8) (gAlCtlHeader->seqArray[i].ctl.as_s16.bankAndFf & 0xff);

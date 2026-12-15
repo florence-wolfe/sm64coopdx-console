@@ -5,6 +5,20 @@
 
 #include <PR/ultratypes.h>
 
+struct Instrument;
+struct AudioBankSample;
+
+/* A pack character's voices, in its block (n64/tools/characters.py voice): an instrument for each sound id of the
+ * voices' channel (gN64VoiceIds), NULL for those it hasn't, and its note's length (its clip's, in the sound player's
+ * ticks); its samples, each sample's address its place among its voices' ADPCM (N64CharacterAsset.voiceRom), made
+ * the ROM's as it's loaded. */
+struct N64VoiceBank {
+    u8 instrumentCount, sampleCount;
+    struct Instrument **instruments;
+    struct AudioBankSample **samples;
+    u16 *ticks;
+};
+
 /* A character's block in the characters' ROM segment (n64/tools/characters.py, n64/sm64.ld): its data, linked
  * at 0, then its relocations (each the offset of a pointer into the data, which its place is added to) and
  * imports (each the offset of a pointer to the game's symbol gN64CharacterImports[index], and the index). */
@@ -23,11 +37,19 @@ struct N64CharacterAsset {
     u8 hasPalette;
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
     const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's */
+    u32 voiceBank;    /* a pack character's voices (struct N64VoiceBank), an offset in its data (with voices) */
+    u32 voiceRom;     /* their ADPCM's place in the characters' ROM segment */
+    u64 voices;       /* the CharacterSounds it has voices for, a bit each (the others are its base's) */
 };
 
 extern const struct N64CharacterAsset gN64CharacterAssets[];
 extern const u32 gN64CharacterAssetCount;
 extern void *const gN64CharacterImports[];
+extern const u8 gN64VoiceIds[];   /* each CharacterSound's sound id on the voices' channel */
+extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in the sound player sequence; 0: none */
+/* The persistent sequence memory the voices' channel adds to the sound player's (src/audio/heap.c): its script's
+ * bytes, aligned (n64/tools/characters.py checks they fit). */
+#define N64_VOICE_SCRIPT_ROOM 0x40
 
 /* A pack character's model ids: its body's and its caps', where no other model's are (n64/src/models.c gives
  * the level's from 256 up and the session's from 9999 down). */
@@ -43,5 +65,12 @@ u8 n64_character_use(u8 index);
 void n64_characters_update(void);
 /* The player colors table of the character whose graph node this is (one of its models'), or NULL. */
 const u32 *n64_character_color_sites(const void *node);
+/* On the sound thread, as a voice on the voices' channel starts (src/audio/external.c): the voices of the character
+ * whose Mario the sound is at (its position), or NULL. */
+const struct N64VoiceBank *n64_character_voice(const f32 *pos);
+/* Whether a voice of the character's sounds (a note plays one of its samples). */
+bool n64_character_voice_sounding(u8 character);
+/* Whether p is in the character pool (a loaded character's voices' instruments, src/audio/seqplayer.c). */
+bool n64_character_memory(const void *p);
 
 #endif
