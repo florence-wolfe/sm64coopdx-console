@@ -1556,13 +1556,14 @@ static void update_game_sound(void) {
 #ifdef TARGET_N64
                     // A voice on the voices' channel: its instruments are the bank of the character whose Mario
                     // it's at, in the bank table's slot past the ROM's banks (src/audio/load.c), and its note as
-                    // long as its clip (the channel's script writes it in, n64/tools/characters.py); one with none
-                    // (no voices: coopdx's Luigi's) finds no instrument, and nothing plays.
+                    // long and loud as its own (the channel's script writes them in, n64/tools/characters.py); one
+                    // with none (its character not loaded) finds no instrument, and nothing plays.
                     if (bank == SOUND_BANK_LUIGI_VOICE) {
                         const struct N64VoiceBank *voice = n64_character_voice(sSoundBanks[bank][soundIndex].x);
                         struct SequenceChannel *channel = gSequencePlayers[SEQ_PLAYER_SFX].channels[channelIndex];
                         struct CtlEntry *slot = &gCtlEntries[gAlCtlHeader->seqCount];
-                        u16 ticks = voice != NULL && soundId < voice->instrumentCount ? voice->ticks[soundId] : 2;
+                        bool has = voice != NULL && soundId < voice->instrumentCount;
+                        u16 ticks = has ? voice->ticks[soundId] : 2;
                         slot->numInstruments = voice != NULL ? voice->instrumentCount : 0;
                         slot->instruments = voice != NULL ? voice->instruments : NULL;
                         slot->numDrums = 0;
@@ -1570,6 +1571,7 @@ static void update_game_sound(void) {
                         channel->bankId = gAlCtlHeader->seqCount;
                         channel->soundScriptIO[6] = (s8) (ticks >> 8);
                         channel->soundScriptIO[7] = (s8) (ticks & 0xFF);
+                        channel->soundScriptIO[1] = has ? (s8) voice->velocities[soundId] : 0;
                     }
 #endif
                     // Begin playing the sound

@@ -409,16 +409,27 @@ $(CHAR_DIR)/%/model.rdp.inc.c: $(CHAR_DIR)/%/model.inc.c $(TOOLS_DIR)/rdp_models
 # Its voices: the pack's clips, which n64/tools/characters.py voices decodes into DIR/voices/*.aiff on the
 # computer (with ffmpeg, which the container hasn't), each given a codebook and encoded as the game's samples are
 # (tabledesign, vadpcm_enc), and each character's made a bank of the sound engine's in its block.
-VOICE_CLIPS := $(if $(N64_CHARACTERS),$(shell $(CHARACTERS_PY) clips $(N64_CHARACTERS) $(N64_CHARACTER_PACK)))
+VOICE_CLIPS := $(if $(N64_CHARACTERS),$(shell $(CHARACTERS_PY) clips $(N64_CHARACTERS) $(N64_CHARACTER_PACK)/sound .ogg))
 VOICE_DIR   := $(BUILD_DIR)/voices
 VOICE_AIFCS := $(VOICE_CLIPS:%=$(VOICE_DIR)/%.aifc)
-DUMMY != mkdir -p $(VOICE_DIR)
+# coopdx's other four's, from its own samples (sound/samples/*/*.aiff), as its sound player plays them
+VOICE_COOPDX_CLIPS := $(shell $(CHARACTERS_PY) clips $(N64)/characters/coopdx.json sound/samples .aiff)
+VOICE_COOPDX_AIFCS := $(VOICE_COOPDX_CLIPS:%=$(VOICE_DIR)/coopdx/%.aifc)
+DUMMY != mkdir -p $(VOICE_DIR) $(sort $(dir $(VOICE_COOPDX_AIFCS)))
 $(N64_CHARACTER_PACK)/voices/%.aiff:
 	$(error $@ is missing: decode the pack's voices on the computer, n64/tools/characters.py voices $(N64_CHARACTERS) $(N64_CHARACTER_PACK) (it needs ffmpeg))
 $(VOICE_DIR)/%.table: $(N64_CHARACTER_PACK)/voices/%.aiff
 	$(V)$(TOOLS_DIR)/tabledesign -s 1 $< > $@
 $(VOICE_DIR)/%.aifc: $(VOICE_DIR)/%.table $(N64_CHARACTER_PACK)/voices/%.aiff
 	$(V)$(TOOLS_DIR)/vadpcm_enc -c $^ $@
+$(VOICE_DIR)/coopdx/%.table: sound/samples/%.aiff
+	$(V)$(TOOLS_DIR)/tabledesign -s 1 $< > $@
+$(VOICE_DIR)/coopdx/%.aifc: $(VOICE_DIR)/coopdx/%.table sound/samples/%.aiff
+	$(V)$(TOOLS_DIR)/vadpcm_enc -c $^ $@
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/voice.inc.c): $(CHAR_DIR)/%/voice.inc.c: $(N64)/characters/coopdx.json \
+        $(TOOLS_DIR)/characters.py src/game/characters.c $(wildcard include/*_sounds.h include/seq_*.inc) \
+        sound/sequences.json $(VOICE_COOPDX_AIFCS)
+	$(V)$(CHARACTERS_PY) voice $(N64)/characters/coopdx.json $* $(VOICE_DIR)/coopdx $(CHAR_DIR)
 $(CHAR_PACK:%=$(CHAR_DIR)/%/voice.inc.c): $(CHAR_DIR)/%/voice.inc.c: $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
                                           $(VOICE_AIFCS)
 	$(V)$(CHARACTERS_PY) voice $(N64_CHARACTERS) $* $(VOICE_DIR) $(CHAR_DIR)
@@ -437,7 +448,10 @@ $(CHAR_BUILTIN:%=$(CHAR_DIR)/%/models.o): $(CHAR_DIR)/%/models.o: $(N64)/charact
 $(CHAR_BUILTIN:%=$(CHAR_DIR)/%/geo.o): $(CHAR_DIR)/%/geo.o: $(N64)/characters/%_geo.c
 	$(call print,Compiling:,$<,$@)
 	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
-$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/models.o $(CHAR_DIR)/%/geo.o
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/voice.o): $(CHAR_DIR)/%/voice.o: $(CHAR_DIR)/%/voice.inc.c $(CFLAGS_STAMP)
+	$(V)$(CC) -c $(GAME_CFLAGS) -x c -o $@ $<
+$(CHAR_BUILTIN:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/models.o $(CHAR_DIR)/%/geo.o \
+                                             $(CHAR_DIR)/%/voice.o
 	$(V)$(LD) -r -o $@ $^
 
 $(CHAR_DIR)/%/provide-a.ld: $(CHAR_DIR)/%/character.o $(TOOLS_DIR)/characters.py

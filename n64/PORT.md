@@ -73,7 +73,7 @@ the exception handler faulted on its own store in a loop (TLB miss on store, a z
 docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10
 ```
 
-makes `build/n64/sm64coopdx.us.z64` (8.1 MB; it needs an Expansion Pak), with sound. Options:
+makes `build/n64/sm64coopdx.us.z64` (10.9 MB; it needs an Expansion Pak), with sound. Options:
 `N64_AUDIO=0` for none, `N64_AUTOPLAY=1` for a test build whose controller 1 plays a script (`n64/src/autoplay.c`):
 the intro, into the castle, Mario walked into each of its first area's 16 doors (each logged: opened, the
 dialog of a locked one, or not reached; two aren't), each course, then Bowser's courses and fights, the cap
@@ -510,20 +510,27 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
   so the vanish cap fades every part (`src/game/mario_misc.c`). Their Lua geo functions are a switch's case 0
   until the game has them in C (weak, `character_table.c`); their movesets aren't in.
-  Their voices (Extra Characters PLUS: 509 clips, 3.6 MB of the ROM) are each clip given a codebook and encoded as
-  the game's samples are (`tabledesign`, `vadpcm_enc`), and each character's made a bank of the sound engine's in
-  its block (`voice.inc.c`: an instrument for each sound id, the samples' codebooks; about 8 KB), their ADPCM in
-  the ROM after the blocks. They play on `SOUND_BANK_LUIGI_VOICE`'s channel, which vanilla's sound player hasn't:
-  the pack's build adds one to a copy of it, after its end, where none of its offsets moves (`n64gen/sequences.bin`),
-  and the game starts it (`src/audio/external.c`). Its script is 46 bytes for every voice: as a voice starts, the
-  channel gets the bank of the character whose Mario it's at (in the bank table's slot past the ROM's banks, and
-  `get_instrument` takes instruments in the character pool), and the voice's id and its clip's length, which the
-  script writes into its own commands (`chan_writeseq`). The persistent sequences' memory, which vanilla's sound
-  player and its three jingles fill but for 16 bytes, is 64 bytes bigger in a build with voices (`src/audio/heap.c`):
-  checked in the `characters` and `credits` tests. A character is used while a note plays one of its samples. Each
-  CharacterSound is a sound id, the three the game plays as one of the next few (yah-wah-hoo, panting,
-  yahoo-waha-yippee) as many, each a clip of the voice's in turn; those a character hasn't are its base's (coopdx's
-  other four still have none on the console: their banks aren't in vanilla's sound data).
+  Voices: vanilla's sound player, the console's (its sound data is vanilla's), has no channel for coopdx's
+  characters' voice banks, so coopdx's other four had none on the console; they and a pack's characters now have
+  theirs, each character's a bank of the sound engine's in its block (`voice.inc.c`: an instrument for each sound
+  id, the samples' codebooks; about 8 KB), their ADPCM in the ROM after the blocks (each character's once:
+  Waluigi's are Luigi's). A pack's clips are decoded on the computer (above) and coopdx's are its own samples
+  (`sound/samples/sfx_custom_*`, Wario's 44.1 kHz as coopdx has them): each is given a codebook and encoded as the
+  game's samples are (`tabledesign`, `vadpcm_enc`). coopdx's are as its sound player plays them on PC
+  (`n64/tools/characters.py coopdx_voices`: each sound id's script, `include/seq_*.inc`, and its bank's instrument):
+  its first note's sample, pitch (snoring, panting and coughing are lower) and velocity, the panting's and
+  coughing's repeats and slides one note, and the punches' swing (vanilla's bank 0) not played. Extra Characters
+  PLUS: 509 clips, 3.6 MB; coopdx's: 2.5 MB, in every build. They play on `SOUND_BANK_LUIGI_VOICE`'s channel: the
+  build adds one to a copy of the sound player, after its end, where none of its offsets moves
+  (`n64gen/sequences.bin`), and the game starts it (`src/audio/external.c`). Its script is 51 bytes for every
+  voice: as a voice starts, the channel gets the bank of the character whose Mario it's at (in the bank table's
+  slot past the ROM's banks, and `get_instrument` takes instruments in the character pool), and the voice's id,
+  length and velocity, which the script writes into its own commands (`chan_writeseq`). The persistent sequences'
+  memory, which vanilla's sound player and its three jingles fill but for 16 bytes, is 64 bytes bigger in a build
+  with voices (`src/audio/heap.c`): checked in the `characters` and `credits` tests. A character is used while a
+  note plays one of its samples. Each CharacterSound is a sound id, the three the game plays as one of the next few
+  (yah-wah-hoo, panting, yahoo-waha-yippee) as many, each a clip of the voice's in turn; those a pack character
+  hasn't are its base's.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

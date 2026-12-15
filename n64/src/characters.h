@@ -8,15 +8,16 @@
 struct Instrument;
 struct AudioBankSample;
 
-/* A pack character's voices, in its block (n64/tools/characters.py voice): an instrument for each sound id of the
- * voices' channel (gN64VoiceIds), NULL for those it hasn't, and its note's length (its clip's, in the sound player's
- * ticks); its samples, each sample's address its place among its voices' ADPCM (N64CharacterAsset.voiceRom), made
+/* A character's voices, in its block (n64/tools/characters.py voice): an instrument for each sound id of the voices'
+ * channel (gN64VoiceIds), NULL for those it hasn't, and its note's length (its clip's, in the sound player's ticks)
+ * and velocity; its samples, each sample's address its place among its voices' ADPCM (N64CharacterAsset.voiceRom), made
  * the ROM's as it's loaded. */
 struct N64VoiceBank {
     u8 instrumentCount, sampleCount;
     struct Instrument **instruments;
     struct AudioBankSample **samples;
     u16 *ticks;
+    u8 *velocities;
 };
 
 /* A character's block in the characters' ROM segment (n64/tools/characters.py, n64/sm64.ld): its data, linked
@@ -37,9 +38,9 @@ struct N64CharacterAsset {
     u8 hasPalette;
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
     const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's */
-    u32 voiceBank;    /* a pack character's voices (struct N64VoiceBank), an offset in its data (with voices) */
+    u32 voiceBank;    /* its voices (struct N64VoiceBank), an offset in its data (with voices) */
     u32 voiceRom;     /* their ADPCM's place in the characters' ROM segment */
-    u64 voices;       /* the CharacterSounds it has voices for, a bit each (the others are its base's) */
+    u64 voices;       /* the CharacterSounds it has voices for, a bit each (the others are its base's, or its own) */
 };
 
 extern const struct N64CharacterAsset gN64CharacterAssets[];

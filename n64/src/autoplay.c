@@ -798,7 +798,8 @@ static bool sound_player_persistent(u32 *count) {
  * character in turn, loaded into the character pool as a player picking it would have it (n64/src/characters.c):
  * each one's CHARACTER_FRAMES, Mario standing, turned to the camera (a pack's in its own palette); then running a
  * circle; then in his metal cap; then his vanish cap, standing; then up close, the palette editor's camera on him.
- * A pack character with voices says "yahoo" standing, which must sound from its own (n64/src/characters.c).
+ * Each character with voices of its own (all but Mario) says "yahoo" standing, which must sound from them
+ * (n64/src/characters.c).
  * A switch must show the character picked in the frame it's picked or the next (not Mario's model while the
  * one before is let go). Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
  * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running, metal, vanish and
@@ -855,7 +856,7 @@ static void characters_steps(OSContPad *pad, u32 t) {
         if (k == CT_MAX && at == 0) {
             check(sLoaded == CT_MAX, "every character loaded", sLoaded);
             check(sSwitchFrames <= 1, "a switch shows the character picked at once", sSwitchFrames);
-            check(sVoiced == sVoices, "each pack character's voice sounds from its own", sVoiced);
+            check(sVoiced == sVoices && sVoices > 0, "each character's voice sounds from its own", sVoiced);
             u32 sequences;
             bool persistent = sound_player_persistent(&sequences);
             check(persistent && sequences == 4, "the sound player and its jingles in their memory", sequences);

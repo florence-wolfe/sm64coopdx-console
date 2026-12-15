@@ -1,17 +1,17 @@
 {
- "about": "coopdx's own characters but Mario, which the console loads into its character pool as players pick them (n64/tools/characters.py): each one's body and caps' geo layouts (body, cap, metal cap, wing cap, metal wing cap) and the cap's display lists enemies wear",
+ "about": "coopdx's own characters but Mario, which the console loads into its character pool as players pick them (n64/tools/characters.py): each one's body and caps' geo layouts (body, cap, metal cap, wing cap, metal wing cap), the cap's display lists enemies wear and its voices (coopdx's sound sources', n64/tools/characters.py coopdx_voices)",
  "characters": [
   {"name": "Luigi", "id": "luigi", "character": "CT_LUIGI", "base": "CT_LUIGI",
    "geos": ["luigi_geo", "luigis_cap_geo", "luigis_metal_cap_geo", "luigis_wing_cap_geo", "luigis_winged_metal_cap_geo"],
-   "capEnemy": ["luigi_cap_seg3_dl_03022F48", "luigi_cap_l_logo_decal"]},
+   "capEnemy": ["luigi_cap_seg3_dl_03022F48", "luigi_cap_l_logo_decal"], "voices": "coopdx"},
   {"name": "Toad", "id": "toad", "character": "CT_TOAD", "base": "CT_TOAD",
    "geos": ["toad_player_geo", "toads_cap_geo", "toads_metal_cap_geo", "toads_wing_cap_geo", "toads_winged_metal_cap_geo"],
-   "capEnemy": ["toad_cap_mesh_layer_1", "toad_cap_mesh_layer_5"]},
+   "capEnemy": ["toad_cap_mesh_layer_1", "toad_cap_mesh_layer_5"], "voices": "coopdx"},
   {"name": "Waluigi", "id": "waluigi", "character": "CT_WALUIGI", "base": "CT_WALUIGI",
    "geos": ["waluigi_geo", "waluigis_cap_geo", "waluigis_metal_cap_geo", "waluigis_wing_cap_geo", "waluigis_winged_metal_cap_geo"],
-   "capEnemy": ["waluigi_cap_seg3_dl_03022F48", "waluigi_cap_r_logo_decal"]},
+   "capEnemy": ["waluigi_cap_seg3_dl_03022F48", "waluigi_cap_r_logo_decal"], "voices": "coopdx"},
   {"name": "Wario", "id": "wario", "character": "CT_WARIO", "base": "CT_WARIO",
    "geos": ["wario_geo", "warios_cap_geo", "warios_metal_cap_geo", "warios_wing_cap_geo", "warios_winged_metal_cap_geo"],
-   "capEnemy": ["wario_cap_seg3_dl_03022F48", "wario_cap_w_logo_decal"]}
+   "capEnemy": ["wario_cap_seg3_dl_03022F48", "wario_cap_w_logo_decal"], "voices": "coopdx"}
  ]
 }

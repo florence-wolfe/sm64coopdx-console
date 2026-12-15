@@ -80,12 +80,14 @@ void n64_characters_init(void) {
             c->capWingModelId = N64_PACK_MODEL_ID(k, 3);
             c->capMetalWingModelId = N64_PACK_MODEL_ID(k, 4);
             if (a->icon != NULL) { c->hudHeadTexture.texture = a->icon; }
-            for (s32 k = 0; k < CHAR_SOUND_MAX; k++) { /* its voices on their channel, as loud and urgent as Mario's */
-                if (!(a->voices >> k & 1)) { continue; }
-                c->sounds[k] = (gCharacters[CT_MARIO].sounds[k] & ~(SOUNDARGS_MASK_BANK | SOUNDARGS_MASK_SOUNDID))
-                               | (SOUND_BANK_LUIGI_VOICE << SOUNDARGS_SHIFT_BANK)
-                               | (gN64VoiceIds[k] << SOUNDARGS_SHIFT_SOUNDID);
-            }
+        }
+        /* its voices on their channel, as urgent as Mario's (coopdx's other four's too: vanilla's sound player, the
+         * console's, has no channel for their banks, src/audio/external.c) */
+        for (s32 k = 0; k < CHAR_SOUND_MAX; k++) {
+            if (!(a->voices >> k & 1)) { continue; }
+            gCharacters[a->character].sounds[k] =
+                (gCharacters[CT_MARIO].sounds[k] & ~(SOUNDARGS_MASK_BANK | SOUNDARGS_MASK_SOUNDID))
+                | (SOUND_BANK_LUIGI_VOICE << SOUNDARGS_SHIFT_BANK) | (gN64VoiceIds[k] << SOUNDARGS_SHIFT_SOUNDID);
         }
         set_cap_enemy(a->character, a, NULL);
     }
