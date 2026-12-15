@@ -869,7 +869,9 @@ Open:
       compiler's flags makes every object again (the build directory's `cflags.txt`): one made with other
       flags than the rest's breaks the game. Tried and left out: the object header's fields that only PC's
       interpolation reads moved after the ones drawing reads (13 data cache lines an object to 9), no gain.
-      The order, searched on older code, now costs logic 0.22 ms a frame against no order at all.
+      The order, searched on older code, then cost logic 0.22 ms a frame against no order at all; searched
+      again on this code (the same thirty frames), the tour against the old order, every sum the same: logic
+      0.34 ms a frame less on average (up to 1.5), drawing 0.53 less (up to 1.3; Bowser's stages 0.1-0.2 more).
 
   The ones after v0.0.1 give the same game by the tour's sums (`n64/src/autoplay.c`'s `state_sum`, one
   player, against v0.0.1's code with the same test code): every frame's (the random seed, the Marios, the
