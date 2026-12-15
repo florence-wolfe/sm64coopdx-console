@@ -153,9 +153,12 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
 it, with its bubble. `N64_AUTOPLAY_DO=characters` (one console, in BOB, `N64_AUTOPLAY_LEVELS=9`, with a pack built in or without) plays as
 every character in turn, each loaded into the character pool as a player picking it would have it: standing turned to
-the camera (a pack's in its own palette), running a circle, then in its metal cap, checking each is the one drawn,
-not Mario's model for one that didn't load; `SHOT_ON='autoplay: characters: shot'` screenshots each, the game held a
-second at each line for it (in Ares a stutter, on purpose).
+the camera (a pack's in its own palette), running a circle, then in its metal cap, its vanish cap, and up close (the
+palette editor's camera), checking each is the one drawn, not Mario's model for one that didn't load, and shows at
+once; `SHOT_ON='autoplay: characters: shot'` screenshots each, the game held 2.5 seconds at each line for it (in Ares
+a stutter, on purpose). Then it pauses, opens the player panel and presses right on its character box every 8
+frames, three times through every character, as a player cycling through them would, checking each is drawn
+before the next press (and that the game doesn't hang).
 `N64_AUTOPLAY_DO=lobby` (one console, `run_ares.sh`) boots into the title screen and
 file select, as a console not built for a test does, and checks that Start and Start start the game on file A
 (the single console tours start in the castle grounds on file 1, as coopdx does after its own menu); then
@@ -473,8 +476,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   pointers into itself; its uses of the game's functions are placeholders that `gN64CharacterImports` fills, so no
   block needs the game's addresses), its body's and caps' geo layouts made into graph nodes right after its data,
   and registered under its characters' model ids. A character is used while a player has it
-  (`network_player_update_model` asks for it every frame) or an object is drawn with one of its models (a cap in a
-  box, on the ground); one that isn't is kept until its room is wanted, then let go, its models forgotten (and the
+  (`network_player_update_model` asks for it as each frame begins, offline too, `src/pc/network/network.c`: the
+  player panel's pick, made while DJUI draws, waits for it, as a character let go then would still be drawn by the
+  frame being made) or an object is drawn with one of its models (a cap in a box, on the ground); one that isn't
+  is kept until its room is wanted, then let go, its models forgotten (and the
   Marios drawn again from last frame's lists, `body_again`), and its memory reused once the RSP and RDP have drawn
   the frames sent (the scheduler's display tasks, waited for up to 100 ms; after that, three frames on), so a player
   switching goes straight from one character to the next. One that doesn't fit while the others are in use is
@@ -486,14 +491,15 @@ near a player would need coopdx's network spawning, so their ids agree between c
   a preset's colors follow the character a player picks; colors the player made stay (`n64/src/djui_panels.c`).
   A pack is built in with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
   directory, with its `actors/*.bin`; under the repository, which the container sees): its manifest lists each
-  character as its Lua gives it to Character Select (name, base, model, caps, first palette), or why it's
-  omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
+  character as its Lua gives it to Character Select (name, base, model, caps, life icon, first palette), or why
+  it's omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
   into the GBI's macros, textures into their formats and TMEM, vertex loads into the RSP's buffer, fast64's skinned
   joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`;
   triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
   depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch
   a Lua function picks for only its first case, which is all the console draws, and what nothing draws left out),
-  makes the blocks and packs them into one ROM segment with the table the game reads them by. Extra Characters
+  makes the blocks and packs them into one ROM segment with the table the game reads them by, and its life icons
+  (16x16, RGBA16, in the table: the HUD's and the player list's head, `hudHeadTexture`). Extra Characters
   PLUS (`n64/characters/extra-characters-plus.json`): all 11, 91-224 KB each, every one drawn standing, running,
   metal, vanish and up close in the `characters` test (Sonic was 399 KB, more than the pool, until his spin ball,
   spin dash, mouths and hands past the first were left out).
@@ -501,7 +507,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
   so the vanish cap fades every part (`src/game/mario_misc.c`). Their Lua geo functions are a switch's case 0
-  until the game has them in C (weak, `character_table.c`); their voices, icons and movesets aren't in.
+  until the game has them in C (weak, `character_table.c`); their voices and movesets aren't in.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

@@ -73,6 +73,7 @@ void n64_characters_init(void) {
             c->capMetalModelId = N64_PACK_MODEL_ID(k, 2);
             c->capWingModelId = N64_PACK_MODEL_ID(k, 3);
             c->capMetalWingModelId = N64_PACK_MODEL_ID(k, 4);
+            if (a->icon != NULL) { c->hudHeadTexture.texture = a->icon; }
         }
         set_cap_enemy(a->character, a, NULL);
     }

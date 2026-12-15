@@ -675,6 +675,14 @@ void network_update(void) {
             network_update_objects();
         }
     }
+#ifdef TARGET_N64
+    // offline, this console's player's character as network_player_update gives it online: each frame, before
+    // it's drawn (a pick in the player panel, made while DJUI draws, is applied here: a character switched from
+    // is let go, and its memory reused once the frames sent are drawn, n64/src/characters.c)
+    else {
+        network_player_update_model(0);
+    }
+#endif
 
     // receive packets
     if (gNetworkSystem != NULL) {

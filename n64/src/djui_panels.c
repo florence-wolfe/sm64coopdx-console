@@ -312,7 +312,9 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
     }
 
     gNetworkPlayers[0].modelIndex = configPlayerModel;
-    network_player_update_model(0);
+    /* not network_player_update_model(0) now, while DJUI draws, at the frame's end: the next frame's network
+     * update applies it (src/pc/network/network.c), before that frame's drawing (the character switched from,
+     * let go, still drawn by this one, n64/src/characters.c) */
 
     if (gNetworkType != NT_NONE) { network_send_player_settings(); }
 }

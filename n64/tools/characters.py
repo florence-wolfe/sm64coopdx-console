@@ -14,13 +14,15 @@
                                                     as a block the game can put anywhere: its data, the places
                                                     of its pointers into itself and of those to the game's
                                                     symbols (imports)
-    characters.py pack BUILTIN MANIFEST BUILD OUT.bin OUT.c
+    characters.py pack BUILTIN MANIFEST PACK BUILD OUT.bin OUT.c
                                                     every character's block in one ROM segment, and the table
-                                                    the game reads it by (OUT.c)
+                                                    the game reads it by (OUT.c), with the pack characters'
+                                                    icons (PACK/textures/ICON.png)
 
 A manifest (n64/characters/*.json) lists a pack's characters as its Lua gives them to Character Select: each
 one's name, the coopdx character it plays as ("base": its sounds and animations), its model and caps (DynOS's
-names, the pack's actors/NAME.bin) and its first palette; "omit": why, for one left out. The built-in one (n64/characters/coopdx.json) lists
+names, the pack's actors/NAME.bin), its life icon (the pack's textures/NAME.png, 16x16) and its first palette;
+"omit": why, for one left out. The built-in one (n64/characters/coopdx.json) lists
 coopdx's own characters but Mario, whose models are C sources of the game's."""
 import json
 import os
@@ -116,7 +118,8 @@ def cmd_block(a_bin, b_bin, a_ld, a_syms, out_blk, out_json):
     json.dump({"size": len(a), "relocs": relocs, "imports": imports, "symbols": syms}, open(out_json, "w"))
 
 
-def cmd_pack(builtin, path, build, out_bin, out_c):
+def cmd_pack(builtin, path, pack, build, out_bin, out_c):
+    import dynos_to_c
     entries = []
     for c in manifest(builtin):
         entries.append((c, c["id"], c["character"], c["base"], c["geos"], c.get("capEnemy", [None, None]), None))
@@ -124,7 +127,7 @@ def cmd_pack(builtin, path, build, out_bin, out_c):
         geos = [c["model"]] + [c["caps"][k] for k in ("normal", "metal", "wing", "metalWing")]
         entries.append((c, char_id(c), f"CT_N64_PACK + {i}", c["base"], geos, [None, None], c["palette"]))
     imports = {}
-    blob, rows, lua = bytearray(), [], {}
+    blob, rows, lua, icons = bytearray(), [], {}, []
     for c, cid, character, base, geos, cap_enemy, palette in entries:
         info = json.load(open(os.path.join(build, cid, "character.json")))
         report = os.path.join(build, cid, "report.json")
@@ -145,10 +148,18 @@ def cmd_pack(builtin, path, build, out_bin, out_c):
                 sys.exit(f"{cid}: no {name}")
             return f"0x{info['symbols'][name]:X}"
         pal = "{ " + ", ".join(f"0x{int(palette[p], 16):06X}" for p in PARTS) + " }" if palette else "{ 0 }"
+        icon = "NULL"
+        if "icon" in c:  # in the game's RAM, as the player list shows other players' (RGBA16, as the HUD draws it)
+            w, h, px = dynos_to_c.png_decode(open(os.path.join(pack, "textures", c["icon"] + ".png"), "rb").read())
+            if (w, h) != (16, 16):
+                sys.exit(f"{c['icon']}.png is {w}x{h}, not 16x16")
+            icon = f"n64_icon_{len(icons)}"
+            icons.append(f"ALIGNED8 static const u8 {icon}[] = {{ " +
+                          ", ".join(f"0x{b:02X}" for b in dynos_to_c.encode(0, 2, px)) + " };\n")
         rows.append(f'    {{ "{c["name"]}", {character}, {base}, 0x{offset:X}, 0x{len(data):X}, {len(info["relocs"])}, '
                     f'{len(info["imports"])}, {{ {", ".join(sym(g) for g in geos)} }}, '
                     f'{{ {", ".join(sym(g) for g in cap_enemy)} }}, {sym("n64_color_sites", True)}, {bool(palette):d}, '
-                    f'{pal} }},\n')
+                    f'{pal}, {icon} }},\n')
     open(out_bin, "wb").write(bytes(blob))
     stubs = "".join(
         f"__attribute__((weak)) Gfx *{f}(s32 callContext, struct GraphNode *node, UNUSED void *context) {{\n" +
@@ -163,6 +174,7 @@ def cmd_pack(builtin, path, build, out_bin, out_c):
         "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"engine/graph_node.h\"\n"
         "#include \"game/characters.h\"\n#include \"n64/src/characters.h\"\n\n"
         "/* A pack's Lua geo functions, until the game has them in C: a switch's case 0. */\n" + stubs + "\n" + decls +
+        "\n" + "".join(icons) +
         f"\nvoid *const gN64CharacterImports[] = {{\n" + "".join(f"    n64_import_{i},\n" for i in imports.values()) +
         "};\n\n"
         f"const struct N64CharacterAsset gN64CharacterAssets[] = {{\n" + "".join(rows) + "};\n"

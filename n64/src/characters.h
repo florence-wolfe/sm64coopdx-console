@@ -22,6 +22,7 @@ struct N64CharacterAsset {
     u32 colorSites;   /* its player colors' table (n64/tools/dynos_to_c.py's n64_color_sites), or 0 */
     u8 hasPalette;
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
+    const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's */
 };
 
 extern const struct N64CharacterAsset gN64CharacterAssets[];
@@ -34,7 +35,9 @@ extern void *const gN64CharacterImports[];
 
 void n64_characters_init(void);
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't
- * be (the pool full of characters in use, or drawn). */
+ * be (the pool full of characters in use, or drawn). Only before the frame's drawing (the network update, the
+ * game's logic): a character let go to make room is reused once the frames sent are drawn, and the frame being
+ * made may draw it. */
 u8 n64_character_use(u8 index);
 /* Each frame: frees what was let go a few frames ago (the RSP may still have been drawing it). */
 void n64_characters_update(void);

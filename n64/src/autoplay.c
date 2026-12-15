@@ -266,7 +266,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_credits)
 #define COURSE_FRAMES 1500 /* a few of its scenes */
 #elif defined(N64_AUTOPLAY_DO_characters)
-#define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + 60) /* each character's turn */
+#define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + MENU_FRAMES + 60) /* each character's turn, the menu's */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -787,8 +787,47 @@ static void swim_steps(OSContPad *pad, u32 t) {
  * A switch must show the character picked in the frame it's picked or the next (not Mario's model while the
  * one before is let go). Each checks it's the one drawn (not Mario's model for a character that didn't load), and logs a line where
  * a screenshot shows it (run_ares.sh's SHOT_ON='autoplay: characters: shot'): standing, running, metal, vanish and
- * up close. */
+ * up close. Then the player panel's character box, right pressed every MENU_PRESS frames, three times through every
+ * character, as a player cycling through them would (the switch made while DJUI draws, at the frame's end): each
+ * must be the one drawn before the next press, and the game must not fault. */
 #define CHARACTER_FRAMES 300
+#define MENU_PRESS 8
+#define MENU_FRAMES (140 + 3 * CT_MAX * MENU_PRESS + 20)
+static void characters_menu_steps(OSContPad *pad, u32 t) {
+    static u32 sShown, sPresses;
+    struct MarioState *m = &gMarioStates[0];
+    static const struct { u16 from, to, button; const char *what; } sSteps[] = {
+        { 20, 23, START_BUTTON, "paused" },
+        { 60, 63, R_TRIG, "pause panel" },
+        { 100, 103, A_BUTTON, "player panel" },
+    };
+    if (t == 0) { /* Mario, the menu's pick too (the override follows the menu's while they're the same) */
+        gNetworkPlayers[0].overrideModelIndex = gNetworkPlayers[0].modelIndex = configPlayerModel = CT_MARIO;
+        network_player_update_model(0);
+    }
+    for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
+        if (t < sSteps[i].from || t >= sSteps[i].to) { continue; }
+        pad->button = sSteps[i].button;
+        if (t == sSteps[i].from) { printf("autoplay: characters: %s, frame %u\n", sSteps[i].what, gGlobalTimer); }
+    }
+    if (t >= 140 && t < 140 + 3 * CT_MAX * MENU_PRESS) {
+        u32 at = (t - 140) % MENU_PRESS;
+        if (at < 3) { pad->button = R_JPAD; }
+        if (at == 0) { sPresses++; }
+        if (at == MENU_PRESS - 1) { /* the one picked, drawn by now */
+            u8 k = configPlayerModel;
+            bool shown = k < CT_MAX && m->character == &gCharacters[k] && m->marioObj != NULL
+                         && m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[k].modelId);
+            sShown += shown;
+            if (!shown) { printf("autoplay: characters: menu's %u not drawn, frame %u\n", k, gGlobalTimer); }
+        }
+    }
+    if (t == MENU_FRAMES - 1) {
+        check(sPresses == 3 * CT_MAX && sShown == sPresses, "the menu's every pick drawn before the next", sShown);
+        printf("autoplay: checks done\n");
+    }
+}
+
 static void characters_steps(OSContPad *pad, u32 t) {
     static u32 sLoaded, sSwitchFrames, sShownAt;
     static Vec3f sStart;
@@ -801,7 +840,9 @@ static void characters_steps(OSContPad *pad, u32 t) {
         if (k == CT_MAX && at == 0) {
             check(sLoaded == CT_MAX, "every character loaded", sLoaded);
             check(sSwitchFrames <= 1, "a switch shows the character picked at once", sSwitchFrames);
-            printf("autoplay: checks done\n");
+        }
+        if (t - 240 - CT_MAX * CHARACTER_FRAMES < MENU_FRAMES) {
+            characters_menu_steps(pad, t - 240 - CT_MAX * CHARACTER_FRAMES);
         }
         return;
     }

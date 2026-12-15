@@ -436,9 +436,11 @@ $(CHAR_DIR)/%/a.syms: $(CHAR_DIR)/%/a.elf
 $(CHAR_DIR)/%/character.json: $(CHAR_DIR)/%/a.bin $(CHAR_DIR)/%/b.bin $(CHAR_DIR)/%/a.syms $(TOOLS_DIR)/characters.py
 	$(V)$(CHARACTERS_PY) block $(@D)/a.bin $(@D)/b.bin $(@D)/provide-a.ld $(@D)/a.syms $(@D)/character.blk $@
 $(BUILD_DIR)/n64gen/character_table.c: $(CHAR_ALL:%=$(CHAR_DIR)/%/character.json) $(N64)/characters/coopdx.json \
-                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py
+                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
+                                       $(if $(N64_CHARACTERS),$(wildcard $(N64_CHARACTER_PACK)/textures/*.png))
 	$(call print,Packing characters:,$(CHAR_DIR),$@)
-	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "$(N64_CHARACTERS)" $(CHAR_DIR) $(BUILD_DIR)/n64gen/characters.bin $@
+	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "$(N64_CHARACTERS)" "$(N64_CHARACTER_PACK)" $(CHAR_DIR) \
+	    $(BUILD_DIR)/n64gen/characters.bin $@
 $(BUILD_DIR)/n64gen/characters.bin: $(BUILD_DIR)/n64gen/character_table.c ;
 $(BUILD_DIR)/n64gen/characters.bin.o: $(BUILD_DIR)/n64gen/characters.bin
 	$(V)$(LD) -r -b binary $< -o $@

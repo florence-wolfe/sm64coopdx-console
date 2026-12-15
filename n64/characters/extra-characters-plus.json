@@ -11,6 +11,7 @@
     "wing": "ec_toadette_wing_cap_geo",
     "metalWing": "ec_toadette_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-toadette",
    "palette": {
     "PANTS": "ffffff",
     "SHIRT": "ff0000",
@@ -33,6 +34,7 @@
     "wing": "ec_peach_player_wing_cap_geo",
     "metalWing": "ec_peach_player_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-peach",
    "palette": {
     "PANTS": "ee6283",
     "SHIRT": "ffc5bd",
@@ -55,6 +57,7 @@
     "wing": "ec_daisy_wing_cap_geo",
     "metalWing": "ec_daisy_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-daisy",
    "palette": {
     "PANTS": "ffffff",
     "SHIRT": "efca11",
@@ -77,6 +80,7 @@
     "wing": "ec_yoshi_player_wing_cap_geo",
     "metalWing": "ec_yoshi_player_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-yoshi",
    "palette": {
     "PANTS": "ff0000",
     "SHIRT": "00ff00",
@@ -99,6 +103,7 @@
     "wing": "ec_birdo_wing_cap_geo",
     "metalWing": "ec_birdo_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-birdo",
    "palette": {
     "PANTS": "ff0000",
     "SHIRT": "fe4d7f",
@@ -121,6 +126,7 @@
     "wing": "ec_foreman_spike_wing_cap_geo",
     "metalWing": "ec_foreman_spike_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-spike",
    "palette": {
     "PANTS": "0000ff",
     "SHIRT": "568eff",
@@ -143,6 +149,7 @@
     "wing": "ec_pauline_wing_cap_geo",
     "metalWing": "ec_pauline_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-pauline",
    "palette": {
     "PANTS": "cf4239",
     "SHIRT": "cf4239",
@@ -165,6 +172,7 @@
     "wing": "ec_rosalina_wing_cap_geo",
     "metalWing": "ec_rosalina_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-rosalina",
    "palette": {
     "PANTS": "8feff6",
     "SHIRT": "8feff6",
@@ -187,6 +195,7 @@
     "wing": "ec_wapeach_wing_cap_geo",
     "metalWing": "ec_wapeach_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-wapeach",
    "palette": {
     "PANTS": "6c3aac",
     "SHIRT": "6c3aac",
@@ -209,6 +218,7 @@
     "wing": "ec_donkeykong_wing_cap_geo",
     "metalWing": "ec_donkeykong_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-donkeykong",
    "palette": {
     "PANTS": "ff0000",
     "SHIRT": "831e14",
@@ -231,6 +241,7 @@
     "wing": "ec_segasonic_wing_cap_geo",
     "metalWing": "ec_segasonic_metal_wing_cap_geo"
    },
+   "icon": "icon-ec-segasonic",
    "palette": {
     "PANTS": "0000ff",
     "SHIRT": "fec179",
