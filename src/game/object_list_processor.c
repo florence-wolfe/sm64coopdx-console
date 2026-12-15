@@ -269,6 +269,12 @@ void bhv_mario_update(void) {
     // set mario state to the current player
     s32 stateIndex = (gCurrentObject->oBehParams - 1);
     if (stateIndex >= MAX_PLAYERS || stateIndex < 0) { return; }
+    // an empty slot's Mario, hidden and intangible (as execute_mario_action leaves it), is no one's to update
+    if (network_player_slot_empty(stateIndex)) {
+        gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_INVISIBLE;
+        gCurrentObject->oIntangibleTimer = -1;
+        return;
+    }
     gMarioState = &gMarioStates[stateIndex];
 
     // sanity check torsoPos, it isn't updated off-screen otherwise

@@ -97,7 +97,7 @@ void network_player_set_override_location(struct NetworkPlayer *np, const char *
     if (np == NULL) { return; }
 
     if (location != NULL) {
-        snprintf(np->overrideLocation, 256, "%s", location);
+        snprintf(np->overrideLocation, sizeof(np->overrideLocation), "%s", location);
     } else {
         np->overrideLocation[0] = '\0';
     }

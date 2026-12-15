@@ -2992,18 +2992,28 @@ static u32 sum_words_any_order(const void *p, u32 size) {
  * src/game/game_init.c): a change to the drawing alone may change the picture's, not this one. The random
  * seed, the Marios (their bodies as drawn too, which the game reads back), the camera and each object, whole:
  * its fields, and its graph node's, where the place its sounds are heard from is. Then every frame's since the
- * start, without the objects: a frame that differed shows in each of those after it. */
+ * start, without the objects: a frame that differed shows in each of those after it. An empty slot's Mario (its
+ * state, body and object, hidden and no one's: network_player_slot_empty) isn't the game's, whatever MAX_PLAYERS. */
 static void state_sum(void) {
     extern u16 gRandomSeed16; /* src/engine/behavior_script.c */
     static u32 sFrames;
-    u32 sum = sum_words(gRandomSeed16, gMarioStates, sizeof(struct MarioState) * MAX_PLAYERS);
-    sum = sum_words(sum, gBodyStates, sizeof(gBodyStates));
+    u32 sum = gRandomSeed16;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if (network_player_slot_empty(i)) { continue; }
+        sum = sum_words(sum, &gMarioStates[i], sizeof(struct MarioState));
+        sum = sum_words(sum, &gBodyStates[i], sizeof(gBodyStates[i]));
+    }
     sum = sum_words(sum, &gLakituState, sizeof(gLakituState));
     sFrames = sFrames * 31 + sum;
     if (gGlobalTimer % 300 != 1) { return; }
     for (s32 list = 0; list < NUM_OBJ_LISTS; list++) {
         struct ObjectNode *h = &gObjectLists[list];
         for (struct ObjectNode *n = h->next; n != h; n = n->next) {
+            bool emptySlots = FALSE;
+            for (s32 i = 1; i < MAX_PLAYERS; i++) {
+                emptySlots |= network_player_slot_empty(i) && (struct ObjectNode *) gMarioStates[i].marioObj == n;
+            }
+            if (emptySlots) { continue; }
             sum = sum * 31 + sum_words_any_order(n, sizeof(struct Object));
         }
     }

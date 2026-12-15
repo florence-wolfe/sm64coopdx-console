@@ -229,6 +229,7 @@ Gfx *geo_switch_area(s32 callContext, struct GraphNode *node) {
             // display both sides of door
             gDoorCurrentRoom = 0;
             for (s32 i = 0; i < MAX_PLAYERS; i++) {
+                if (network_player_slot_empty(i)) { continue; } // never active
                 struct MarioState* m = &gMarioStates[i];
                 if (!is_player_active(m)) { continue; }
 
@@ -2786,6 +2787,7 @@ s32 cur_obj_wait_then_blink(s32 timeUntilBlinking, s32 numBlinks) {
 /* |description|Returns `TRUE` if any active player is ground-pounding the current platform object|descriptionEnd| */
 s32 cur_obj_is_mario_ground_pounding_platform(void) {
     for (s32 i = 0; i < MAX_PLAYERS; i++) { // whether active asked last, of a player on the platform
+        if (network_player_slot_empty(i)) { continue; } // never active
         if (obj_is_mario_ground_pounding_platform(&gMarioStates[i], o) && is_player_active(&gMarioStates[i])) {
             return TRUE;
         }
@@ -2816,6 +2818,7 @@ void spawn_mist_particles_with_sound(u32 sp18) {
 void cur_obj_push_mario_away(f32 radius) {
     if (!o) { return; }
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if (network_player_slot_empty(i)) { continue; }
         struct Object* player = gMarioStates[i].marioObj;
         if (!player) { continue; }
         f32 marioRelX = player->oPosX - o->oPosX;
@@ -2835,6 +2838,7 @@ void cur_obj_push_mario_away(f32 radius) {
 void cur_obj_push_mario_away_from_cylinder(f32 radius, f32 extentY) {
     if (!o) { return; }
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if (network_player_slot_empty(i)) { continue; }
         struct Object* player = gMarioStates[i].marioObj;
         if (!player) { continue; }
         f32 marioRelY = player->oPosY - o->oPosY;
@@ -3028,6 +3032,7 @@ s32 bit_shift_left(s32 a0) {
 s32 cur_obj_mario_far_away(void) {
     if (!o) { return 0; }
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if (network_player_slot_empty(i)) { continue; } // never active
         if (!is_player_active(&gMarioStates[i])) { continue; }
         struct Object* player = gMarioStates[i].marioObj;
         if (!player) { continue; }
@@ -3112,6 +3117,7 @@ void cur_obj_enable_rendering_if_mario_in_room(void) {
 
     // check if any player character can "see" the object's room
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        if (network_player_slot_empty(i)) { continue; } // never active
         if (is_player_active(&gMarioStates[i])) {
             // TODO: separate rendering and activation
             if (gMarioStates[i].currentRoom == 0) { return; }

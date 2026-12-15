@@ -633,9 +633,20 @@ for those peers (`LINK_PEER_MANY`), which sends each its copy: coopdx made and s
 for a host of five in Ares, now 4-5 (its network 0.5-0.9 ms less a frame). Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
 0.1-0.25 ms more logic a frame).
 
-`MAX_PLAYERS` is 4, tested with three consoles at most: four Ares instances don't run near real time on a
-laptop. Each slot is 4 KB of tables and, while empty, a hidden Mario (coopdx spawns one for every slot):
-alone, four slots' frames take up to 0.3 ms more logic than two's (BOB), the same frames otherwise.
+`MAX_PLAYERS` is 8, as the app's rooms, tested with five consoles at most: five Ares instances run at half
+of real time on the 8-core laptop. Each slot is 4 KB of tables and, while empty, a hidden Mario (coopdx spawns
+one for every slot, a joining player's ready). The loops over players that cost each frame skip an empty slot
+(`network_player_slot_empty`, src/pc/network/network_player.h): its Mario isn't updated, nor counted by the
+objects that look for players (their nearest, whether one's near, whose room), nor near enough to load a
+platform's collision, which every slot's hidden Mario was where they're kept. Eight slots cost 0.9 ms a frame of
+logic alone before (four more hidden Marios, four 0.24-1.65 ms); with the skips the eight's frames take less
+than four's did (0.1-0.35 ms less), and the tour's pictures, Marios, camera and random numbers are four's, frame
+for frame; objects' sums differ, the hidden Marios no longer near any of them (a platform's collision loaded for
+one, an object's nearest player); the tour's state sums leave an empty slot's Mario out, whatever MAX_PLAYERS. The slots cost heap: in the three-console tests
+the host's fullest left 68-70 KB with eight against 90-91 with four, 11.5 KB of per-slot tables and 9.6 KB of the
+player list's rows (each slot's, made at boot). coopdx's per-player record was 2 KB a slot; the console's keeps
+128 of a player's last reliable packets to spot one sent again, not 256, and 32 bytes of a Lua mod's location
+for it, not 256 (`network_player.h`), 1 KB.
 
 What players cost, in BOB's opening stretch (the Marios running circles in sight of one another), with
 the log's `net` (coopdx's network update, before each frame's logic): a second player some 3.5 ms of

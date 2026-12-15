@@ -10,7 +10,16 @@
 #define UNKNOWN_NETWORK_INDEX ((u64)-1)
 #define NETWORK_PLAYER_TIMEOUT 15
 #define NETWORK_PLAYER_PING_TIMEOUT 3
+#ifdef TARGET_N64
+// The console's: 128 of each player's last reliable packets checked for one sent again, not 256 (a few a second,
+// sent again within a second or two), and a location only a Lua mod sets 32 bytes, not 256: with MAX_PLAYERS 8,
+// 7 KB of heap at its fullest (a castle's load after a course) that the 64 KB margin wanted
+#define MAX_RX_SEQ_IDS 128
+#define MAX_OVERRIDE_LOCATION 32
+#else
 #define MAX_RX_SEQ_IDS 256
+#define MAX_OVERRIDE_LOCATION 256
+#endif
 #define USE_REAL_PALETTE_VAR 0xFF
 #define MAX_DESCRIPTION_STRING 20
 
@@ -52,7 +61,7 @@ struct NetworkPlayer {
     u8 descriptionB;
     u8 descriptionA;
 
-    char overrideLocation[256];
+    char overrideLocation[MAX_OVERRIDE_LOCATION];
 
     u8 overrideModelIndex;
     struct PlayerPalette overridePalette;
@@ -71,6 +80,12 @@ struct NetworkPlayer {
 extern struct NetworkPlayer gNetworkPlayers[];
 extern struct NetworkPlayer* gNetworkPlayerLocal;
 extern struct NetworkPlayer* gNetworkPlayerServer;
+
+// A slot no player is in: its Mario (coopdx keeps one for every slot, hidden while it's empty, so a player joining
+// has one) is no one's, and the loops over players that cost each frame skip it.
+static inline bool network_player_slot_empty(s32 localIndex) {
+    return localIndex != 0 && !gNetworkPlayers[localIndex].connected;
+}
 
 bool network_player_name_valid(char* buffer);
 

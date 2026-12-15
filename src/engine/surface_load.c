@@ -1120,6 +1120,7 @@ static void load_object_collision_model_internal(bool isSOC) {
         f32 tangibleDist = gCurrentObject->oCollisionDistance;
 
         for (s32 i = 0; i < MAX_PLAYERS; i++) {
+            if (network_player_slot_empty(i)) { continue; }
             f32 dist = dist_between_objects(gCurrentObject, gMarioStates[i].marioObj);
             if (dist < tangibleDist) {
                 anyPlayerInTangibleRange = TRUE;

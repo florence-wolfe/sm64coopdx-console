@@ -220,8 +220,7 @@ void packet_receive(struct Packet* p) {
         // remember seq id
         np->rxSeqIds[np->onRxSeqId] = p->seqId;
         np->rxPacketHash[np->onRxSeqId] = packetHash;
-        np->onRxSeqId++;
-        //if (np->onRxSeqId >= MAX_RX_SEQ_IDS) { np->onRxSeqId = 0; }
+        np->onRxSeqId = (np->onRxSeqId + 1) % MAX_RX_SEQ_IDS; // a u8 wrapped by itself at 256, but not at 128
     }
 
     // parse the packet without processing the rest
