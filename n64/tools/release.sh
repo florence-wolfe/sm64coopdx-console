@@ -36,7 +36,7 @@ notes=$(cat <<'EOF'
 2. Download the app: `sm64coopdx-console-online-macos-arm64.zip` (Apple Silicon Macs: unzip it and open sm64coopdx console online; the first time, macOS refuses: allow it with Open Anyway under System Settings > Privacy & Security), `sm64coopdx-console-online-windows-x64.zip` (the `.exe` beside it is the same program, for the app's own updates), or `sm64coopdx-console-online-linux-x64.tar.gz` (also the Steam Deck).
 3. Start the game from the SD card with the cartridge's USB plugged into the computer, open the app, and host or join: the host gets a room code, the others type it in.
 
-An early release: up to four players (three tried so far), and some courses run under 30 frames a second with three. Every console needs this release's ROM and app.
+An early release: up to eight players (five tried so far, in the emulator), and some courses run under 30 frames a second with five. Every console needs this release's ROM and app.
 EOF
 )
 if gh release view "$version" --repo "$repo" > /dev/null 2>&1; then
