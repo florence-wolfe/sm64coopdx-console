@@ -672,4 +672,64 @@ mod tests {
         }
         eprintln!("{bursts} bursts");
     }
+
+    /// With a real cartridge plugged in and a game running on the console: the computer writes the
+    /// cartridge's memory past the ROM, where character packs would go, and reads the same back, for a
+    /// minute of play. `cargo test --release -- --ignored memory_past --nocapture`
+    #[test]
+    #[ignore]
+    fn memory_past_the_rom_takes_writes() {
+        // Half way up the cartridge's 64 MiB (a USB command's addresses are from its base): no ROM of the
+        // game's reaches it, and the saves and the log's buffer are at the top.
+        const AT: u32 = 0x0200_0000;
+        const CHUNK: u32 = 0x1_0000;
+        let port = std::env::var("SC64_PORT").ok();
+        let mut sc64 = Sc64::open(port.as_deref(), None).unwrap();
+        let start = Instant::now();
+        let (mut rounds, mut writing, mut reading) = (0u32, Duration::ZERO, Duration::ZERO);
+        while start.elapsed() < Duration::from_secs(60) {
+            let data: Vec<u8> = (0..CHUNK).map(|i| ((i ^ rounds).wrapping_mul(2654435761) >> 24) as u8).collect();
+            let before = Instant::now();
+            sc64.command(b'M', AT, CHUNK, &data).unwrap_or_else(|e| panic!("{e}: round {rounds}"));
+            writing += before.elapsed();
+            let before = Instant::now();
+            let back = sc64.command(b'm', AT, CHUNK, &[]).unwrap_or_else(|e| panic!("{e}: round {rounds}"));
+            reading += before.elapsed();
+            assert!(back == data, "round {rounds}: the memory read back differs");
+            rounds += 1;
+        }
+        let megabytes = f64::from(rounds) * f64::from(CHUNK) / 1e6;
+        eprintln!("{megabytes:.0} MB written at {:.2} MB/s and read back at {:.2} MB/s", megabytes / writing.as_secs_f64(), megabytes / reading.as_secs_f64());
+    }
+
+    /// With a real cartridge plugged in and the game started from its SD card (the cartridge's menu): the
+    /// card is the console's until it's switched off, as its save goes there, so the computer is refused
+    /// it, and character packs can't be put on it during a game. (With the console off this fails, the
+    /// computer having got the card.) `cargo test --release -- --ignored sd_card --nocapture`
+    #[test]
+    #[ignore]
+    fn the_sd_card_is_the_consoles_during_a_game() {
+        const SD_ERROR_LOCKED: u32 = 30;
+        let port = std::env::var("SC64_PORT").ok();
+        let mut sc64 = Sc64::open(port.as_deref(), None).unwrap();
+        // SD_CARD_OP's init: 1, as the firmware has it (sw/controller/src/sd.h; the docs' table has init and
+        // deinit the other way round).
+        sc64.write_command(b'i', 0, 1, &[]).unwrap();
+        let start = Instant::now();
+        let (error, data) = loop {
+            let answer = sc64.read_packets().unwrap().into_iter().find_map(|packet| match packet {
+                Packet::Response { id: b'i', error, data } => Some((error, data)),
+                _ => None,
+            });
+            if let Some(answer) = answer {
+                break answer;
+            }
+            assert!(start.elapsed() < RESPONSE_TIMEOUT, "the SummerCart64 didn't answer");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        if !error {
+            sc64.command(b'i', 0, 0, &[]).unwrap(); // deinit: the card isn't left the computer's
+        }
+        assert!(error && data[..4] == SD_ERROR_LOCKED.to_be_bytes(), "the computer's init of the card: error {error}, {data:?}");
+    }
 }
