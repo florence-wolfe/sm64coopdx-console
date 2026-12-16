@@ -4,6 +4,7 @@
 #define N64_CHARACTERS_H
 
 #include <PR/ultratypes.h>
+#include "macros.h"
 
 struct Instrument;
 struct AudioBankSample;
@@ -20,32 +21,65 @@ struct N64VoiceBank {
     u8 *velocities;
 };
 
-/* A character's block in the characters' ROM segment (n64/tools/characters.py, n64/sm64.ld): its data, linked
- * at 0, then its relocations (each the offset of a pointer into the data, which its place is added to) and
- * imports (each the offset of a pointer to the game's symbol gN64CharacterImports[index], and the index). */
+/* A pack: characters as a file (n64/tools/characters.py pack), which the game reads from the ROM. The ROM's own
+ * (coopdx's other four, the last thing in it: its characters segment, n64/sm64.ld) is the first, and each other's
+ * right after the one before (characters.py append). A pack is this header, a row for each of its characters (struct
+ * N64CharacterAsset), the names of the game's functions its blocks use (each ended by a 0, in the order the blocks'
+ * imports count them), its icons, and from `head` on its blocks and its voices' ADPCM. After the last pack is an end
+ * mark, a header with no size, which is where the next one goes. */
+#define N64_PACK_MAGIC "N64CPACK"
+struct N64PackHeader {
+    char magic[8];
+    u32 size;         /* the pack's bytes, a multiple of 16; 0: the end mark */
+    u32 abi;          /* gN64PackAbi of the game it was made for */
+    u32 head;         /* the bytes the game reads as it starts: this header, the rows, the names and the icons */
+    u16 characters;
+    u16 imports;      /* the names */
+    u32 checksum;     /* the CRC-32 of the pack's bytes, with this as 0: what tells a pack from another, and from a
+                         damaged copy of itself (characters.py append refuses one; the game doesn't read a pack
+                         through to check) */
+    u32 unused;
+};
+
+/* A character's row in its pack, and in the game's table (n64/src/characters.c), which has the pack's places made the
+ * ROM's. Its block is its data, linked at 0, then its relocations (each the offset of a pointer into the data, which
+ * its place is added to) and imports (each the offset of a pointer to one of the game's functions, and which of its
+ * pack's names that is). */
 struct N64CharacterAsset {
-    const char *name;
-    u8 character;     /* its index in gCharacters */
+    char name[32];
+    u8 character;     /* its index in gCharacters (in a pack: coopdx's own character's, or 0 for the next after those
+                         the game has) */
     u8 base;          /* the coopdx character it plays as (a pack's: its sounds and the rest) */
-    u32 rom;          /* its block's place in the segment */
+    u16 firstImport;  /* its pack's first name among the game's imports (in a pack: 0) */
+    u32 rom;          /* its block's place in the ROM (in a pack: in the pack) */
     u32 size;         /* its data's bytes */
     u16 relocs, imports;
     u32 geos[5];      /* its body's and its caps' geo layouts, offsets in the data: the body, the cap, the metal
-                         cap, the wing cap and the metal wing cap (gCharacters' model ids in that order) */
+                         cap, the wing cap and the metal wing cap (gCharacters' model ids in that order); 0 for
+                         a cap it hasn't, which is Mario's */
     u32 capEnemy[2];  /* the cap's display lists an enemy wears it as (capEnemyGfx, capEnemyDecalGfx), or 0 for
                          Mario's */
     u32 colorSites;   /* its player colors' table (n64/tools/dynos_to_c.py's n64_color_sites), or 0 */
     u8 hasPalette;
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
-    const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's */
+    const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's (in a pack: its place
+                         in the pack, or 0) */
     u32 voiceBank;    /* its voices (struct N64VoiceBank), an offset in its data (with voices) */
-    u32 voiceRom;     /* their ADPCM's place in the characters' ROM segment */
+    u32 voiceRom;     /* their ADPCM's place in the ROM (in a pack: in the pack) */
     u64 voices;       /* the CharacterSounds it has voices for, a bit each (the others are its base's, or its own) */
 };
+STATIC_ASSERT(sizeof(struct N64PackHeader) == 32, "characters.py's PACK_HEADER");
+STATIC_ASSERT(sizeof(struct N64CharacterAsset) == 136, "characters.py's PACK_ROW");
 
-extern const struct N64CharacterAsset gN64CharacterAssets[];
-extern const u32 gN64CharacterAssetCount;
-extern void *const gN64CharacterImports[];
+/* The game's functions a block may use, by name, and what a pack must have been made for to be read (characters.py's
+ * EXPORTS and pack_abi). */
+struct N64Export {
+    const char *name;
+    void *address;
+};
+extern const struct N64Export gN64Exports[];
+extern const u32 gN64ExportCount;
+extern const u32 gN64PackAbi;
 extern const u8 gN64VoiceIds[];   /* each CharacterSound's sound id on the voices' channel */
 extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in the sound player sequence; 0: none */
 /* The persistent sequence memory the voices' channel adds to the sound player's (src/audio/heap.c): its script's
@@ -56,7 +90,12 @@ extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in
  * the level's from 256 up and the session's from 9999 down). */
 #define N64_PACK_MODEL_ID(i, k) (5000 + (i) * 5 + (k))
 
+/* The packs' characters, from the ROM: each coopdx character's row, and gCharacters made as long as the characters
+ * there are (CT_MAX, src/game/characters.h), each other one after coopdx's in the order found. A player's pick
+ * this console has no character for is Mario. */
 void n64_characters_init(void);
+/* A character's row, or NULL (Mario). */
+const struct N64CharacterAsset *n64_character_asset(u8 character);
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't
  * be (the pool full of characters in use, or drawn). Only before the frame's drawing (the network update, the
  * game's logic): a character let go to make room is reused once the frames sent are drawn, and the frame being

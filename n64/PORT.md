@@ -151,7 +151,7 @@ relay makes the network worse with `RELAY_LOSS` (a fraction of the datagrams los
 `RELAY_JITTER_MS` (each held that long, give or take, so some arrive out of order), for any of these.
 `N64_AUTOPLAY_DO=bubble` (in RR, `N64_AUTOPLAY_LEVELS=15`, likewise) puts the others in coopdx's bubble,
 whose model is the console's copy in Mario's group (RR doesn't load the water bomb's): each checks it was in
-it, with its bubble. `N64_AUTOPLAY_DO=characters` (one console, in BOB, `N64_AUTOPLAY_LEVELS=9`, with a pack built in or without) plays as
+it, with its bubble. `N64_AUTOPLAY_DO=characters` (one console, in BOB, `N64_AUTOPLAY_LEVELS=9`, with packs after the ROM or without) plays as
 every character in turn, each loaded into the character pool as a player picking it would have it: standing turned to
 the camera (a pack's in its own palette), running a circle, then in its metal cap, its vanish cap, and up close (the
 palette editor's camera), checking each is the one drawn, not Mario's model for one that didn't load, and shows at
@@ -471,11 +471,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   console's mods have no behavior hooks); no romhacks' stages; a starting seeker's screen black from the start
   (the Lua's fades to black over its first 4 seconds, the hiders seen splitting up).
 - **Characters** (`n64/src/characters.c`): the characters but Mario, coopdx's other four and a Character Select
-  pack's, are each a block in the ROM that's loaded when a player picks it, into the 389 KB that held coopdx's four
+  packs', are each a block in the ROM that's loaded when a player picks it, into the 389 KB that held coopdx's four
   all the time (`REGION_1B` on, `n64/regions.h`), where there's room: its pointers made to point there (the build
   lists them: each block is linked twice, at 0 and at 0x01000000, and the words that differ by that are its
-  pointers into itself; its uses of the game's functions are placeholders that `gN64CharacterImports` fills, so no
-  block needs the game's addresses), its body's and caps' geo layouts made into graph nodes right after its data,
+  pointers into itself; its uses of the game's functions are placeholders the game fills by their names,
+  `gN64Exports`, so no block needs the game's addresses), its body's and caps' geo layouts made into graph nodes
+  right after its data,
   and registered under its characters' model ids. A character is used while a player has it
   (`network_player_update_model` asks for it as each frame begins, offline too, `src/pc/network/network.c`: the
   player panel's pick, made while DJUI draws, waits for it, as a character let go then would still be drawn by the
@@ -485,16 +486,32 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the frames sent (the scheduler's display tasks, waited for up to 100 ms; after that, three frames on), so a player
   switching goes straight from one character to the next. One that doesn't fit while the others are in use is
   drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-70 ms (Ares; the graph
-  nodes 14-41 KB), one long frame where a player changes character. A pack's characters come
-  after coopdx's in the character list (`CT_N64_PACK`, `src/game/characters.h`, sized by the pack), each its base
+  nodes 14-41 KB), one long frame where a player changes character. The packs' characters come
+  after coopdx's in the character list (`CT_N64_PACK`, `src/game/characters.h`), which the game makes as it starts,
+  as long as the characters its packs have: `CT_MAX` is that count on the console (`gCharacterCount`) and
+  `gCharacters` a table from the heap, coopdx's five copied into it, or coopdx's own five where no pack adds any.
+  Each one listed is about 2 KB of the heap's room, loaded or not (its entry, its row, its icon), so the packs add
+  64 at most (`MAX_PACK_CHARACTERS`; the game at its fullest leaves about 260 KB). Each is its base
   character's (`forceChar`: sounds, animations) but for its name and models (ids from 5000,
-  `N64_PACK_MODEL_ID`). Each character's palette is a preset (coopdx's five, then each pack character's first), and
+  `N64_PACK_MODEL_ID`; a cap it hasn't is Mario's). Each character's palette is a preset (coopdx's five, then each
+  pack character's first, or its base's colors under its name), and
   a preset's colors follow the character a player picks; colors the player made stay (`n64/src/djui_panels.c`).
-  A pack is built in with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
-  directory, with its `actors/*.bin`; under the repository, which the container sees), its voices decoded first on
+  The characters come in packs (`n64/src/characters.h`): a header, a row for each character, the names of the
+  game's functions its blocks use, the life icons, the blocks and the voices' ADPCM, every place an offset in the
+  pack. The game reads them from the ROM's addresses as it starts (`n64_characters_init`): its own, coopdx's four,
+  the ROM image's last segment, then each pack put after it, up to an end mark. A pack isn't read by a game it
+  wasn't made for (the header's word, `gN64PackAbi`: the row's layout, the microcode's vertex buffer, the voices'
+  sound ids and the functions' names), and a mod's has nothing else of the ROM in it; coopdx's four's is its
+  ROM's, as their models use Mario's textures where his segment has them. The header has the pack's checksum too
+  (the CRC-32 of its bytes): what tells a pack from another and from a damaged copy, which `characters.py append`
+  refuses; the game prints it as it starts and doesn't read a pack through to check it.
+  A pack is made with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
+  directory, with its `actors/*.bin`; under the repository, which the container sees) and put after the ROM built
+  (`BUILD_DIR/PACK.pack`; `n64/tools/characters.py append ROM PACK... OUT` puts packs after any ROM of the same
+  microcode and voices), its voices decoded first on
   the computer, which has ffmpeg (`n64/tools/characters.py voices PACK.json DIR`, into `DIR/voices/*.aiff`): its
   manifest lists each character as its Lua gives it to Character Select (name, base, model, caps, life icon,
-  voices, first palette), or why it's omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
+  voices, first palette; the caps and the palette if it has them), or why it's omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
   into the GBI's macros, textures into their formats and TMEM (one loaded as a rectangle that doesn't fit cut to
   the texels its triangles read, Donkey Kong's tongue's atlas cell, or, grey, made IA 8-bit, Spike's logo), vertex
   loads into the RSP's buffer, fast64's skinned
@@ -502,8 +519,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
   depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch
   a Lua function picks for only its first case, which is all the console draws, and what nothing draws left out),
-  makes the blocks and packs them into one ROM segment with the table the game reads them by, and its life icons
-  (16x16, RGBA16, in the table: the HUD's and the player list's head, `hudHeadTexture`). Extra Characters
+  makes the blocks and the pack, and its life icons
+  (16x16, RGBA16, a PNG or DynOS's `.tex` of one: the HUD's and the player list's head, `hudHeadTexture`). Extra Characters
   PLUS (`n64/characters/extra-characters-plus.json`): all 11, 91-224 KB each, every one drawn standing, running,
   metal, vanish and up close in the `characters` test (Sonic was 399 KB, more than the pool, until his spin ball,
   spin dash, mouths and hands past the first were left out).
@@ -511,11 +528,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
   so the vanish cap fades every part (`src/game/mario_misc.c`). Their Lua geo functions are a switch's case 0
-  until the game has them in C (weak, `character_table.c`); their movesets aren't in.
+  until the game has them in C (a name it hasn't is `lua_geo`, `n64/src/characters.c`); their movesets aren't in.
   Voices: vanilla's sound player, the console's (its sound data is vanilla's), has no channel for coopdx's
   characters' voice banks, so coopdx's other four had none on the console; they and a pack's characters now have
   theirs, each character's a bank of the sound engine's in its block (`voice.inc.c`: an instrument for each sound
-  id, the samples' codebooks; about 8 KB), their ADPCM in the ROM after the blocks (each character's once:
+  id, the samples' codebooks; about 8 KB), their ADPCM in its pack after the blocks (each character's once:
   Waluigi's are Luigi's). A pack's clips are decoded on the computer (above) and coopdx's are its own samples
   (`sound/samples/sfx_custom_*`, Wario's 44.1 kHz as coopdx has them): each is given a codebook and encoded as the
   game's samples are (`tabledesign`, `vadpcm_enc`). coopdx's are as its sound player plays them on PC

@@ -25,9 +25,9 @@ else
   DEFINES += F3D_OLD=1
 endif
 
-# N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR: a Character Select pack's characters built in,
-# from the pack's directory (its actors/*.bin, and its voices, which n64/tools/characters.py voices decodes on the
-# computer first; Characters, below).
+# N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR: a Character Select pack's characters made a pack
+# file and put after the ROM, from the pack's directory (its actors/*.bin, and its voices, which
+# n64/tools/characters.py voices decodes on the computer first; Characters, below).
 # Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
 N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
@@ -380,7 +380,10 @@ $(RDP_GROUP_O_FILES): $(BUILD_DIR)/actors/%.o: $(BUILD_DIR)/n64gen/actors/%.c
 # N64_CHARACTERS=MANIFEST N64_CHARACTER_PACK=DIR, a pack's: a Character Select pack's DynOS models
 # (n64/characters/*.json, the pack's actors/*.bin), made C by n64/tools/dynos_to_c.py. Each is linked twice, at 0
 # and at 0x01000000, the game's symbols it uses at placeholders, and n64/tools/characters.py makes a block from
-# the two: its data and the places of its pointers.
+# the two: its data and the places of its pointers. The blocks go into pack files (n64/src/characters.h), which
+# the game finds as it starts: coopdx's four's is the ROM's last segment, and a pack's own file
+# (BUILD_DIR/MANIFEST's name.pack) is put after the ROM (characters.py append, which puts one after any ROM of
+# the same microcode and voices).
 CHARACTERS_PY := $(PYTHON) -B $(TOOLS_DIR)/characters.py
 CHAR_DIR      := $(BUILD_DIR)/characters
 CHAR_BUILTIN  := luigi toad waluigi wario
@@ -394,11 +397,10 @@ endif
 # F3DEX3's vertex buffer holds 56, Fast3D's 16.
 CHAR_VERTEX_BUFFER := $(if $(filter 1,$(N64_F3DEX3)),56,16)
 DUMMY != mkdir -p $(CHAR_ALL:%=$(CHAR_DIR)/%)
-
-# The pack's count, which the game's character list is sized by (src/game/characters.h): written when it changes.
-$(BUILD_DIR)/n64gen/n64_characters.h: FORCE
-	$(V)$(CHARACTERS_PY) header "$(N64_CHARACTERS)" $@
-$(O_FILES): | $(BUILD_DIR)/n64gen/n64_characters.h
+# A block's objects are compiled as the program's are, each thing in a section of its own (MAIN_O_FILES, above).
+# Said here because make hands a target's variables to what it needs made: the flags would otherwise come or not
+# with whatever asked for the block, and its bytes with them.
+$(CHAR_ALL:%=$(CHAR_DIR)/%/character.o): GAME_CFLAGS += -ffunction-sections -fdata-sections
 
 $(CHAR_PACK:%=$(CHAR_DIR)/%/model.inc.c): $(CHAR_DIR)/%/model.inc.c: $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
                                           $(TOOLS_DIR)/dynos_to_c.py $(TOOLS_DIR)/model_cost.py
@@ -434,14 +436,14 @@ $(CHAR_PACK:%=$(CHAR_DIR)/%/voice.inc.c): $(CHAR_DIR)/%/voice.inc.c: $(N64_CHARA
                                           $(VOICE_AIFCS)
 	$(V)$(CHARACTERS_PY) voice $(N64_CHARACTERS) $* $(VOICE_DIR) $(CHAR_DIR)
 $(CHAR_PACK:%=$(CHAR_DIR)/%/character.o): $(CHAR_DIR)/%/character.o: $(CHAR_DIR)/%/model.rdp.inc.c $(CHAR_DIR)/%/voice.inc.c \
-                                          $(CFLAGS_STAMP) | $(BUILD_DIR)/n64gen/n64_characters.h
+                                          $(CFLAGS_STAMP)
 	$(call print,Compiling:,$(@D)/character.c,$@)
 	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $(@D)/character.c
 # coopdx's: its models as the console draws them (Models, above), and its geo layouts, each compiled on its own
 # (n64/characters/NAME.c, NAME_geo.c).
 CHAR_BUILTIN_O := $(foreach c,$(CHAR_BUILTIN),$(CHAR_DIR)/$(c)/models.o $(CHAR_DIR)/$(c)/geo.o)
 $(CHAR_BUILTIN_O): GAME_INC += -I$(BUILD_DIR)/n64gen/actors -Iactors
-$(CHAR_BUILTIN_O): $(CFLAGS_STAMP) | $(COOPDX_TEXTURES) $(BUILD_DIR)/n64gen/n64_characters.h
+$(CHAR_BUILTIN_O): $(CFLAGS_STAMP) | $(COOPDX_TEXTURES)
 $(CHAR_BUILTIN:%=$(CHAR_DIR)/%/models.o): $(CHAR_DIR)/%/models.o: $(N64)/characters/%.c \
         $(RDP_MODELS:%=$(BUILD_DIR)/n64gen/actors/%/model.inc.c) $(METAL_HALVES) $(FACES_16B)
 	$(compile_game)
@@ -466,15 +468,29 @@ $(CHAR_DIR)/%/a.syms: $(CHAR_DIR)/%/a.elf
 	$(V)$(CROSS)nm $< > $@
 $(CHAR_DIR)/%/character.json: $(CHAR_DIR)/%/a.bin $(CHAR_DIR)/%/b.bin $(CHAR_DIR)/%/a.syms $(TOOLS_DIR)/characters.py
 	$(V)$(CHARACTERS_PY) block $(@D)/a.bin $(@D)/b.bin $(@D)/provide-a.ld $(@D)/a.syms $(@D)/character.blk $@
-$(BUILD_DIR)/n64gen/character_table.c: $(CHAR_ALL:%=$(CHAR_DIR)/%/character.json) $(N64)/characters/coopdx.json \
-                                       $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py $(BUILD_DIR)/sound/sequences.bin \
-                                       $(if $(N64_CHARACTERS),$(wildcard $(N64_CHARACTER_PACK)/textures/*.png))
-	$(call print,Packing characters:,$(CHAR_DIR),$@)
-	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "$(N64_CHARACTERS)" "$(N64_CHARACTER_PACK)" $(CHAR_DIR) \
-	    $(BUILD_DIR)/n64gen/characters.bin $@ $(BUILD_DIR)/sound/sequences.bin $(BUILD_DIR)/n64gen/sequences.bin
-$(BUILD_DIR)/n64gen/characters.bin: $(BUILD_DIR)/n64gen/character_table.c ;
-# vanilla's sequences, the sound player's with the pack's voices' channel added (vanilla's when there are none)
+# The game's side of the packs: its functions their blocks may use, by name, and what a pack must have been made
+# for (its microcode, its voices' sound ids).
+$(BUILD_DIR)/n64gen/character_table.c: $(TOOLS_DIR)/characters.py src/game/characters.h $(BUILD_DIR)/sound/sequences.bin
+	$(V)$(CHARACTERS_PY) table $(CHAR_DIR) $(CHAR_VERTEX_BUFFER) $(BUILD_DIR)/sound/sequences.bin \
+	    $(BUILD_DIR)/n64gen/sequences.bin $@
+# vanilla's sequences, the sound player's with the characters' voices' channel added
 $(BUILD_DIR)/n64gen/sequences.bin: $(BUILD_DIR)/n64gen/character_table.c ;
+# The ROM's own pack, coopdx's four, and the pack's, a file.
+$(BUILD_DIR)/n64gen/characters.bin: $(CHAR_BUILTIN:%=$(CHAR_DIR)/%/character.json) $(N64)/characters/coopdx.json \
+                                    $(TOOLS_DIR)/characters.py src/game/characters.h
+	$(call print,Packing characters:,$(CHAR_DIR),$@)
+	$(V)$(CHARACTERS_PY) pack $(N64)/characters/coopdx.json "" $(CHAR_DIR) $(CHAR_VERTEX_BUFFER) $@
+ifneq ($(N64_CHARACTERS),)
+CHAR_PACK_FILE := $(BUILD_DIR)/$(basename $(notdir $(N64_CHARACTERS))).pack
+$(CHAR_PACK_FILE): $(CHAR_PACK:%=$(CHAR_DIR)/%/character.json) $(N64_CHARACTERS) $(TOOLS_DIR)/characters.py \
+                   src/game/characters.h $(wildcard $(N64_CHARACTER_PACK)/textures/*.png) \
+                   $(wildcard $(N64_CHARACTER_PACK)/textures/*.tex)
+	$(call print,Packing characters:,$(CHAR_DIR),$@)
+	$(V)$(CHARACTERS_PY) pack $(N64_CHARACTERS) $(N64_CHARACTER_PACK) $(CHAR_DIR) $(CHAR_VERTEX_BUFFER) $@
+endif
+# The ROM is made again when the pack put after it is another, or none.
+CHAR_STAMP := $(BUILD_DIR)/characters.txt
+DUMMY != echo '$(N64_CHARACTERS)' | cmp -s - $(CHAR_STAMP) || echo '$(N64_CHARACTERS)' > $(CHAR_STAMP)
 $(BUILD_DIR)/n64gen/characters.bin.o: $(BUILD_DIR)/n64gen/characters.bin
 	$(V)$(LD) -r -b binary $< -o $@
 
@@ -614,10 +630,13 @@ $(ELF): $(MAIN_O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N6
 	    $(BUILD_DIR)/n64gen/characters.bin.o \
 	    --start-group -lultra -lgoddard $(LIBGCC) --end-group
 
-$(ROM): $(ELF)
+$(ROM): $(ELF) $(CHAR_PACK_FILE) $(CHAR_STAMP)
 	$(call print,Building ROM:,$<,$@)
 	$(V)$(OBJCOPY) --pad-to=0x800000 --gap-fill=0xFF $< $(@:.z64=.bin) -O binary
 	$(V)$(N64CKSUM) $(@:.z64=.bin) $@
+ifneq ($(N64_CHARACTERS),)
+	$(V)$(CHARACTERS_PY) append $@ $(CHAR_PACK_FILE) $@
+endif
 
 # The release's patch (n64/tools/release.sh): from Super Mario 64 (USA) to this build, which players apply to
 # their own ROM. Not named like the ROM: emulators such as Ares apply a .bps named like the ROM to it when

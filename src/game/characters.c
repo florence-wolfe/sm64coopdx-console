@@ -43,7 +43,12 @@ extern ALIGNED8 const u8 texture_hud_char_toad_head[];
 extern ALIGNED8 const u8 texture_hud_char_waluigi_head[];
 extern ALIGNED8 const u8 texture_hud_char_wario_head[];
 
+#ifdef TARGET_N64
+// coopdx's five, which are the game's table until it has the packs' characters too (n64/src/characters.c)
+static struct Character sCharacters[CT_N64_PACK] = {
+#else
 struct Character gCharacters[CT_MAX] = {
+#endif
     [CT_MARIO] = {
         .type                  = CT_MARIO,
         .name                  = "Mario",
@@ -374,6 +379,11 @@ struct Character gCharacters[CT_MAX] = {
         .soundOkeyDokey        = SOUND_WARIO_OKEY_DOKEY,
     },
 };
+
+#ifdef TARGET_N64
+struct Character *gCharacters = sCharacters;
+u8 gCharacterCount = CT_N64_PACK;
+#endif
 
 enum AnimType {
     ANIM_TYPE_NONE,

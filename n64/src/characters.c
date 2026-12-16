@@ -1,4 +1,4 @@
-/* The character pool: the characters but Mario (coopdx's other four and a pack's, n64/characters/), each a block
+/* The character pool: the characters but Mario (coopdx's other four and the packs', n64/characters/), each a block
  * in the ROM (n64/tools/characters.py) that's loaded when a player picks it, into the RAM that held coopdx's
  * four all the time (REGION_1B to REGIONS_END, n64/regions.h). A block is put where there's room, its pointers
  * made to point there (the build lists them), and its body's and caps' geo layouts made into graph nodes, which
@@ -12,9 +12,17 @@
  * while the others are in use is drawn as Mario until something's let go.
  *
  * A pack character's voices are a bank in its block, its samples' ADPCM in the ROM after the blocks: they play
- * on their own channel (src/audio/external.c), and a character is used while one of them sounds. */
+ * on their own channel (src/audio/external.c), and a character is used while one of them sounds.
+ *
+ * The characters come in packs (n64/src/characters.h), which the game looks for in the ROM as it starts: its own
+ * (coopdx's four), then each one put after it, up to the end mark. It counts their characters and makes its tables
+ * that long, gCharacters too (coopdx's five, then each other character in the order found, MAX_PACK_CHARACTERS at
+ * most); it keeps each character's row, and finds the game's functions the pack's blocks use by their names.
+ * Where a pack comes from is only its place in the ROM's addresses. */
 #include <ultra64.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "sm64.h"
 #include "types.h"
 #include "n64/regions.h"
@@ -49,48 +57,30 @@ static struct Loaded {
     u32 used;                              /* the frame it was last used */
     u32 letGo;                             /* the frame it was let go, its memory free FREE_AFTER frames after; 0: kept */
 } sLoaded[MAX_LOADED];
-static const struct N64CharacterAsset *sAssetOf[CT_MAX];
-static struct Loaded *sLoadedOf[CT_MAX];
+/* The tables by a character's index in gCharacters, made as the game starts, as long as the characters found. */
+static struct N64CharacterAsset *sAssets;         /* each character's row, from its pack */
+static const struct N64CharacterAsset **sAssetOf; /* NULL: Mario */
+static struct Loaded **sLoadedOf;
+/* The most characters the packs add: each one listed takes about 2 KB of the heap, loaded or not (its gCharacters
+ * entry, its row and its icon), and the game at its fullest leaves about 260 KB of it with none (the tour's check,
+ * n64/src/autoplay.c). */
+#define MAX_PACK_CHARACTERS 64
+static u8 sPackCharacters;                        /* the packs' characters added so far */
+/* The game's functions the packs' blocks use, every pack's names' in turn (a row's firstImport is its pack's first). */
+static void **sImports;
+static u16 sImportCount;
+static u8 (*sIcons)[512];                         /* the pack characters' life icons */
 static u32 sFrame = 1;
 /* The pool's state changes (a block let go or freed): a character that didn't fit is tried again then, or
  * RETRY_AFTER frames on (another player's that it waited for may have stopped being used). */
 #define RETRY_AFTER 8
 static u32 sPoolChanges;
-static struct { u32 changes, frame; } sFailed[CT_MAX];
+static struct { u32 changes, frame; } *sFailed;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
     struct Character *c = &gCharacters[character];
     c->capEnemyGfx = (data != NULL && a->capEnemy[0]) ? (Gfx *) (data + a->capEnemy[0]) : mario_cap_seg3_dl_03022F48;
     c->capEnemyDecalGfx = (data != NULL && a->capEnemy[1]) ? (Gfx *) (data + a->capEnemy[1]) : mario_cap_m_logo_decal;
-}
-
-void n64_characters_init(void) {
-    for (u32 i = 0; i < gN64CharacterAssetCount; i++) {
-        const struct N64CharacterAsset *a = &gN64CharacterAssets[i];
-        sAssetOf[a->character] = a;
-        if (a->character >= CT_N64_PACK) { /* its base's character, but for its name and models */
-            struct Character *c = &gCharacters[a->character];
-            u32 k = a->character - CT_N64_PACK;
-            *c = gCharacters[a->base];
-            c->type = a->character;
-            c->name = (char *) a->name;
-            c->modelId = N64_PACK_MODEL_ID(k, 0);
-            c->capModelId = N64_PACK_MODEL_ID(k, 1);
-            c->capMetalModelId = N64_PACK_MODEL_ID(k, 2);
-            c->capWingModelId = N64_PACK_MODEL_ID(k, 3);
-            c->capMetalWingModelId = N64_PACK_MODEL_ID(k, 4);
-            if (a->icon != NULL) { c->hudHeadTexture.texture = a->icon; }
-        }
-        /* its voices on their channel, as urgent as Mario's (coopdx's other four's too: vanilla's sound player, the
-         * console's, has no channel for their banks, src/audio/external.c) */
-        for (s32 k = 0; k < CHAR_SOUND_MAX; k++) {
-            if (!(a->voices >> k & 1)) { continue; }
-            gCharacters[a->character].sounds[k] =
-                (gCharacters[CT_MARIO].sounds[k] & ~(SOUNDARGS_MASK_BANK | SOUNDARGS_MASK_SOUNDID))
-                | (SOUND_BANK_LUIGI_VOICE << SOUNDARGS_SHIFT_BANK) | (gN64VoiceIds[k] << SOUNDARGS_SHIFT_SOUNDID);
-        }
-        set_cap_enemy(a->character, a, NULL);
-    }
 }
 
 static void rom_read(u8 *dst, u32 rom, u32 size) {
@@ -105,6 +95,121 @@ static void rom_read(u8 *dst, u32 rom, u32 size) {
         osRecvMesg(&queue, NULL, OS_MESG_BLOCK);
         dst += n, rom += n, size -= n;
     }
+}
+
+/* A pack's Lua geo function (a name the game hasn't), until the game has it in C: a switch's case 0. */
+static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *context) {
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
+        ((struct GraphNodeSwitchCase *) node)->selectedCase = 0;
+    }
+    return NULL;
+}
+
+/* A pack's characters, from its head (its header, rows, names and icons, read from rom): the game's functions its
+ * names are, then each row kept as its character's, a coopdx character's its own and any other's the next after
+ * those added. */
+static void add_pack(u32 rom, const struct N64PackHeader *h) {
+    const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
+    const char *name = (const char *) &rows[h->characters];
+    u16 firstImport = sImportCount;
+    for (u32 i = 0; i < h->imports; i++, name += strlen(name) + 1) {
+        void *address = lua_geo;
+        for (u32 k = 0; k < gN64ExportCount; k++) {
+            if (strcmp(name, gN64Exports[k].name) == 0) { address = gN64Exports[k].address; }
+        }
+        sImports[sImportCount++] = address;
+    }
+    for (u32 i = 0; i < h->characters; i++) {
+        u8 index = rows[i].character;
+        if (index == 0) {
+            if (sPackCharacters == MAX_PACK_CHARACTERS) {
+                printf("characters: the list is full, without %s\n", rows[i].name);
+                continue;
+            }
+            index = CT_N64_PACK + sPackCharacters++;
+        }
+        struct N64CharacterAsset *a = &sAssets[index];
+        *a = rows[i];
+        a->character = index;
+        a->firstImport = firstImport;
+        a->rom += rom;
+        a->voiceRom += rom;
+        sAssetOf[index] = a;
+        if (a->character >= CT_N64_PACK) { /* its base's character, but for its name and models */
+            struct Character *c = &gCharacters[a->character];
+            const struct Character *mario = &gCharacters[CT_MARIO];
+            u32 k = a->character - CT_N64_PACK;
+            *c = gCharacters[a->base];
+            c->type = a->character;
+            c->name = a->name;
+            c->modelId = N64_PACK_MODEL_ID(k, 0);
+            /* a cap it hasn't is Mario's, which is always loaded (its base's is in its base's block) */
+            c->capModelId = a->geos[1] ? N64_PACK_MODEL_ID(k, 1) : mario->capModelId;
+            c->capMetalModelId = a->geos[2] ? N64_PACK_MODEL_ID(k, 2) : mario->capMetalModelId;
+            c->capWingModelId = a->geos[3] ? N64_PACK_MODEL_ID(k, 3) : mario->capWingModelId;
+            c->capMetalWingModelId = a->geos[4] ? N64_PACK_MODEL_ID(k, 4) : mario->capMetalWingModelId;
+            if (a->icon != NULL) { /* its place in the pack: kept, as the HUD draws it */
+                memcpy(sIcons[k], (const u8 *) h + (u32) a->icon, sizeof(sIcons[k]));
+                c->hudHeadTexture.texture = a->icon = sIcons[k];
+            }
+        }
+        /* its voices on their channel, as urgent as Mario's (coopdx's other four's too: vanilla's sound player, the
+         * console's, has no channel for their banks, src/audio/external.c) */
+        for (s32 k = 0; k < CHAR_SOUND_MAX; k++) {
+            if (!(a->voices >> k & 1)) { continue; }
+            gCharacters[a->character].sounds[k] =
+                (gCharacters[CT_MARIO].sounds[k] & ~(SOUNDARGS_MASK_BANK | SOUNDARGS_MASK_SOUNDID))
+                | (SOUND_BANK_LUIGI_VOICE << SOUNDARGS_SHIFT_BANK) | (gN64VoiceIds[k] << SOUNDARGS_SHIFT_SOUNDID);
+        }
+        set_cap_enemy(a->character, a, NULL);
+    }
+    printf("characters: the pack at %08x: %u characters, checksum %08x\n", rom, h->characters, h->checksum);
+}
+
+/* The packs in turn, each one's head read into the pool, which has nothing yet: their characters counted
+ * (gCharacterCount) or added; how many names they have. */
+static u32 read_packs(bool add) {
+    const struct N64PackHeader *h = (const struct N64PackHeader *) POOL_START;
+    u32 names = 0;
+    for (u32 rom = (u32) _n64_charactersSegmentRomStart;; rom += h->size) {
+        rom_read(POOL_START, rom, sizeof(*h));
+        if (memcmp(h->magic, N64_PACK_MAGIC, sizeof(h->magic)) != 0 || h->size == 0) { break; }
+        if (h->abi != gN64PackAbi || h->head > (u32) (POOL_END - POOL_START)) {
+            if (add) {
+                printf("characters: the pack at %08x isn't one this game reads (made for %08x, not %08x)\n", rom,
+                       h->abi, gN64PackAbi);
+            }
+            continue;
+        }
+        rom_read(POOL_START, rom, h->head);
+        names += h->imports;
+        if (add) {
+            add_pack(rom, h);
+            continue;
+        }
+        const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
+        for (u32 i = 0; i < h->characters; i++) {
+            if (rows[i].character == 0 && gCharacterCount < CT_N64_PACK + MAX_PACK_CHARACTERS) { gCharacterCount++; }
+        }
+    }
+    return names;
+}
+
+void n64_characters_init(void) {
+    u32 names = read_packs(FALSE);
+    u32 packs = gCharacterCount - CT_N64_PACK;
+    if (packs != 0) { /* coopdx's five (src/game/characters.c), then the packs', and the packs' icons */
+        struct Character *all = malloc(gCharacterCount * sizeof(*all));
+        memcpy(all, gCharacters, CT_N64_PACK * sizeof(*all));
+        gCharacters = all;
+        sIcons = malloc(packs * sizeof(*sIcons));
+    }
+    sAssets = calloc(gCharacterCount, sizeof(*sAssets));
+    sAssetOf = calloc(gCharacterCount, sizeof(*sAssetOf));
+    sLoadedOf = calloc(gCharacterCount, sizeof(*sLoadedOf));
+    sFailed = calloc(gCharacterCount, sizeof(*sFailed));
+    sImports = malloc(names * sizeof(*sImports));
+    read_packs(TRUE);
 }
 
 /* Whether a block's character is used: a player has picked it (a player's Mario is given its picked character's
@@ -218,19 +323,19 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     if (slot == NULL) { return NULL; }
 
     OSTime start = osGetTime();
-    rom_read(gap, (u32) _n64_charactersSegmentRomStart + a->rom, need);
+    rom_read(gap, a->rom, need);
     u32 *relocs = (u32 *) (gap + a->size);
     for (u32 i = 0; i < a->relocs; i++) {
         *(u32 *) (gap + relocs[i]) += (u32) gap;
     }
     u32 *imports = relocs + a->relocs;
     for (u32 i = 0; i < a->imports; i++) {
-        *(u32 *) (gap + imports[2 * i]) = (u32) gN64CharacterImports[imports[2 * i + 1] >> 16];
+        *(u32 *) (gap + imports[2 * i]) = (u32) sImports[a->firstImport + (imports[2 * i + 1] >> 16)];
     }
     if (a->voices != 0) { /* its voices' samples, in the ROM after the blocks */
         struct N64VoiceBank *v = (struct N64VoiceBank *) (gap + a->voiceBank);
         for (u32 i = 0; i < v->sampleCount; i++) {
-            v->samples[i]->sampleAddr += (u32) _n64_charactersSegmentRomStart + a->voiceRom;
+            v->samples[i]->sampleAddr += a->voiceRom;
         }
     }
     osWritebackDCache(gap, a->size); /* for the RSP, which reads the memory (display lists, the voices' codebooks) */
@@ -242,6 +347,7 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     struct Character *c = &gCharacters[a->character];
     u32 ids[5] = { c->modelId, c->capModelId, c->capMetalModelId, c->capWingModelId, c->capMetalWingModelId };
     for (s32 k = 0; k < 5 && !nodes.overflowed; k++) {
+        if (k > 0 && a->geos[k] == 0) { continue; } /* a cap it hasn't */
         struct GraphNode *node = process_geo_layout(&nodes, gap + a->geos[k]);
         if (node != NULL && !nodes.overflowed) { dynos_model_store_geo(&ids[k], MODEL_POOL_PERMANENT, gap + a->geos[k], node); }
     }
@@ -291,10 +397,14 @@ bool n64_character_memory(const void *p) {
     return (const u8 *) p >= POOL_START && (const u8 *) p < POOL_END;
 }
 
+const struct N64CharacterAsset *n64_character_asset(u8 character) {
+    return sAssetOf[character];
+}
+
 u8 n64_character_use(u8 index) {
     if (index >= CT_MAX) { return CT_MARIO; }
     const struct N64CharacterAsset *a = sAssetOf[index];
-    if (a == NULL) { return index; } /* Mario's, always loaded */
+    if (a == NULL) { return CT_MARIO; } /* Mario's, always loaded */
     struct Loaded *l = sLoadedOf[index];
     if (l == NULL) {
         if (sFailed[index].changes == sPoolChanges + 1 && sFrame - sFailed[index].frame < RETRY_AFTER) { return CT_MARIO; }

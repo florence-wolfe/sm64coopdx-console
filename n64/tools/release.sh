@@ -4,7 +4,7 @@
 # the cartridge's ROM (LINK=sc64 N64_F3DEX3=1), tags HEAD as VERSION and pushes the tag, then creates the
 # release with the patch. The tag has GitHub Actions build the app for each platform and add it to the
 # same release (.github/workflows/app.yml). With N64_CHARACTERS and N64_CHARACTER_PACK set, a Character Select
-# pack's characters are built in (n64/Makefile; its voices decoded first, n64/tools/characters.py voices).
+# pack is put after the ROM (n64/Makefile; its voices decoded first, n64/tools/characters.py voices).
 # usage: [N64_CHARACTERS=MANIFEST N64_CHARACTER_PACK=DIR] n64/tools/release.sh VERSION    (like v0.0.1)
 set -euo pipefail
 

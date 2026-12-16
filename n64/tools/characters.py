@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """characters.py: the characters the console loads into its character pool as players pick them
-(n64/src/characters.c), built in (n64/Makefile):
+(n64/src/characters.c), made packs the game reads from the ROM (n64/Makefile):
 
     characters.py ids MANIFEST                      the pack characters' ids (their models' names)
     characters.py voices MANIFEST PACK              on the computer, with ffmpeg: the pack characters' voice clips
@@ -8,7 +8,6 @@
                                                     the build (in the container, without ffmpeg) encodes
     characters.py clips MANIFEST ROOT EXT           the voice clips the characters have (ROOT/NAME.EXT: a pack's
                                                     PACK/sound .ogg, coopdx's sound/samples .aiff)
-    characters.py header MANIFEST OUT.h             N64_PACK_CHARACTERS, their count (written if it changes)
     characters.py convert MANIFEST PACK ID OUTDIR VERTEX_BUFFER
                                                     a pack character's models as C (n64/tools/dynos_to_c.py):
                                                     OUTDIR/ID/character.c, which includes them
@@ -22,18 +21,27 @@
                                                     as a block the game can put anywhere: its data, the places
                                                     of its pointers into itself and of those to the game's
                                                     symbols (imports)
-    characters.py pack BUILTIN MANIFEST PACK BUILD OUT.bin OUT.c SEQS SEQS_OUT
-                                                    every character's block in one ROM segment, then their
-                                                    voices' ADPCM, and the table the game reads it by (OUT.c),
-                                                    with the pack characters' icons (PACK/textures/ICON.png);
-                                                    the sound player sequence (SEQS, vanilla's sequences) with
-                                                    their voices' channel added (SEQS_OUT)
+    characters.py table WORK VERTEX_BUFFER SEQS SEQS_OUT OUT.c
+                                                    the game's side of the packs (OUT.c): its functions their
+                                                    blocks may use, by name, the packs it reads (pack_abi) and
+                                                    the voices' sound ids; the sound player sequence (SEQS,
+                                                    vanilla's sequences) with the voices' channel added
+                                                    (SEQS_OUT)
+    characters.py pack MANIFEST PACK BUILD VERTEX_BUFFER OUT
+                                                    a manifest's characters as a pack file: a row for each, the
+                                                    names of the game's functions their blocks use, their icons
+                                                    (PACK/textures/ICON.png), their blocks (BUILD/ID/) and their
+                                                    voices' ADPCM, then an end mark
+    characters.py append ROM PACK... OUT            ROM with the packs after it, each where the end mark before
+                                                    it was (the ROM ends with its own pack's); a pack whose bytes
+                                                    aren't those it was made with (its checksum) is refused
 
 A manifest (n64/characters/*.json) lists a pack's characters as its Lua gives them to Character Select: each
 one's name, the coopdx character it plays as ("base": its sounds and animations), its model and caps (DynOS's
-names, the pack's actors/NAME.bin), its life icon (the pack's textures/NAME.png, 16x16), its voices (each of
-coopdx's CharacterSound but the CHAR_SOUND_, its clip or clips, the pack's sound/NAME.ogg) and its first palette;
-"omit": why, for one left out. The built-in one (n64/characters/coopdx.json) lists
+names, the pack's actors/NAME.bin), its life icon (the pack's textures/NAME.png or DynOS's of it, NAME.tex; 16x16),
+its voices (each of coopdx's CharacterSound but the CHAR_SOUND_, its clip or clips, the pack's sound/NAME.ogg) and
+its first palette; one with no caps has Mario's, and one with no palette its base's colors; "omit": why, for one
+left out. The built-in one (n64/characters/coopdx.json) lists
 coopdx's own characters but Mario, whose models are C sources of the game's."""
 import json
 import os
@@ -41,6 +49,7 @@ import re
 import struct
 import subprocess
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,6 +57,24 @@ sys.path.insert(0, HERE)
 PARTS = ["PANTS", "SHIRT", "GLOVES", "SHOES", "HAIR", "SKIN", "CAP", "EMBLEM"]
 B_BASE = 0x01000000          # the second link's address
 IMPORT_A, IMPORT_B = 0xF0000000, 0xF8000000  # the game's symbols' placeholders in each link
+
+# A pack file, as the game reads it (n64/src/characters.h's struct N64PackHeader and N64CharacterAsset, big-endian):
+# its header, its rows, its import names, its icons, and from a multiple of 16 on (the header's head) its blocks and
+# its voices' ADPCM; after it an end mark, a header with no size, where the next pack goes. The header's checksum is
+# the CRC-32 (zlib's) of the pack's bytes with the checksum's own as 0: what tells a pack from another, and from a
+# damaged copy of itself.
+PACK_MAGIC = b"N64CPACK"
+PACK_HEADER = ">8sIIIHHI4x"                # magic, size, abi, head, characters, imports, checksum
+PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
+PACK_ROW = ">32sBBHIIHH5I2IIB3x8IIIIQ"     # struct N64CharacterAsset
+PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
+# The game's functions a block may use (its geo layouts' nodes'), which the game finds by name (gN64Exports). A pack's
+# Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until it has them in C, here.
+EXPORTS = ["geo_mario_set_player_colors", "geo_mario_hand_foot_scaler", "geo_mario_rotate_wing_cap_wings",
+           "geo_switch_mario_hand_grab_pos", "geo_switch_mario_hand", "geo_switch_mario_eyes",
+           "geo_mirror_mario_backface_culling", "geo_switch_mario_cap_on_off", "geo_update_layer_transparency",
+           "geo_switch_anim_state", "geo_move_mario_part_from_parent", "geo_mario_tilt_torso", "geo_mario_head_rotation",
+           "geo_switch_mario_cap_effect", "geo_mirror_mario_set_alpha", "geo_switch_mario_stand_run"]
 
 
 def manifest(path):
@@ -57,6 +84,11 @@ def manifest(path):
 
 def char_id(c):
     return c["model"][:-len("_geo")] if c["model"].endswith("_geo") else c["model"]
+
+
+def geo_names(c):
+    """A pack character's geo layouts: its body's, then its caps' (normal, metal, wing, metal wing; None: it has none)."""
+    return [c["model"]] + [c.get("caps", {}).get(k) for k in ("normal", "metal", "wing", "metalWing")]
 
 
 def write_if_changed(path, text):
@@ -315,16 +347,10 @@ def cmd_ids(path):
     print(" ".join(char_id(c) for c in manifest(path)))
 
 
-def cmd_header(path, out):
-    write_if_changed(out, "/* n64/tools/characters.py: the characters built in from a pack (n64/Makefile's "
-                          "N64_CHARACTERS) */\n#define N64_PACK_CHARACTERS %d\n" % len(manifest(path)))
-
-
 def cmd_convert(path, pack, cid, outdir, vertex_buffer):
     import dynos_to_c
     c = next(c for c in manifest(path) if char_id(c) == cid)
-    names = [c["model"]] + [c["caps"][k] for k in ("normal", "metal", "wing", "metalWing")]
-    bins = [os.path.join(pack, "actors", n + ".bin") for n in dict.fromkeys(names)]
+    bins = [os.path.join(pack, "actors", n + ".bin") for n in dict.fromkeys(geo_names(c)) if n]
     out = os.path.join(outdir, cid)
     conv = dynos_to_c.Converter(bins, int(vertex_buffer))
     conv.sources = [os.path.basename(b) for b in bins]
@@ -377,94 +403,148 @@ def cmd_block(a_bin, b_bin, a_ld, a_syms, out_blk, out_json):
     json.dump({"size": len(a), "relocs": relocs, "imports": imports, "symbols": syms}, open(out_json, "w"))
 
 
-def cmd_pack(builtin, path, pack, build, out_bin, out_c, seqs, seqs_out):
-    import dynos_to_c
-    entries = []
-    for c in manifest(builtin):
-        entries.append((c, c["id"], c["character"], c["base"], c["geos"], c.get("capEnemy", [None, None]), None))
-    for i, c in enumerate(manifest(path)):
-        geos = [c["model"]] + [c["caps"][k] for k in ("normal", "metal", "wing", "metalWing")]
-        entries.append((c, char_id(c), f"CT_N64_PACK + {i}", c["base"], geos, [None, None], c["palette"]))
-    imports = {}
-    blob, rows, lua, icons, voices = bytearray(), [], {}, [], []
+def character_types():
+    """coopdx's characters' numbers (src/game/characters.h's CharacterType), by name."""
+    text = open(os.path.join(REPO, "src", "game", "characters.h")).read()
+    text = text[text.index("enum CharacterType {"):]
+    return {name: i for i, name in enumerate(re.findall(r"(CT_\w+),", text[:text.index("CT_N64_PACK")]))}
+
+
+def pack_abi(vertex_buffer):
+    """What a pack and the game reading it must have been made alike in, as one word (gN64PackAbi, a pack's header):
+    the file's format, the microcode its display lists are for (by its vertex buffer) and the voices' sound ids. The
+    game leaves a pack made for another alone."""
+    ids, _, count = voice_ids()
+    return zlib.crc32(repr((PACK_FORMAT, int(vertex_buffer), list(ids.items()), count)).encode())
+
+
+def pack_checksum(pack):
+    """A pack's checksum (its bytes without the end mark after it), as its header has it."""
+    return zlib.crc32(pack[:PACK_CHECKSUM] + bytes(4) + pack[PACK_CHECKSUM + 4:])
+
+
+def cmd_table(work, vertex_buffer, seqs, seqs_out, out_c):
     ids, names, _ = voice_ids()
-    for c, cid, character, base, geos, cap_enemy, palette in entries:
+    script = voice_sequence(seqs, seqs_out, os.path.join(work, "voices"))
+    # by the assembler's names, which can't clash with the game's declarations of them
+    decls = "".join(f"extern u8 n64_export_{i}[] __asm__(\"{n}\");\n" for i, n in enumerate(EXPORTS))
+    open(out_c, "w").write(
+        "/* The game's side of the character packs (n64/tools/characters.py, n64/src/characters.c): its functions their\n"
+        " * blocks may use, by name, and the packs it reads. */\n"
+        "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"game/characters.h\"\n#include \"n64/src/characters.h\"\n\n" +
+        decls + "\nconst struct N64Export gN64Exports[] = {\n" +
+        "".join(f"    {{ \"{n}\", n64_export_{i} }},\n" for i, n in enumerate(EXPORTS)) + "};\n"
+        f"const u32 gN64ExportCount = {len(EXPORTS)};\n"
+        f"const u32 gN64PackAbi = 0x{pack_abi(vertex_buffer):08X};\n\n"
+        "/* A character's voices: each CharacterSound's sound id on their channel (n64/tools/characters.py), and\n"
+        " * the channel's script, its offset in the sound player sequence. */\n"
+        "const u8 gN64VoiceIds[CHAR_SOUND_MAX] = { " + ", ".join(str(ids[n]) for n in names) + " };\n"
+        f"const u16 gN64VoiceScript = 0x{script:X};\n")
+
+
+def cmd_pack(path, pack, build, vertex_buffer, out):
+    import dynos_to_c
+    types = character_types()
+    _, names, _ = voice_ids()
+    blob = bytearray()  # the blocks, then the voices' ADPCM: the pack from its head on
+    rows, imports, icons, voices = [], {}, [], []
+    for c in manifest(path):
+        if "model" in c:  # a Character Select pack's: the game gives it its next slot
+            cid, character, cap_enemy, palette = char_id(c), 0, [None, None], c.get("palette")
+            geos = geo_names(c)
+        else:             # coopdx's own
+            cid, character, cap_enemy, palette = c["id"], types[c["character"]], c.get("capEnemy", [None, None]), None
+            geos = c["geos"]
+        name = c["name"].encode()
+        if len(name) > 31:
+            sys.exit(f"{c['name']}: a name longer than a row's 31 bytes")
         info = json.load(open(os.path.join(build, cid, "character.json")))
         report = os.path.join(build, cid, "report.json")
-        if os.path.exists(report):
-            lua.update(json.load(open(report))["lua"])
+        lua = json.load(open(report))["lua"] if os.path.exists(report) else {}
         data = open(os.path.join(build, cid, "character.blk"), "rb").read()
         offset = len(blob)
         blob += data
         blob += b"".join(struct.pack(">I", r) for r in info["relocs"])
-        for off, name in info["imports"]:
-            index = imports.setdefault(name, len(imports))
-            blob += struct.pack(">IHH", off, index, 0)
+        for off, symbol in info["imports"]:
+            if symbol not in EXPORTS and symbol not in lua:
+                sys.exit(f"{cid}: it uses {symbol}, which is neither the game's to give (EXPORTS) nor its pack's Lua")
+            blob += struct.pack(">IHH", off, imports.setdefault(symbol, len(imports)), 0)
         blob += bytes(-len(blob) % 16)
-        def sym(name, optional=False):
-            if name is None or (optional and name not in info["symbols"]):
-                return "0"
-            if name not in info["symbols"]:
-                sys.exit(f"{cid}: no {name}")
-            return f"0x{info['symbols'][name]:X}"
-        pal = "{ " + ", ".join(f"0x{int(palette[p], 16):06X}" for p in PARTS) + " }" if palette else "{ 0 }"
-        icon = "NULL"
+        def sym(symbol, optional=False):
+            if symbol is None or (optional and symbol not in info["symbols"]):
+                return 0
+            if symbol not in info["symbols"]:
+                sys.exit(f"{cid}: no {symbol}")
+            return info["symbols"][symbol]
+        icon = None
         if "icon" in c:  # in the game's RAM, as the player list shows other players' (RGBA16, as the HUD draws it)
-            w, h, px = dynos_to_c.png_decode(open(os.path.join(pack, "textures", c["icon"] + ".png"), "rb").read())
+            png = os.path.join(pack, "textures", c["icon"] + ".png")
+            if os.path.exists(png):
+                png = open(png, "rb").read()
+            else:  # a pack with DynOS's textures only: the PNG is in it
+                png = next(iter(dynos_to_c.Model(png[:-4] + ".tex").textures.values()))[1]
+            w, h, px = dynos_to_c.png_decode(png)
             if (w, h) != (16, 16):
-                sys.exit(f"{c['icon']}.png is {w}x{h}, not 16x16")
-            icon = f"n64_icon_{len(icons)}"
-            icons.append(f"ALIGNED8 static const u8 {icon}[] = {{ " +
-                          ", ".join(f"0x{b:02X}" for b in dynos_to_c.encode(0, 2, px)) + " };\n")
+                sys.exit(f"{c['icon']} is {w}x{h}, not 16x16")
+            icon = len(icons)
+            icons.append(bytes(dynos_to_c.encode(0, 2, px)))
         voice = os.path.join(build, cid, "voice.json")
         kinds = 0
         if os.path.exists(voice):  # its ADPCM after every block (its place filled in below)
-            v = json.load(open(voice))
-            kinds = sum(1 << names.index(k) for k in v["kinds"])
+            kinds = sum(1 << names.index(k) for k in json.load(open(voice))["kinds"])
             voices.append((len(rows), open(os.path.join(build, cid, "voice.bin"), "rb").read()))
-        rows.append(f'    {{ "{c["name"]}", {character}, {base}, 0x{offset:X}, 0x{len(data):X}, {len(info["relocs"])}, '
-                    f'{len(info["imports"])}, {{ {", ".join(sym(g) for g in geos)} }}, '
-                    f'{{ {", ".join(sym(g) for g in cap_enemy)} }}, {sym("n64_color_sites", True)}, {bool(palette):d}, '
-                    f'{pal}, {icon}, {sym("n64_voice_bank", True)}, @VOICE{len(rows)}@, 0x{kinds:X}ull }},\n')
+        rows.append([name, character, types[c["base"]], 0, offset, len(data), len(info["relocs"]), len(info["imports"]),
+                     *(sym(g) for g in geos), *(sym(g) for g in cap_enemy), sym("n64_color_sites", True), bool(palette),
+                     *(int(palette[p], 16) if palette else 0 for p in PARTS), icon, sym("n64_voice_bank", True), None,
+                     kinds])
     voice_rom, placed = {}, {}
     for row, data in voices:  # once each (Waluigi's are Luigi's)
         if data not in placed:
             placed[data] = len(blob)
             blob += data
         voice_rom[row] = placed[data]
-    rows = [r.replace(f"@VOICE{i}@", f"0x{voice_rom.get(i, 0):X}") for i, r in enumerate(rows)]
-    open(out_bin, "wb").write(bytes(blob))
-    script = voice_sequence(seqs, seqs_out, os.path.join(build, "voices")) if voices else 0
-    if not voices:
-        open(seqs_out, "wb").write(open(seqs, "rb").read())
-    stubs = "".join(
-        f"__attribute__((weak)) Gfx *{f}(s32 callContext, struct GraphNode *node, UNUSED void *context) {{\n" +
-        ("    if (callContext == GEO_CONTEXT_RENDER) { ((struct GraphNodeSwitchCase *) node)->selectedCase = 0; }\n"
-         if use == "switch" else "") + "    return NULL;\n}\n"
-        for f, use in sorted(lua.items()))
-    # by the assembler's names, which can't clash with the game's declarations of them
-    decls = "".join(f"extern u8 n64_import_{i}[] __asm__(\"{n}\");\n" for n, i in imports.items())
-    write_if_changed(out_c,
-        "/* The characters the console loads as players pick them (n64/tools/characters.py, n64/src/characters.c):\n"
-        " * each one's place in the characters' ROM segment, and the game's symbols they use. */\n"
-        "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"engine/graph_node.h\"\n"
-        "#include \"game/characters.h\"\n#include \"n64/src/characters.h\"\n\n"
-        "/* A pack's Lua geo functions, until the game has them in C: a switch's case 0. */\n" + stubs + "\n" + decls +
-        "\n" + "".join(icons) +
-        f"\nvoid *const gN64CharacterImports[] = {{\n" + "".join(f"    n64_import_{i},\n" for i in imports.values()) +
-        "};\n\n"
-        f"const struct N64CharacterAsset gN64CharacterAssets[] = {{\n" + "".join(rows) + "};\n"
-        f"const u32 gN64CharacterAssetCount = {len(rows)};\n\n"
-        "/* A pack character's voices: each CharacterSound's sound id on their channel (n64/tools/characters.py), and\n"
-        " * the channel's script, its offset in the sound player sequence (0 for none). */\n"
-        "const u8 gN64VoiceIds[CHAR_SOUND_MAX] = { " + ", ".join(str(ids[n]) for n in names) + " };\n"
-        f"const u16 gN64VoiceScript = 0x{script:X};\n")
+    blob += bytes(-len(blob) % 16)
+    # the places, now that the head's size is known: a block's and a voice's ADPCM's after it, an icon's in it
+    import_names = b"".join(n.encode() + b"\0" for n in imports)
+    icons_at = struct.calcsize(PACK_HEADER) + struct.calcsize(PACK_ROW) * len(rows) + len(import_names)
+    head = icons_at + 512 * len(icons)
+    head += -head % 16
+    abi = pack_abi(vertex_buffer)
+    body = bytearray(struct.pack(PACK_HEADER, PACK_MAGIC, head + len(blob), abi, head, len(rows), len(imports), 0))
+    for i, r in enumerate(rows):
+        r[4] += head
+        r[-4] = icons_at + 512 * r[-4] if r[-4] is not None else 0
+        r[-2] = head + voice_rom[i] if i in voice_rom else 0
+        body += struct.pack(PACK_ROW, *r)
+    body += import_names + b"".join(icons)
+    body += bytes(head - len(body)) + blob
+    struct.pack_into(">I", body, PACK_CHECKSUM, pack_checksum(bytes(body)))
+    body += struct.pack(PACK_HEADER, PACK_MAGIC, 0, abi, 0, 0, 0, 0)
+    open(out, "wb").write(bytes(body))
+
+
+def cmd_append(rom, *packs_out):
+    *packs, out = packs_out
+    data = bytearray(open(rom, "rb").read())
+    mark = struct.calcsize(PACK_HEADER)
+    for path in packs:
+        pack = open(path, "rb").read()
+        magic, size, abi, *_ = struct.unpack(PACK_HEADER, data[-mark:])
+        if magic != PACK_MAGIC or size != 0:
+            sys.exit(f"{rom} doesn't end with a pack's end mark")
+        if pack[:len(PACK_MAGIC)] != PACK_MAGIC or struct.unpack_from(PACK_HEADER, pack)[2] != abi:
+            sys.exit(f"{path} isn't a pack made for {rom}'s game (its microcode, its voices; characters.py pack)")
+        _, size, _, _, _, _, checksum = struct.unpack_from(PACK_HEADER, pack)
+        if len(pack) != size + mark or pack_checksum(pack[:size]) != checksum:
+            sys.exit(f"{path} is damaged: its bytes aren't those it was made with (its size, its checksum)")
+        data[-mark:] = pack
+    open(out, "wb").write(bytes(data))
 
 
 if __name__ == "__main__":
-    commands = {"ids": cmd_ids, "voices": cmd_voices, "clips": cmd_clips, "header": cmd_header,
-                "convert": cmd_convert, "voice": cmd_voice, "provide": cmd_provide, "block": cmd_block,
-                "pack": cmd_pack}
+    commands = {"ids": cmd_ids, "voices": cmd_voices, "clips": cmd_clips, "convert": cmd_convert,
+                "voice": cmd_voice, "provide": cmd_provide, "block": cmd_block, "table": cmd_table,
+                "pack": cmd_pack, "append": cmd_append}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](*sys.argv[2:])

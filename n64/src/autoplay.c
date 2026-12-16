@@ -868,13 +868,12 @@ static void characters_steps(OSContPad *pad, u32 t) {
     }
     gNetworkPlayers[0].overrideModelIndex = k;
     if (at == 0) { network_player_reset_override_palette(&gNetworkPlayers[0]); }
-    for (u32 i = 0; i < gN64CharacterAssetCount; i++) { /* a pack's in its own palette, to see it as made */
-        if (gN64CharacterAssets[i].character == k && gN64CharacterAssets[i].hasPalette && at == 0) {
-            for (s32 part = 0; part < PLAYER_PART_MAX; part++) {
-                u32 rgb = gN64CharacterAssets[i].palette[part];
-                Color c = { rgb >> 16, (rgb >> 8) & 255, rgb & 255 };
-                network_player_set_override_palette_color(&gNetworkPlayers[0], part, c);
-            }
+    const struct N64CharacterAsset *asset = n64_character_asset(k);
+    if (asset != NULL && asset->hasPalette && at == 0) { /* a pack's in its own palette, to see it as made */
+        for (s32 part = 0; part < PLAYER_PART_MAX; part++) {
+            u32 rgb = asset->palette[part];
+            Color c = { rgb >> 16, (rgb >> 8) & 255, rgb & 255 };
+            network_player_set_override_palette_color(&gNetworkPlayers[0], part, c);
         }
     }
     bool shown = m->character == &gCharacters[k] && m->marioObj != NULL
@@ -913,10 +912,7 @@ static void characters_steps(OSContPad *pad, u32 t) {
         sLoaded += shown;
         check(shown, gCharacters[k].name, sShownAt);
     }
-    bool voiced = false;
-    for (u32 i = 0; i < gN64CharacterAssetCount; i++) {
-        voiced |= gN64CharacterAssets[i].character == k && gN64CharacterAssets[i].voices != 0;
-    }
+    bool voiced = asset != NULL && asset->voices != 0;
     if (voiced && at == 32) {
         sVoices++;
         sVoiceFrames = 0;

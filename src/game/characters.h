@@ -6,10 +6,6 @@
 #include "mario_animation_ids.h"
 // NOTE: do not include any additional headers
 
-#ifdef TARGET_N64
-#include "n64gen/n64_characters.h" // N64_PACK_CHARACTERS, a pack's (n64/tools/characters.py, n64/Makefile)
-#endif
-
 enum CharacterType {
     CT_MARIO,
     CT_LUIGI,
@@ -18,14 +14,19 @@ enum CharacterType {
     CT_WARIO,
 
 #ifdef TARGET_N64
-    // a pack's characters, built in (n64/src/characters.c): CT_N64_PACK + its place in the pack's manifest
-    CT_N64_PACK,
-    CT_MAX = CT_N64_PACK + N64_PACK_CHARACTERS
+    // the packs' characters, in the order the game finds them as it starts (n64/src/characters.c)
+    CT_N64_PACK
 #else
     // must be last
     CT_MAX
 #endif
 };
+
+#ifdef TARGET_N64
+// how many characters there are: coopdx's five and the packs', which the game counts as it starts
+extern u8 gCharacterCount;
+#define CT_MAX gCharacterCount
+#endif
 
 enum CharacterSound {
     CHAR_SOUND_YAH_WAH_HOO,
@@ -366,7 +367,11 @@ struct Character {
 };
 
 struct MarioState;
+#ifdef TARGET_N64
+extern struct Character *gCharacters; // coopdx's five, then the packs' (n64/src/characters.c)
+#else
 extern struct Character gCharacters[];
+#endif
 /* |description|Gets a Character struct from `m`|descriptionEnd| */
 struct Character* get_character(struct MarioState* m);
 

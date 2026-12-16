@@ -6,8 +6,8 @@ OUTPUT_ARCH (mips)
  * scripts, geo layouts, Mario's animations; it uses their addresses as plain pointers), loaded at boot
  * (the boot code copies the first megabyte, n64/asm/entry.s the rest); then the buffers; then the heap
  * (malloc, n64/src/libc.c); then the regions the levels load their assets into (n64/regions.h); and the
- * frame buffers at the top. The ROM: the boot code, that RAM image, then the compressed asset segments
- * and the sound data, which the game reads from the ROM as it goes.
+ * frame buffers at the top. The ROM: the boot code, that RAM image, then the compressed asset segments,
+ * the sound data and the characters' pack, which the game reads from the ROM as it goes.
  *
  * The link leaves out the code and data nothing refers to (--gc-sections, n64/Makefile), so what's placed
  * here by its file, which nothing refers to by name (the boot code, the entry, the asset segments, the
@@ -141,15 +141,6 @@ SECTIONS
     STANDARD_OBJECTS(common0, 0x08000000)
     STANDARD_OBJECTS(common1, 0x03000000)
     STANDARD_OBJECTS(custom0, 0x1A000000)
-    /* the characters but Mario, which n64/src/characters.c reads into its pool as players pick them (the
-     * address only names it) */
-    BEGIN_SEG(n64_characters, 0x1F000000)
-    {
-        KEEP(BUILD_DIR/n64gen/characters.bin.o(.data));
-        . = ALIGN(0x10);
-    }
-    END_SEG(n64_characters)
-
     BEGIN_SEG(intro_segment_7, 0x07000000)
     {
         KEEP(BUILD_DIR/levels/intro/leveldata.mio0.o(.data));
@@ -220,8 +211,18 @@ SECTIONS
     BEGIN_SEG(assets, __romPos)
     {
         KEEP(BUILD_DIR/n64/src/sound_data.o(.data*));
+        . = ALIGN(0x10);
     }
     END_SEG(assets)
+
+    /* The ROM's own character pack, coopdx's other four, which n64/src/characters.c reads into its pool as players
+     * pick them (the address only names it). The last thing in the ROM: it ends with a pack's end mark, where the
+     * next pack goes (n64/tools/characters.py append), and the game reads on from there. */
+    BEGIN_SEG(n64_characters, 0x1F000000)
+    {
+        KEEP(BUILD_DIR/n64gen/characters.bin.o(.data));
+    }
+    END_SEG(n64_characters)
 
     RAM_SEG(entry)
     RAM_SEG(behavior)
