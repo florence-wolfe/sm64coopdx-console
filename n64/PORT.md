@@ -495,7 +495,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the computer, which has ffmpeg (`n64/tools/characters.py voices PACK.json DIR`, into `DIR/voices/*.aiff`): its
   manifest lists each character as its Lua gives it to Character Select (name, base, model, caps, life icon,
   voices, first palette), or why it's omitted. `n64/tools/characters.py` converts its models (`n64/tools/dynos_to_c.py`: DynOS's display lists back
-  into the GBI's macros, textures into their formats and TMEM, vertex loads into the RSP's buffer, fast64's skinned
+  into the GBI's macros, textures into their formats and TMEM (one loaded as a rectangle that doesn't fit cut to
+  the texels its triangles read, Donkey Kong's tongue's atlas cell, or, grey, made IA 8-bit, Spike's logo), vertex
+  loads into the RSP's buffer, fast64's skinned
   joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`;
   triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
   depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch

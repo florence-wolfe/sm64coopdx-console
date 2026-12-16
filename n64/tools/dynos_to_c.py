@@ -28,8 +28,9 @@ runs on this output too, for its one-cycle combines):
   largest ones halved along the longer side until they do (each texel the mean of the two, a CI one's the
   first; the tile's mask one less and shift one more on that side, so the vertices' coordinates cover it),
   placed one after another from TMEM's start, as are those that overlap there (fast64's PC exports put a second
-  texture at 512, which the command's 9 bits make 0). A texture loaded as a rectangle isn't made
-  smaller: one that doesn't fit is reported.
+  texture at 512, which the command's 9 bits make 0). A texture loaded as a rectangle isn't halved: one that
+  doesn't fit is cut to the texels its triangles read (an atlas's cell: Donkey Kong's tongue), or, grey, made IA
+  8-bit (Spike's logo); one that still doesn't fit is reported.
 - Vertex loads: a display list loading past the RSP's buffer (--vertex-buffer: 16, Fast3D's, unless given;
   F3DEX3's holds 56; coopdx's PC renderer 64) draws its triangles in batches that fit, each loading the vertices
   it uses. fast64's skinned joints draw triangles between a bone's vertices and those its parent's list left at
@@ -1058,10 +1059,21 @@ class Converter:
             if total() <= limit and not overlap:
                 continue
             changed.add(g)
+            tried = set()
             while total() > limit:
                 blocks = [n for n, u in uses.items() if u[0].op == "loadblock" and self.textures[n]["w"] *
                           self.textures[n]["h"] > 64]
-                if not blocks:
+                if not blocks:  # rectangles: the largest cut to what it's read of, or made IA 8-bit
+                    rects = sorted((n for n, u in uses.items() if u[0].op == "loadtile"),
+                                   key=lambda n: (-self.tmem_bytes(self.textures[n], uses[n]), n))
+                    step = next(((n, s) for n in rects for s in ("crop", "ia8") if (n, s) not in tried), None)
+                    while step is not None:
+                        tried.add(step)
+                        if (self.crop(step[0], dl) if step[1] == "crop" else self.ia8(step[0], dl)):
+                            break
+                        step = next(((n, s) for n in rects for s in ("crop", "ia8") if (n, s) not in tried), None)
+                    if step is not None:
+                        continue
                     self.issue("textures that don't fit TMEM (loaded as rectangles, left as they are)",
                                f"{', '.join(uses)} in {dl}: {total()} bytes")
                     break
@@ -1084,13 +1096,94 @@ class Converter:
             for tex, (load, load_tile, tile, size) in group:
                 self.refit(self.textures[tex], load, load_tile, tile, size, place[tex] if g in changed else None)
 
+    def material_texels(self, dl):
+        """The texels the triangles drawn with material dl read, (s0, s1, t0, t1) in its texture's tile's
+        coordinates (the vertices' at gsSPTexture's scale, before the tile's shift and origin): those of the
+        triangle lists after its call in each mesh list that calls it (fast64's: the material, its triangles, its
+        revert); None if there's none, or a vertex isn't one its list loads (a skinned joint's, from its parent)."""
+        scale = next(((c.f["s"], c.f["t"]) for c in self.cmds[dl] if c.op == "texture"), None)
+        if scale != (0xFFFF, 0xFFFF):
+            return None
+        st = []
+        for cmds in self.cmds.values():
+            calls = [c.f["ptr"][1] for c in cmds if c.op == "dl" and c.f["ptr"] and c.f["ptr"][0] == "ptr"]
+            for i, name in enumerate(calls):
+                if name != dl:
+                    continue
+                for tri in calls[i + 1:]:
+                    if tri not in self.cmds or not any(c.op == "tri" for c in self.cmds[tri]):
+                        break
+                    slots = {}
+                    for c in self.cmds[tri]:
+                        if c.op == "vtx":
+                            for k in range(c.f["n"]):
+                                slots[c.f["v0"] + k] = self.vertices[c.f["ptr"][1]][c.f["ptr"][2] + k]
+                        elif c.op == "tri":
+                            for v in (v for tr in c.f["tris"] for v in tr):
+                                if v not in slots:
+                                    return None
+                                st.append((slots[v][4] / 32, slots[v][5] / 32))
+        if not st:
+            return None
+        return (min(s for s, _ in st), max(s for s, _ in st), min(t for _, t in st), max(t for _, t in st))
+
+    def crop(self, n, dl):
+        """Texture n, loaded as a rectangle by material dl alone, cut to the texels its triangles read and the next
+        (the RDP's filter reads three of four), if they're inside it (none read wrapped or clamped): its load loads
+        the cut whole, and its tiles' sizes start where the cut is, so the vertices' coordinates read the same
+        texels. An atlas's cell (Donkey Kong's tongue, 30x27 of a face's 352x64)."""
+        t = self.textures[n]
+        if t["fmt"] == 2 or len({id(u[0]) for u in t["uses"]}) != 1:
+            return False
+        texels = self.material_texels(dl)
+        if texels is None or any(u[2].f["shifts"] or u[2].f["shiftt"] or u[3] is None for u in t["uses"]):
+            return False
+        origin = (t["uses"][0][3].f["uls"] / 4, t["uses"][0][3].f["ult"] / 4)
+        if any((u[3].f["uls"], u[3].f["ult"]) != (t["uses"][0][3].f["uls"], t["uses"][0][3].f["ult"])
+               for u in t["uses"]):
+            return False
+        s0, s1, t0, t1 = texels[0] - origin[0], texels[1] - origin[0], texels[2] - origin[1], texels[3] - origin[1]
+        if s0 < 0 or t0 < 0 or s1 > t["w"] - 2 or t1 > t["h"] - 2:
+            return False
+        x0, y0 = int(s0), int(t0)
+        w, h = int(s1) + 2 - x0, int(t1) + 2 - y0
+        if (w, h) == (t["w"], t["h"]):
+            return False
+        t["px"] = [t["px"][(y0 + y) * t["w"] + x0 + x] for y in range(h) for x in range(w)]
+        t["w"], t["h"], t["rect"] = w, h, True
+        load, load_tile = t["uses"][0][0], t["uses"][0][1]
+        load.f.update(uls=0, ult=0, lrs=(w - 1) << 2, lrt=(h - 1) << 2)
+        line = (w * BITS[t["siz"]] + 63) // 64
+        load_tile.f["line"] = line
+        for _, _, tile, size in t["uses"]:  # the cut's texels where they were, read without a mask (none wraps)
+            tile.f.update(line=line, masks=0, maskt=0)
+            size.f.update(uls=size.f["uls"] + (x0 << 2), ult=size.f["ult"] + (y0 << 2),
+                          lrs=size.f["uls"] + ((x0 + w - 1) << 2), lrt=size.f["ult"] + ((y0 + h - 1) << 2))
+        return True
+
+    def ia8(self, n, dl):
+        """Texture n, loaded as a rectangle, grey (a 16-bit one's every texel r = g = b), made IA 8-bit: half its
+        bytes, as many texels (4-bit intensity and alpha: Spike's logo, black, white and clear, exactly)."""
+        t = self.textures[n]
+        if t["fmt"] != 0 or BITS[t["siz"]] != 16 or any(p[0] != p[1] or p[1] != p[2] for p in t["px"]):
+            return False
+        t["fmt"], t["siz"], t["rect"] = 3, 1, True
+        line = (t["w"] * 8 + 63) // 64
+        for c in self.cmds[dl]:
+            if c.op == "timg" and c.f.get("tex") == n:
+                c.f.update(fmt=3, siz=1)
+        for _, load_tile, tile, _ in t["uses"]:
+            load_tile.f.update(fmt=3, siz=1, line=line)
+            tile.f.update(fmt=3, siz=1, line=line)
+        return True
+
     def refit(self, t, load, load_tile, tile, size, tmem):
         """A use of t: its load, load tile, render tile and tile size made to fit its format and size now."""
         w, h, b = t["w"], t["h"], BITS[t["siz"]]
         ow, oh, ob = t["was"]
         if tmem is not None:
             load_tile.f["tmem"] = tile.f["tmem"] = tmem
-        if (w, h, b) == (ow, oh, ob):
+        if (w, h, b) == (ow, oh, ob) or t.get("rect"):  # a rectangle's, cut or made IA (crop, ia8)
             return
         if load.op != "loadblock":
             sys.exit(f"{tile}: a texture loaded as a rectangle can't be made smaller")
