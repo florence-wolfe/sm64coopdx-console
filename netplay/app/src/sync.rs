@@ -6,7 +6,7 @@
 
 use crate::packs::{self, Packs};
 use crate::sc64::PACKS_ROOM;
-use sm64coopdx_online_proto::{CHUNK, LIST_PAGE, Offered, Peer};
+use sm64coopdx_online_proto::{CHUNK, Fetch, LIST_PAGE, Offered, Peer};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -180,6 +180,15 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
     Ok(list.iter().map(|p| packs::received(folder, p)).collect())
 }
 
+/// Where a guest is with the host's packs, as the host's player list says it.
+pub fn fetch_text(fetch: Fetch) -> String {
+    match fetch {
+        Fetch::Deciding => "deciding on your character packs".into(),
+        Fetch::Downloading { got, all } => format!("getting your character packs: {} of {}", size_text(got as usize), size_text(all as usize)),
+        Fetch::Loading => "putting your character packs in their console".into(),
+    }
+}
+
 /// "1.2 MB", "340 KB".
 pub fn size_text(bytes: usize) -> String {
     if bytes >= 1 << 20 { format!("{:.1} MB", bytes as f64 / f64::from(1 << 20)) } else { format!("{} KB", bytes.div_ceil(1024)) }
@@ -188,25 +197,6 @@ pub fn size_text(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A pack file as characters.py makes one, with `body` after its header and names in its rows.
-    fn pack_file(abi: u32, names: &[&str], body: usize) -> Vec<u8> {
-        let mut pack = vec![0u8; 32 + 136 * names.len() + body];
-        pack[..8].copy_from_slice(b"N64CPACK");
-        let size = pack.len() as u32;
-        pack[8..12].copy_from_slice(&size.to_be_bytes());
-        pack[12..16].copy_from_slice(&abi.to_be_bytes());
-        pack[20..22].copy_from_slice(&(names.len() as u16).to_be_bytes());
-        for (i, name) in names.iter().enumerate() {
-            pack[32 + 136 * i..32 + 136 * i + name.len()].copy_from_slice(name.as_bytes());
-        }
-        for (i, b) in pack[32 + 136 * names.len()..].iter_mut().enumerate() {
-            *b = (i * 7 % 251) as u8;
-        }
-        let checksum = packs::crc32(&[&pack]);
-        pack[24..28].copy_from_slice(&checksum.to_be_bytes());
-        [&pack[..], b"N64CPACK", &[0; 4], &abi.to_be_bytes(), &[0; 16]].concat()
-    }
 
     fn dir(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("sm64coopdx-online-sync-{test}-{}", std::process::id()));
@@ -262,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_guest_gets_the_host_s_packs_as_they_are() {
-        let files = [pack_file(7, &["Toadette"], 5000), pack_file(7, &["Peach", "Daisy"], 2048 - 304), pack_file(7, &["Sonic"], 30)];
+        let files = [packs::named_pack(7, &["Toadette"], 5000), packs::named_pack(7, &["Peach", "Daisy"], 2048 - 304), packs::named_pack(7, &["Sonic"], 30)];
         let packs = host("whole", &files);
         let (list, got, _) = run(&packs, 0);
         assert_eq!(list.iter().map(|p| p.description.as_str()).collect::<Vec<_>>(), ["Toadette", "Peach, Daisy", "Sonic"]);
@@ -272,7 +262,7 @@ mod tests {
 
     #[test]
     fn what_s_lost_on_the_way_is_asked_for_again() {
-        let files: Vec<Vec<u8>> = (0..30).map(|i| pack_file(7, &[&format!("Character {i}")], 10_000 + i * 333)).collect();
+        let files: Vec<Vec<u8>> = (0..30).map(|i| packs::named_pack(7, &[&format!("Character {i}")], 10_000 + i * 333)).collect();
         let packs = host("lossy", &files);
         // every third packet each way lost, and a list of three pages
         let (list, got, rounds) = run(&packs, 3);
@@ -294,7 +284,7 @@ mod tests {
 
     #[test]
     fn a_guest_keeps_what_it_got_and_has_it_next_time() {
-        let files = [pack_file(7, &["Toadette"], 3000)];
+        let files = [packs::named_pack(7, &["Toadette"], 3000)];
         let packs = host("kept", &files);
         let (list, got, _) = run(&packs, 0);
         let folder = dir("kept-guest");

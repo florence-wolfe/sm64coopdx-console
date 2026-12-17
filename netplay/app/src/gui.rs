@@ -620,7 +620,7 @@ impl App {
         }
         let mods: Vec<&library::Mod> =
             self.listing.mods.iter().filter(|m| !(m.state == library::State::Done && m.characters.is_empty() && m.errors.is_empty())).collect();
-        if self.listing.packs.is_empty() && mods.is_empty() {
+        if self.listing.packs.is_empty() && mods.is_empty() && self.listing.received.is_empty() {
             return;
         }
         ui.add_space(4.0);
@@ -634,6 +634,7 @@ impl App {
                 ticks.push(path.clone());
             }
         };
+        let mut delete: Option<String> = None; // a received pack
         ui.scope(|ui| {
             // Boxes to tick (as round as the window's buttons they'd read as pick one), and for a list too
             // long to show whole, a scroll bar that's there without the pointer over it.
@@ -701,8 +702,51 @@ impl App {
                         tick(ticks, name, on);
                     }
                 }
+                let received = &self.listing.received;
+                if !received.is_empty() {
+                    let on = received.iter().filter(|r| ticks.contains(&r.pack)).count();
+                    let mut all_on = on == received.len();
+                    let header = egui::Checkbox::new(&mut all_on, RichText::new("Received from other hosts").variation(*b"wght", SEMIBOLD))
+                        .indeterminate(on > 0 && on < received.len());
+                    if ui.add(header).changed() {
+                        for r in received {
+                            tick(ticks, &r.pack, all_on);
+                        }
+                    }
+                    ui.indent("received", |ui| {
+                        for r in received {
+                            let name = if r.characters.is_empty() { r.pack.clone() } else { r.characters.join(", ") };
+                            ui.horizontal(|ui| {
+                                // its × at the row's end, and a long list of characters cut short (whole on hover)
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("×").on_hover_text("Delete it (a host who has it sends it again)").clicked() {
+                                        delete = Some(r.pack.clone());
+                                    }
+                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                        let mut on = ticks.contains(&r.pack);
+                                        if ui.checkbox(&mut on, &name).on_hover_text(&name).changed() {
+                                            tick(ticks, &r.pack, on);
+                                        }
+                                    });
+                                });
+                            });
+                        }
+                    });
+                }
             });
         });
+        if let Some(pack) = delete
+            && let Some((_, library)) = &self.library
+        {
+            match library.delete(&pack) {
+                Ok(()) => {
+                    self.settings.packs_ticked.retain(|p| *p != pack);
+                    self.listing = library.listing();
+                }
+                Err(why) => self.problem = Some(why),
+            }
+        }
         ui.label(RichText::new("Each guest's app is sent them as the guest joins, once the guest says yes.").small().color(MUTED));
     }
 
@@ -724,11 +768,12 @@ impl App {
                     caption(ui, &format!("PLAYERS · {} OF {}", game.players.len() + 1, MAX_GUESTS + 1));
                     ui.label(RichText::new(format!("{} (you)", self.settings.name)).color(TEXT));
                     for p in &game.players {
-                        let how = match (p.connected, p.lost, p.ping_ms) {
-                            (false, _, _) => "connecting...".to_string(),
-                            (true, true, _) => "connection lost".to_string(),
-                            (true, false, Some(ms)) => format!("{ms:.0} ms"),
-                            (true, false, None) => String::new(),
+                        let how = match (p.connected, p.lost, p.ping_ms, p.fetch) {
+                            (false, ..) => "connecting...".to_string(),
+                            (true, true, ..) => "connection lost".to_string(),
+                            (true, false, _, Some(fetch)) => crate::sync::fetch_text(fetch),
+                            (true, false, Some(ms), None) => format!("{ms:.0} ms"),
+                            (true, false, None, None) => String::new(),
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&p.name).color(TEXT));

@@ -74,12 +74,7 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
         if word(SIZE) as usize != size || crc32(&[&file[..CHECKSUM], &[0; 4], &file[CHECKSUM + 4..size]]) != word(CHECKSUM) {
             return Err(format!("{name} is damaged: its bytes aren't those it was made with (its size, its checksum)."));
         }
-        let count = usize::from(u16::from_be_bytes([file[CHARACTERS], file[CHARACTERS + 1]]));
-        let characters = (0..count)
-            .filter_map(|i| file.get(HEADER + ROW * i..HEADER + ROW * i + ROW_NAME))
-            .map(|row| String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
-            .collect();
-        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), file: file.clone(), characters });
+        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), characters: names(&file), file: file.clone() });
         packs.bytes.extend_from_slice(&file[..size]);
     }
     packs.bytes.extend_from_slice(MAGIC);
@@ -107,6 +102,54 @@ pub fn received(folder: &Path, pack: &Offered) -> PathBuf {
 /// Whether a guest has a pack a host offers already: a whole one of its checksum.
 pub fn have(folder: &Path, pack: &Offered) -> bool {
     load(&[received(folder, pack)]).is_ok_and(|p| p.packs[0].checksum == pack.checksum && p.packs[0].file.len() as u32 == pack.size)
+}
+
+/// How many characters a pack's header says it has.
+fn count(header: &[u8]) -> usize {
+    usize::from(u16::from_be_bytes([header[CHARACTERS], header[CHARACTERS + 1]]))
+}
+
+/// A pack's characters' names, from its rows (those there are).
+fn names(file: &[u8]) -> Vec<String> {
+    (0..count(file))
+        .filter_map(|i| file.get(HEADER + ROW * i..HEADER + ROW * i + ROW_NAME))
+        .map(|row| String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
+        .collect()
+}
+
+/// A pack file's checksum and characters' names, read from its header and rows only (the rest not read, nor
+/// checked): for a list of them.
+pub fn summary(path: &Path) -> Option<(u32, Vec<String>)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = vec![0; HEADER];
+    file.read_exact(&mut head).ok()?;
+    if !head.starts_with(MAGIC) {
+        return None;
+    }
+    head.resize(HEADER + ROW * count(&head), 0);
+    file.read_exact(&mut head[HEADER..]).ok()?;
+    Some((u32::from_be_bytes(head[CHECKSUM..CHECKSUM + 4].try_into().unwrap()), names(&head)))
+}
+
+/// A pack file as characters.py makes one, with characters of these names and `body` bytes after their rows.
+#[cfg(test)]
+pub fn named_pack(abi: u32, names: &[&str], body: usize) -> Vec<u8> {
+    let mut pack = vec![0u8; HEADER + ROW * names.len() + body];
+    pack[..MAGIC.len()].copy_from_slice(MAGIC);
+    let size = pack.len() as u32;
+    pack[SIZE..SIZE + 4].copy_from_slice(&size.to_be_bytes());
+    pack[ABI..ABI + 4].copy_from_slice(&abi.to_be_bytes());
+    pack[CHARACTERS..CHARACTERS + 2].copy_from_slice(&(names.len() as u16).to_be_bytes());
+    for (i, name) in names.iter().enumerate() {
+        pack[HEADER + ROW * i..HEADER + ROW * i + name.len()].copy_from_slice(name.as_bytes());
+    }
+    for (i, b) in pack[HEADER + ROW * names.len()..].iter_mut().enumerate() {
+        *b = (i * 7 % 251) as u8;
+    }
+    let checksum = crc32(&[&pack]);
+    pack[CHECKSUM..CHECKSUM + 4].copy_from_slice(&checksum.to_be_bytes());
+    [&pack[..], MAGIC, &[0; 4], &abi.to_be_bytes(), &[0; 16]].concat()
 }
 
 /// Asks the console to have the packs in its cartridge's memory, or only its ROM's, again until it answers:

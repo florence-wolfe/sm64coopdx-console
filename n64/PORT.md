@@ -507,7 +507,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   refuses; the game prints it as it starts and doesn't read a pack through to check it.
   The player's computer puts packs too, while the game runs (`netplay/app/src/packs.rs`: the app's `--pack PATH`,
   or in its window those a host ticks of the pack files in the folder its Settings name, `netplay/app/src/gui.rs`;
-  a guest's are the host's, which its app is sent as it joins once its player says yes, `netplay/app/src/sync.rs`,
+  a guest's are the host's, which its app is sent as it joins once its player says yes (unless it has them all),
+  `netplay/app/src/sync.rs`,
   tested through the apps with `HOST_OPTIONS="--pack PATH" n64/tools/online_test.sh` on a ROM with it `deliver`ed):
   in the cartridge's memory 32 MB from the ROM's start (`N64_PACKS_DELIVERED`), past any ROM of the game's, which
   a SummerCart64 takes over USB during a game without the game noticing. The ROM on the SD card isn't written,
@@ -537,8 +538,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   metal, vanish and up close in the `characters` test (Sonic was 399 KB, more than the pool, until his spin ball,
   spin dash, mouths and hands past the first were left out).
   The app makes packs too, without the build (`netplay/app/src/convert/`): of the Character Select mods (folders
-  or zips) in its window's packs folder, a pack a character, kept in that folder's `converted/` and made again when
-  a mod changes (`netplay/app/src/library.rs`), or of one mod with `sm64coopdx-console-online convert MOD OUTDIR`.
+  or zips) in its window's packs folder, a pack a character, kept in that folder's `converted/`, made again when
+  a mod changes and removed when it goes (`netplay/app/src/library.rs`), or of one mod with `sm64coopdx-console-online convert MOD OUTDIR`.
   It runs a mod's scripts in a Lua of their own (coopdx's 5.3, without files, programs or loading code but the
   mod's scripts as text; coopdx's functions doing nothing but those the loading needs; Character Select's calls
   recorded) to find its characters, which a manifest gave, and does what `dynos_to_c.py`, `rdp_models.py`, the

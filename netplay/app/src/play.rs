@@ -9,7 +9,7 @@ use crate::packs;
 use crate::relay::{self, Side};
 use crate::rooms::{self, lobby};
 use crate::sc64::Sc64;
-use sm64coopdx_online_proto::{Code, Offered};
+use sm64coopdx_online_proto::{Code, Fetch, Offered};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -31,6 +31,8 @@ pub struct Player {
     /// Gone quiet for a while.
     pub lost: bool,
     pub ping_ms: Option<f64>,
+    /// A guest's way with the host's packs, until its console joins.
+    pub fetch: Option<Fetch>,
 }
 
 /// What the netcode tells the person playing.

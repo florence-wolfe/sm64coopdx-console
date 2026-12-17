@@ -26,12 +26,13 @@ version, which the app checks), host or join (with the player's name), the room'
 player list shows), a peer gone, and the character packs the app put in the cartridge's memory for the
 game to read (`app/src/packs.rs`; the console answers with what it has): in the window those a host
 ticks, of the pack files in the folder Settings names and the characters of the Character Select mods in it
-(folders or zips), which the app makes packs of into the folder's `converted/` (`app/src/convert/`,
+(folders or zips), which the app makes packs of into the folder's `converted/`, removed with the mod (`app/src/convert/`,
 `app/src/library.rs`; `sm64coopdx-console-online convert MOD OUTDIR` for one mod); on the command line each
 `--pack PATH`. A guest's are the host's: its app asks the host's for them as it connects, its player says yes
-to the list, and it gets those it hasn't, keeps them in its packs folder's `received/` and puts them in its
-console before the console joins (`app/src/sync.rs`; on the command line `--packs-folder DIR`, and `--yes` says
-yes). The console's
+to the list (unless it has them all), and it gets those it hasn't, keeps them in its packs folder's `received/`
+and puts them in its console before the console joins, telling the host's app how far it is, which its player
+list shows (`app/src/sync.rs`; on the command line `--packs-folder DIR`, and `--yes` says yes). The window lists
+received packs for hosting too, each with a button that deletes it. The console's
 side is `n64/src/link.h` and `n64/src/net.c`; in Ares it's a mailbox in RAM (`n64/src/link_ares.c`)
 the app reads and writes through Ares's debug server, found by the ROM's symbols.
 

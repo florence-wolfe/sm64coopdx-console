@@ -1,7 +1,9 @@
 //! The player's character packs folder (gui.rs's Settings): the pack files in it, and Character Select's mods in
 //! it (folders and zips, as coopdx's mods folder has them), each made packs here (convert/), a pack a character,
-//! kept in the folder's converted/ under the mod's name with an index of them, and made again when the mod
-//! changes or the app's converter does. A thread looks in the folder every few seconds and makes what's new.
+//! kept in the folder's converted/ under the mod's name with an index of them, made again when the mod
+//! changes or the app's converter does, and gone with the mod; and the packs hosts have sent it as a guest
+//! (packs.rs's received/), but those it has of its own. A thread looks in the folder every few seconds and makes
+//! what's new.
 
 use crate::convert::{self, Source};
 use std::path::{Path, PathBuf};
@@ -21,6 +23,16 @@ pub struct Listing {
     /// Its pack files (made elsewhere), by name.
     pub packs: Vec<String>,
     pub mods: Vec<Mod>,
+    pub received: Vec<Received>,
+}
+
+/// A pack a host sent.
+#[derive(Clone)]
+pub struct Received {
+    /// Its path in the folder (with /).
+    pub pack: String,
+    /// Its characters' names.
+    pub characters: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -53,11 +65,11 @@ pub struct Character {
 }
 
 impl Listing {
-    /// Every pack, the folder's own and those made of its mods, by its path in the folder: the order they're listed
-    /// and sent in.
+    /// Every pack, the folder's own, those made of its mods and those received, by its path in the folder: the
+    /// order they're sent in.
     pub fn all_packs(&self) -> Vec<String> {
         let made = self.mods.iter().flat_map(|m| &m.characters).filter_map(|c| c.pack.clone().ok());
-        self.packs.iter().cloned().chain(made).collect()
+        self.packs.iter().cloned().chain(made).chain(self.received.iter().map(|r| r.pack.clone())).collect()
     }
 }
 
@@ -203,8 +215,42 @@ fn look(folder: &Path) -> (Vec<String>, Vec<String>) {
     (packs, mods)
 }
 
+/// The packs hosts have sent, by their characters' names, but those of the same checksum as one of `own` (paths in
+/// the folder).
+fn received(folder: &Path, own: &[String]) -> Vec<Received> {
+    let own: Vec<u32> = own.iter().filter_map(|p| crate::packs::summary(&folder.join(p))).map(|(checksum, _)| checksum).collect();
+    let mut received: Vec<Received> = std::fs::read_dir(folder.join(crate::packs::RECEIVED))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || !name.ends_with(".pack") {
+                return None;
+            }
+            let (checksum, characters) = crate::packs::summary(&entry.path())?;
+            (!own.contains(&checksum)).then(|| Received { pack: format!("{}/{name}", crate::packs::RECEIVED), characters })
+        })
+        .collect();
+    received.sort_by_key(|r| (r.characters.join(", ").to_lowercase(), r.pack.clone()));
+    received
+}
+
+/// Removes the packs made of mods no longer in the folder (`mods`: those that are; a name the same but for its
+/// letters' case is the same mod, as on a Mac's disk).
+fn forget(folder: &Path, mods: &[String]) {
+    let mods: Vec<String> = mods.iter().map(|m| m.to_lowercase()).collect();
+    for entry in std::fs::read_dir(folder.join(CONVERTED)).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) && !mods.contains(&name) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// The folder, looked in by a thread of its own until this goes.
 pub struct Library {
+    folder: PathBuf,
     listing: Arc<Mutex<Listing>>,
     stop: Arc<AtomicBool>,
 }
@@ -214,8 +260,9 @@ impl Library {
     pub fn watch(folder: PathBuf, changed: impl Fn() + Send + 'static) -> Library {
         let listing = Arc::new(Mutex::new(Listing::default()));
         let stop = Arc::new(AtomicBool::new(false));
-        let (shared, stopped) = (listing.clone(), stop.clone());
+        let (shared, stopped, looked_in) = (listing.clone(), stop.clone(), folder.clone());
         std::thread::spawn(move || {
+            let folder = looked_in;
             let publish = |l: &Listing| {
                 *shared.lock().unwrap() = l.clone();
                 changed();
@@ -223,7 +270,8 @@ impl Library {
             let mut known: Vec<(String, String, Mod)> = vec![]; // each mod's file, fingerprint and listing
             while !stopped.load(Ordering::Relaxed) {
                 let (packs, files) = look(&folder);
-                let mut listing = Listing { packs, mods: vec![] };
+                forget(&folder, &files);
+                let mut listing = Listing { packs, ..Listing::default() };
                 for file in &files {
                     let path = folder.join(file);
                     let print = fingerprint(&path);
@@ -258,6 +306,7 @@ impl Library {
                     known.push((file.clone(), print, m.clone()));
                     listing.mods.push(m);
                 }
+                listing.received = received(&folder, &listing.all_packs());
                 publish(&listing);
                 let start = std::time::Instant::now();
                 while start.elapsed() < LOOK_EVERY && !stopped.load(Ordering::Relaxed) {
@@ -265,11 +314,23 @@ impl Library {
                 }
             }
         });
-        Library { listing, stop }
+        Library { folder, listing, stop }
     }
 
     pub fn listing(&self) -> Listing {
         self.listing.lock().unwrap().clone()
+    }
+
+    /// Deletes a received pack (one listed), and lists it no more.
+    pub fn delete(&self, pack: &str) -> Result<(), String> {
+        let mut listing = self.listing.lock().unwrap();
+        if !listing.received.iter().any(|r| r.pack == pack) {
+            return Ok(());
+        }
+        let path = self.folder.join(pack);
+        std::fs::remove_file(&path).map_err(|e| format!("Can't delete {}: {e}", path.display()))?;
+        listing.received.retain(|r| r.pack != pack);
+        Ok(())
     }
 }
 
@@ -295,6 +356,64 @@ mod tests {
         // mods by name, its letters' case left aside
         assert_eq!(look(&dir), (vec!["luigi.pack".to_string(), "wario.pack".into()], vec!["a mod.zip".to_string(), "Mod Folder".into()]));
         assert_eq!(look(&dir.join("missing")), (vec![], vec![]));
+    }
+
+    fn folder(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sm64coopdx-online-library-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_packs_of_a_mod_gone_from_the_folder_go_too() {
+        let dir = folder("forget");
+        for d in ["converted/Kept Mod", "converted/Gone Mod", "converted/renamed mod"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("Toad.pack"), b"").unwrap();
+        }
+        std::fs::write(dir.join("converted/notes.txt"), b"").unwrap();
+        forget(&dir, &["Kept Mod".into(), "Renamed Mod".into()]);
+        let mut left: Vec<String> = std::fs::read_dir(dir.join(CONVERTED)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        // its letters' case aside, the same mod; and nothing but mods' folders goes
+        assert_eq!(left, ["Kept Mod", "notes.txt", "renamed mod"]);
+        assert!(dir.join("converted/Kept Mod/Toad.pack").exists());
+    }
+
+    #[test]
+    fn received_packs_are_listed_by_their_characters_but_those_one_has() {
+        let dir = folder("received");
+        std::fs::create_dir_all(dir.join("received")).unwrap();
+        let (toad, wario, sonic) = (crate::packs::named_pack(7, &["Toad"], 100), crate::packs::named_pack(7, &["Wario"], 50), crate::packs::named_pack(7, &["Sonic", "Tails"], 10));
+        std::fs::write(dir.join("received/0000aaaa.pack"), &wario).unwrap();
+        std::fs::write(dir.join("received/0000bbbb.pack"), &sonic).unwrap();
+        std::fs::write(dir.join("received/0000cccc.pack"), &toad).unwrap();
+        std::fs::write(dir.join("received/notes.txt"), b"").unwrap();
+        std::fs::write(dir.join("toad.pack"), &toad).unwrap();
+        let listed = received(&dir, &["toad.pack".into()]);
+        let listed: Vec<(&str, Vec<String>)> = listed.iter().map(|r| (r.pack.as_str(), r.characters.clone())).collect();
+        assert_eq!(listed, [("received/0000bbbb.pack", vec!["Sonic".to_string(), "Tails".into()]), ("received/0000aaaa.pack", vec!["Wario".into()])]);
+        let listing = Listing { packs: vec!["toad.pack".into()], received: received(&dir, &[]), ..Listing::default() };
+        assert_eq!(listing.all_packs(), ["toad.pack", "received/0000bbbb.pack", "received/0000cccc.pack", "received/0000aaaa.pack"]);
+    }
+
+    #[test]
+    fn a_received_pack_deleted_is_listed_no_more() {
+        let dir = folder("delete");
+        std::fs::create_dir_all(dir.join("received")).unwrap();
+        std::fs::write(dir.join("received/0000aaaa.pack"), crate::packs::named_pack(7, &["Wario"], 50)).unwrap();
+        let library = Library::watch(dir.clone(), || {});
+        let start = std::time::Instant::now();
+        while library.listing().received.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "never listed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // only what's listed
+        library.delete("toad.pack").unwrap();
+        library.delete("received/0000aaaa.pack").unwrap();
+        assert!(library.listing().received.is_empty());
+        assert!(!dir.join("received/0000aaaa.pack").exists());
     }
 
     #[test]

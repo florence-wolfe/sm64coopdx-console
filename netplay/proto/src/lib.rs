@@ -5,7 +5,7 @@
 //! sends them: unreliable and unordered, as UDP, since coopdx's network resends what must arrive. Each
 //! carries the session, a number only the two apps know (the guest's join id), so stray packets are
 //! ignored. And the host's character packs, which a guest's app asks for, list and pieces, again until they've
-//! all come (the host's app answers each request as it comes, keeping nothing).
+//! all come (the host's app answers each request as it comes, keeping nothing), telling the host's how far it is.
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
@@ -84,6 +84,17 @@ pub struct Offered {
     pub description: String,
 }
 
+/// Where a guest is with the host's packs, before its console joins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fetch {
+    /// Its player's deciding whether to take them.
+    Deciding,
+    /// Getting them: the bytes come, and to come.
+    Downloading { got: u32, all: u32 },
+    /// Putting them in its console.
+    Loading,
+}
+
 /// Between a host's app and a guest's, with the session.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Peer {
@@ -105,6 +116,8 @@ pub enum Peer {
     ChunkWant { pack: u8, chunk: u32 },
     /// Host: that piece (CHUNK bytes, the last fewer).
     Chunk { pack: u8, chunk: u32, data: Vec<u8> },
+    /// Guest: where it is with them (again now and then).
+    Fetching(Fetch),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -151,6 +164,14 @@ pub fn encode(session: u64, message: &Peer) -> Vec<u8> {
         Chunk { pack, chunk, data } => {
             let len = data.len().min(CHUNK);
             w.u8(9).u64(session).u8(*pack).u32(*chunk).u16(len as u16).bytes(&data[..len]);
+        }
+        Fetching(fetch) => {
+            let (step, got, all) = match *fetch {
+                Fetch::Deciding => (0, 0, 0),
+                Fetch::Downloading { got, all } => (1, got, all),
+                Fetch::Loading => (2, 0, 0),
+            };
+            w.u8(10).u64(session).u8(step).u32(got).u32(all);
         }
     }
     w.0
@@ -202,6 +223,15 @@ pub fn decode(data: &[u8]) -> Result<(u64, Peer), DecodeError> {
                     return None;
                 }
                 Chunk { pack, chunk, data: r.take(len)?.to_vec() }
+            }
+            10 => {
+                let (step, got, all) = (r.u8()?, r.u32()?, r.u32()?);
+                Fetching(match step {
+                    0 => Fetch::Deciding,
+                    1 => Fetch::Downloading { got, all },
+                    2 => Fetch::Loading,
+                    _ => return None,
+                })
             }
             _ => return None,
         };
@@ -333,6 +363,9 @@ mod tests {
             Peer::ChunkWant { pack: 4, chunk: 70_000 },
             Peer::Chunk { pack: 4, chunk: 70_000, data: vec![9; CHUNK] },
             Peer::Chunk { pack: 0, chunk: 0, data: vec![1; 17] },
+            Peer::Fetching(Fetch::Deciding),
+            Peer::Fetching(Fetch::Downloading { got: 40_960, all: 1_300_000 }),
+            Peer::Fetching(Fetch::Loading),
         ];
         for m in messages {
             assert_eq!(decode(&encode(0xDEAD_BEEF, &m)), Ok((0xDEAD_BEEF, m.clone())), "{m:?}");

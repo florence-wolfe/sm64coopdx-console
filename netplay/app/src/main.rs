@@ -168,11 +168,12 @@ impl Ui for Terminal {
             Event::Players(players) => {
                 let list: Vec<String> = players
                     .iter()
-                    .map(|p| match (p.connected, p.lost, p.ping_ms) {
-                        (false, _, _) => format!("{} (connecting)", p.name),
-                        (true, true, _) => format!("{} (lost)", p.name),
-                        (true, false, Some(ms)) => format!("{} ({ms:.0} ms)", p.name),
-                        (true, false, None) => p.name.clone(),
+                    .map(|p| match (p.connected, p.lost, p.ping_ms, p.fetch) {
+                        (false, ..) => format!("{} (connecting)", p.name),
+                        (true, true, ..) => format!("{} (lost)", p.name),
+                        (true, false, _, Some(fetch)) => format!("{} ({})", p.name, sync::fetch_text(fetch)),
+                        (true, false, Some(ms), None) => format!("{} ({ms:.0} ms)", p.name),
+                        (true, false, None, None) => p.name.clone(),
                     })
                     .collect();
                 println!("Players: you{}{}", if list.is_empty() { "" } else { ", " }, list.join(", "));

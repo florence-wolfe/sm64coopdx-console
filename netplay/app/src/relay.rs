@@ -10,8 +10,9 @@
 //! (LINK_PEER_GONE): on a host, that player leaves the game; on a guest, the game ends.
 //!
 //! A guest's console joins the host's game once it has the host's character packs (sync.rs): its app asks for
-//! their list, its player says yes, it gets those it hasn't and puts them all in its console; a game with none
-//! is joined at once. A host's app answers those requests.
+//! their list, its player says yes (unless it has them all already), it gets those it hasn't and puts them all
+//! in its console, telling the host's app how far it is; a game with none is joined at once. A host's app
+//! answers those requests, and shows how far each guest is until its console joins.
 
 use crate::direct::{Met, Public};
 use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, role_message, room_message};
@@ -20,7 +21,7 @@ use crate::packs::{self, Packs};
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
 use crate::sync::{self, Download};
-use sm64coopdx_online_proto::{Code, DecodeError, Offered, Peer, VERSION, decode, encode};
+use sm64coopdx_online_proto::{Code, DecodeError, Fetch, Offered, Peer, VERSION, decode, encode};
 use std::collections::VecDeque;
 use std::net::SocketAddrV4;
 use std::path::PathBuf;
@@ -40,7 +41,7 @@ const PUNCH: Duration = Duration::from_secs(60);
 const LOST: Duration = Duration::from_secs(5);
 /// Quiet this long: gone (coopdx's own timeouts are 15 seconds).
 const GONE: Duration = Duration::from_secs(20);
-/// How often a guest's download is told.
+/// How often a guest's download is told, in its log and to the host.
 const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 
 /// A connection to another player's app.
@@ -60,6 +61,8 @@ struct Connection {
     rtts: VecDeque<f64>,
     announced: bool,
     lost: bool,
+    /// Host: where the guest is with its packs, until its console's first datagram.
+    fetch: Option<Fetch>,
 }
 
 impl Connection {
@@ -79,6 +82,7 @@ impl Connection {
             rtts: VecDeque::new(),
             announced: false,
             lost: false,
+            fetch: None,
         }
     }
 
@@ -142,6 +146,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
     let mut next_status = Instant::now() + STATUS_EVERY;
     let host = matches!(side, Side::Host { .. });
     let mut joining: Option<Joining> = None;
+    let mut next_fetch = Instant::now(); // guest: when to tell the host where it is next
     if let Side::Guest { host, .. } = &side {
         connections.push(Connection::new(0, host.clone()));
         log(ui, format!("Connecting to {}...", host.name));
@@ -157,7 +162,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
     let players = |connections: &[Connection]| -> Vec<Player> {
         connections
             .iter()
-            .map(|c| Player { name: c.name.clone(), connected: c.connected(), lost: c.lost, ping_ms: c.ping_ms() })
+            .map(|c| Player { name: c.name.clone(), connected: c.connected(), lost: c.lost, ping_ms: c.ping_ms(), fetch: c.fetch })
             .collect()
     };
 
@@ -328,7 +333,14 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 }
                 Peer::Data { datagram } => {
                     c.heard_us = true;
+                    changed |= c.fetch.take().is_some();
                     console.send(c.number, datagram);
+                }
+                Peer::Fetching(fetch) => {
+                    if host && c.fetch != Some(fetch) {
+                        c.fetch = Some(fetch);
+                        changed = true;
+                    }
                 }
                 Peer::List { page, pages, entries } => {
                     if let Some(Joining::Listing(guest)) = &mut joining {
@@ -400,7 +412,11 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                             return Err(why);
                         }
                         let have: Vec<bool> = list.iter().map(|p| packs::have(folder, p)).collect();
-                        if *accept {
+                        if have.iter().all(|&h| h) {
+                            let s = if list.len() == 1 { "" } else { "s" };
+                            log(ui, format!("You have {host_name}'s {} character pack{s} already.", list.len()));
+                            start(list, &have, &host_name, ui)
+                        } else if *accept {
                             start(list, &have, &host_name, ui)
                         } else {
                             ui.confirm_packs(&host_name, &list, &have);
@@ -417,6 +433,8 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     Some(true) => start(list, &have, &host_name, ui),
                 },
                 Joining::Downloading(list, download, _) if download.done() => {
+                    // told twice: the console's answer can take seconds, and a packet can be lost
+                    send(net, vec![Peer::Fetching(Fetch::Loading); 2]);
                     let folder = folder.as_ref().unwrap();
                     let kept = sync::keep(folder, &list, download.files()).and_then(|paths| packs::load(&paths));
                     let delivered = kept.and_then(|packs| packs::deliver(console, &packs, ui));
@@ -445,6 +463,20 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 }
                 Joining::Joined => Joining::Joined,
             });
+            let fetch = match &joining {
+                Some(Joining::Confirming(..)) => Some(Fetch::Deciding),
+                Some(Joining::Downloading(_, download, _)) => {
+                    let (got, all) = download.progress();
+                    Some(Fetch::Downloading { got: got as u32, all: all as u32 })
+                }
+                _ => None,
+            };
+            if let Some(fetch) = fetch
+                && now >= next_fetch
+            {
+                send(net, vec![Peer::Fetching(fetch)]);
+                next_fetch = now + PROGRESS_EVERY;
+            }
         }
 
         // Connections gone quiet.
