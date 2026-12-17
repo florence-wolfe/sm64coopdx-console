@@ -505,6 +505,15 @@ near a player would need coopdx's network spawning, so their ids agree between c
   ROM's, as their models use Mario's textures where his segment has them. The header has the pack's checksum too
   (the CRC-32 of its bytes): what tells a pack from another and from a damaged copy, which `characters.py append`
   refuses; the game prints it as it starts and doesn't read a pack through to check it.
+  The player's computer puts packs too, while the game runs (`netplay/app/src/packs.rs`, the app's `--pack PATH`):
+  in the cartridge's memory 32 MB from the ROM's start (`N64_PACKS_DELIVERED`), past any ROM of the game's, which
+  a SummerCart64 takes over USB during a game without the game noticing. The ROM on the SD card isn't written,
+  and they're gone when the console is switched off. Nothing tells what's there otherwise, so the game reads it
+  only on the app's word (the link's `LINK_PACKS`, `n64/src/net.c`): its tables are made again with those packs'
+  characters after the ROM's, or without them (`n64_characters_deliver`), once nothing of a character that goes
+  is drawn or heard, and a player who had picked one is Mario. It answers with the checksum of each pack it has
+  from there, which the app checks are those of the packs it put. `N64_AUTOPLAY_DO=packs` tests that in Ares,
+  which has no cartridge to write: its ROM has the pack there already (`characters.py deliver ROM PACK... OUT`).
   A pack is made with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
   directory, with its `actors/*.bin`; under the repository, which the container sees) and put after the ROM built
   (`BUILD_DIR/PACK.pack`; `n64/tools/characters.py append ROM PACK... OUT` puts packs after any ROM of the same

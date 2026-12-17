@@ -271,6 +271,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1500 /* a few of its scenes */
 #elif defined(N64_AUTOPLAY_DO_characters)
 #define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + MENU_FRAMES + 60) /* each character's turn, the menu's */
+#elif defined(N64_AUTOPLAY_DO_packs)
+#define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -931,6 +933,100 @@ static void characters_steps(OSContPad *pad, u32 t) {
                at == 20 ? "standing" : at == 75 ? "running" : at == 130 ? "metal" : at == 200 ? "vanish" : "close",
                gGlobalTimer);
         for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
+    }
+}
+
+/* N64_AUTOPLAY_DO=packs (one console, N64_AUTOPLAY_LEVELS=9, its ROM with a pack where the player's computer puts
+ * them, n64/tools/characters.py deliver): the delivered packs had and no longer, as the computer's asking has them
+ * (n64_characters_deliver, n64/src/characters.c). Luigi picked, and the packs had: the list longer, Luigi still the
+ * one drawn. The first delivered character picked: drawn, its yahoo from its own voices, and a line where a
+ * screenshot shows it (run_ares.sh's SHOT_ON='autoplay: packs: shot'). Luigi again, the second player's Mario left
+ * with the delivered character's model (as one who picked it and went), and the packs no longer had: the list and
+ * the heap as they were, Luigi still drawn, the second player's Mario's. Then had again, the delivered character
+ * picked again, and no longer while its yahoo sounds: only once that's ended, and the pick is Mario's, drawn. */
+#define PACKS_FRAMES 700
+static bool drawn_as(const struct MarioState *m, u8 k) {
+    return m->character == &gCharacters[k] && m->marioObj != NULL
+           && m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[k].modelId);
+}
+
+static void packs_steps(OSContPad *pad, u32 t) {
+    static u32 sFirst, sHeap, sAsked, sVoiceFrames;
+    static bool sDone, sVoiced;
+    static Vec3f sStart;
+    struct MarioState *m = &gMarioStates[0], *left = &gMarioStates[1];
+    struct NetworkPlayer *np = &gNetworkPlayers[0];
+    const u32 *sums;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) {
+        vec3f_copy(sStart, m->pos);
+        sFirst = CT_MAX;
+    }
+    vec3f_copy(m->pos, sStart); /* standing where the test began, turned to the camera */
+    vec3f_set(m->vel, 0, 0, 0);
+    m->forwardVel = 0;
+    if (m->action != ACT_IDLE) { set_mario_action(m, ACT_IDLE, 0); }
+    m->faceAngle[1] = atan2s(gLakituState.curPos[2] - m->pos[2], gLakituState.curPos[0] - m->pos[0]);
+
+    /* the pick, as the menu's sets it: Luigi, the delivered character, Luigi, the delivered character */
+    if (t == 0 || t == 120 || t == 300 || t == 440) {
+        np->overrideModelIndex = np->modelIndex = configPlayerModel = (t == 0 || t == 300) ? CT_LUIGI : sFirst;
+    }
+    /* had from 60, no longer from 340, had from 420, no longer from 486: asked each frame until it's so */
+    if (t == 60 || t == 340 || t == 420 || t == 486) {
+        sDone = FALSE;
+        sAsked = sVoiceFrames = 0;
+    }
+    bool have = (t >= 60 && t < 340) || (t >= 420 && t < 486);
+    if (t >= 60 && !sDone) {
+        sVoiceFrames += !have && n64_character_voice_sounding(sFirst);
+        sDone = n64_characters_deliver(have);
+        sAsked++;
+    }
+    const struct N64CharacterAsset *asset = have && sDone ? n64_character_asset(sFirst) : NULL;
+    bool voiced = asset != NULL && asset->voices != 0;
+
+    if (t == 50) {
+        sHeap = gHeapUsed;
+        check(drawn_as(m, CT_LUIGI), "Luigi drawn, before any pack is delivered", sFirst);
+    }
+    if (t == 119) {
+        u32 packs = n64_characters_delivered(&sums);
+        check(sDone && CT_MAX > sFirst && packs > 0, "the delivered packs' characters in the list", CT_MAX - sFirst);
+        check(drawn_as(m, CT_LUIGI), "Luigi still drawn, the packs had", sAsked);
+        printf("autoplay: packs: %u delivered, the first's checksum %08x\n", packs, packs > 0 ? sums[0] : 0);
+    }
+    if (t == 150) { check(drawn_as(m, sFirst), "the delivered character drawn", sFirst); }
+    if (voiced && (t == 152 || t == 480)) { play_character_sound(m, CHAR_SOUND_YAHOO); }
+    if (voiced && t > 152 && t < 180) { sVoiceFrames += n64_character_voice_sounding(sFirst); }
+    if (voiced && t == 180) { check(sVoiceFrames > 0, "its yahoo from its own voices", sVoiceFrames); }
+    if (t == 200) { /* the game held 2.5 seconds, the frame on the screen for the screenshot (characters_steps) */
+        printf("autoplay: packs: shot %s, frame %u\n", gCharacters[sFirst].name, gGlobalTimer);
+        for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
+    }
+    if (t == 299 && left->marioObj != NULL) {
+        left->character = &gCharacters[sFirst];
+        obj_set_model(left->marioObj, gCharacters[sFirst].modelId);
+    }
+    if (t == 419) {
+        check(sDone && CT_MAX == sFirst && n64_characters_delivered(&sums) == 0, "the list as it was, the packs gone",
+              sAsked);
+        check(drawn_as(m, CT_LUIGI), "Luigi still drawn, the packs gone", CT_MAX);
+        check(drawn_as(left, CT_MARIO), "one who left as the delivered character is Mario", left->marioObj != NULL);
+        check(gHeapUsed == sHeap, "the heap as it was", gHeapUsed - sHeap);
+    }
+    if (t == 439) { check(sDone && CT_MAX > sFirst, "the packs had again", sAsked); }
+    if (t == 470) { check(drawn_as(m, sFirst), "the delivered character drawn again", sFirst); }
+    if (t == 485) { sVoiced = voiced; }
+    if (t == PACKS_FRAMES - 1) {
+        check(sDone && CT_MAX == sFirst, "the packs gone, their character the pick", sAsked);
+        check(sVoiceFrames > 0 || !sVoiced, "only once its voice has ended", sVoiceFrames);
+        check(np->overrideModelIndex == CT_MARIO && np->modelIndex == CT_MARIO && configPlayerModel == CT_MARIO,
+              "the pick that's gone is Mario", np->overrideModelIndex);
+        check(drawn_as(m, CT_MARIO), "Mario drawn", CT_MAX);
+        check(gHeapUsed == sHeap, "the heap as it was, again", gHeapUsed - sHeap);
+        printf("autoplay: checks done\n");
     }
 }
 
@@ -2784,6 +2880,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_characters
     if (t >= 240) { characters_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_packs
+    if (t >= 240 && t < 240 + PACKS_FRAMES) { packs_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     if (t >= 240) { stars_steps(pad, t); return; }

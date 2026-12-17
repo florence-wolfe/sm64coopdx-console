@@ -17,8 +17,8 @@
  * byte how many, then each one's peer, then the datagram, which the computer sends each of them. */
 #define LINK_PEER_MANY 0xFD
 /* The control messages' and the datagrams' version: the computer's must be the same
- * (netplay/app/src/console.rs). 2: LINK_PEER_MANY. */
-#define LINK_PROTOCOL 2
+ * (netplay/app/src/console.rs). 2: LINK_PEER_MANY. 3: LINK_PACKS. */
+#define LINK_PROTOCOL 3
 enum LinkControl {
     LINK_HELLO = 1,     /* console to computer, every second: LINK_PROTOCOL (4 bytes) */
     LINK_HOST = 2,      /* computer to console: host a game, as the player named by the rest (up to 31 bytes) */
@@ -28,6 +28,10 @@ enum LinkControl {
                              connections, as if it went offline: each side told its peers are gone */
     LINK_ROOM = 6,      /* computer to console: its game's room code, the rest (up to 15 bytes), which the player
                            list shows; none: no room */
+    LINK_PACKS = 7,     /* computer to console: have the character packs the computer put in the cartridge's memory
+                           (1 byte: 1, or 0 for only the ROM's; n64/src/characters.h). Console to computer, once it
+                           has them or no longer has: that byte, the packs this game reads (gN64PackAbi, 4 bytes)
+                           and each one's checksum that it has from there (4 bytes each) */
 };
 
 void link_init(void);

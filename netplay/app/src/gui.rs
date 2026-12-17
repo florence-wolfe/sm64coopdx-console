@@ -420,6 +420,7 @@ impl App {
             sc64: true,
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
+            packs: vec![],
         };
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();

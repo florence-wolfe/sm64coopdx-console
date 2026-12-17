@@ -14,7 +14,8 @@
 //! --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
 //! --port N (UDP, 46500), --sc64 (a real console on a SummerCart64, the ROM booted from its SD card,
 //! instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong; implies
-//! --sc64), --isv-log PATH (with --sc64: where the console's log goes); for tests: --sim-latency-ms N,
+//! --sc64), --isv-log PATH (with --sc64: where the console's log goes), --pack PATH (a character pack for
+//! the console's game to have besides its ROM's, packs.rs; once for each); for tests: --sim-latency-ms N,
 //! --sim-jitter-ms N, --sim-loss P, --seed N
 //!
 //! On Windows it is a window program, which a terminal doesn't wait for: `start /wait` it there (cmd), or
@@ -32,6 +33,7 @@ mod gdb;
 mod gui;
 mod link;
 mod net;
+mod packs;
 mod play;
 mod relay;
 mod rooms;
@@ -77,6 +79,7 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
         sc64: false,
         sc64_port: None,
         isv_log: None,
+        packs: vec![],
     };
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -100,6 +103,7 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
             "--sim-loss" => setup.sim.loss = number(),
             "--seed" => setup.sim.seed = number() as u64,
             "--isv-log" => setup.isv_log = Some(value.clone().into()),
+            "--pack" => setup.packs.push(value.clone().into()),
             "--sc64-port" => {
                 setup.sc64 = true;
                 setup.sc64_port = Some(value.clone());

@@ -5,6 +5,7 @@ use crate::console::{Console, mailbox_from_symbols};
 use crate::direct::{Addresses, Public, lan_address};
 use crate::link::{LINK_PROTOCOL, Link, PEER_COMPUTER, hello_protocol, role_message, room_message};
 use crate::net::{Net, Simulation};
+use crate::packs;
 use crate::relay::{self, Side};
 use crate::rooms::{self, lobby};
 use crate::sc64::Sc64;
@@ -82,10 +83,13 @@ pub struct Setup {
     /// The cartridge's serial port; None finds it.
     pub sc64_port: Option<String>,
     pub isv_log: Option<std::path::PathBuf>,
+    /// The character packs the console's game is to have besides its ROM's (packs.rs), in the list's order.
+    pub packs: Vec<std::path::PathBuf>,
 }
 
 /// Plays one game. Ok says how it ended normally, Err why it couldn't go on.
 pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
+    let packs = packs::load(&setup.packs)?;
     let mut console: Box<dyn Link> = if setup.sc64 {
         log(ui, "Connecting to the SummerCart64...");
         let isv: Option<Box<dyn std::io::Write + Send>> = match &setup.isv_log {
@@ -123,6 +127,9 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         }
     }
     log(ui, "Console ready.");
+    if !packs::deliver(console.as_mut(), &packs, ui)? {
+        return Ok("Left.".into());
+    }
 
     let mut net = Net::bind(setup.port, setup.sim).map_err(|e| format!("Can't use UDP port {}: {e}", setup.port))?;
     let Some(mut public) = Public::find(&mut net, ui) else { return Ok("Left.".into()) };

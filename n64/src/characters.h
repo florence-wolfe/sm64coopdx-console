@@ -90,10 +90,25 @@ extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in
  * the level's from 256 up and the session's from 9999 down). */
 #define N64_PACK_MODEL_ID(i, k) (5000 + (i) * 5 + (k))
 
+/* Where the player's computer puts packs while the game runs (netplay/app/src/packs.rs): a place in the cartridge's
+ * memory past any ROM of the game's, its address as the ROM's are. They follow each other there up to an end mark,
+ * as the ROM's do. Nothing tells what's there otherwise (an earlier game's, or nothing), so the game reads it only
+ * once its computer says it put packs there (LINK_PACKS, n64/src/link.h). */
+#define N64_PACKS_DELIVERED 0x02000000
+
 /* The packs' characters, from the ROM: each coopdx character's row, and gCharacters made as long as the characters
  * there are (CT_MAX, src/game/characters.h), each other one after coopdx's in the order found. A player's pick
  * this console has no character for is Mario. */
 void n64_characters_init(void);
+/* The delivered packs' characters too, after the ROM's (or, delivered FALSE, no longer): the game's tables made
+ * again, the ROM's characters staying loaded. A pick that's no character any more is Mario. False while it can't be
+ * done yet (a delivered character still drawn, or its voice sounding): asked again the next frame. Only before the
+ * frame's drawing, as n64_character_use. */
+bool n64_characters_deliver(bool delivered);
+/* The delivered packs the game has, in their order: their checksums, and how many (the first
+ * N64_PACKS_DELIVERED_MAX's). */
+#define N64_PACKS_DELIVERED_MAX 64
+u32 n64_characters_delivered(const u32 **checksums);
 /* A character's row, or NULL (Mario). */
 const struct N64CharacterAsset *n64_character_asset(u8 character);
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't

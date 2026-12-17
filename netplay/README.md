@@ -23,7 +23,8 @@ The app and its console exchange datagrams, each with a peer: on the host's cons
 from or for (a number the host's app gives each); on a guest's, the host (0); and 0xFE for the control
 messages between the console and its app: the console's hello (every second, with the link's protocol
 version, which the app checks), host or join (with the player's name), the room's code (which the console's
-player list shows), and a peer gone. The console's
+player list shows), a peer gone, and the character packs the app put in the cartridge's memory for the
+game to read (`app/src/packs.rs`; the console answers with what it has). The console's
 side is `n64/src/link.h` and `n64/src/net.c`; in Ares it's a mailbox in RAM (`n64/src/link_ares.c`)
 the app reads and writes through Ares's debug server, found by the ROM's symbols.
 

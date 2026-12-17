@@ -28,6 +28,13 @@ const CONFIG_ROM_WRITE_ENABLE: u32 = 1;
 /// Config option ISV_ADDRESS: where the console's IS-Viewer buffer is, from the ROM's base (0: off).
 const CONFIG_ISV_ADDRESS: u32 = 4;
 const ISV_OFFSET: u32 = 0x03FF_0000;
+/// Where character packs go in the cartridge's memory, from the ROM's base (n64/src/characters.h's
+/// N64_PACKS_DELIVERED): past any ROM of the game's. The room for them is up to where the cartridge keeps
+/// things of its own (a 64DD's IPL, then the saves and the log's buffer).
+const PACKS_AT: u32 = 0x0200_0000;
+const PACKS_ROOM: usize = 0x03BC_0000 - PACKS_AT as usize;
+/// The bytes one command writes there or reads back.
+const PACKS_CHUNK: usize = 0x1_0000;
 const RESET_TIMEOUT: Duration = Duration::from_secs(1);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The port's timeout, which serialport uses for writes (reads only take what has arrived). Windows
@@ -397,8 +404,9 @@ impl Sc64 {
         self.port.write_reading(&packet, &mut self.incoming)
     }
 
-    /// Runs a command and waits for its response. Only used while opening: console datagrams that come
-    /// in meanwhile are dropped, which is fine before the game, as the console repeats its hello.
+    /// Runs a command and waits for its response. Only used before the console's game is in a room (while
+    /// opening, and to put packs): console datagrams that come in meanwhile are dropped, which is fine
+    /// then, as the console repeats its hello.
     fn command(&mut self, id: u8, arg0: u32, arg1: u32, data: &[u8]) -> Result<Vec<u8>, String> {
         self.write_command(id, arg0, arg1, data)?;
         let start = Instant::now();
@@ -533,6 +541,24 @@ impl Link for Sc64 {
 
     fn console_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.net_lines)
+    }
+
+    /// The cartridge's memory takes the computer's writes while a game runs, and the game goes on as it
+    /// was (the test memory_past_the_rom_takes_writes). It isn't the SD card's ROM that's written: the
+    /// packs are gone when the console is switched off.
+    fn put_packs(&mut self, packs: &[u8]) -> Result<(), String> {
+        if packs.len() > PACKS_ROOM {
+            let megabytes = |bytes: usize| bytes as f64 / f64::from(1 << 20);
+            return Err(format!("The character packs are {:.1} MB: the SummerCart64 has room for {:.1} MB.", megabytes(packs.len()), megabytes(PACKS_ROOM)));
+        }
+        for (i, chunk) in packs.chunks(PACKS_CHUNK).enumerate() {
+            let at = PACKS_AT + (i * PACKS_CHUNK) as u32;
+            self.command(b'M', at, chunk.len() as u32, chunk)?;
+            if self.command(b'm', at, chunk.len() as u32, &[])? != chunk {
+                return Err("The SummerCart64's memory doesn't read back as the character packs written to it.".into());
+            }
+        }
+        Ok(())
     }
 }
 

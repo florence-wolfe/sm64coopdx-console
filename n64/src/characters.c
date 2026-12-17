@@ -18,7 +18,12 @@
  * (coopdx's four), then each one put after it, up to the end mark. It counts their characters and makes its tables
  * that long, gCharacters too (coopdx's five, then each other character in the order found, MAX_PACK_CHARACTERS at
  * most); it keeps each character's row, and finds the game's functions the pack's blocks use by their names.
- * Where a pack comes from is only its place in the ROM's addresses. */
+ * Where a pack comes from is only its place in the ROM's addresses.
+ *
+ * The player's computer can put more packs in the cartridge's memory while the game runs (N64_PACKS_DELIVERED,
+ * n64/src/characters.h), and then says so: the game makes its tables again, with their characters after the ROM's
+ * (n64_characters_deliver), and again without them when the computer says they're not to be had any more. The ROM's
+ * characters stay loaded through it, each block given its new row. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,8 +39,10 @@
 #include "game/object_list_processor.h"
 #include "game/mario_misc.h"
 #include "game/level_update.h"
+#include "game/object_helpers.h"
 #include "data/dynos.c.h"
 #include "behavior_data.h"
+#include "pc/configfile.h"
 #include "pc/network/network_player.h"
 #include "audio/internal.h"
 #include "audio/load.h"
@@ -76,6 +83,14 @@ static u32 sFrame = 1;
 #define RETRY_AFTER 8
 static u32 sPoolChanges;
 static struct { u32 changes, frame; } *sFailed;
+/* The delivered packs (n64_characters_deliver). */
+static struct Character *sFive;            /* coopdx's five (src/game/characters.c): gCharacters with no pack's */
+static u8 sRomCharacters;                  /* the characters without the delivered ones, which come after */
+static bool sDelivered;                    /* the tables have them */
+static bool sDropping;                     /* the tables are about to be made again: no delivered one is loaded */
+static volatile bool sRemaking;            /* the tables are being made again: the sound thread finds no voices */
+static u32 sDeliveredSums[N64_PACKS_DELIVERED_MAX]; /* each delivered pack's checksum */
+static u8 sDeliveredPacks;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
     struct Character *c = &gCharacters[character];
@@ -166,37 +181,47 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
     printf("characters: the pack at %08x: %u characters, checksum %08x\n", rom, h->characters, h->checksum);
 }
 
-/* The packs in turn, each one's head read into the pool, which has nothing yet: their characters counted
- * (gCharacterCount) or added; how many names they have. */
-static u32 read_packs(bool add) {
-    const struct N64PackHeader *h = (const struct N64PackHeader *) POOL_START;
+/* The packs from rom on, in turn, each one's head read into the heap for the while (the pool has the characters
+ * loaded): their characters counted (gCharacterCount) or added; how many names they have. */
+static u32 read_packs(u32 rom, bool add) {
+    static struct N64PackHeader sHeader ALIGNED16; /* data cache lines of its own, as what the ROM is read into needs */
+    const struct N64PackHeader *h = &sHeader;
+    bool delivered = rom == N64_PACKS_DELIVERED;
     u32 names = 0;
-    for (u32 rom = (u32) _n64_charactersSegmentRomStart;; rom += h->size) {
-        rom_read(POOL_START, rom, sizeof(*h));
+    for (;; rom += h->size) {
+        rom_read((u8 *) &sHeader, rom, sizeof(sHeader));
         if (memcmp(h->magic, N64_PACK_MAGIC, sizeof(h->magic)) != 0 || h->size == 0) { break; }
-        if (h->abi != gN64PackAbi || h->head > (u32) (POOL_END - POOL_START)) {
+        if (h->abi != gN64PackAbi) {
             if (add) {
                 printf("characters: the pack at %08x isn't one this game reads (made for %08x, not %08x)\n", rom,
                        h->abi, gN64PackAbi);
             }
             continue;
         }
-        rom_read(POOL_START, rom, h->head);
+        struct N64PackHeader *pack = malloc(h->head);
+        if (pack == NULL) { continue; } /* a head no pack has (the heap says so) */
+        rom_read((u8 *) pack, rom, h->head);
         names += h->imports;
-        if (add) {
-            add_pack(rom, h);
-            continue;
-        }
-        const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
-        for (u32 i = 0; i < h->characters; i++) {
+        const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (pack + 1);
+        for (u32 i = 0; !add && i < h->characters; i++) {
             if (rows[i].character == 0 && gCharacterCount < CT_N64_PACK + MAX_PACK_CHARACTERS) { gCharacterCount++; }
         }
+        if (add) {
+            add_pack(rom, pack);
+            if (delivered && sDeliveredPacks < ARRAY_COUNT(sDeliveredSums)) {
+                sDeliveredSums[sDeliveredPacks++] = h->checksum;
+            }
+        }
+        free(pack);
     }
     return names;
 }
 
-void n64_characters_init(void) {
-    u32 names = read_packs(FALSE);
+/* The tables, for the ROM's packs' characters and, delivered, the delivered packs' after them. */
+static void make_tables(bool delivered) {
+    u32 names = read_packs((u32) _n64_charactersSegmentRomStart, FALSE);
+    sRomCharacters = gCharacterCount;
+    if (delivered) { names += read_packs(N64_PACKS_DELIVERED, FALSE); }
     u32 packs = gCharacterCount - CT_N64_PACK;
     if (packs != 0) { /* coopdx's five (src/game/characters.c), then the packs', and the packs' icons */
         struct Character *all = malloc(gCharacterCount * sizeof(*all));
@@ -209,7 +234,14 @@ void n64_characters_init(void) {
     sLoadedOf = calloc(gCharacterCount, sizeof(*sLoadedOf));
     sFailed = calloc(gCharacterCount, sizeof(*sFailed));
     sImports = malloc(names * sizeof(*sImports));
-    read_packs(TRUE);
+    read_packs((u32) _n64_charactersSegmentRomStart, TRUE);
+    if (delivered) { read_packs(N64_PACKS_DELIVERED, TRUE); }
+    gCharacterCount = CT_N64_PACK + sPackCharacters; /* those added (a head the heap had no room for this time) */
+}
+
+void n64_characters_init(void) {
+    sFive = gCharacters;
+    make_tables(FALSE);
 }
 
 /* Whether a block's character is used: a player has picked it (a player's Mario is given its picked character's
@@ -379,6 +411,7 @@ const u32 *n64_character_color_sites(const void *node) {
 }
 
 const struct N64VoiceBank *n64_character_voice(const f32 *pos) {
+    if (sRemaking) { return NULL; }
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         struct MarioState *m = &gMarioStates[i];
         if (m->marioObj == NULL || m->marioObj->header.gfx.cameraToObject != pos || m->character == NULL) { continue; }
@@ -398,11 +431,11 @@ bool n64_character_memory(const void *p) {
 }
 
 const struct N64CharacterAsset *n64_character_asset(u8 character) {
-    return sAssetOf[character];
+    return character < CT_MAX ? sAssetOf[character] : NULL; /* one there was before the list got shorter */
 }
 
 u8 n64_character_use(u8 index) {
-    if (index >= CT_MAX) { return CT_MARIO; }
+    if (index >= CT_MAX || (sDropping && index >= sRomCharacters)) { return CT_MARIO; }
     const struct N64CharacterAsset *a = sAssetOf[index];
     if (a == NULL) { return CT_MARIO; } /* Mario's, always loaded */
     struct Loaded *l = sLoadedOf[index];
@@ -428,4 +461,89 @@ void n64_characters_update(void) {
         }
     }
     sFrame++;
+}
+
+/* The objects drawn with one of the block's models (a cap on the ground, the Mario of a player who left), which is
+ * about to be forgotten: with Mario's in its place, his body for its body and his cap for each of its caps. */
+static void models_to_marios(struct Loaded *l) {
+    const struct Character *c = &gCharacters[l->asset->character], *mario = &gCharacters[CT_MARIO];
+    u32 ids[5] = { c->modelId, c->capModelId, c->capMetalModelId, c->capWingModelId, c->capMetalWingModelId };
+    u32 marios[5] = { mario->modelId, mario->capModelId, mario->capMetalModelId, mario->capWingModelId,
+                      mario->capMetalWingModelId };
+    for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *o = &gObjectPool[i];
+        if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || !in_block(l, o->header.gfx.sharedChild)) { continue; }
+        s32 k = 4;
+        while (k > 0 && o->header.gfx.sharedChild != dynos_model_get_geo(ids[k])) { k--; }
+        obj_set_model(o, marios[k]);
+    }
+}
+
+bool n64_characters_deliver(bool delivered) {
+    sDropping = delivered != sDelivered;
+    if (!sDropping) { return TRUE; }
+    /* First nothing may have a delivered character's models or voices, nor any block a row of the tables that go:
+     * the delivered ones let go (from here on n64_character_use has them Mario), once their voices have ended, and
+     * every block let go freed, a few frames on. */
+    bool waiting = FALSE;
+    for (s32 i = 0; i < MAX_LOADED; i++) {
+        struct Loaded *l = &sLoaded[i];
+        if (l->asset == NULL || (!l->letGo && l->asset->character < sRomCharacters)) { continue; }
+        waiting = TRUE;
+        if (l->letGo || voice_sounding(l)) { continue; }
+        models_to_marios(l);
+        let_go(l);
+    }
+    if (waiting || !drawn_all_sent()) { return FALSE; } /* (the frames sent draw the packs' icons) */
+
+    /* The tables made again. Meanwhile the sound thread, which runs whenever the game's waits (for the ROM), finds no
+     * voices (n64_character_voice). What points into them is pointed into the new ones: each Mario's character,
+     * and each block's row, the ROM's characters being where they were in the list. */
+    u8 types[MAX_PLAYERS], kept[MAX_LOADED];
+    sRemaking = TRUE;
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        types[i] = gMarioStates[i].character != NULL ? gMarioStates[i].character->type : CT_MARIO;
+    }
+    for (s32 i = 0; i < MAX_LOADED; i++) {
+        kept[i] = sLoaded[i].asset != NULL ? sLoaded[i].asset->character : CT_MARIO; /* Mario's has no block */
+    }
+    if (gCharacters != sFive) {
+        free(gCharacters);
+        free(sIcons);
+        gCharacters = sFive;
+    }
+    free(sAssets);
+    free(sAssetOf);
+    free(sLoadedOf);
+    free(sFailed);
+    free(sImports);
+    gCharacterCount = CT_N64_PACK;
+    sPackCharacters = sImportCount = sDeliveredPacks = 0;
+    make_tables(delivered);
+    for (s32 i = 0; i < MAX_LOADED; i++) {
+        struct Loaded *l = &sLoaded[i];
+        if (kept[i] == CT_MARIO) { continue; }
+        l->asset = &sAssets[kept[i]];
+        sLoadedOf[kept[i]] = l;
+        set_cap_enemy(kept[i], l->asset, l->start);
+    }
+    /* a pick that's no character any more is Mario, as one the list never had (src/pc/network/network_player.c) */
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (gMarioStates[i].character != NULL) {
+            gMarioStates[i].character = &gCharacters[types[i] < CT_MAX ? types[i] : CT_MARIO];
+        }
+        if (np->modelIndex >= CT_MAX) { np->modelIndex = CT_MARIO; }
+        if (np->overrideModelIndex >= CT_MAX) { np->overrideModelIndex = CT_MARIO; }
+    }
+    if (configPlayerModel >= CT_MAX) { configPlayerModel = CT_MARIO; }
+    sRemaking = FALSE;
+    sDelivered = delivered;
+    sDropping = FALSE;
+    return TRUE;
+}
+
+u32 n64_characters_delivered(const u32 **checksums) {
+    *checksums = sDeliveredSums;
+    return sDeliveredPacks;
 }

@@ -35,6 +35,9 @@
     characters.py append ROM PACK... OUT            ROM with the packs after it, each where the end mark before
                                                     it was (the ROM ends with its own pack's); a pack whose bytes
                                                     aren't those it was made with (its checksum) is refused
+    characters.py deliver ROM PACK... OUT           ROM with the packs where the player's computer puts them while
+                                                    the game runs (netplay/app/src/packs.rs), for an emulator's
+                                                    test, which has no cartridge to write
 
 A manifest (n64/characters/*.json) lists a pack's characters as its Lua gives them to Character Select: each
 one's name, the coopdx character it plays as ("base": its sounds and animations), its model and caps (DynOS's
@@ -68,6 +71,7 @@ PACK_HEADER = ">8sIIIHHI4x"                # magic, size, abi, head, characters,
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
 PACK_ROW = ">32sBBHIIHH5I2IIB3x8IIIIQ"     # struct N64CharacterAsset
 PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
+PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/characters.h's N64_PACKS_DELIVERED)
 # The game's functions a block may use (its geo layouts' nodes'), which the game finds by name (gN64Exports). A pack's
 # Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until it has them in C, here.
 EXPORTS = ["geo_mario_set_player_colors", "geo_mario_hand_foot_scaler", "geo_mario_rotate_wing_cap_wings",
@@ -523,10 +527,12 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
     open(out, "wb").write(bytes(body))
 
 
-def cmd_append(rom, *packs_out):
+def cmd_append(rom, *packs_out, at=None):
     *packs, out = packs_out
     data = bytearray(open(rom, "rb").read())
     mark = struct.calcsize(PACK_HEADER)
+    if at is not None:  # the packs from there on instead, up to an end mark as the ROM's
+        data += bytes(at - len(data)) + data[-mark:]
     for path in packs:
         pack = open(path, "rb").read()
         magic, size, abi, *_ = struct.unpack(PACK_HEADER, data[-mark:])
@@ -541,10 +547,14 @@ def cmd_append(rom, *packs_out):
     open(out, "wb").write(bytes(data))
 
 
+def cmd_deliver(rom, *packs_out):
+    cmd_append(rom, *packs_out, at=PACKS_DELIVERED)
+
+
 if __name__ == "__main__":
     commands = {"ids": cmd_ids, "voices": cmd_voices, "clips": cmd_clips, "convert": cmd_convert,
                 "voice": cmd_voice, "provide": cmd_provide, "block": cmd_block, "table": cmd_table,
-                "pack": cmd_pack, "append": cmd_append}
+                "pack": cmd_pack, "append": cmd_append, "deliver": cmd_deliver}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](*sys.argv[2:])

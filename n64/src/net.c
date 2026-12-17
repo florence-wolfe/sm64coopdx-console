@@ -23,6 +23,7 @@
 #include "pc/djui/djui_popup.h"
 #include "link.h"
 #include "host_settings.h"
+#include "characters.h"
 
 u8 *gOverrideEeprom = NULL; /* a joined game's save, the host's (src/game/save_file.c) */
 char gN64RoomCode[16];      /* its game's room code, from its computer, for the player list; empty for none */
@@ -150,6 +151,7 @@ static char sRoleName[32];
 static u32 sPeersGone[256 / 32]; /* a bit for each peer */
 static bool sRoomAsked;          /* taken after the role asked before it, whose leaving a game clears the code */
 static char sRoomCode[sizeof(gN64RoomCode)];
+static u8 sPacksAsked;           /* 0 none; else 1 + LINK_PACKS's byte */
 
 /* The host gone: its popup, once this console's own game is up (n64_network_update). Its game starts over, a
  * level's loading and fade in, which would have taken the popup's whole lifetime. */
@@ -168,7 +170,24 @@ static void control(const u8 *data, u16 length) {
         memcpy(sRoomCode, data + 1, n);
         sRoomCode[n] = '\0';
         sRoomAsked = true;
+    } else if (length >= 2 && data[0] == LINK_PACKS) {
+        sPacksAsked = 1 + (data[1] != 0);
     }
+}
+
+/* The character packs its computer put in the cartridge's memory, had or no longer (n64/src/characters.c), which
+ * can take a few frames; then what it has, to its computer. */
+static void take_packs(void) {
+    const u32 *checksums;
+    if (!n64_characters_deliver(sPacksAsked - 1)) { return; }
+    u32 count = n64_characters_delivered(&checksums);
+    u8 report[2 + sizeof(gN64PackAbi) + N64_PACKS_DELIVERED_MAX * sizeof(*checksums)];
+    report[0] = LINK_PACKS;
+    report[1] = sPacksAsked - 1;
+    memcpy(report + 2, &gN64PackAbi, sizeof(gN64PackAbi)); /* big-endian, as the console is */
+    memcpy(report + 2 + sizeof(gN64PackAbi), checksums, count * sizeof(*checksums));
+    link_send(LINK_PEER_COMPUTER, report, 2 + sizeof(gN64PackAbi) + count * sizeof(*checksums));
+    sPacksAsked = 0;
 }
 
 /* Its computer has this console host a game (its own, as it plays without one) or join its computer's,
@@ -230,6 +249,7 @@ void n64_network_update(void) {
             peer_gone(peer);
         }
     }
+    if (sPacksAsked != 0) { take_packs(); }
     network_update();
     void n64_mods_update(void); /* n64/src/mods.c */
     n64_mods_update();

@@ -13,13 +13,15 @@ pub const PEER_COMPUTER: u8 = 0xFE;
 /// peer number, then the datagram, which this app sends each of them (n64/src/net.c's n64_net_send_many).
 pub const PEER_MANY: u8 = 0xFD;
 /// The control messages' and the datagrams' version: the console's must be the same (its hello). 2: PEER_MANY.
-pub const LINK_PROTOCOL: u32 = 2;
+/// 3: PACKS.
+pub const LINK_PROTOCOL: u32 = 3;
 /// Control messages, by their first byte (n64/src/link.h's enum LinkControl).
 pub const HELLO: u8 = 1;
 pub const HOST: u8 = 2;
 pub const JOIN: u8 = 3;
 pub const PEER_GONE: u8 = 4;
 pub const ROOM: u8 = 6;
+pub const PACKS: u8 = 7;
 /// The longest name the console takes in a role message.
 pub const ROLE_NAME_MAX: usize = 31;
 
@@ -60,6 +62,12 @@ pub trait Link {
     fn console_lines(&mut self) -> Vec<String> {
         vec![]
     }
+    /// Puts character packs (packs.rs: one after another, then an end mark) in the cartridge's memory, where
+    /// the game reads them once told to, and checks they're there. Ares has no cartridge to write: a test's
+    /// ROM has them there already (n64/tools/characters.py deliver).
+    fn put_packs(&mut self, _packs: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The control message that has the console host a game, or join this app's, as the player named.
@@ -81,6 +89,22 @@ pub fn room_message(code: Option<Code>) -> Vec<u8> {
         m.extend_from_slice(code.to_string().as_bytes());
     }
     m
+}
+
+/// The control message that has the console read the character packs this app put in its cartridge's memory,
+/// or (false) only its ROM's again.
+pub fn packs_message(have: bool) -> Vec<u8> {
+    vec![PACKS, u8::from(have)]
+}
+
+/// The console's answer to it, once it has done so: which of the two, the packs its game reads (a pack's
+/// `abi`), and the checksum of each pack it has from there.
+pub fn packs_report(datagram: &[u8]) -> Option<(bool, u32, Vec<u32>)> {
+    if datagram.len() < 6 || datagram[0] != PACKS || !(datagram.len() - 6).is_multiple_of(4) {
+        return None;
+    }
+    let word = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+    Some((datagram[1] != 0, word(&datagram[2..6]), datagram[6..].chunks(4).map(word).collect()))
 }
 
 /// The protocol in the console's hello.
@@ -146,6 +170,16 @@ mod tests {
         let code = Code::parse("k7qx 2m4p").unwrap();
         assert_eq!(room_message(Some(code)), b"\x06K7QX-2M4P");
         assert_eq!(room_message(None), vec![ROOM]);
+    }
+
+    #[test]
+    fn packs_reports() {
+        assert_eq!(packs_message(true), [PACKS, 1]);
+        assert_eq!(packs_report(&[PACKS, 0, 0xF6, 0xC1, 0x9D, 0x13]), Some((false, 0xF6C1_9D13, vec![])));
+        let two = [PACKS, 1, 0, 0, 0, 9, 0xC9, 0xAE, 0x08, 0x70, 0, 0, 0, 5];
+        assert_eq!(packs_report(&two), Some((true, 9, vec![0xC9AE_0870, 5])));
+        assert_eq!(packs_report(&two[..11]), None); // cut short
+        assert_eq!(packs_report(&[HELLO, 0, 0, 0, 3, 0]), None);
     }
 
     #[test]
