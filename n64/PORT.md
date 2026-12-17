@@ -505,7 +505,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   ROM's, as their models use Mario's textures where his segment has them. The header has the pack's checksum too
   (the CRC-32 of its bytes): what tells a pack from another and from a damaged copy, which `characters.py append`
   refuses; the game prints it as it starts and doesn't read a pack through to check it.
-  The player's computer puts packs too, while the game runs (`netplay/app/src/packs.rs`, the app's `--pack PATH`):
+  The player's computer puts packs too, while the game runs (`netplay/app/src/packs.rs`: the app's `--pack PATH`,
+  or in its window those a host ticks of the pack files in the folder its Settings name, `netplay/app/src/gui.rs`):
   in the cartridge's memory 32 MB from the ROM's start (`N64_PACKS_DELIVERED`), past any ROM of the game's, which
   a SummerCart64 takes over USB during a game without the game noticing. The ROM on the SD card isn't written,
   and they're gone when the console is switched off. Nothing tells what's there otherwise, so the game reads it

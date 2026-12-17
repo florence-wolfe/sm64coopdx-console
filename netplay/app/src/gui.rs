@@ -1,18 +1,20 @@
 //! The window: host or join; then, for the host, the room code to share, the players in the game and an
 //! accept or decline for each who asks to join; for a guest, the host's game; the game's status and log.
+//! A host ticks the character packs their console's game is to have (packs.rs), of those in their folder.
 //! It plays the game (play.rs) on another thread, which reports here through channels, with the console
 //! on a SummerCart64 (Ares is for testing, from the command line).
 
 use crate::net::Simulation;
+use crate::packs;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
 use crate::update::{self, Release};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
 use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TITLE: &str = "sm64coopdx console online";
 /// The window's icon (its title bar, and the taskbar on Windows and Linux): sm64-splitscreen-online's
@@ -160,6 +162,10 @@ struct Settings {
     server: String,
     /// The SummerCart64's serial port; empty to find it.
     sc64_port: String,
+    /// The folder the player keeps character packs in (packs.rs); empty for none.
+    packs_folder: String,
+    /// The packs ticked for a game the player hosts: their files' names (kept one a line).
+    packs_ticked: Vec<String>,
 }
 
 impl Settings {
@@ -170,13 +176,30 @@ impl Settings {
             port: get("port", DEFAULT_APP_PORT.to_string()),
             server: get("server", DEFAULT_SERVER.into()),
             sc64_port: get("sc64_port", String::new()),
+            packs_folder: get("packs_folder", String::new()),
+            packs_ticked: get("packs_ticked", String::new()).lines().map(String::from).collect(),
         }
     }
 
     fn save(&self, storage: &mut dyn eframe::Storage) {
-        for (key, value) in [("name", &self.name), ("port", &self.port), ("server", &self.server), ("sc64_port", &self.sc64_port)] {
+        let packs_ticked = self.packs_ticked.join("\n");
+        for (key, value) in [
+            ("name", &self.name),
+            ("port", &self.port),
+            ("server", &self.server),
+            ("sc64_port", &self.sc64_port),
+            ("packs_folder", &self.packs_folder),
+            ("packs_ticked", &packs_ticked),
+        ] {
             storage.set_string(key, value.clone());
         }
+    }
+
+    /// The files of the packs a game is to have: for a host those ticked, of those found in the folder and
+    /// in their order; for a guest none yet.
+    fn packs(&self, found: &[String], host: bool) -> Vec<PathBuf> {
+        let folder = Path::new(self.packs_folder.trim());
+        found.iter().filter(|name| host && self.packs_ticked.contains(name)).map(|name| folder.join(name)).collect()
     }
 }
 
@@ -271,6 +294,9 @@ struct App {
     /// The room code to join, as typed.
     code: String,
     game: Option<Game>,
+    /// The packs in the player's folder, and when they were last looked for.
+    packs: Vec<String>,
+    packs_looked: Option<Instant>,
     log: Vec<String>,
     problem: Option<String>,
     update: Option<Update>,
@@ -293,7 +319,18 @@ impl App {
         }
         // Left by the install script if the last update couldn't be installed.
         let problem = update::take_failure_notice().map(|why| format!("The last update failed: {why}"));
-        App { settings: Settings::load(cc.storage), code: String::new(), game: None, log: vec![], problem, update: None, update_to_app, from_update }
+        App {
+            settings: Settings::load(cc.storage),
+            code: String::new(),
+            game: None,
+            packs: vec![],
+            packs_looked: None,
+            log: vec![],
+            problem,
+            update: None,
+            update_to_app,
+            from_update,
+        }
     }
 
     fn receive_update(&mut self) {
@@ -420,7 +457,7 @@ impl App {
             sc64: true,
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
-            packs: vec![],
+            packs: self.settings.packs(&self.packs, host),
         };
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();
@@ -495,6 +532,7 @@ impl App {
             }
             ui.label(RichText::new(format!("Up to {NAME_MAX} letters, digits, - or _")).small().color(MUTED));
         });
+        self.packs_list(ui);
         ui.add_space(4.0);
         if solid(ui, "Host a game", RED, Vec2::new(ui.available_width(), 44.0)) {
             self.start(true, ui.ctx());
@@ -520,8 +558,56 @@ impl App {
         if let Some(why) = self.problem.as_ref().or(ended.and_then(|e| e.as_ref().err())) {
             ui.add_space(4.0);
             let why = why.clone();
-            card(ui, |ui| note(ui, why, WARN));
+            let mut cleared = false;
+            card(ui, |ui| {
+                // its button to clear it first, at the right: the text wraps in what's left of it
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    cleared = ui.button("×").on_hover_text("Clear").clicked();
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| note(ui, why, WARN));
+                });
+            });
+            if cleared {
+                // with the game that ended on it; the log stays
+                self.problem = None;
+                self.game = None;
+            }
         }
+    }
+
+    /// The packs in the player's folder, each with its tick. The folder is looked in again a second after
+    /// the last time, for packs put there meanwhile.
+    fn packs_list(&mut self, ui: &mut egui::Ui) {
+        if self.packs_looked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            self.packs = packs::found(Path::new(self.settings.packs_folder.trim()));
+            self.packs_looked = Some(Instant::now());
+        }
+        if self.packs.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        let ticked = self.packs.iter().filter(|name| self.settings.packs_ticked.contains(name)).count();
+        caption(ui, &format!("CHARACTER PACKS WHEN YOU HOST: {ticked} OF {}", self.packs.len()));
+        ui.scope(|ui| {
+            // Boxes to tick (as round as the window's buttons they'd read as pick one), and for a list too
+            // long to show whole, a scroll bar that's there without the pointer over it.
+            let widgets = &mut ui.visuals_mut().widgets;
+            for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                state.corner_radius = CornerRadius::same(4);
+            }
+            ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
+            egui::ScrollArea::vertical().max_height(160.0).auto_shrink([false, true]).show(ui, |ui| {
+                for name in &self.packs {
+                    let mut ticked = self.settings.packs_ticked.contains(name);
+                    if ui.checkbox(&mut ticked, name.strip_suffix(".pack").unwrap_or(name)).changed() {
+                        self.settings.packs_ticked.retain(|other| other != name);
+                        if ticked {
+                            self.settings.packs_ticked.push(name.clone());
+                        }
+                    }
+                }
+            });
+        });
+        ui.label(RichText::new("Only your console gets them for now: the others see their characters as Mario.").small().color(MUTED));
     }
 
     fn playing(&mut self, ui: &mut egui::Ui) {
@@ -615,7 +701,7 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui, window: &eframe::Frame) {
         egui::CollapsingHeader::new(RichText::new("Settings").color(MUTED)).show(ui, |ui| {
             caption(ui, "ROOM SERVER");
             ui.add(egui::TextEdit::singleline(&mut self.settings.server).desired_width(f32::INFINITY).margin(FIELD_MARGIN));
@@ -630,6 +716,29 @@ impl App {
                     ui.selectable_value(chosen, port.clone(), port);
                 }
             });
+            caption(ui, "CHARACTER PACKS FOLDER");
+            ui.horizontal(|ui| {
+                let field = egui::TextEdit::singleline(&mut self.settings.packs_folder);
+                let mut changed = ui.add(field.desired_width(ui.available_width() - 120.0).margin(FIELD_MARGIN)).changed();
+                // the system's folder chooser, over the window
+                if plain(ui, "Choose...", Vec2::new(ui.available_width(), 0.0))
+                    && let Some(folder) = rfd::FileDialog::new().set_parent(window).pick_folder()
+                {
+                    self.settings.packs_folder = folder.display().to_string();
+                    changed = true;
+                }
+                if changed {
+                    // its packs are looked for, and listed above, in the next frame
+                    self.packs_looked = None;
+                    ui.ctx().request_repaint();
+                }
+            });
+            let folder = Path::new(self.settings.packs_folder.trim());
+            if !folder.as_os_str().is_empty() && !folder.is_dir() {
+                ui.label(RichText::new("That folder isn't there.").small().color(WARN));
+            } else if folder.is_dir() && self.packs.is_empty() {
+                ui.label(RichText::new("No character packs in it (files named like luigi.pack).").small().color(MUTED));
+            }
             caption(ui, &format!("VERSION {}", env!("CARGO_PKG_VERSION")));
         });
     }
@@ -653,7 +762,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, window: &mut eframe::Frame) {
         self.receive();
         self.receive_update();
         let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
@@ -667,7 +776,7 @@ impl eframe::App for App {
                         self.playing(ui);
                     } else {
                         self.menu(ui);
-                        self.settings(ui);
+                        self.settings(ui, window);
                     }
                     self.log_view(ui);
                 })
@@ -688,5 +797,25 @@ impl eframe::App for App {
             game.stop.store(true, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(100)); // time to tell the other player
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_s_game_has_the_packs_ticked_and_a_guest_s_none() {
+        let settings = Settings {
+            name: String::new(),
+            port: String::new(),
+            server: String::new(),
+            sc64_port: String::new(),
+            packs_folder: " /packs ".into(),
+            packs_ticked: vec!["wario.pack".into(), "gone.pack".into(), "luigi.pack".into()],
+        };
+        let found = ["luigi.pack".to_string(), "toad.pack".into(), "wario.pack".into()];
+        assert_eq!(settings.packs(&found, true), [Path::new("/packs/luigi.pack"), Path::new("/packs/wario.pack")]);
+        assert!(settings.packs(&found, false).is_empty());
     }
 }

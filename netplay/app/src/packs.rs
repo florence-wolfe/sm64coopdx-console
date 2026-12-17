@@ -2,11 +2,12 @@
 //! this repository; n64/tools/characters.py makes them). A console's game has only its ROM's until this
 //! app, once the game is up, puts the player's packs in the cartridge's memory past the ROM and tells the
 //! game, which then has their characters too, until the console is switched off. The game answers with the
-//! checksum of each pack it has from there, which must be those of the packs put.
+//! checksum of each pack it has from there, which must be those of the packs put. In the window the player
+//! names the folder they keep packs in and ticks those for a game they host (gui.rs).
 
 use crate::link::{Link, PEER_COMPUTER, packs_message, packs_report};
 use crate::play::{Ui, log};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8] = b"N64CPACK";
@@ -44,6 +45,18 @@ fn crc32(parts: &[&[u8]]) -> u32 {
         }
     }
     !crc
+}
+
+/// The pack files in a folder (those named like luigi.pack), by name: the order they're listed and sent in.
+pub fn found(folder: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok().filter(|entry| entry.path().is_file())?.file_name().into_string().ok())
+        // a Mac leaves ._luigi.pack beside luigi.pack on a disk that isn't its own kind
+        .filter(|name| name.ends_with(".pack") && !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
 }
 
 /// Reads pack files (each a pack and an end mark: characters.py pack), refusing one that isn't whole.
@@ -139,6 +152,18 @@ mod tests {
             std::fs::write(path, pack).unwrap();
         }
         paths
+    }
+
+    #[test]
+    fn a_folder_s_packs_are_its_pack_files_by_name() {
+        let dir = std::env::temp_dir().join(format!("sm64coopdx-online-packs-found-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder.pack")).unwrap();
+        for name in ["wario.pack", "luigi.pack", "._luigi.pack", "notes.txt"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        assert_eq!(found(&dir), ["luigi.pack", "wario.pack"]);
+        assert!(found(&dir.join("missing")).is_empty());
+        assert!(found(Path::new("")).is_empty());
     }
 
     #[test]
