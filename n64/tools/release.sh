@@ -40,7 +40,9 @@ notes=$(cat <<'EOF'
 
 An early release: up to eight players (five tried so far, in the emulator), and some courses run under 30 frames a second with five. Every console needs this release's ROM and app.
 
-New characters: the eleven of [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (v2.0a, by the ULTRA BROS TEAM), with their palettes, life icons and voices, picked in the player menu (no Character Select needed); their movesets aren't in. Luigi, Toad, Waluigi and Wario now have their voices too.
+Built in: the eleven characters of [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (v2.0a, by the ULTRA BROS TEAM), with their palettes, life icons and voices, picked in the player menu (no Character Select needed); their movesets aren't in.
+
+New: characters from other Character Select mods. Put mods (their folders or zips, as coopdx's mods folder has them) in a folder and choose it in the app's Settings: the app makes each of their characters a character pack, and a host ticks those their game is to have. Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so every console has the same characters; a guest needs a packs folder to join. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game. A character too big for the console is struck out in the list, and movesets aren't in. Character packs are new and have mostly been tried in the emulator so far.
 EOF
 )
 if gh release view "$version" --repo "$repo" > /dev/null 2>&1; then
