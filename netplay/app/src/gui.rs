@@ -11,7 +11,7 @@ use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
 use crate::update::{self, Release};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
-use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
+use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT, Offered};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -31,6 +31,7 @@ const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
 /// requests as ours), until one of our own is deployed.
 const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
+const NO_PACKS_FOLDER: &str = "Choose a character packs folder in Settings first: the host's character packs are downloaded into it.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
 const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
@@ -196,6 +197,12 @@ impl Settings {
         }
     }
 
+    /// Whether the packs folder is one there is.
+    fn packs_folder_chosen(&self) -> bool {
+        let folder = self.packs_folder.trim();
+        !folder.is_empty() && Path::new(folder).is_dir()
+    }
+
     /// The files of the packs a game is to have: for a host those ticked, of those found in the folder and
     /// in their order; for a guest none yet.
     fn packs(&self, found: &[String], host: bool) -> Vec<PathBuf> {
@@ -209,6 +216,8 @@ enum FromGame {
     Event(Event),
     Knock(String),
     CodeRejected(String),
+    /// Guest: the host's character packs, to say yes or no to (which it has already).
+    Offer(String, Vec<Offered>, Vec<bool>),
     Ended(Result<String, String>),
 }
 
@@ -256,6 +265,10 @@ impl Ui for Window {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
+
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]) {
+        self.send(FromGame::Offer(host.into(), packs.to_vec(), have.to_vec()));
+    }
 }
 
 /// The app's side of a game.
@@ -270,6 +283,8 @@ struct Game {
     players: Vec<Player>,
     knock: Option<String>,
     code_rejected: Option<String>,
+    /// Guest: the host's packs, waiting for a yes or a no.
+    offer: Option<(String, Vec<Offered>, Vec<bool>)>,
     /// Guest: the host's name, once connected.
     playing: Option<String>,
     status: Option<String>,
@@ -426,6 +441,10 @@ impl App {
             self.problem = Some("Set the room server in Settings first.".into());
             return;
         }
+        if !host && !self.settings.packs_folder_chosen() {
+            self.problem = Some(NO_PACKS_FOLDER.into());
+            return;
+        }
         let code = if host {
             None
         } else {
@@ -459,6 +478,7 @@ impl App {
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
             packs: self.settings.packs(&self.listing.all_packs(), host),
+            packs_folder: (!host).then(|| PathBuf::from(self.settings.packs_folder.trim())),
         };
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();
@@ -480,6 +500,7 @@ impl App {
             players: vec![],
             knock: None,
             code_rejected: None,
+            offer: None,
             playing: None,
             status: None,
             ended: None,
@@ -507,6 +528,10 @@ impl App {
                 FromGame::CodeRejected(why) => {
                     lines.push(why.clone());
                     game.code_rejected = Some(why);
+                }
+                FromGame::Offer(host, packs, have) => {
+                    lines.push(format!("{host}'s game has {} character pack{}.", packs.len(), if packs.len() == 1 { "" } else { "s" }));
+                    game.offer = Some((host, packs, have));
                 }
                 FromGame::Ended(end) => {
                     lines.push(match &end {
@@ -542,6 +567,8 @@ impl App {
             ui.add_space(4.0);
             ui.separator();
             caption(ui, "OR JOIN WITH A ROOM CODE");
+            // a guest gets the host's packs into their folder: none chosen, no joining
+            let can_join = self.settings.packs_folder_chosen();
             ui.horizontal(|ui| {
                 let field = egui::TextEdit::singleline(&mut self.code)
                     .hint_text("K7QX-2M4P")
@@ -550,10 +577,14 @@ impl App {
                     .margin(FIELD_MARGIN);
                 let field = ui.add(field);
                 let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if plain(ui, "Join", Vec2::new(ui.available_width(), 0.0)) || entered {
+                let join = ui.add_enabled_ui(can_join, |ui| plain(ui, "Join", Vec2::new(ui.available_width(), 0.0))).inner;
+                if can_join && (join || entered) {
                     self.start(false, ui.ctx());
                 }
             });
+            if !can_join {
+                ui.label(RichText::new(NO_PACKS_FOLDER).small().color(WARN));
+            }
         }
         let ended = self.game.as_ref().and_then(|g| g.ended.as_ref());
         if let Some(why) = self.problem.as_ref().or(ended.and_then(|e| e.as_ref().err())) {
@@ -672,7 +703,7 @@ impl App {
                 }
             });
         });
-        ui.label(RichText::new("Only your console gets them for now: the others see their characters as Mario.").small().color(MUTED));
+        ui.label(RichText::new("Each guest's app is sent them as the guest joins, once the guest says yes.").small().color(MUTED));
     }
 
     fn playing(&mut self, ui: &mut egui::Ui) {
@@ -723,6 +754,39 @@ impl App {
             });
         } else {
             note(ui, step, MUTED);
+        }
+        if let Some((host, packs, have)) = game.offer.clone() {
+            card(ui, |ui| {
+                let s = if packs.len() == 1 { "" } else { "s" };
+                ui.label(RichText::new(format!("{host}'s game has {} character pack{s}:", packs.len())).variation(*b"wght", SEMIBOLD).color(TEXT));
+                ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // a list that may go on below
+                egui::ScrollArea::vertical().max_height(120.0).auto_shrink([false, true]).show(ui, |ui| {
+                    for (p, have) in packs.iter().zip(&have) {
+                        let size = if *have { "you have it".to_string() } else { crate::sync::size_text(p.size as usize) };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(&p.description).color(TEXT));
+                            ui.label(RichText::new(size).small().color(MUTED));
+                        });
+                    }
+                });
+                let bytes: usize = packs.iter().zip(&have).filter(|(_, h)| !**h).map(|(p, _)| p.size as usize).sum();
+                let kept = have.iter().filter(|&&h| h).count();
+                let what = match (bytes, kept) {
+                    (0, _) => "You have them all already.".to_string(),
+                    (_, 0) => format!("{} to download, into your packs folder.", crate::sync::size_text(bytes)),
+                    (_, k) => format!("{} to download, into your packs folder ({k} you have already).", crate::sync::size_text(bytes)),
+                };
+                note(ui, what, MUTED);
+                ui.horizontal(|ui| {
+                    let half = Vec2::new((ui.available_width() - 8.0) / 2.0, 0.0);
+                    for (accept, clicked) in [(true, solid(ui, "Accept and join", GREEN, half)), (false, plain(ui, "Decline", half))] {
+                        if clicked {
+                            let _ = game.answers.send(accept);
+                            game.offer = None;
+                        }
+                    }
+                });
+            });
         }
         if let Some(name) = game.knock.clone() {
             card(ui, |ui| {

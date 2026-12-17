@@ -4,17 +4,24 @@
 //! and the consoles' datagrams (coopdx's packets, n64/src/link.h), one in each, as the consoles' network
 //! sends them: unreliable and unordered, as UDP, since coopdx's network resends what must arrive. Each
 //! carries the session, a number only the two apps know (the guest's join id), so stray packets are
-//! ignored.
+//! ignored. And the host's character packs, which a guest's app asks for, list and pieces, again until they've
+//! all come (the host's app answers each request as it comes, keeping nothing).
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 pub const MAGIC: [u8; 4] = *b"CDXN";
 /// The longest console datagram a packet carries: the console's longest (its PACKET_LENGTH, 1024 bytes,
 /// and a 4-byte hash) with room, well under a typical path MTU.
 pub const MAX_DATAGRAM: usize = 1100;
 /// Longest player name, in bytes of UTF-8.
 pub const MAX_NAME: usize = 32;
+/// A pack's piece: its bytes from its number times this on.
+pub const CHUNK: usize = 1024;
+/// Entries in a page of the host's packs' list, a page a packet.
+pub const LIST_PAGE: usize = 12;
+/// Longest pack description (its characters' names), in bytes of UTF-8.
+pub const MAX_DESCRIPTION: usize = 64;
 pub const DEFAULT_APP_PORT: u16 = 46500;
 
 use std::fmt;
@@ -67,6 +74,16 @@ impl fmt::Display for Code {
     }
 }
 
+/// One of the host's character packs, as its list offers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offered {
+    pub size: u32,
+    /// Its checksum (its header's).
+    pub checksum: u32,
+    /// Its characters' names.
+    pub description: String,
+}
+
 /// Between a host's app and a guest's, with the session.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Peer {
@@ -80,6 +97,14 @@ pub enum Peer {
     Data { datagram: Vec<u8> },
     /// Leaving on purpose.
     Bye,
+    /// Guest: a page of the host's packs' list.
+    ListWant { page: u8 },
+    /// Host: a page of its packs' list (`pages` in all; none: one, with no entries).
+    List { page: u8, pages: u8, entries: Vec<Offered> },
+    /// Guest: a piece of a pack (by its place in the list).
+    ChunkWant { pack: u8, chunk: u32 },
+    /// Host: that piece (CHUNK bytes, the last fewer).
+    Chunk { pack: u8, chunk: u32, data: Vec<u8> },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -110,6 +135,22 @@ pub fn encode(session: u64, message: &Peer) -> Vec<u8> {
         }
         Bye => {
             w.u8(5).u64(session);
+        }
+        ListWant { page } => {
+            w.u8(6).u64(session).u8(*page);
+        }
+        List { page, pages, entries } => {
+            w.u8(7).u64(session).u8(*page).u8(*pages).u8(entries.len().min(LIST_PAGE) as u8);
+            for e in entries.iter().take(LIST_PAGE) {
+                w.u32(e.size).u32(e.checksum).text(&e.description, MAX_DESCRIPTION);
+            }
+        }
+        ChunkWant { pack, chunk } => {
+            w.u8(8).u64(session).u8(*pack).u32(*chunk);
+        }
+        Chunk { pack, chunk, data } => {
+            let len = data.len().min(CHUNK);
+            w.u8(9).u64(session).u8(*pack).u32(*chunk).u16(len as u16).bytes(&data[..len]);
         }
     }
     w.0
@@ -142,6 +183,26 @@ pub fn decode(data: &[u8]) -> Result<(u64, Peer), DecodeError> {
                 Data { datagram: r.take(len)?.to_vec() }
             }
             5 => Bye,
+            6 => ListWant { page: r.u8()? },
+            7 => {
+                let (page, pages, count) = (r.u8()?, r.u8()?, usize::from(r.u8()?));
+                if count > LIST_PAGE {
+                    return None;
+                }
+                let mut entries = vec![];
+                for _ in 0..count {
+                    entries.push(Offered { size: r.u32()?, checksum: r.u32()?, description: r.text(MAX_DESCRIPTION)? });
+                }
+                List { page, pages, entries }
+            }
+            8 => ChunkWant { pack: r.u8()?, chunk: r.u32()? },
+            9 => {
+                let (pack, chunk, len) = (r.u8()?, r.u32()?, usize::from(r.u16()?));
+                if len > CHUNK {
+                    return None;
+                }
+                Chunk { pack, chunk, data: r.take(len)?.to_vec() }
+            }
             _ => return None,
         };
         Some((session, message))
@@ -170,16 +231,23 @@ impl Writer {
     fn u16(&mut self, v: u16) -> &mut Writer {
         self.bytes(&v.to_be_bytes())
     }
+    fn u32(&mut self, v: u32) -> &mut Writer {
+        self.bytes(&v.to_be_bytes())
+    }
     fn u64(&mut self, v: u64) -> &mut Writer {
         self.bytes(&v.to_be_bytes())
     }
     /// Cut to MAX_NAME bytes at a character boundary.
     fn name(&mut self, name: &str) -> &mut Writer {
-        let mut end = name.len().min(MAX_NAME);
-        while !name.is_char_boundary(end) {
+        self.text(name, MAX_NAME)
+    }
+    /// Cut to `most` bytes at a character boundary.
+    fn text(&mut self, text: &str, most: usize) -> &mut Writer {
+        let mut end = text.len().min(most);
+        while !text.is_char_boundary(end) {
             end -= 1;
         }
-        self.u8(end as u8).bytes(&name.as_bytes()[..end])
+        self.u8(end as u8).bytes(&text.as_bytes()[..end])
     }
 }
 
@@ -207,12 +275,18 @@ impl<'a> Reader<'a> {
     fn u16(&mut self) -> Option<u16> {
         Some(u16::from_be_bytes(self.take(2)?.try_into().ok()?))
     }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?))
+    }
     fn u64(&mut self) -> Option<u64> {
         Some(u64::from_be_bytes(self.take(8)?.try_into().ok()?))
     }
     fn name(&mut self) -> Option<String> {
+        self.text(MAX_NAME)
+    }
+    fn text(&mut self, most: usize) -> Option<String> {
         let len = usize::from(self.u8()?);
-        if len > MAX_NAME {
+        if len > most {
             return None;
         }
         String::from_utf8(self.take(len)?.to_vec()).ok()
@@ -253,6 +327,12 @@ mod tests {
             Peer::Data { datagram: vec![7; 1028] },
             Peer::Data { datagram: vec![] },
             Peer::Bye,
+            Peer::ListWant { page: 3 },
+            Peer::List { page: 0, pages: 2, entries: vec![Offered { size: 300_000, checksum: 0xC9AE_0870, description: "Toadette".into() }] },
+            Peer::List { page: 0, pages: 1, entries: vec![] },
+            Peer::ChunkWant { pack: 4, chunk: 70_000 },
+            Peer::Chunk { pack: 4, chunk: 70_000, data: vec![9; CHUNK] },
+            Peer::Chunk { pack: 0, chunk: 0, data: vec![1; 17] },
         ];
         for m in messages {
             assert_eq!(decode(&encode(0xDEAD_BEEF, &m)), Ok((0xDEAD_BEEF, m.clone())), "{m:?}");

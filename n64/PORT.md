@@ -506,7 +506,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (the CRC-32 of its bytes): what tells a pack from another and from a damaged copy, which `characters.py append`
   refuses; the game prints it as it starts and doesn't read a pack through to check it.
   The player's computer puts packs too, while the game runs (`netplay/app/src/packs.rs`: the app's `--pack PATH`,
-  or in its window those a host ticks of the pack files in the folder its Settings name, `netplay/app/src/gui.rs`):
+  or in its window those a host ticks of the pack files in the folder its Settings name, `netplay/app/src/gui.rs`;
+  a guest's are the host's, which its app is sent as it joins once its player says yes, `netplay/app/src/sync.rs`,
+  tested through the apps with `HOST_OPTIONS="--pack PATH" n64/tools/online_test.sh` on a ROM with it `deliver`ed):
   in the cartridge's memory 32 MB from the ROM's start (`N64_PACKS_DELIVERED`), past any ROM of the game's, which
   a SummerCart64 takes over USB during a game without the game noticing. The ROM on the SD card isn't written,
   and they're gone when the console is switched off. Nothing tells what's there otherwise, so the game reads it

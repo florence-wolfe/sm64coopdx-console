@@ -3,11 +3,13 @@
 //! app, once the game is up, puts the player's packs in the cartridge's memory past the ROM and tells the
 //! game, which then has their characters too, until the console is switched off. The game answers with the
 //! checksum of each pack it has from there, which must be those of the packs put. In the window the player
-//! names the folder they keep packs in and ticks those for a game they host (gui.rs).
+//! names the folder they keep packs in and ticks those for a game they host (gui.rs); a guest's game has the
+//! host's, which its app is sent (sync.rs) and keeps in the folder's received/.
 
 use crate::link::{Link, PEER_COMPUTER, packs_message, packs_report};
 use crate::play::{Ui, log};
-use std::path::PathBuf;
+use sm64coopdx_online_proto::Offered;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8] = b"N64CPACK";
@@ -15,7 +17,13 @@ const MAGIC: &[u8] = b"N64CPACK";
 const HEADER: usize = 32;
 const SIZE: usize = 8;
 const ABI: usize = 12;
+const CHARACTERS: usize = 20;
 const CHECKSUM: usize = 24;
+/// A row (struct N64CharacterAsset): its name first, 32 bytes.
+const ROW: usize = 136;
+const ROW_NAME: usize = 32;
+/// Where a guest keeps the packs hosts have sent it, in its packs folder, each by its checksum.
+pub const RECEIVED: &str = "received";
 /// How often the console is asked again (a message to it can be lost), and how long it's waited for: it
 /// answers once nothing of a character that goes is drawn or heard any more, seconds at most.
 const ASK_EVERY: Duration = Duration::from_millis(500);
@@ -26,6 +34,10 @@ struct Pack {
     /// The game it was made for (gN64PackAbi).
     abi: u32,
     checksum: u32,
+    /// Its file, as read.
+    file: Vec<u8>,
+    /// Its characters' names.
+    characters: Vec<String>,
 }
 
 /// The packs to put: one after another and then an end mark (a header with no size), as the game reads
@@ -62,12 +74,39 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
         if word(SIZE) as usize != size || crc32(&[&file[..CHECKSUM], &[0; 4], &file[CHECKSUM + 4..size]]) != word(CHECKSUM) {
             return Err(format!("{name} is damaged: its bytes aren't those it was made with (its size, its checksum)."));
         }
-        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM) });
+        let count = usize::from(u16::from_be_bytes([file[CHARACTERS], file[CHARACTERS + 1]]));
+        let characters = (0..count)
+            .filter_map(|i| file.get(HEADER + ROW * i..HEADER + ROW * i + ROW_NAME))
+            .map(|row| String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
+            .collect();
+        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), file: file.clone(), characters });
         packs.bytes.extend_from_slice(&file[..size]);
     }
     packs.bytes.extend_from_slice(MAGIC);
     packs.bytes.resize(packs.bytes.len() + HEADER - MAGIC.len(), 0);
     Ok(packs)
+}
+
+impl Packs {
+    /// What a host offers its guests: each pack's size, checksum and characters.
+    pub fn offered(&self) -> Vec<Offered> {
+        self.packs.iter().map(|p| Offered { size: p.file.len() as u32, checksum: p.checksum, description: p.characters.join(", ") }).collect()
+    }
+
+    /// A pack's file, by its place.
+    pub fn file(&self, index: usize) -> Option<&[u8]> {
+        self.packs.get(index).map(|p| &p.file[..])
+    }
+}
+
+/// Where a guest keeps a pack a host sends it.
+pub fn received(folder: &Path, pack: &Offered) -> PathBuf {
+    folder.join(RECEIVED).join(format!("{:08x}.pack", pack.checksum))
+}
+
+/// Whether a guest has a pack a host offers already: a whole one of its checksum.
+pub fn have(folder: &Path, pack: &Offered) -> bool {
+    load(&[received(folder, pack)]).is_ok_and(|p| p.packs[0].checksum == pack.checksum && p.packs[0].file.len() as u32 == pack.size)
 }
 
 /// Asks the console to have the packs in its cartridge's memory, or only its ROM's, again until it answers:
@@ -236,6 +275,7 @@ mod tests {
         fn retry_code(&mut self, _: &str) -> Option<Code> {
             None
         }
+        fn confirm_packs(&mut self, _: &str, _: &[Offered], _: &[bool]) {}
         fn stopped(&self) -> bool {
             false
         }

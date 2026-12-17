@@ -5,7 +5,8 @@
 # everyone (--yes); the others join with its room code. Logs go to OUTDIR/host, OUTDIR/join1 and on
 # (ares.log, app.log, screenshots at the SHOT seconds) and OUTDIR/rooms.log. Uses
 # sm64-splitscreen-online's Ares launcher (ARES_RUN, tools/run_ares.sh). APP_OPTIONS adds options to
-# every app (say "--sim-latency-ms 40 --sim-loss 0.02"); JOIN_AFTER=N starts the guests' apps N seconds
+# every app (say "--sim-latency-ms 40 --sim-loss 0.02"), HOST_OPTIONS to the host's (say "--pack PATH": the
+# guests take its packs, kept in OUTDIR/joinN/packs); JOIN_AFTER=N starts the guests' apps N seconds
 # after the host's, to join a game that's going on. ROOM_SERVER=URL uses that room server instead of a local
 # one (the apps' own: https://sm64-online-rooms.simbojimbo.workers.dev). Each window goes in a corner of the
 # main display, in the consoles' order (n64/tools/ares_corner.swift).
@@ -65,7 +66,7 @@ ares=("${pids[@]:$((${#pids[@]} - consoles))}")
 
 common=(--server "$server" --ares-symbols "$syms")
 # shellcheck disable=SC2086
-"$app" host "${common[@]}" --yes --name host --ares-port 9301 --port 46501 ${APP_OPTIONS:-} > "$out/host/app.log" 2>&1 &
+"$app" host "${common[@]}" --yes --name host --ares-port 9301 --port 46501 ${APP_OPTIONS:-} ${HOST_OPTIONS:-} > "$out/host/app.log" 2>&1 &
 pids+=($!)
 code=
 for _ in $(seq 600); do
@@ -80,7 +81,8 @@ fi
 sleep "${JOIN_AFTER:-0}"
 for ((k = 1; k < consoles; k++)); do
     # shellcheck disable=SC2086
-    "$app" join "$code" "${common[@]}" --name join$k --ares-port $((9301 + k)) --port $((46501 + k)) ${APP_OPTIONS:-} \
+    "$app" join "$code" "${common[@]}" --yes --packs-folder "$out/join$k/packs" --name join$k --ares-port $((9301 + k)) \
+        --port $((46501 + k)) ${APP_OPTIONS:-} \
         > "$out/join$k/app.log" 2>&1 &
     pids+=($!)
 done

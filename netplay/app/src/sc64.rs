@@ -32,7 +32,7 @@ const ISV_OFFSET: u32 = 0x03FF_0000;
 /// N64_PACKS_DELIVERED): past any ROM of the game's. The room for them is up to where the cartridge keeps
 /// things of its own (a 64DD's IPL, then the saves and the log's buffer).
 const PACKS_AT: u32 = 0x0200_0000;
-const PACKS_ROOM: usize = 0x03BC_0000 - PACKS_AT as usize;
+pub const PACKS_ROOM: usize = 0x03BC_0000 - PACKS_AT as usize;
 /// The bytes one command writes there or reads back.
 const PACKS_CHUNK: usize = 0x1_0000;
 const RESET_TIMEOUT: Duration = Duration::from_secs(1);

@@ -9,14 +9,15 @@
 //!   --setting DebugServer/Enabled=true --setting DebugServer/Port=9123 --setting Input/Defocus=Allow
 //!
 //! usage: sm64coopdx-console-online host --server URL [--yes] [options]
-//!        sm64coopdx-console-online join CODE --server URL [options]
+//!        sm64coopdx-console-online join CODE --server URL [--yes] [--packs-folder DIR] [options]
 //!        sm64coopdx-console-online convert MOD OUTDIR
-//! options: --server URL (the room server), --yes (host: accept every guest), --name NAME,
-//! --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
+//! options: --server URL (the room server), --yes (host: accept every guest; guest: take the host's packs),
+//! --name NAME, --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
 //! --port N (UDP, 46500), --sc64 (a real console on a SummerCart64, the ROM booted from its SD card,
 //! instead of Ares), --sc64-port PATH (the cartridge's serial port, if the one found is wrong; implies
-//! --sc64), --isv-log PATH (with --sc64: where the console's log goes), --pack PATH (a character pack for
-//! the console's game to have besides its ROM's, packs.rs; once for each); for tests: --sim-latency-ms N,
+//! --sc64), --isv-log PATH (with --sc64: where the console's log goes), --pack PATH (host: a character pack
+//! for the console's game to have besides its ROM's, packs.rs; once for each), --packs-folder DIR (guest: where
+//! the host's packs go, DIR/received); for tests: --sim-latency-ms N,
 //! --sim-jitter-ms N, --sim-loss P, --seed N
 //!
 //! convert makes a Character Select mod's characters (MOD: its folder or zip) character packs, as the window
@@ -45,11 +46,12 @@ mod relay;
 mod rooms;
 mod sc64;
 mod stun;
+mod sync;
 mod update;
 
 use net::Simulation;
 use play::{Event, Setup, Ui};
-use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
+use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT, Offered};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -57,7 +59,7 @@ use std::time::Duration;
 
 fn usage(problem: &str) -> ! {
     eprintln!(
-        "{problem}\nusage: sm64coopdx-console-online host --server URL [--yes] [options]\n       sm64coopdx-console-online join CODE --server URL [options]\n       sm64coopdx-console-online convert MOD OUTDIR"
+        "{problem}\nusage: sm64coopdx-console-online host --server URL [--yes] [options]\n       sm64coopdx-console-online join CODE --server URL [--yes] [--packs-folder DIR] [options]\n       sm64coopdx-console-online convert MOD OUTDIR"
     );
     std::process::exit(2);
 }
@@ -89,6 +91,7 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
         sc64_port: None,
         isv_log: None,
         packs: vec![],
+        packs_folder: None,
     };
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -113,6 +116,7 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
             "--seed" => setup.sim.seed = number() as u64,
             "--isv-log" => setup.isv_log = Some(value.clone().into()),
             "--pack" => setup.packs.push(value.clone().into()),
+            "--packs-folder" => setup.packs_folder = Some(value.clone().into()),
             "--sc64-port" => {
                 setup.sc64 = true;
                 setup.sc64_port = Some(value.clone());
@@ -193,6 +197,15 @@ impl Ui for Terminal {
 
     fn retry_code(&mut self, _why: &str) -> Option<Code> {
         None
+    }
+
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]) {
+        println!("{host}'s game has {} character pack{}:", packs.len(), if packs.len() == 1 { "" } else { "s" });
+        for (p, have) in packs.iter().zip(have) {
+            let size = if *have { "you have it".to_string() } else { sync::size_text(p.size as usize) };
+            println!("  {} ({size})", p.description);
+        }
+        println!("Download them and join? [y/n]");
     }
 
     fn stopped(&self) -> bool {

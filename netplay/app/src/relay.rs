@@ -8,15 +8,22 @@
 //!
 //! A connection that goes quiet for LOST is reported; for GONE, it's dropped, and the console told
 //! (LINK_PEER_GONE): on a host, that player leaves the game; on a guest, the game ends.
+//!
+//! A guest's console joins the host's game once it has the host's character packs (sync.rs): its app asks for
+//! their list, its player says yes, it gets those it hasn't and puts them all in its console; a game with none
+//! is joined at once. A host's app answers those requests.
 
 use crate::direct::{Met, Public};
 use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, role_message, room_message};
 use crate::net::Net;
+use crate::packs::{self, Packs};
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
-use sm64coopdx_online_proto::{Code, DecodeError, Peer, VERSION, decode, encode};
+use crate::sync::{self, Download};
+use sm64coopdx_online_proto::{Code, DecodeError, Offered, Peer, VERSION, decode, encode};
 use std::collections::VecDeque;
 use std::net::SocketAddrV4;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -33,6 +40,8 @@ const PUNCH: Duration = Duration::from_secs(60);
 const LOST: Duration = Duration::from_secs(5);
 /// Quiet this long: gone (coopdx's own timeouts are 15 seconds).
 const GONE: Duration = Duration::from_secs(20);
+/// How often a guest's download is told.
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
 
 /// A connection to another player's app.
 struct Connection {
@@ -85,10 +94,41 @@ impl Connection {
 
 /// This app's side of the game.
 pub enum Side {
-    /// Hosting: the lobby's thread's channels, and whether to accept every guest without asking (tests).
-    Host { from_lobby: mpsc::Receiver<FromLobby>, to_lobby: mpsc::Sender<ToLobby>, accept_all: bool },
-    /// A guest, connecting to the host, in the room with the code.
-    Guest { host: Met, code: Code },
+    /// Hosting: the lobby's thread's channels, whether to accept every guest without asking (tests), and the
+    /// packs its game has, which its guests are sent.
+    Host { from_lobby: mpsc::Receiver<FromLobby>, to_lobby: mpsc::Sender<ToLobby>, accept_all: bool, packs: Packs },
+    /// A guest, connecting to the host, in the room with the code; the folder it keeps packs in (None: it has
+    /// none, and can't have the host's), and whether to take the host's without asking (tests).
+    Guest { host: Met, code: Code, folder: Option<PathBuf>, accept: bool },
+}
+
+/// A guest's way into the host's game, once connected.
+enum Joining {
+    Listing(sync::Guest),
+    /// The player asked whether to have them: the list, and which it has.
+    Confirming(Vec<Offered>, Vec<bool>),
+    /// Getting those it hasn't; when to tell how far it's got next.
+    Downloading(Vec<Offered>, Download, Instant),
+    Joined,
+}
+
+/// The guest's console joins the host's game, there being a way to it now (and the host's packs in it).
+fn join(console: &mut dyn Link, name: &str, code: Code, host: &str, ui: &mut dyn Ui) {
+    console.send(PEER_COMPUTER, role_message(false, name));
+    console.send(PEER_COMPUTER, room_message(Some(code)));
+    ui.report(Event::Playing(host.to_string()));
+}
+
+/// The download of the list's packs the guest hasn't.
+fn start(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui) -> Joining {
+    let get: Vec<usize> = (0..list.len()).filter(|&i| !have[i]).collect();
+    let bytes: usize = get.iter().map(|&i| list[i].size as usize).sum();
+    if !get.is_empty() {
+        let s = if get.len() == 1 { "" } else { "s" };
+        log(ui, format!("Downloading {} character pack{s} from {host} ({})...", get.len(), sync::size_text(bytes)));
+    }
+    let download = Download::new(&list, &get);
+    Joining::Downloading(list, download, Instant::now() + PROGRESS_EVERY)
 }
 
 /// Relays until the game ends. Ok says how it ended normally (left, or the host left), Err why it
@@ -101,6 +141,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
     let mut asking: Option<Met> = None;
     let mut next_status = Instant::now() + STATUS_EVERY;
     let host = matches!(side, Side::Host { .. });
+    let mut joining: Option<Joining> = None;
     if let Side::Guest { host, .. } = &side {
         connections.push(Connection::new(0, host.clone()));
         log(ui, format!("Connecting to {}...", host.name));
@@ -135,7 +176,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
         let mut changed = false;
 
         // Host: guests asking to join, and the answers to them.
-        if let Side::Host { from_lobby, to_lobby, accept_all } = &side {
+        if let Side::Host { from_lobby, to_lobby, accept_all, .. } = &side {
             while let Ok(message) = from_lobby.try_recv() {
                 match message {
                     FromLobby::Closed(why) => {
@@ -289,6 +330,23 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     c.heard_us = true;
                     console.send(c.number, datagram);
                 }
+                Peer::List { page, pages, entries } => {
+                    if let Some(Joining::Listing(guest)) = &mut joining {
+                        guest.take(page, pages, entries);
+                    }
+                }
+                Peer::Chunk { pack, chunk, data } => {
+                    if let Some(Joining::Downloading(_, download, _)) = &mut joining {
+                        download.take(pack, chunk, &data);
+                    }
+                }
+                Peer::ListWant { .. } | Peer::ChunkWant { .. } => {
+                    if let Side::Host { packs, .. } = &side
+                        && let Some(reply) = sync::answer(packs, &message)
+                    {
+                        net.send_to(encode(c.session, &reply), from);
+                    }
+                }
                 Peer::Bye => {
                     let c = connections.remove(index);
                     console.send(PEER_COMPUTER, vec![PEER_GONE, c.number]);
@@ -304,13 +362,89 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 c.announced = true;
                 changed = true;
                 log(ui, format!("Connected to {} at {from}.", c.name));
-                if let Side::Guest { code, .. } = &side {
-                    // the guest's console joins the host's game now there's a way to it
-                    console.send(PEER_COMPUTER, role_message(false, name));
-                    console.send(PEER_COMPUTER, room_message(Some(*code)));
-                    ui.report(Event::Playing(c.name.clone()));
+                if !host {
+                    joining = Some(Joining::Listing(sync::Guest::default()));
                 }
             }
+        }
+
+        // Guest: the host's packs, then its game.
+        if let Side::Guest { code, folder, accept, .. } = &side
+            && let Some(c) = connections.first().filter(|c| c.connected())
+            && let Some(step) = joining.take()
+        {
+            let (to, session, host_name) = (c.address.unwrap(), c.session, c.name.clone());
+            let now = Instant::now();
+            let send = |net: &mut Net, messages: Vec<Peer>| {
+                for m in messages {
+                    net.send_to(encode(session, &m), to);
+                }
+            };
+            joining = Some(match step {
+                Joining::Listing(mut guest) => match guest.list() {
+                    None => {
+                        send(net, guest.wants(now));
+                        Joining::Listing(guest)
+                    }
+                    Some(list) if list.is_empty() => {
+                        join(console, name, *code, &host_name, ui);
+                        Joining::Joined
+                    }
+                    Some(list) => {
+                        let Some(folder) = folder else {
+                            bye(net, &connections);
+                            return Err(format!("{host_name}'s game has character packs, and you've no packs folder to put them in (Settings)."));
+                        };
+                        if let Err(why) = sync::check(&list) {
+                            bye(net, &connections);
+                            return Err(why);
+                        }
+                        let have: Vec<bool> = list.iter().map(|p| packs::have(folder, p)).collect();
+                        if *accept {
+                            start(list, &have, &host_name, ui)
+                        } else {
+                            ui.confirm_packs(&host_name, &list, &have);
+                            Joining::Confirming(list, have)
+                        }
+                    }
+                },
+                Joining::Confirming(list, have) => match ui.answer() {
+                    None => Joining::Confirming(list, have),
+                    Some(false) => {
+                        bye(net, &connections);
+                        return Ok(format!("You didn't take {host_name}'s character packs, so you didn't join."));
+                    }
+                    Some(true) => start(list, &have, &host_name, ui),
+                },
+                Joining::Downloading(list, download, _) if download.done() => {
+                    let folder = folder.as_ref().unwrap();
+                    let kept = sync::keep(folder, &list, download.files()).and_then(|paths| packs::load(&paths));
+                    let delivered = kept.and_then(|packs| packs::deliver(console, &packs, ui));
+                    match delivered {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            bye(net, &connections);
+                            return Ok("Left the game.".into());
+                        }
+                        Err(why) => {
+                            bye(net, &connections);
+                            return Err(why);
+                        }
+                    }
+                    join(console, name, *code, &host_name, ui);
+                    Joining::Joined
+                }
+                Joining::Downloading(list, mut download, mut next_progress) => {
+                    send(net, download.wants(now));
+                    if now >= next_progress {
+                        let (got, all) = download.progress();
+                        log(ui, format!("Downloading {host_name}'s character packs: {} of {}...", sync::size_text(got), sync::size_text(all)));
+                        next_progress = now + PROGRESS_EVERY;
+                    }
+                    Joining::Downloading(list, download, next_progress)
+                }
+                Joining::Joined => Joining::Joined,
+            });
         }
 
         // Connections gone quiet.

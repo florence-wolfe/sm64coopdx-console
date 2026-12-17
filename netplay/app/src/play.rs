@@ -9,7 +9,7 @@ use crate::packs;
 use crate::relay::{self, Side};
 use crate::rooms::{self, lobby};
 use crate::sc64::Sc64;
-use sm64coopdx_online_proto::Code;
+use sm64coopdx_online_proto::{Code, Offered};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -56,6 +56,9 @@ pub trait Ui {
     fn answer(&mut self) -> Option<bool>;
     /// Guest: no such room (`why`); another code to try, or None to give up.
     fn retry_code(&mut self, why: &str) -> Option<Code>;
+    /// Guest: the host's game has these character packs, which its console must have to join (`have`: those it
+    /// has already); the player's yes or no, to get them and join, through `answer`.
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]);
     /// The person left: end the game.
     fn stopped(&self) -> bool;
 }
@@ -83,12 +86,17 @@ pub struct Setup {
     /// The cartridge's serial port; None finds it.
     pub sc64_port: Option<String>,
     pub isv_log: Option<std::path::PathBuf>,
-    /// The character packs the console's game is to have besides its ROM's (packs.rs), in the list's order.
+    /// Host: the character packs the console's game is to have besides its ROM's (packs.rs), in the list's order.
     pub packs: Vec<std::path::PathBuf>,
+    /// Guest: the folder it keeps character packs in, where the host's go (its received/).
+    pub packs_folder: Option<std::path::PathBuf>,
 }
 
 /// Plays one game. Ok says how it ended normally, Err why it couldn't go on.
 pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
+    if !setup.host && !setup.packs.is_empty() {
+        return Err("A guest's game has the host's character packs, not its own: packs are for hosting.".into());
+    }
     let packs = packs::load(&setup.packs)?;
     let mut console: Box<dyn Link> = if setup.sc64 {
         log(ui, "Connecting to the SummerCart64...");
@@ -145,7 +153,7 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let lobby_stop = stop.clone();
         let lobby_thread = std::thread::spawn(move || lobby(server, code, owner, to_relay, answers, lobby_stop));
-        let side = Side::Host { from_lobby, to_lobby, accept_all: setup.accept_all };
+        let side = Side::Host { from_lobby, to_lobby, accept_all: setup.accept_all, packs };
         let end = relay::run(console.as_mut(), &mut net, &mut public, side, &setup.name, ui);
         stop.store(true, Ordering::Relaxed);
         let _ = lobby_thread.join();
@@ -158,7 +166,8 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
         let Some((host, code)) = rooms::join(&setup.server, &mut net, &mut public, addresses, &setup.name, code, ui)? else {
             return Ok("Left.".into());
         };
-        relay::run(console.as_mut(), &mut net, &mut public, Side::Guest { host, code }, &setup.name, ui)
+        let side = Side::Guest { host, code, folder: setup.packs_folder.clone(), accept: setup.accept_all };
+        relay::run(console.as_mut(), &mut net, &mut public, side, &setup.name, ui)
     }
 }
 
