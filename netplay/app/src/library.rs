@@ -6,6 +6,8 @@
 //! what's new.
 
 use crate::convert::{self, Source};
+use crate::packs::Weight;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,6 +26,8 @@ pub struct Listing {
     pub packs: Vec<String>,
     pub mods: Vec<Mod>,
     pub received: Vec<Received>,
+    /// Each pack's heaviest character's weight, by its path (packs.rs's weight).
+    pub weights: BTreeMap<String, Weight>,
 }
 
 /// A pack a host sent.
@@ -236,6 +240,25 @@ fn received(folder: &Path, own: &[String]) -> Vec<Received> {
     received
 }
 
+/// The packs weighed so far, by path: their files' sizes and times then, and their weights.
+type Weighed = HashMap<String, (u64, Option<std::time::SystemTime>, Option<Weight>)>;
+
+/// Each of `packs`' weight (paths in the folder), a file read again only when it's changed since it was weighed.
+fn weigh(folder: &Path, packs: &[String], weighed: &mut Weighed) -> BTreeMap<String, Weight> {
+    let mut now = Weighed::new();
+    for pack in packs {
+        let Ok(file) = std::fs::metadata(folder.join(pack)) else { continue };
+        let stamp = (file.len(), file.modified().ok());
+        let weight = match weighed.get(pack) {
+            Some(&(len, time, weight)) if (len, time) == stamp => weight,
+            _ => std::fs::read(folder.join(pack)).ok().and_then(|file| crate::packs::weight(&file)),
+        };
+        now.insert(pack.clone(), (stamp.0, stamp.1, weight));
+    }
+    *weighed = now;
+    weighed.iter().filter_map(|(pack, &(_, _, weight))| Some((pack.clone(), weight?))).collect()
+}
+
 /// Removes the packs made of mods no longer in the folder (`mods`: those that are; a name the same but for its
 /// letters' case is the same mod, as on a Mac's disk).
 fn forget(folder: &Path, mods: &[String]) {
@@ -268,10 +291,12 @@ impl Library {
                 changed();
             };
             let mut known: Vec<(String, String, Mod)> = vec![]; // each mod's file, fingerprint and listing
+            let mut weighed = Weighed::new();
             while !stopped.load(Ordering::Relaxed) {
                 let (packs, files) = look(&folder);
                 forget(&folder, &files);
-                let mut listing = Listing { packs, ..Listing::default() };
+                // the weights as they were, until they're weighed again (a mod's packs being made meanwhile)
+                let mut listing = Listing { packs, weights: shared.lock().unwrap().weights.clone(), ..Listing::default() };
                 for file in &files {
                     let path = folder.join(file);
                     let print = fingerprint(&path);
@@ -307,6 +332,7 @@ impl Library {
                     listing.mods.push(m);
                 }
                 listing.received = received(&folder, &listing.all_packs());
+                listing.weights = weigh(&folder, &listing.all_packs(), &mut weighed);
                 publish(&listing);
                 let start = std::time::Instant::now();
                 while start.elapsed() < LOOK_EVERY && !stopped.load(Ordering::Relaxed) {

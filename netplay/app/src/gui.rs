@@ -5,8 +5,10 @@
 //! It plays the game (play.rs) on another thread, which reports here through channels, with the console
 //! on a SummerCart64 (Ares is for testing, from the command line).
 
+use crate::convert;
 use crate::library::{self, Library, Listing};
 use crate::net::Simulation;
+use crate::packs;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
 use crate::update::{self, Release};
@@ -79,12 +81,14 @@ pub fn run() -> eframe::Result {
 }
 
 fn style(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
     if let Some(font) = SYSTEM_FONTS.iter().find_map(|path| std::fs::read(path).ok()) {
-        let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert("system".into(), Arc::new(egui::FontData::from_owned(font)));
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
-        ctx.set_fonts(fonts);
     }
+    // the weights' △, which of egui's own fonts only its monospace one has
+    fonts.families.entry(FontFamily::Proportional).or_default().push("Hack".into());
+    ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
@@ -146,6 +150,53 @@ fn centered<'a>(text: impl Into<egui::Atom<'a>>) -> (egui::Atom<'a>, egui::Atom<
 /// A line of text that wraps, in a colour.
 fn note(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
     ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+}
+
+/// A row with `end` at its right end and `start` on the rest of it, cut short if it's longer.
+fn row(ui: &mut egui::Ui, end: impl FnOnce(&mut egui::Ui), start: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            end(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                start(ui);
+            });
+        });
+    });
+}
+
+/// Mario's body's triangles up close, as packs.rs's weight counts them (actors/mario in the console's build; 211
+/// from 600 units away, where the console draws a simpler Mario).
+const MARIO_TRIANGLES: u32 = 773;
+
+/// A count in at most three figures: 773, 1.2K, 12K.
+fn abbreviated(n: u32) -> String {
+    match n {
+        0..1000 => n.to_string(),
+        1000..9950 => format!("{:.1}K", f64::from(n) / 1000.0),
+        _ => format!("{}K", (n + 500) / 1000),
+    }
+}
+
+/// A pack's weight, at its row's end (in a right to left layout): its triangles and its size, each in WARN where
+/// it's heavy for the console (twice Mario's triangles; half its memory for characters). `several`: its
+/// characters', of which this is the heaviest's.
+fn weight(ui: &mut egui::Ui, w: &packs::Weight, several: bool) {
+    let memory = convert::character_memory() as u32;
+    let color = |heavy: bool| if heavy { WARN } else { MUTED };
+    let whose = if several { "Its heaviest character: each" } else { "Each" };
+    let hover = format!(
+        "{whose} frame the console draws {} triangles of it, {:.1} times Mario's {MARIO_TRIANGLES} (fewer for him \
+         far off; a pack's characters stay as they are), and it takes {} KB of the {} KB the console has for the \
+         players' characters (one that doesn't fit beside the others is Mario until there's room).",
+        w.triangles,
+        f64::from(w.triangles) / f64::from(MARIO_TRIANGLES),
+        w.bytes.div_ceil(1024),
+        memory / 1024
+    );
+    ui.label(RichText::new(format!("{} KB", w.bytes.div_ceil(1024))).small().color(color(w.bytes * 2 > memory))).on_hover_text(&hover);
+    ui.label(RichText::new(format!("△ {}", abbreviated(w.triangles))).small().color(color(w.triangles >= 2 * MARIO_TRIANGLES)))
+        .on_hover_text(&hover);
 }
 
 /// Sizes the window to its contents, which change with what it shows.
@@ -635,14 +686,16 @@ impl App {
             }
         };
         let mut delete: Option<String> = None; // a received pack
+        let weights = &self.listing.weights;
         ui.scope(|ui| {
             // Boxes to tick (as round as the window's buttons they'd read as pick one), and for a list too
-            // long to show whole, a scroll bar that's there without the pointer over it.
+            // long to show whole, a scroll bar that's there without the pointer over it, beside the rows' ends.
             let widgets = &mut ui.visuals_mut().widgets;
             for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
                 state.corner_radius = CornerRadius::same(4);
             }
             ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
+            ui.spacing_mut().scroll.floating_allocated_width = 8.0;
             egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
                 for m in &mods {
                     let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).collect();
@@ -676,16 +729,24 @@ impl App {
                                 None => c.name.clone(),
                             };
                             match &c.pack {
-                                Ok(path) => {
-                                    let mut on = ticks.contains(path);
-                                    let mut row = ui.checkbox(&mut on, name);
-                                    if !c.issues.is_empty() {
-                                        row = row.on_hover_text(format!("On the console:\n{}", c.issues.join("\n")));
-                                    }
-                                    if row.changed() {
-                                        tick(ticks, path, on);
-                                    }
-                                }
+                                Ok(path) => row(
+                                    ui,
+                                    |ui| {
+                                        if let Some(w) = weights.get(path) {
+                                            weight(ui, w, false);
+                                        }
+                                    },
+                                    |ui| {
+                                        let mut on = ticks.contains(path);
+                                        let mut check = ui.checkbox(&mut on, name);
+                                        if !c.issues.is_empty() {
+                                            check = check.on_hover_text(format!("On the console:\n{}", c.issues.join("\n")));
+                                        }
+                                        if check.changed() {
+                                            tick(ticks, path, on);
+                                        }
+                                    },
+                                ),
                                 Err(why) => {
                                     // struck out (too big for the console, most often), why on hover
                                     let mut off = false;
@@ -697,10 +758,20 @@ impl App {
                     });
                 }
                 for name in &self.listing.packs {
-                    let mut on = ticks.contains(name);
-                    if ui.checkbox(&mut on, name.strip_suffix(".pack").unwrap_or(name)).changed() {
-                        tick(ticks, name, on);
-                    }
+                    row(
+                        ui,
+                        |ui| {
+                            if let Some(w) = weights.get(name) {
+                                weight(ui, w, true);
+                            }
+                        },
+                        |ui| {
+                            let mut on = ticks.contains(name);
+                            if ui.checkbox(&mut on, name.strip_suffix(".pack").unwrap_or(name)).changed() {
+                                tick(ticks, name, on);
+                            }
+                        },
+                    );
                 }
                 let received = &self.listing.received;
                 if !received.is_empty() {
@@ -716,21 +787,24 @@ impl App {
                     ui.indent("received", |ui| {
                         for r in received {
                             let name = if r.characters.is_empty() { r.pack.clone() } else { r.characters.join(", ") };
-                            ui.horizontal(|ui| {
-                                // its × at the row's end, and a long list of characters cut short (whole on hover)
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // its × at the row's end, and a long list of characters cut short (whole on hover)
+                            row(
+                                ui,
+                                |ui| {
                                     if ui.small_button("×").on_hover_text("Delete it (a host who has it sends it again)").clicked() {
                                         delete = Some(r.pack.clone());
                                     }
-                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                                        let mut on = ticks.contains(&r.pack);
-                                        if ui.checkbox(&mut on, &name).on_hover_text(&name).changed() {
-                                            tick(ticks, &r.pack, on);
-                                        }
-                                    });
-                                });
-                            });
+                                    if let Some(w) = weights.get(&r.pack) {
+                                        weight(ui, w, r.characters.len() > 1);
+                                    }
+                                },
+                                |ui| {
+                                    let mut on = ticks.contains(&r.pack);
+                                    if ui.checkbox(&mut on, &name).on_hover_text(&name).changed() {
+                                        tick(ticks, &r.pack, on);
+                                    }
+                                },
+                            );
                         }
                     });
                 }
@@ -993,5 +1067,11 @@ mod tests {
         let found = ["luigi.pack".to_string(), "toad.pack".into(), "wario.pack".into()];
         assert_eq!(settings.packs(&found, true), [Path::new("/packs/luigi.pack"), Path::new("/packs/wario.pack")]);
         assert!(settings.packs(&found, false).is_empty());
+    }
+
+    #[test]
+    fn counts_are_shown_in_three_figures_at_most() {
+        let shown: Vec<String> = [0, 773, 999, 1000, 1358, 3663, 9949, 9950, 12_345].into_iter().map(abbreviated).collect();
+        assert_eq!(shown, ["0", "773", "999", "1.0K", "1.4K", "3.7K", "9.9K", "10K", "12K"]);
     }
 }

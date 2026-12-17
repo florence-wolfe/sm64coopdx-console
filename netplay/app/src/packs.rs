@@ -19,9 +19,14 @@ const SIZE: usize = 8;
 const ABI: usize = 12;
 const CHARACTERS: usize = 20;
 const CHECKSUM: usize = 24;
-/// A row (struct N64CharacterAsset): its name first, 32 bytes.
+/// A row (struct N64CharacterAsset): its name first, 32 bytes; its block's place and size, its relocations'
+/// count, and its body's geo layout.
 const ROW: usize = 136;
 const ROW_NAME: usize = 32;
+const ROW_ROM: usize = 36;
+const ROW_SIZE: usize = 40;
+const ROW_RELOCS: usize = 44;
+const ROW_BODY: usize = 48;
 /// Where a guest keeps the packs hosts have sent it, in its packs folder, each by its checksum.
 pub const RECEIVED: &str = "received";
 /// How often the console is asked again (a message to it can be lost), and how long it's waited for: it
@@ -132,6 +137,172 @@ pub fn summary(path: &Path) -> Option<(u32, Vec<String>)> {
     Some((u32::from_be_bytes(head[CHECKSUM..CHECKSUM + 4].try_into().unwrap()), names(&head)))
 }
 
+/// What a character costs the console: the triangles a frame draws of its body, and its block's bytes, which the
+/// console's memory for characters holds while it's used.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Weight {
+    pub triangles: u32,
+    pub bytes: u32,
+}
+
+/// A pack's heaviest character's weight (its most triangles, its most bytes), for a pack of this app's game (another's
+/// display lists may not be read alike); None for another's.
+pub fn weight(file: &[u8]) -> Option<Weight> {
+    let word = |at: usize| file.get(at..at + 4).map(|w| u32::from_be_bytes(w.try_into().unwrap()));
+    if !file.starts_with(MAGIC) || word(ABI)? != crate::convert::abi() {
+        return None;
+    }
+    let mut heaviest = Weight::default();
+    for i in 0..count(file) {
+        let row = HEADER + ROW * i;
+        let (rom, size) = (word(row + ROW_ROM)? as usize, word(row + ROW_SIZE)? as usize);
+        let relocs = usize::from(u16::from_be_bytes(file.get(row + ROW_RELOCS..row + ROW_RELOCS + 2)?.try_into().unwrap()));
+        let data = file.get(rom..rom + size)?;
+        let relocs = file.get(rom + size..rom + size + 4 * relocs)?.chunks(4).map(|r| u32::from_be_bytes(r.try_into().unwrap())).collect();
+        let mut drawn = Drawn { data, relocs, steps: 1_000_000, levels: vec![], triangles: 0 };
+        drawn.geo(word(row + ROW_BODY)? as usize, 0);
+        heaviest.triangles = heaviest.triangles.max(drawn.triangles);
+        heaviest.bytes = heaviest.bytes.max(size as u32);
+    }
+    Some(heaviest)
+}
+
+/// What a frame draws of a block's geo layouts, as the console's game reads them (src/engine/geo_layout.c): the
+/// display lists' triangles, but under a switch only its first case's (a Mario standing, his cap on, his eyes open)
+/// and under levels of detail only those drawn up close. A pointer is one at a place its relocations name (an offset
+/// in the block's data); another (none, the game's) isn't followed. A layout or list of a pack that's damaged is
+/// read so far and no further.
+struct Drawn<'a> {
+    data: &'a [u8],
+    relocs: std::collections::HashSet<u32>,
+    steps: u32,
+    /// Each open level: what it's under (a switch, a level of detail drawn only from afar), and its nodes so far.
+    levels: Vec<(Under, u32)>,
+    triangles: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Under {
+    Node,
+    Switch,
+    Afar,
+}
+
+impl Drawn<'_> {
+    fn pointer(&self, at: usize) -> Option<usize> {
+        let p = self.data.get(at..at + 4)?;
+        self.relocs.contains(&(at as u32)).then(|| u32::from_be_bytes(p.try_into().unwrap()) as usize)
+    }
+
+    fn geo(&mut self, mut at: usize, depth: u32) {
+        let mut opens = Under::Node; // what the next level opened is under
+        while self.steps > 0 && depth < 32 {
+            self.steps -= 1;
+            let Some(&[op, params, ..]) = self.data.get(at..at + 4) else { return };
+            let (mut size, mut list) = (4, None);
+            match op {
+                0x00 | 0x02 => {
+                    // a branch and link, a branch (returning when its params say so)
+                    if let Some(to) = self.pointer(at + 4) {
+                        self.geo(to, depth + 1);
+                    }
+                    if op == 0x02 && params == 0 {
+                        return;
+                    }
+                    at += 8;
+                    continue;
+                }
+                0x01 | 0x03 => return,
+                0x04 => {
+                    self.levels.push((opens, 0));
+                    at += 4;
+                    continue;
+                }
+                0x05 => {
+                    if self.levels.pop().is_none() {
+                        return;
+                    }
+                    at += 4;
+                    continue;
+                }
+                0x1A | 0x1E => size = 8,
+                0x1F => size = 16,
+                0x08 | 0x1C | 0x21 => size = 12,
+                0x0A => size = if params != 0 { 12 } else { 8 },
+                0x0F => size = 20,
+                0x10 => {
+                    size = [16, 8, 8, 4][usize::from(params >> 4 & 7).min(3)];
+                    if params & 0x80 != 0 {
+                        (list, size) = (Some(at + size), size + 4);
+                    }
+                }
+                0x11 | 0x12 | 0x14 => {
+                    size = 8;
+                    if params & 0x80 != 0 {
+                        (list, size) = (Some(at + 8), 12);
+                    }
+                }
+                0x13 => (list, size) = (Some(at + 8), 12),
+                0x15 => (list, size) = (Some(at + 4), 8),
+                0x1D => {
+                    size = if params & 0x40 != 0 { 16 } else { 8 };
+                    if params & 0x80 != 0 {
+                        (list, size) = (Some(at + size), size + 4);
+                    }
+                }
+                0x24 => {
+                    size = if params & 0x80 != 0 { 28 } else { 16 };
+                    (list, size) = (Some(at + size), size + 4);
+                }
+                0x0D | 0x0E | 0x16 | 0x18 | 0x19 | 0x22 | 0x23 => size = 8,
+                _ => {} // a word: 0x06, 0x07 and 0x09, 0x0B, 0x0C, 0x17, 0x1B, 0x20 (nodes)
+            }
+            // all but a view's, a node's flags and no-ops are nodes
+            if !matches!(op, 0x06 | 0x07 | 0x1A | 0x1E | 0x1F) {
+                if let Some(level) = self.levels.last_mut() {
+                    level.1 += 1;
+                }
+                let drawn = self.levels.iter().all(|&(under, nodes)| under == Under::Node || (under == Under::Switch && nodes == 1));
+                if drawn && let Some(to) = list.and_then(|at| self.pointer(at)) {
+                    self.list(to, 0);
+                }
+                // a level of detail's range: from its first s16 to its second, drawn up close if from 0 or less
+                let afar = op == 0x0D && self.data.get(at + 4..at + 6).is_some_and(|min| i16::from_be_bytes([min[0], min[1]]) > 0);
+                opens = match op {
+                    0x0E | 0x22 => Under::Switch,
+                    _ if afar => Under::Afar,
+                    _ => Under::Node,
+                };
+            }
+            at += size;
+        }
+    }
+
+    /// A display list's triangles (F3DEX3's commands), those of the lists it calls too.
+    fn list(&mut self, mut at: usize, depth: u32) {
+        while self.steps > 0 && depth < 18 {
+            self.steps -= 1;
+            let Some(&[op, params, ..]) = self.data.get(at..at + 8) else { return };
+            match op {
+                0x05 => self.triangles += 1,        // G_TRI1
+                0x06 | 0x07 => self.triangles += 2, // G_TRI2, G_QUAD
+                0xDE => {
+                    // G_DL: a call, or with params 1 a branch
+                    if let Some(to) = self.pointer(at + 4) {
+                        self.list(to, depth + 1);
+                    }
+                    if params == 1 {
+                        return;
+                    }
+                }
+                0xDF => return, // G_ENDDL
+                _ => {}
+            }
+            at += 8;
+        }
+    }
+}
+
 /// A pack file as characters.py makes one, with characters of these names and `body` bytes after their rows.
 #[cfg(test)]
 pub fn named_pack(abi: u32, names: &[&str], body: usize) -> Vec<u8> {
@@ -222,6 +393,110 @@ mod tests {
             std::fs::write(path, pack).unwrap();
         }
         paths
+    }
+
+    /// A block's data, and the places of the pointers in it (its relocations).
+    #[derive(Default)]
+    struct Block {
+        data: Vec<u8>,
+        relocs: Vec<u32>,
+    }
+
+    impl Block {
+        /// Words, each with whether it's a pointer (a relocation's place): where the first is.
+        fn add(&mut self, words: &[(u32, bool)]) -> u32 {
+            let at = self.data.len() as u32;
+            for &(w, pointer) in words {
+                if pointer {
+                    self.relocs.push(self.data.len() as u32);
+                }
+                self.data.extend(w.to_be_bytes());
+            }
+            at
+        }
+    }
+
+    /// A pack of characters with these blocks and bodies (their geo layouts' places), laid out as characters.py's:
+    /// its header, its rows, then each block's data and relocations.
+    fn pack_of(abi: u32, characters: &[(&Block, u32)]) -> Vec<u8> {
+        let mut file = [MAGIC, &[0; HEADER - 8]].concat();
+        file[ABI..ABI + 4].copy_from_slice(&abi.to_be_bytes());
+        file[CHARACTERS..CHARACTERS + 2].copy_from_slice(&(characters.len() as u16).to_be_bytes());
+        let mut rows = vec![0; ROW * characters.len()];
+        let mut blocks = vec![];
+        for (i, (b, body)) in characters.iter().enumerate() {
+            let row = &mut rows[ROW * i..];
+            let rom = (HEADER + ROW * characters.len() + blocks.len()) as u32;
+            row[ROW_ROM..ROW_ROM + 4].copy_from_slice(&rom.to_be_bytes());
+            row[ROW_SIZE..ROW_SIZE + 4].copy_from_slice(&(b.data.len() as u32).to_be_bytes());
+            row[ROW_RELOCS..ROW_RELOCS + 2].copy_from_slice(&(b.relocs.len() as u16).to_be_bytes());
+            row[ROW_BODY..ROW_BODY + 4].copy_from_slice(&body.to_be_bytes());
+            blocks.extend(&b.data);
+            blocks.extend(b.relocs.iter().flat_map(|r| r.to_be_bytes()));
+        }
+        [file, rows, blocks].concat()
+    }
+
+    #[test]
+    fn a_character_weighs_what_a_frame_draws_of_it() {
+        // display list commands (G_TRI1, G_TRI2, G_ENDDL, G_DL)
+        let tri1 = [(0x0500_0204, false), (0, false)];
+        let tri2 = [(0x0600_0204, false), (0x0002_0406, false)];
+        let end = [(0xDF00_0000, false), (0, false)];
+        let call = |to: u32, branch: bool| [(0xDE00_0000 | u32::from(branch) << 16, false), (to, true)];
+        let mut b = Block::default();
+        // a list at the data's start, which a null pointer (0, no relocation) isn't
+        b.add(&[tri2; 100].concat());
+        b.add(&end);
+        let d = b.add(&tri1);
+        b.add(&end);
+        let unseen = b.add(&[tri1; 20].concat());
+        b.add(&end);
+        let a = b.add(&tri2);
+        b.add(&call(d, false));
+        b.add(&[(0xDE00_0000, false), (unseen, false)]); // a pointer only by its value: the game's, not the block's
+        b.add(&end);
+        let c = b.add(&tri1);
+        b.add(&call(d, true)); // a branch: nothing after it
+        b.add(&tri1);
+        b.add(&end);
+        let forever = b.add(&call(0, true));
+        b.data[forever as usize + 4..forever as usize + 8].copy_from_slice(&forever.to_be_bytes());
+        // GEO_NODE_START, GEO_OPEN_NODE, GEO_DISPLAY_LIST(a), GEO_CLOSE_NODE, GEO_RETURN
+        let (open, close) = ((0x0400_0000, false), (0x0500_0000, false));
+        let shown = |to: u32| [(0x1501_0000, false), (to, true)];
+        let sub = b.add(&[(0x0B00_0000, false), open]);
+        b.add(&shown(a));
+        b.add(&[close, (0x0300_0000, false)]);
+        let body = b.add(&[(0x0B00_0000, false), open]);
+        b.add(&[(0x1301_0000, false), (0, false), (c, true)]); // GEO_ANIMATED_PART(c)
+        b.add(&[(0x1301_0000, false), (0, false), (0, false)]); // GEO_ANIMATED_PART(NULL)
+        b.add(&[(0x0E00_0002, false), (0xF000_0000, false), open]); // GEO_SWITCH_CASE(2, an import)
+        b.add(&[(0x0201_0000, false), (sub, true)]); // its case 0: GEO_BRANCH(1, sub)
+        b.add(&shown(unseen)); // its case 1
+        b.add(&[close, (0x0D00_0000, false), (0xF800_0258, false), open]); // GEO_RENDER_RANGE(-2048, 600)
+        b.add(&shown(d));
+        b.add(&[close, (0x0D00_0000, false), (0x0258_7FFF, false), open]); // GEO_RENDER_RANGE(600, 32767)
+        b.add(&shown(unseen));
+        b.add(&[close]);
+        b.add(&shown(forever));
+        b.add(&[close, (0x0100_0000, false)]);
+        let mut bigger = Block::default();
+        bigger.add(&[(0, false); 1000]);
+        let lighter = bigger.add(&[(0x0B00_0000, false), open]);
+        bigger.add(&shown(bigger.data.len() as u32 + 16));
+        bigger.add(&[close, (0x0100_0000, false)]);
+        bigger.add(&tri1);
+        bigger.add(&end);
+        let abi = crate::convert::abi();
+        // c's 1 and d's 1 (branched to), case 0's a's 2 and d's 1, d's 1 up close; the second's 1
+        assert_eq!(weight(&pack_of(abi, &[(&b, body)])), Some(Weight { triangles: 6, bytes: b.data.len() as u32 }));
+        let both = pack_of(abi, &[(&b, body), (&bigger, lighter)]);
+        assert!(bigger.data.len() > b.data.len());
+        assert_eq!(weight(&both), Some(Weight { triangles: 6, bytes: bigger.data.len() as u32 }));
+        // another game's, or cut short
+        assert_eq!(weight(&pack_of(abi ^ 1, &[(&b, body)])), None);
+        assert_eq!(weight(&both[..both.len() - 8]), None);
     }
 
     #[test]

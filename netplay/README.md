@@ -32,7 +32,9 @@ ticks, of the pack files in the folder Settings names and the characters of the 
 to the list (unless it has them all), and it gets those it hasn't, keeps them in its packs folder's `received/`
 and puts them in its console before the console joins, telling the host's app how far it is, which its player
 list shows (`app/src/sync.rs`; on the command line `--packs-folder DIR`, and `--yes` says yes). The window lists
-received packs for hosting too, each with a button that deletes it. The console's
+received packs for hosting too, each with a button that deletes it, and each pack with what its heaviest character
+costs the console, the triangles a frame draws of its body and its size in the console's memory for characters,
+orange past twice Mario's triangles or half that memory (`app/src/packs.rs`'s `weight`). The console's
 side is `n64/src/link.h` and `n64/src/net.c`; in Ares it's a mailbox in RAM (`n64/src/link_ares.c`)
 the app reads and writes through Ares's debug server, found by the ROM's symbols.
 

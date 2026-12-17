@@ -13,6 +13,7 @@ mod voice;
 
 use gbi::Pointer;
 pub use lua::{Character, Found};
+pub use pack::abi;
 pub use source::Source;
 use std::collections::BTreeMap;
 
@@ -156,16 +157,21 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
 /// The most bytes a texture of a character too big for the console's character memory is given, each tried in turn.
 const TEXTURE_CAPS: [usize; 5] = [4096, 2048, 1024, 512, 256];
 
-/// Whether a block fits the console's character pool, from REGION_1B to REGIONS_END (n64/regions.h), as
-/// n64/src/characters.c's load wants it: its data, its tables, and a quarter of its data again for its graph nodes.
-fn fits(b: &block::Block) -> Result<(), String> {
+/// The console's character pool's bytes, from REGION_1B to REGIONS_END (n64/regions.h).
+pub fn character_memory() -> usize {
     let regions = include_str!("../../../../n64/regions.h");
     let address = |name: &str| {
         let define = format!("#define {name} 0x");
         let at = regions.find(&define).unwrap() + define.len();
         u32::from_str_radix(&regions[at..at + 8], 16).unwrap() as usize
     };
-    let pool = address("REGIONS_END") - address("REGION_1B");
+    address("REGIONS_END") - address("REGION_1B")
+}
+
+/// Whether a block fits the console's character pool as n64/src/characters.c's load wants it: its data, its
+/// tables, and a quarter of its data again for its graph nodes.
+fn fits(b: &block::Block) -> Result<(), String> {
+    let pool = character_memory();
     let need = (b.data.len() + b.relocs.len() * 4 + b.imports.len() * 8).next_multiple_of(16) + b.data.len() / 4;
     if need > pool {
         return Err(format!(
