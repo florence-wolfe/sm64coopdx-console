@@ -8,6 +8,14 @@ edition.workspace = true
 ctrlc = { version = "3.5.4", features = ["termination"] }
 eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 getrandom = "0.4"
+# Character Select's mods made packs (convert/): their models' tables, kept in the order the files have them, as
+# n64/tools/dynos_to_c.py's dicts keep them; and zlib's streams, in their models and textures.
+indexmap = "2.14.2"
+# Their voices, Ogg Vorbis clips (convert/voice.rs); in Rust, as the app is (the build decodes them with ffmpeg).
+lewton = "0.10.2"
+miniz_oxide = "0.8.9"
+# Their scripts, which add their characters to Character Select (convert/lua.rs): Lua 5.3, coopdx's, built in.
+mlua = { version = "0.12.3", features = ["lua53", "vendored"] }
 # The system's folder chooser, for where the player keeps their character packs (gui.rs).
 rfd = "0.18"
 serialport = "4.10.1"

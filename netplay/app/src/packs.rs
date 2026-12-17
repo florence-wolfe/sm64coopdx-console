@@ -7,7 +7,7 @@
 
 use crate::link::{Link, PEER_COMPUTER, packs_message, packs_report};
 use crate::play::{Ui, log};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8] = b"N64CPACK";
@@ -36,7 +36,7 @@ pub struct Packs {
 }
 
 /// CRC-32 as zlib's, of the parts one after another.
-fn crc32(parts: &[&[u8]]) -> u32 {
+pub fn crc32(parts: &[&[u8]]) -> u32 {
     let mut crc = !0u32;
     for &byte in parts.iter().copied().flatten() {
         crc ^= u32::from(byte);
@@ -45,18 +45,6 @@ fn crc32(parts: &[&[u8]]) -> u32 {
         }
     }
     !crc
-}
-
-/// The pack files in a folder (those named like luigi.pack), by name: the order they're listed and sent in.
-pub fn found(folder: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok().filter(|entry| entry.path().is_file())?.file_name().into_string().ok())
-        // a Mac leaves ._luigi.pack beside luigi.pack on a disk that isn't its own kind
-        .filter(|name| name.ends_with(".pack") && !name.starts_with('.'))
-        .collect();
-    names.sort();
-    names
 }
 
 /// Reads pack files (each a pack and an end mark: characters.py pack), refusing one that isn't whole.
@@ -152,18 +140,6 @@ mod tests {
             std::fs::write(path, pack).unwrap();
         }
         paths
-    }
-
-    #[test]
-    fn a_folder_s_packs_are_its_pack_files_by_name() {
-        let dir = std::env::temp_dir().join(format!("sm64coopdx-online-packs-found-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("folder.pack")).unwrap();
-        for name in ["wario.pack", "luigi.pack", "._luigi.pack", "notes.txt"] {
-            std::fs::write(dir.join(name), b"").unwrap();
-        }
-        assert_eq!(found(&dir), ["luigi.pack", "wario.pack"]);
-        assert!(found(&dir.join("missing")).is_empty());
-        assert!(found(Path::new("")).is_empty());
     }
 
     #[test]

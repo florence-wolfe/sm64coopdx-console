@@ -534,6 +534,21 @@ near a player would need coopdx's network spawning, so their ids agree between c
   PLUS (`n64/characters/extra-characters-plus.json`): all 11, 91-224 KB each, every one drawn standing, running,
   metal, vanish and up close in the `characters` test (Sonic was 399 KB, more than the pool, until his spin ball,
   spin dash, mouths and hands past the first were left out).
+  The app makes packs too, without the build (`netplay/app/src/convert/`): of the Character Select mods (folders
+  or zips) in its window's packs folder, a pack a character, kept in that folder's `converted/` and made again when
+  a mod changes (`netplay/app/src/library.rs`), or of one mod with `sm64coopdx-console-online convert MOD OUTDIR`.
+  It runs a mod's scripts in a Lua of their own (coopdx's 5.3, without files, programs or loading code but the
+  mod's scripts as text; coopdx's functions doing nothing but those the loading needs; Character Select's calls
+  recorded) to find its characters, which a manifest gave, and does what `dynos_to_c.py`, `rdp_models.py`, the
+  compiler and linker, `tabledesign`, `vadpcm_enc` and `characters.py pack` do, the same byte for byte (its ignored
+  tests rebuild a build's blocks and Extra Characters PLUS's pack from the same clips), but the clips' decoding
+  (lewton's of the Ogg, a sample's last bit from ffmpeg's). Where those tools would stop, it goes on: a texture
+  DynOS has empty (its PNG wasn't there) drawn grey, a bigger square life icon made 16x16, each costume a character
+  of its own, a texture loaded as a rectangle that still doesn't fit TMEM halved until it does (its loads, tiles'
+  lines, masks, shifts and sizes with it, as a block's are); and a character whose block doesn't fit the pool is
+  made again with every texture at most 4 KB, then 2 KB and so on to 256 bytes, or, still too big (its vertices
+  and display lists alone), not made, struck out in the window's list. The Spongebob mod's 10 characters: 9 made,
+  each drawn in the `characters` test.
   coopdx's player color commands, which set the primitive or environment color but its alpha
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,

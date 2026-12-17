@@ -1,11 +1,12 @@
 //! The window: host or join; then, for the host, the room code to share, the players in the game and an
 //! accept or decline for each who asks to join; for a guest, the host's game; the game's status and log.
-//! A host ticks the character packs their console's game is to have (packs.rs), of those in their folder.
+//! A host ticks the character packs their console's game is to have (packs.rs), of those in their folder and
+//! those made of the Character Select mods in it (library.rs), a character at a time or a mod's at once.
 //! It plays the game (play.rs) on another thread, which reports here through channels, with the console
 //! on a SummerCart64 (Ares is for testing, from the command line).
 
+use crate::library::{self, Library, Listing};
 use crate::net::Simulation;
-use crate::packs;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
 use crate::update::{self, Release};
@@ -14,7 +15,7 @@ use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TITLE: &str = "sm64coopdx console online";
 /// The window's icon (its title bar, and the taskbar on Windows and Linux): sm64-splitscreen-online's
@@ -164,7 +165,7 @@ struct Settings {
     sc64_port: String,
     /// The folder the player keeps character packs in (packs.rs); empty for none.
     packs_folder: String,
-    /// The packs ticked for a game the player hosts: their files' names (kept one a line).
+    /// The packs ticked for a game the player hosts: their files' paths in the folder (kept one a line).
     packs_ticked: Vec<String>,
 }
 
@@ -294,9 +295,9 @@ struct App {
     /// The room code to join, as typed.
     code: String,
     game: Option<Game>,
-    /// The packs in the player's folder, and when they were last looked for.
-    packs: Vec<String>,
-    packs_looked: Option<Instant>,
+    /// The player's folder (its path as it was given), looked in by a thread of its own, and what's in it.
+    library: Option<(String, Library)>,
+    listing: Listing,
     log: Vec<String>,
     problem: Option<String>,
     update: Option<Update>,
@@ -323,8 +324,8 @@ impl App {
             settings: Settings::load(cc.storage),
             code: String::new(),
             game: None,
-            packs: vec![],
-            packs_looked: None,
+            library: None,
+            listing: Listing::default(),
             log: vec![],
             problem,
             update: None,
@@ -457,7 +458,7 @@ impl App {
             sc64: true,
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
-            packs: self.settings.packs(&self.packs, host),
+            packs: self.settings.packs(&self.listing.all_packs(), host),
         };
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();
@@ -574,19 +575,34 @@ impl App {
         }
     }
 
-    /// The packs in the player's folder, each with its tick. The folder is looked in again a second after
-    /// the last time, for packs put there meanwhile.
+    /// The packs in the player's folder and the mods' characters, each with its tick (a mod's too, for all of its),
+    /// as the folder's thread finds them; what it's making, and what it couldn't.
     fn packs_list(&mut self, ui: &mut egui::Ui) {
-        if self.packs_looked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
-            self.packs = packs::found(Path::new(self.settings.packs_folder.trim()));
-            self.packs_looked = Some(Instant::now());
+        let folder = self.settings.packs_folder.trim().to_string();
+        if self.library.as_ref().map(|l| &l.0) != (!folder.is_empty()).then_some(&folder) {
+            let ctx = ui.ctx().clone();
+            self.library = (!folder.is_empty()).then(|| (folder.clone(), Library::watch(PathBuf::from(&folder), move || ctx.request_repaint())));
+            self.listing = Listing::default();
         }
-        if self.packs.is_empty() {
+        if let Some((_, library)) = &self.library {
+            self.listing = library.listing();
+        }
+        let mods: Vec<&library::Mod> =
+            self.listing.mods.iter().filter(|m| !(m.state == library::State::Done && m.characters.is_empty() && m.errors.is_empty())).collect();
+        if self.listing.packs.is_empty() && mods.is_empty() {
             return;
         }
         ui.add_space(4.0);
-        let ticked = self.packs.iter().filter(|name| self.settings.packs_ticked.contains(name)).count();
-        caption(ui, &format!("CHARACTER PACKS WHEN YOU HOST: {ticked} OF {}", self.packs.len()));
+        let all = self.listing.all_packs();
+        let ticked = all.iter().filter(|path| self.settings.packs_ticked.contains(path)).count();
+        caption(ui, &format!("CHARACTER PACKS WHEN YOU HOST: {ticked} OF {}", all.len()));
+        let ticks = &mut self.settings.packs_ticked;
+        let tick = |ticks: &mut Vec<String>, path: &String, on: bool| {
+            ticks.retain(|other| other != path);
+            if on {
+                ticks.push(path.clone());
+            }
+        };
         ui.scope(|ui| {
             // Boxes to tick (as round as the window's buttons they'd read as pick one), and for a list too
             // long to show whole, a scroll bar that's there without the pointer over it.
@@ -595,14 +611,63 @@ impl App {
                 state.corner_radius = CornerRadius::same(4);
             }
             ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
-            egui::ScrollArea::vertical().max_height(160.0).auto_shrink([false, true]).show(ui, |ui| {
-                for name in &self.packs {
-                    let mut ticked = self.settings.packs_ticked.contains(name);
-                    if ui.checkbox(&mut ticked, name.strip_suffix(".pack").unwrap_or(name)).changed() {
-                        self.settings.packs_ticked.retain(|other| other != name);
-                        if ticked {
-                            self.settings.packs_ticked.push(name.clone());
+            egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
+                for m in &mods {
+                    let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).collect();
+                    let on = packs.iter().filter(|p| ticks.contains(p)).count();
+                    let mut all_on = !packs.is_empty() && on == packs.len();
+                    let header = egui::Checkbox::new(&mut all_on, RichText::new(&m.name).variation(*b"wght", SEMIBOLD)).indeterminate(on > 0 && on < packs.len());
+                    let mut header = ui.add_enabled(!packs.is_empty(), header);
+                    if !m.errors.is_empty() {
+                        header = header.on_hover_text(format!("Some of its scripts failed:\n{}", m.errors.join("\n")));
+                    }
+                    if header.changed() {
+                        for p in &packs {
+                            tick(ticks, p, all_on);
                         }
+                    }
+                    match &m.state {
+                        library::State::Converting { done, of } => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                let what = if *of == 0 { "Reading it...".to_string() } else { format!("Making its packs: {} of {of}...", done + 1) };
+                                ui.label(RichText::new(what).small().color(MUTED));
+                            });
+                        }
+                        library::State::Failed(why) => note(ui, format!("Its packs couldn't be made: {why}"), WARN),
+                        library::State::Done => {}
+                    }
+                    ui.indent(&m.file, |ui| {
+                        for c in &m.characters {
+                            let name = match &c.costume_of {
+                                Some(of) => format!("{} ({of})", c.name),
+                                None => c.name.clone(),
+                            };
+                            match &c.pack {
+                                Ok(path) => {
+                                    let mut on = ticks.contains(path);
+                                    let mut row = ui.checkbox(&mut on, name);
+                                    if !c.issues.is_empty() {
+                                        row = row.on_hover_text(format!("On the console:\n{}", c.issues.join("\n")));
+                                    }
+                                    if row.changed() {
+                                        tick(ticks, path, on);
+                                    }
+                                }
+                                Err(why) => {
+                                    // struck out (too big for the console, most often), why on hover
+                                    let mut off = false;
+                                    let row = egui::Checkbox::new(&mut off, RichText::new(name).strikethrough());
+                                    ui.add_enabled(false, row).on_disabled_hover_text(format!("Its pack couldn't be made: {why}"));
+                                }
+                            }
+                        }
+                    });
+                }
+                for name in &self.listing.packs {
+                    let mut on = ticks.contains(name);
+                    if ui.checkbox(&mut on, name.strip_suffix(".pack").unwrap_or(name)).changed() {
+                        tick(ticks, name, on);
                     }
                 }
             });
@@ -728,16 +793,18 @@ impl App {
                     changed = true;
                 }
                 if changed {
-                    // its packs are looked for, and listed above, in the next frame
-                    self.packs_looked = None;
+                    // looked in, and listed above, from the next frame on
                     ui.ctx().request_repaint();
                 }
             });
             let folder = Path::new(self.settings.packs_folder.trim());
             if !folder.as_os_str().is_empty() && !folder.is_dir() {
                 ui.label(RichText::new("That folder isn't there.").small().color(WARN));
-            } else if folder.is_dir() && self.packs.is_empty() {
-                ui.label(RichText::new("No character packs in it (files named like luigi.pack).").small().color(MUTED));
+            } else if folder.is_dir() && self.listing.packs.is_empty() && self.listing.mods.is_empty() {
+                ui.label(RichText::new("No character packs or Character Select mods in it (folders or zips).").small().color(MUTED));
+            } else if folder.is_dir() {
+                let made = folder.join(library::CONVERTED);
+                ui.label(RichText::new(format!("The mods' packs are made into {}.", made.display())).small().color(MUTED));
             }
             caption(ui, &format!("VERSION {}", env!("CARGO_PKG_VERSION")));
         });

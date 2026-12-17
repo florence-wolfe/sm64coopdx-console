@@ -10,6 +10,7 @@
 //!
 //! usage: sm64coopdx-console-online host --server URL [--yes] [options]
 //!        sm64coopdx-console-online join CODE --server URL [options]
+//!        sm64coopdx-console-online convert MOD OUTDIR
 //! options: --server URL (the room server), --yes (host: accept every guest), --name NAME,
 //! --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
 //! --port N (UDP, 46500), --sc64 (a real console on a SummerCart64, the ROM booted from its SD card,
@@ -17,6 +18,9 @@
 //! --sc64), --isv-log PATH (with --sc64: where the console's log goes), --pack PATH (a character pack for
 //! the console's game to have besides its ROM's, packs.rs; once for each); for tests: --sim-latency-ms N,
 //! --sim-jitter-ms N, --sim-loss P, --seed N
+//!
+//! convert makes a Character Select mod's characters (MOD: its folder or zip) character packs, as the window
+//! does with those in its packs folder (library.rs): OUTDIR/NAME.pack, one a character.
 //!
 //! On Windows it is a window program, which a terminal doesn't wait for: `start /wait` it there (cmd), or
 //! pipe what it prints (`| Out-Host` in PowerShell), so that the host's answers reach it.
@@ -26,11 +30,13 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod console;
+mod convert;
 mod direct;
 #[cfg(target_os = "macos")]
 mod ftdi;
 mod gdb;
 mod gui;
+mod library;
 mod link;
 mod net;
 mod packs;
@@ -44,12 +50,15 @@ mod update;
 use net::Simulation;
 use play::{Event, Setup, Ui};
 use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn usage(problem: &str) -> ! {
-    eprintln!("{problem}\nusage: sm64coopdx-console-online host --server URL [--yes] [options]\n       sm64coopdx-console-online join CODE --server URL [options]");
+    eprintln!(
+        "{problem}\nusage: sm64coopdx-console-online host --server URL [--yes] [options]\n       sm64coopdx-console-online join CODE --server URL [options]\n       sm64coopdx-console-online convert MOD OUTDIR"
+    );
     std::process::exit(2);
 }
 
@@ -224,6 +233,33 @@ fn attach_console() {
 #[cfg(not(windows))]
 fn attach_console() {}
 
+/// The convert command: a mod's characters made packs, each with what it leaves out.
+fn convert(mut args: impl Iterator<Item = String>) -> ! {
+    let (Some(source), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert MOD OUTDIR?") };
+    let made = library::convert_to(Path::new(&source), Path::new(&out), |done, of| {
+        eprintln!("{} of {of}...", done + 1);
+        true
+    });
+    let m = made.unwrap_or_else(|why| {
+        eprintln!("{source}: {why}");
+        std::process::exit(1)
+    });
+    println!("{}: {} characters", m.name, m.characters.len());
+    for e in &m.errors {
+        println!("  a script failed: {e}");
+    }
+    for c in &m.characters {
+        match &c.pack {
+            Ok(pack) => println!("{}: {}", c.name, Path::new(&out).join(pack).display()),
+            Err(why) => println!("{}: not made: {why}", c.name),
+        }
+        for issue in &c.issues {
+            println!("  {issue}");
+        }
+    }
+    std::process::exit(if m.characters.iter().any(|c| c.pack.is_ok()) { 0 } else { 1 })
+}
+
 fn main() {
     fine_timers();
     attach_console();
@@ -239,7 +275,8 @@ fn main() {
         }
         Some("host") => true,
         Some("join") => false,
-        _ => usage("host or join?"),
+        Some("convert") => convert(args),
+        _ => usage("host, join or convert?"),
     };
     let setup = parse_args(args, host);
     let mut terminal = Terminal::default();
