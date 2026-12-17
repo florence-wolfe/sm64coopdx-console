@@ -3,23 +3,23 @@
 # (which needs the game's ROM, so it can't be built on GitHub), checks it turns Super Mario 64 (USA) into
 # the cartridge's ROM (LINK=sc64 N64_F3DEX3=1), tags HEAD as VERSION and pushes the tag, then creates the
 # release with the patch. The tag has GitHub Actions build the app for each platform and add it to the
-# same release (.github/workflows/app.yml). With N64_CHARACTERS and N64_CHARACTER_PACK set, a Character Select
-# pack is put after the ROM (n64/Makefile; its voices decoded first, n64/tools/characters.py voices).
-# usage: [N64_CHARACTERS=MANIFEST N64_CHARACTER_PACK=DIR] n64/tools/release.sh VERSION    (like v0.0.1)
+# same release (.github/workflows/app.yml). A release has no Character Select pack built in: players add
+# characters through the app (mods in its packs folder), Extra Characters PLUS like any other.
+# usage: n64/tools/release.sh VERSION    (like v0.0.1)
 set -euo pipefail
 
 version=${1:-}
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: n64/tools/release.sh VERSION (like v0.0.1)" >&2; exit 2; }
 cd "$(dirname "$0")/../.."
 [[ -z $(git status --porcelain) ]] || { echo "release.sh: commit your changes first" >&2; exit 1; }
+[[ -z ${N64_CHARACTERS:-} ]] || { echo "release.sh: a release has no pack built in (characters come through the app): unset N64_CHARACTERS" >&2; exit 1; }
 # The app shows its version, which the workflow checks against the tag too.
 app_version=$(cd netplay && cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sm64coopdx-console-online") | .version')
 [[ "v$app_version" == "$version" ]] || { echo "release.sh: $version isn't the app's version, v$app_version (netplay/Cargo.toml)" >&2; exit 1; }
 # F3DEX3's assembler, which the build doesn't provide yet (n64/PORT.md).
 [[ -x n64/tools/armips-f3dex3 ]] || { echo "release.sh: n64/tools/armips-f3dex3 is missing" >&2; exit 1; }
 
-docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10 LINK=sc64 N64_F3DEX3=1 \
-    N64_CHARACTERS="${N64_CHARACTERS:-}" N64_CHARACTER_PACK="${N64_CHARACTER_PACK:-}" patch
+docker run --rm -v "$PWD":/src sm64coopdx-n64:latest make -f n64/Makefile -j10 LINK=sc64 N64_F3DEX3=1 patch
 patch=build/n64-f3dex3-sc64/sm64coopdx-console.bps
 check=$(mktemp)
 trap 'rm -f "$check"' EXIT
@@ -40,9 +40,7 @@ notes=$(cat <<'EOF'
 
 An early release: up to eight players (five tried so far, in the emulator), and some courses run under 30 frames a second with five. Every console needs this release's ROM and app.
 
-Built in: the eleven characters of [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (v2.0a, by the ULTRA BROS TEAM), with their palettes, life icons and voices, picked in the player menu (no Character Select needed); their movesets aren't in.
-
-New: characters from other Character Select mods. Put mods (their folders or zips, as coopdx's mods folder has them) in a folder and choose it in the app's Settings: the app makes each of their characters a character pack, and a host ticks those their game is to have. Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so every console has the same characters; a guest needs a packs folder to join. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game. A character too big for the console is struck out in the list, and movesets aren't in. Character packs are new and have mostly been tried in the emulator so far.
+New: characters from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), with their palettes, life icons and voices, picked in the player menu (no Character Select needed). Put mods (their folders or zips, as coopdx's mods folder has them) in a folder and choose it in the app's Settings: the app makes each of their characters a character pack, and a host ticks those their game is to have. Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so every console has the same characters; a guest needs a packs folder to join. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game. A character too big for the console is struck out in the list, and movesets aren't in. Character packs are new and have mostly been tried in the emulator so far. Luigi, Toad, Waluigi and Wario now have their voices too.
 EOF
 )
 if gh release view "$version" --repo "$repo" > /dev/null 2>&1; then
