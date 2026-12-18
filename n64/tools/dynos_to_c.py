@@ -722,7 +722,9 @@ class Converter:
         decal mode: a list of triangles lying on a list drawn before it in the same frame (under the same bone, in
         an earlier layer or earlier in its mesh list, not another case of a switch they're under), in every place
         it's drawn, drawn in decal mode, and the layer's render mode set again after it (gsSPN64LayerMode). Not
-        the same triangles drawn again in the same order (one material over another), whose depths are the same."""
+        the same triangles drawn again (one material over another, nine in ten of each one's the other's in any
+        order: Sandy's glass helmet's dome over its highlights, which the alpha test cuts out, so a decal on them was
+        drawn almost nowhere), whose depths are the same."""
         TRANSFORMS = ("GEO_ANIMATED_PART", "GEO_BONE", "GEO_BONE_WITH_SCALE", "GEO_TRANSLATE_ROTATE", "GEO_TRANSLATE",
                       "GEO_ROTATE", "GEO_ROTATE_Y", "GEO_TRANSLATE_NODE", "GEO_ROTATION_NODE", "GEO_SCALE",
                       "GEO_SCALE_XYZ", "GEO_BILLBOARD_WITH_PARAMS", "GEO_HELD_OBJECT")
@@ -761,6 +763,10 @@ class Converter:
                         out += [tuple(slots[v] for v in t) for t in c.f["tris"] if all(v in slots for v in t)]
                 positions[dl] = out
             return positions[dl]
+        def same_triangles(a, b):
+            a, b = {tuple(sorted(t)) for t in a}, {tuple(sorted(t)) for t in b}
+            shared = len(a & b)
+            return shared * 10 >= len(a) * 9 and shared * 10 >= len(b) * 9
         def calls(dl):  # the triangle lists a mesh list calls, in order, with its call's place
             return [(i, c.f["ptr"][1]) for i, c in enumerate(self.cmds[dl]) if c.op == "dl" and c.f["ptr"]
                     and c.f["ptr"][0] == "ptr" and c.f["ptr"][1] in self.cmds and triangles(c.f["ptr"][1])]
@@ -798,11 +804,11 @@ class Converter:
                 for bone2, lay2, order2, cases2, mesh2 in drawn:
                     if bone2 != bone or any(cases2.get(s, k) != k for s, k in cases.items()):
                         continue
-                    # (the same triangles again, in the same order, as a material drawn over another, have the same
+                    # (the same triangles again, in any order, as a material drawn over another, have the same
                     # depths: the RDP passes them, and a decal over a base that's a cutout would miss where it's cut)
                     earlier = [base for pos2, base in calls(mesh2)
                                if (layer.get(lay2, 9), order2, pos2) < (layer.get(lay, 9), order, pos) and base != top
-                               and triangles(base) != triangles(top)]
+                               and not same_triangles(triangles(base), triangles(top))]
                     if any(lies_on(top, base) for base in earlier):
                         on[(mesh, pos)] = on.get((mesh, pos), 0) + 1
                         break

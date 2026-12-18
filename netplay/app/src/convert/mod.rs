@@ -54,7 +54,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app or for another game (pack.rs's abi) are made again.
-const REVISION: u32 = 2;
+const REVISION: u32 = 4;
 
 /// What made a pack: the app's version, the converter's revision and the game it's for.
 pub fn identity() -> String {
@@ -140,16 +140,25 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
         }
     }
     // too big for the console's character memory: again with its textures smaller, each at most so many bytes
-    let mut made = vec![];
-    let mut converted = converted(source, c, &clips, &mut made, None)?;
-    for cap in TEXTURE_CAPS {
-        if fits(&converted.block).is_ok() {
+    let (mut made, mut cap) = (vec![], None);
+    let mut converted = converted(source, c, &clips, &mut made, None, false)?;
+    for k in TEXTURE_CAPS {
+        if fits(&converted).is_ok() {
             break;
         }
-        made = vec![format!("textures made smaller to fit the console's character memory: each {cap} bytes at most")];
-        converted = self::converted(source, c, &clips, &mut made, Some(cap))?;
+        made = vec![format!("textures made smaller to fit the console's character memory: each {k} bytes at most")];
+        cap = Some(k);
+        converted = self::converted(source, c, &clips, &mut made, cap, false)?;
     }
-    fits(&converted.block)?;
+    fits(&converted)?;
+    // and with its far model, where that fits with its textures as they are (made smaller for it, Spongebob's face
+    // was a blur up close)
+    let mut far_made = made.clone();
+    match self::converted(source, c, &clips, &mut far_made, cap, true) {
+        Ok(far) if fits(&far).is_ok() => (converted, made) = (far, far_made),
+        Ok(_) => made.push("no far model (its simpler body, drawn from 600 units away): no room for one in the console's character memory".into()),
+        Err(e) => made.push(format!("no far model (its simpler body, drawn from 600 units away): {e}")),
+    }
     issues.extend(made);
     Ok((pack::pack(&[converted])?, issues))
 }
@@ -168,11 +177,12 @@ pub fn character_memory() -> usize {
     address("REGIONS_END") - address("REGION_1B")
 }
 
-/// Whether a block fits the console's character pool as n64/src/characters.c's load wants it: its data, its
-/// tables, and a quarter of its data again for its graph nodes.
-fn fits(b: &block::Block) -> Result<(), String> {
-    let pool = character_memory();
-    let need = (b.data.len() + b.relocs.len() * 4 + b.imports.len() * 8).next_multiple_of(16) + b.data.len() / 4;
+/// Whether a character fits the console's character pool as n64/src/characters.c's load wants it: its data and
+/// tables, or its data and graph nodes (pack.rs's graph_nodes), which go where its tables were.
+fn fits(c: &pack::Converted) -> Result<(), String> {
+    let (b, pool) = (&c.block, character_memory());
+    let tables = (b.data.len() + b.relocs.len() * 4 + b.imports.len() * 8).next_multiple_of(16);
+    let need = tables.max(b.data.len().next_multiple_of(16) + c.graph_nodes()? as usize);
     if need > pool {
         return Err(format!(
             "too big for the console: {} KB, its character memory {} KB, even with its textures made smaller",
@@ -183,13 +193,15 @@ fn fits(b: &block::Block) -> Result<(), String> {
     Ok(())
 }
 
-/// A character converted, its voices' clips (by their names) given.
+/// A character converted, its voices' clips (by their names) given; with its far model (model/far.rs), or as the build
+/// makes it.
 fn converted(
     source: &Source,
     c: &Character,
     clips: &BTreeMap<String, voice::Encoded>,
     issues: &mut Vec<String>,
     cap: Option<usize>,
+    far: bool,
 ) -> Result<pack::Converted, String> {
     let model = c.model.as_ref().ok_or("its model isn't one of its mod's")?;
     let [normal, metal, wing, metal_wing] = c.caps.clone();
@@ -210,6 +222,9 @@ fn converted(
         }
     }
     let mut conv = model::Converter::new(files, cap)?;
+    if far {
+        conv.far_body()?;
+    }
     let mut objects = conv.write()?;
     for (kind, what) in &conv.issues {
         issues.extend(what.iter().map(|w| format!("{kind}: {w}")));
@@ -240,15 +255,26 @@ fn converted(
 
 #[cfg(test)]
 mod tests {
-    use super::{Target, block, dynos, lua, model, voice};
+    use super::{Target, block, dynos, lua, model, pack, voice};
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn a_block_too_big_for_the_console_s_character_memory_is_refused() {
-        let block = |n: usize| block::Block { data: vec![0; n], relocs: vec![], imports: vec![], symbols: HashMap::new() };
-        assert!(super::fits(&block(200 << 10)).is_ok());
-        assert!(super::fits(&block(320 << 10)).unwrap_err().contains("too big"));
+    fn a_character_too_big_for_the_console_s_character_memory_with_its_graph_nodes_is_refused() {
+        // n bytes, then its body's geo layout: a node's start and a display list's node, 28 and 32 bytes
+        let character = |n: usize| {
+            let mut data = vec![0; n];
+            for w in [0x0B00_0000u32, 0x0400_0000, 0x1500_0000, 0, 0x0500_0000, 0x0100_0000] {
+                data.extend(w.to_be_bytes());
+            }
+            let block = block::Block { data, relocs: vec![], imports: vec![], symbols: HashMap::from([("body".into(), n as u32)]) };
+            let geos = [Some("body".into()), None, None, None, None];
+            pack::Converted { name: "c".into(), base: 0, block, lua: vec![], geos, palette: None, icon: None, voices: (vec![], 0) }
+        };
+        assert_eq!(character(0).graph_nodes(), Ok(64));
+        // (more than three quarters of the memory: the quarter of its data it was given before wouldn't fit)
+        assert!(super::fits(&character(320 << 10)).is_ok());
+        assert!(super::fits(&character(380 << 10)).unwrap_err().contains("too big"));
     }
 
     /// An ELF file's object symbols (this repository's build's, 32-bit big-endian): their values and sizes (but
@@ -525,7 +551,7 @@ mod tests {
                     clips.entry(name.to_string()).or_insert_with(|| voice::encode(&voice::read_aiff(&aiff).unwrap()));
                 }
             }
-            converted.push(super::converted(&source, &character, &clips, &mut vec![], None).unwrap_or_else(|e| panic!("{}: {e}", character.name)));
+            converted.push(super::converted(&source, &character, &clips, &mut vec![], None, false).unwrap_or_else(|e| panic!("{}: {e}", character.name)));
         }
         let mine = super::pack::pack(&converted).unwrap();
         let theirs = std::fs::read(&built).unwrap();

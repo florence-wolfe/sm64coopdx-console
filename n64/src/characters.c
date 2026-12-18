@@ -330,11 +330,14 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     u32 need = ALIGN16(a->size + tables);
     u32 gapSize;
     u8 *gap = biggest_gap(&gapSize);
-    /* its graph nodes' room too: a quarter of its data (the pack's take 7-12%, n64/tools/characters.py) */
+    /* the room for its data and tables, or its data and graph nodes, which go where its tables were: as many bytes
+     * as its row says (a quarter of its data where it says none: a pack made before rows did) */
+    u32 nodesRoom = a->nodes != 0 ? a->nodes * 16 : a->size / 4;
+    u32 room = need > ALIGN16(a->size) + nodesRoom ? need : ALIGN16(a->size) + nodesRoom;
     /* not enough room: the unused let go, the longest unused first, until there is; their memory reused once the
      * frames sent are drawn (or FREE_AFTER frames on) */
     bool waited = FALSE;
-    while (gap == NULL || gapSize < need + a->size / 4) {
+    while (gap == NULL || gapSize < room) {
         struct Loaded *oldest = NULL;
         for (s32 i = 0; i < MAX_LOADED; i++) {
             struct Loaded *l = &sLoaded[i];
@@ -394,8 +397,8 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     set_cap_enemy(a->character, a, gap);
     u32 free;
     biggest_gap(&free);
-    printf("characters: %s loaded at %08x, %u KB (graph nodes %u), %u us; %u KB free\n", a->name, (u32) gap,
-           (u32) (slot->end - slot->start) / 1024, (u32) (slot->end - gap) - ALIGN16(a->size),
+    printf("characters: %s loaded at %08x, %u KB (graph nodes %u, room for %u), %u us; %u KB free\n", a->name,
+           (u32) gap, (u32) (slot->end - slot->start) / 1024, (u32) (slot->end - gap) - ALIGN16(a->size), nodesRoom,
            (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */, free / 1024);
     return slot;
 }

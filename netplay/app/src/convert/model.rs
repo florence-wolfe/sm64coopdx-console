@@ -3,14 +3,17 @@
 //! whose vertex buffer holds 56). Each pass is dynos_to_c.py's of the same name, and says why there; this
 //! follows it step for step, as the build's packs are what it's checked against (mod.rs's tests). Of
 //! rdp_models.py's rewrites only those for any model's lists are here: its others are for coopdx's own models'
-//! names (metal textures, Toad's faces, texture halves), and a 32-bit texture it refuses is refused here. An empty
-//! texture loaded as a texture (its PNG wasn't there for DynOS), which dynos_to_c.py refuses, is drawn grey.
+//! names (metal textures, Toad's faces, texture halves) and loads past the vertex buffer (batch_vertices leaves
+//! none), and a 32-bit texture it refuses is refused here. An empty texture loaded as a texture (its PNG wasn't
+//! there for DynOS), which dynos_to_c.py refuses, is drawn grey.
 
 use super::dynos::{Lights, Model, Ptr, Rgba, Texture, Vertex, png_decode};
 use super::gbi::{self, Cmd, PASS, Pointer, Rect, Tile};
 use super::{Object, Target};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+mod far;
 
 /// F3DEX3's vertex buffer (the release's microcode).
 const VERTEX_BUFFER: i64 = 56;
@@ -128,9 +131,11 @@ pub struct Converter {
     inherited: HashMap<String, BTreeSet<i64>>,
     cap: Option<usize>,
     alias: HashMap<String, String>,
+    /// The lists of triangles drawn on others in decal mode, and those they lie on (decals).
+    decal_lists: HashSet<String>,
 }
 
-fn geo_length(words: &[(u32, Option<Ptr>)], i: usize) -> Result<usize, String> {
+pub(super) fn geo_length(words: &[(u32, Option<Ptr>)], i: usize) -> Result<usize, String> {
     let (op, b) = (words[i].0 & 255, (words[i].0 >> 8) & 255);
     Ok(match op {
         0x01 | 0x03 | 0x04 | 0x05 | 0x0B | 0x0C | 0x17 | 0x20 => 1,
@@ -352,6 +357,23 @@ fn flush(tris: &mut Vec<[Slot; 3]>, out: &mut Vec<Cmd>, base: i64, size: i64) {
             batch.push(t);
         }
     }
+}
+
+/// Whether two lists draw the same triangles, nine in ten of each one's the other's in any order (dynos_to_c.py's
+/// decals' same_triangles).
+fn same_triangles(a: &[[[i64; 3]; 3]], b: &[[[i64; 3]; 3]]) -> bool {
+    let set = |l: &[[[i64; 3]; 3]]| -> HashSet<[[i64; 3]; 3]> {
+        l.iter()
+            .map(|t| {
+                let mut t = *t;
+                t.sort();
+                t
+            })
+            .collect()
+    };
+    let (a, b) = (set(a), set(b));
+    let shared = a.intersection(&b).count();
+    shared * 10 >= a.len() * 9 && shared * 10 >= b.len() * 9
 }
 
 /// Whether most of top's triangles lie in base's: each one's middle and corners on the plane of one of base's
@@ -1612,10 +1634,11 @@ impl Converter {
                         // (calls has each one's triangles in cache)
                         if (d2.layer, d2.order, pos2) < (d.layer, d.order, pos)
                             && base != top
-                            && cache[&base] != cache[&top]
+                            && !same_triangles(&cache[&top], &cache[&base])
                             && lies_on(&cache[&top], &cache[&base])
                         {
                             found = true;
+                            self.decal_lists.extend([top.clone(), base]);
                             break;
                         }
                     }
@@ -1817,10 +1840,9 @@ impl Converter {
         order
     }
 
-    /// The emitted lists as rdp_models.py leaves them: a load past Fast3D's 16 vertices at slot 0 drawn in
-    /// batches of 16, the blender's first cycle passing after a switch to two cycles, and each list that does (or
-    /// calls one that does) marked. Its cycle count carries from one list to the next (its pattern for a list's
-    /// start doesn't match dynos_to_c.py's "static const Gfx").
+    /// The emitted lists as rdp_models.py leaves them: the blender's first cycle passing after a switch to two
+    /// cycles, and each list that does (or calls one that does) marked. Its cycle count carries from one list to the
+    /// next (its pattern for a list's start doesn't match dynos_to_c.py's "static const Gfx").
     fn rdp_models(&self, lists: Vec<(String, Vec<Cmd>)>) -> Result<Vec<(String, Vec<Cmd>)>, String> {
         let texel1 = |lerp: &[&str; 16]| lerp[..8].iter().any(|a| *a == "TEXEL1" || *a == "TEXEL1_ALPHA");
         let cycle = |data| Cmd::OtherMode { high: true, shift: 20, n: 2, data };
@@ -1828,26 +1850,7 @@ impl Converter {
         let mut result = vec![];
         for (name, lines) in lists {
             let mut out: Vec<Cmd> = vec![];
-            let mut load: Option<(String, u32)> = None;
-            let mut tris: Vec<[i64; 3]> = vec![];
-            let mut split = false;
-            for mut c in lines.iter().cloned() {
-                if let Some((array, offset)) = &load {
-                    if let Cmd::Tri(ts) = &c {
-                        tris.extend(ts);
-                        continue;
-                    }
-                    out.extend(split_vertices(array, *offset, &tris));
-                    (load, split) = (None, true);
-                    tris.clear();
-                }
-                if let Cmd::Vtx { ptr: Pointer::To(Target::Sym(array, at)), n, v0: 0 } = &c
-                    && *n > 16
-                    && self.vertices.contains_key(array)
-                {
-                    load = Some((array.clone(), at / 16));
-                    continue;
-                }
+            for mut c in lines {
                 if c == cycle(0x100000) {
                     cycles = 2;
                     out.push(c);
@@ -1871,17 +1874,6 @@ impl Converter {
                     _ => {}
                 }
                 out.push(c);
-            }
-            if let Some((array, offset)) = &load {
-                out.extend(split_vertices(array, *offset, &tris));
-                split = true;
-            }
-            if split {
-                let pinned = &self.inherited[&name];
-                let keep = self.keep.get(&name).copied();
-                if drawn(&lines, pinned, keep)? != drawn(&out, pinned, keep)? {
-                    return Err(format!("{name}: its 16-vertex batches draw other triangles than it did"));
-                }
             }
             result.push((name, out));
         }
@@ -2158,43 +2150,41 @@ impl Converter {
     }
 }
 
-/// rdp_models.py's split_vertices: a load of array + offset's triangles drawn in batches of at most 16 vertices,
-/// each batch loading those it uses as runs of consecutive ones, each triangle on its own.
-fn split_vertices(array: &str, offset: u32, triangles: &[[i64; 3]]) -> Vec<Cmd> {
-    let mut out = vec![];
-    let flush = |batch: &mut Vec<[i64; 3]>, out: &mut Vec<Cmd>| {
-        let used: BTreeSet<i64> = batch.iter().flatten().copied().collect();
-        let mut slot: HashMap<i64, i64> = HashMap::new();
-        let mut runs: Vec<[i64; 3]> = vec![];
-        for v in used {
-            let n = slot.len() as i64;
-            if slot.get(&(v - 1)) == Some(&(n - 1)) {
-                runs.last_mut().unwrap()[2] += 1;
-            } else {
-                runs.push([v, n, 1]);
-            }
-            slot.insert(v, n);
-        }
-        for [v, s, n] in runs {
-            let at = (i64::from(offset) + v) as u32;
-            out.push(Cmd::Vtx { ptr: Pointer::To(Target::Sym(array.into(), at.wrapping_mul(16))), n, v0: s });
-        }
-        out.extend(batch.drain(..).map(|t| Cmd::Tri(vec![t.map(|v| slot[&v])])));
-    };
-    let mut batch: Vec<[i64; 3]> = vec![];
-    for t in triangles {
-        if batch.iter().chain([t]).flatten().collect::<HashSet<_>>().len() > 16 {
-            flush(&mut batch, &mut out);
-        }
-        batch.push(*t);
-    }
-    flush(&mut batch, &mut out);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_triangles_drawn_again_in_another_order_aren_t_drawn_in_decal_mode() {
+        // grids of 2 by 2 squares: on a face eyes, a square of it; in another plane, on a glass helmet's highlights
+        // (cut out by the alpha test, depths only where they are) its dome, the grid's triangles in another order
+        let mut c = Converter::default();
+        for (array, z) in [("v", 0), ("w", 500)] {
+            c.vertices.insert(array.into(), (0..9).map(|p| Vertex { pos: [p % 3 * 100, p / 3 * 100, z], flag: 0, st: [0, 0], color: [0, 0, 127, 255] }).collect());
+        }
+        let squares: Vec<[i64; 3]> = [0, 1, 3, 4].iter().flat_map(|&p| [[p, p + 1, p + 4], [p, p + 4, p + 3]]).collect();
+        let list = |array: &str, tris: &[[i64; 3]]| {
+            vec![Cmd::Vtx { ptr: Pointer::Read(Some(Ptr::To(array.into(), 0))), n: 9, v0: 0 }, Cmd::Tri(tris.to_vec()), Cmd::End]
+        };
+        let call = |list: &str| Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(list.into(), 0))), raw: 0, branch: false };
+        let reversed: Vec<[i64; 3]> = squares.iter().rev().copied().collect();
+        for (name, array, tris) in [("face", "v", &squares[..]), ("eyes", "v", &squares[..2]), ("highlights", "w", &squares[..]), ("dome", "w", &reversed[..])] {
+            c.cmds.insert(name.into(), list(array, tris));
+            c.cmds.insert(format!("{name}_mesh"), vec![call(name), Cmd::End]);
+        }
+        let dl = |layer: u32, list: &str| [(0x15 | layer << 8, None), (0, Some(Ptr::To(format!("{list}_mesh"), 0)))];
+        let mut geo = vec![(0x0B, None), (0x04, None)];
+        for (layer, list) in [(1, "face"), (1, "eyes"), (4, "highlights"), (5, "dome")] {
+            geo.extend(dl(layer, list));
+        }
+        geo.extend([(0x05, None), (0x01, None)]);
+        c.geos.insert("body".into(), geo);
+
+        c.decals().unwrap();
+        let decal = Cmd::OtherMode { high: false, shift: 10, n: 2, data: 0xC00 };
+        assert_eq!(c.cmds["eyes_mesh"], [decal, call("eyes"), Cmd::LayerMode, Cmd::End]);
+        assert_eq!(c.cmds["dome_mesh"], [call("dome"), Cmd::End]);
+    }
 
     #[test]
     fn a_texture_halved_is_its_texels_means_an_odd_one_s_last_with_itself() {

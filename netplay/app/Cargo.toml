@@ -13,6 +13,8 @@ getrandom = "0.4"
 indexmap = "2.14.2"
 # Their voices, Ogg Vorbis clips (convert/voice.rs); in Rust, as the app is (the build decodes them with ffmpeg).
 lewton = "0.10.2"
+# Their bodies' far models (convert/model/far.rs): meshoptimizer's simplifier, its C++ built in (as mlua's Lua is).
+meshopt = "0.6.2"
 miniz_oxide = "0.8.9"
 # Their scripts, which add their characters to Character Select (convert/lua.rs): Lua 5.3, coopdx's, built in.
 mlua = { version = "0.12.3", features = ["lua53", "vendored"] }

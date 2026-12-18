@@ -3312,8 +3312,9 @@ void n64_autoplay(OSContPad *pad) {
     stall();
 #endif
 #ifdef N64_AUTOPLAY_CHARACTER
-    /* the character, as coopdx's player settings set it (its network update would apply it each frame) */
-    gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;
+    /* the character, as coopdx's player panel picks it (djui_panel_player_value_changed), from the start: the
+     * other consoles have it as the player joins (its network update would apply it each frame) */
+    configPlayerModel = gNetworkPlayers[0].modelIndex = gNetworkPlayers[0].overrideModelIndex = N64_AUTOPLAY_CHARACTER;
     network_player_update_model(0);
 #endif
 #ifdef N64_AUTOPLAY_DO_lobby

@@ -3,7 +3,10 @@
 //! their blocks use, their icons, and from a multiple of 16 on their blocks and their voices' ADPCM; then an end mark.
 
 use super::block::Block;
+use super::dynos::Ptr;
+use super::model::geo_length;
 use super::voice;
+use std::collections::HashMap;
 
 const TOOL: &str = include_str!("../../../../n64/tools/characters.py");
 const MAGIC: &[u8; 8] = b"N64CPACK";
@@ -30,6 +33,19 @@ pub struct Converted {
     pub voices: (Vec<u8>, u64),
 }
 
+impl Converted {
+    /// Its graph nodes' bytes (graph_nodes).
+    pub fn graph_nodes(&self) -> Result<u32, String> {
+        let geos: Vec<u32> = self.geos.iter().map(|g| self.symbol(g)).collect::<Result<_, _>>()?;
+        graph_nodes(&self.block.data, &geos)
+    }
+
+    /// A symbol's offset in its block's data (None: 0).
+    fn symbol(&self, name: &Option<String>) -> Result<u32, String> {
+        name.as_ref().map_or(Ok(0), |n| self.block.symbols.get(n).copied().ok_or(format!("{}: no {n}", self.name)))
+    }
+}
+
 /// characters.py's list of a name (`NAME = [...]`) and number (`NAME = N`).
 fn tool_list(name: &str) -> Vec<&'static str> {
     let at = TOOL.find(&format!("\n{name} = [")).unwrap();
@@ -40,6 +56,60 @@ fn tool_list(name: &str) -> Vec<&'static str> {
 fn tool_number(name: &str) -> u32 {
     let at = TOOL.find(&format!("\n{name} = ")).unwrap() + name.len() + 4;
     TOOL[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+}
+
+/// characters.py's GRAPH_NODES, each geo command's (by its first byte) graph node's bytes on the console, and its
+/// GRAPH_NODE_SCALE_XYZ's, a scale command's with three scales.
+fn tool_graph_nodes() -> (HashMap<u32, u32>, u32) {
+    let size = |entry: &str| -> u32 { entry.split(", ").nth(1).unwrap().trim_end_matches(|c: char| !c.is_ascii_digit()).parse().unwrap() };
+    let at = TOOL.find("\nGRAPH_NODES = {").unwrap();
+    let nodes = TOOL[at..at + TOOL[at..].find('}').unwrap()].split("0x").skip(1).map(|e| (u32::from_str_radix(&e[..2], 16).unwrap(), size(e)));
+    let at = TOOL.find("\nGRAPH_NODE_SCALE_XYZ = (").unwrap();
+    (nodes.collect(), size(&TOOL[at..at + TOOL[at..].find(')').unwrap() + 1]))
+}
+
+/// The bytes the graph nodes a block's geo layouts make take after its data, rounded up to 16 (the room the game
+/// makes for them, n64/src/characters.c; characters.py's graph_nodes): its body's and its caps' (geos, offsets in
+/// data, a cap it hasn't 0), each branch followed, as the game makes them.
+pub fn graph_nodes(data: &[u8], geos: &[u32]) -> Result<u32, String> {
+    let (nodes, xyz) = tool_graph_nodes();
+    // each command's words as geo_length reads them (DynOS's, a command's first byte the low one); a pointer the
+    // console's
+    let words: Vec<(u32, Option<Ptr>)> = data.chunks_exact(4).map(|w| (u32::from_le_bytes(w.try_into().unwrap()), None)).collect();
+    let word = |i: usize| words.get(i).map(|w| w.0).ok_or("a geo layout past its block's end");
+    let mut total = 0;
+    for (k, &g) in geos.iter().enumerate() {
+        if k > 0 && g == 0 {
+            continue;
+        }
+        let (mut i, mut back, mut steps) = (g as usize / 4, vec![], 0);
+        loop {
+            steps += 1;
+            if steps > words.len() {
+                return Err(format!("geo layout {g:#x}: branches in a loop"));
+            }
+            let (op, b) = (word(i)? & 255, (word(i)? >> 8) & 255);
+            match op {
+                // a branch, and back after it (GEO_BRANCH's 1, GEO_BRANCH_AND_LINK)
+                0x00 | 0x02 => {
+                    if op == 0x00 || b == 1 {
+                        back.push(i + 2);
+                    }
+                    i = word(i + 1)?.swap_bytes() as usize / 4;
+                }
+                0x01 | 0x03 => match back.pop() {
+                    Some(r) => i = r,
+                    None => break,
+                },
+                _ => {
+                    let node = if op == 0x1D && b & 0x40 != 0 { Some(xyz) } else { nodes.get(&op).copied() };
+                    total += node.unwrap_or(0).next_multiple_of(8);
+                    i += geo_length(&words, i)?;
+                }
+            }
+        }
+    }
+    Ok(total.next_multiple_of(16))
 }
 
 /// What a pack and the game reading it must have been made alike in (gN64PackAbi): characters.py's pack_abi, the
@@ -84,7 +154,6 @@ pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
             blob.extend([0, 0]);
         }
         blob.resize(blob.len().next_multiple_of(16), 0);
-        let sym = |name: &Option<String>| name.as_ref().map_or(Ok(0), |n| b.symbols.get(n).copied().ok_or(format!("{}: no {n}", c.name)));
         let mut row = vec![0; 32];
         row[..name.len()].copy_from_slice(name);
         row.push(0); // character: a mod's take the game's next
@@ -95,11 +164,13 @@ pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
         row.extend((b.relocs.len() as u16).to_be_bytes());
         row.extend((b.imports.len() as u16).to_be_bytes());
         for g in &c.geos {
-            row.extend(sym(g)?.to_be_bytes());
+            row.extend(c.symbol(g)?.to_be_bytes());
         }
         row.extend([0; 8]); // its cap enemies': Mario's
         row.extend(b.symbols.get("n64_color_sites").copied().unwrap_or(0).to_be_bytes());
-        row.extend([u8::from(c.palette.is_some()), 0, 0, 0]);
+        row.extend([u8::from(c.palette.is_some()), 0]);
+        let nodes = u16::try_from(c.graph_nodes()? / 16).map_err(|_| format!("{}: graph nodes past a row's count of them", c.name))?;
+        row.extend(nodes.to_be_bytes());
         for rgb in c.palette.unwrap_or_default() {
             row.extend(rgb.to_be_bytes());
         }
@@ -166,4 +237,28 @@ pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
     body.extend(abi.to_be_bytes());
     body.extend([0; 16]);
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_nodes_are_those_each_geo_layout_makes_its_branches_followed() {
+        let words: [u32; 19] = [
+            // 0: a part, an animated part's node (40 bytes), and back
+            0x1300_0000, 0, 0, 0x0300_0000,
+            // 4: a display list's node (32) and the end, back after a GEO_BRANCH_AND_LINK
+            0x1500_0000, 0, 0x0100_0000,
+            // 7: the body: a node's start (28, taking 32), the display list's, the part and back, the part again,
+            // whose back is its end
+            0x0B00_0000, 0x0000_0000, 16, 0x0201_0000, 0, 0x0200_0000, 0,
+            // 14: the cap: a scale of three scales (44, taking 48) and the end
+            0x1D40_0000, 0x0001_0000, 0x0001_0000, 0x0001_0000, 0x0100_0000,
+        ];
+        let data: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
+        assert_eq!(graph_nodes(&data, &[7 * 4, 14 * 4, 0, 0, 0]), Ok(32 + 32 + 40 + 40 + 48));
+        // a branch to itself
+        assert!(graph_nodes(&[0x02, 0, 0, 0, 0, 0, 0, 0], &[0]).unwrap_err().contains("loop"));
+    }
 }

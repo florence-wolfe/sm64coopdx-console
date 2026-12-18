@@ -69,7 +69,7 @@ IMPORT_A, IMPORT_B = 0xF0000000, 0xF8000000  # the game's symbols' placeholders 
 PACK_MAGIC = b"N64CPACK"
 PACK_HEADER = ">8sIIIHHI4x"                # magic, size, abi, head, characters, imports, checksum
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
-PACK_ROW = ">32sBBHIIHH5I2IIB3x8IIIIQ"     # struct N64CharacterAsset
+PACK_ROW = ">32sBBHIIHH5I2IIBxH8IIIIQ"     # struct N64CharacterAsset
 PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
 PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/characters.h's N64_PACKS_DELIVERED)
 # The game's functions a block may use (its geo layouts' nodes'), which the game finds by name (gN64Exports). A pack's
@@ -79,6 +79,19 @@ EXPORTS = ["geo_mario_set_player_colors", "geo_mario_hand_foot_scaler", "geo_mar
            "geo_mirror_mario_backface_culling", "geo_switch_mario_cap_on_off", "geo_update_layer_transparency",
            "geo_switch_anim_state", "geo_move_mario_part_from_parent", "geo_mario_tilt_torso", "geo_mario_head_rotation",
            "geo_switch_mario_cap_effect", "geo_mirror_mario_set_alpha", "geo_switch_mario_stand_run"]
+# The graph nodes a character's geo layouts make (process_geo_layout, src/engine/geo_layout.c): each command's (by its
+# first byte) struct (src/engine/graph_node.h) and its bytes on the console, which the game's table asserts (table);
+# and a scale command's with three scales (0x40 in its second byte). Each takes its bytes of the character's block from
+# a multiple of 8 on (dynamic_pool_alloc, src/game/memory.c); a command not here makes none.
+GRAPH_NODES = {0x0B: ("GraphNodeStart", 28), 0x0C: ("GraphNodeMasterList", 92), 0x0D: ("GraphNodeLevelOfDetail", 32),
+               0x0E: ("GraphNodeSwitchCase", 44), 0x10: ("GraphNodeTranslationRotation", 44),
+               0x11: ("GraphNodeTranslation", 40), 0x12: ("GraphNodeRotation", 40),
+               0x13: ("GraphNodeAnimatedPart", 40), 0x14: ("GraphNodeBillboard", 40),
+               0x15: ("GraphNodeDisplayList", 32), 0x16: ("GraphNodeShadow", 32), 0x17: ("GraphNodeObjectParent", 32),
+               0x18: ("GraphNodeGenerated", 40), 0x1C: ("GraphNodeHeldObject", 68), 0x1D: ("GraphNodeScale", 36),
+               0x20: ("GraphNodeCullingRadius", 32), 0x22: ("GraphNodeSwitchCase", 44),
+               0x23: ("GraphNodeGenerated", 40), 0x24: ("GraphNodeBone", 56)}
+GRAPH_NODE_SCALE_XYZ = ("GraphNodeScaleXYZ", 44)
 
 
 def manifest(path):
@@ -427,6 +440,39 @@ def pack_checksum(pack):
     return zlib.crc32(pack[:PACK_CHECKSUM] + bytes(4) + pack[PACK_CHECKSUM + 4:])
 
 
+def graph_nodes(data, geos):
+    """The bytes the graph nodes a block's geo layouts make take after its data, rounded up to 16 (the room the game
+    makes for them, n64/src/characters.c): its body's and its caps' (geos, offsets in data, a cap it hasn't 0), each
+    branch followed, as the game makes them (GRAPH_NODES)."""
+    import dynos_to_c
+    words = [(w,) for w in struct.unpack(f"<{len(data) // 4}I", data)]  # as geo_length reads them (DynOS's)
+    total = 0
+    for k, g in enumerate(geos):
+        if k > 0 and g == 0:
+            continue
+        i, back, steps = g // 4, [], 0
+        while True:
+            steps += 1
+            if steps > len(words):
+                sys.exit(f"geo layout {g:#x}: branches in a loop")
+            op, b = words[i][0] & 255, (words[i][0] >> 8) & 255
+            if op in (0x00, 0x02):  # a branch, and back after it (GEO_BRANCH's 1, GEO_BRANCH_AND_LINK)
+                if op == 0x00 or b == 1:
+                    back.append(i + 2)
+                i = struct.unpack_from(">I", data, 4 * (i + 1))[0] // 4
+                continue
+            if op in (0x01, 0x03):
+                if not back:
+                    break
+                i = back.pop()
+                continue
+            node = GRAPH_NODE_SCALE_XYZ if op == 0x1D and b & 0x40 else GRAPH_NODES.get(op)
+            if node:
+                total += -(-node[1] // 8) * 8
+            i += dynos_to_c.geo_length(words, i)
+    return -(-total // 16) * 16
+
+
 def cmd_table(work, vertex_buffer, seqs, seqs_out, out_c):
     ids, names, _ = voice_ids()
     script = voice_sequence(seqs, seqs_out, os.path.join(work, "voices"))
@@ -435,7 +481,11 @@ def cmd_table(work, vertex_buffer, seqs, seqs_out, out_c):
     open(out_c, "w").write(
         "/* The game's side of the character packs (n64/tools/characters.py, n64/src/characters.c): its functions their\n"
         " * blocks may use, by name, and the packs it reads. */\n"
-        "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"game/characters.h\"\n#include \"n64/src/characters.h\"\n\n" +
+        "#include <ultra64.h>\n#include \"sm64.h\"\n#include \"game/characters.h\"\n#include \"engine/graph_node.h\"\n"
+        "#include \"n64/src/characters.h\"\n\n" +
+        "/* The graph nodes' bytes a pack's rows count (characters.py's GRAPH_NODES). */\n" +
+        "".join(f"STATIC_ASSERT(sizeof(struct {s}) == {n}, \"characters.py's GRAPH_NODES\");\n"
+                for s, n in sorted(set(GRAPH_NODES.values()) | {GRAPH_NODE_SCALE_XYZ})) + "\n" +
         decls + "\nconst struct N64Export gN64Exports[] = {\n" +
         "".join(f"    {{ \"{n}\", n64_export_{i} }},\n" for i, n in enumerate(EXPORTS)) + "};\n"
         f"const u32 gN64ExportCount = {len(EXPORTS)};\n"
@@ -499,6 +549,7 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
             voices.append((len(rows), open(os.path.join(build, cid, "voice.bin"), "rb").read()))
         rows.append([name, character, types[c["base"]], 0, offset, len(data), len(info["relocs"]), len(info["imports"]),
                      *(sym(g) for g in geos), *(sym(g) for g in cap_enemy), sym("n64_color_sites", True), bool(palette),
+                     graph_nodes(data, [sym(g) for g in geos]) // 16,
                      *(int(palette[p], 16) if palette else 0 for p in PARTS), icon, sym("n64_voice_bank", True), None,
                      kinds])
     voice_rom, placed = {}, {}

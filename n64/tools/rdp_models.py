@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rdp_models.py IN OUT
+"""rdp_models.py IN OUT VERTEX_BUFFER
 
 Rewrites a model's display lists that coopdx changed from vanilla in ways only its PC renderer draws
 (first, those whose render state coopdx changed are vanilla's: vanilla_dls.py):
@@ -32,10 +32,11 @@ Toad's face. coopdx's Toad draws its face as two 32-bit textures, its eyes over 
 all of TMEM), the second loaded past TMEM's end. This loads 16-bit ones (rgba16_texture.py makes them), at
 TMEM's 0 and 256.
 
-Vertex loads. coopdx's Toad loads up to 63 vertices at once (its PC renderer's buffer holds 64); Fast3D's
-holds 16. This draws a load's triangles in batches using at most 16 of its vertices, each batch loading
-those it uses, as runs of consecutive ones. The RSP lights and scales a vertex when it's loaded, so this
-needs nothing changing either between a load and its triangles; nothing does in Toad's display lists."""
+Vertex loads. coopdx's Toad loads up to 63 vertices at once (its PC renderer's buffer holds 64); the
+microcode's holds VERTEX_BUFFER (F3DEX3's 56, Fast3D's 16). This draws a load past it in batches using at
+most that many of its vertices, each batch loading those it uses, as runs of consecutive ones. The RSP
+lights and scales a vertex when it's loaded, so this needs nothing changing either between a load and its
+triangles; nothing does in Toad's display lists."""
 import re
 import sys
 
@@ -122,8 +123,8 @@ def load_halves(out, line):
             f"63 << G_TEXTURE_IMAGE_FRAC, 63 << G_TEXTURE_IMAGE_FRAC),\n")
 
 
-def split_vertices(indent, array, offset, triangles):
-    """The batches' loads and triangles for a load of array + offset's triangles."""
+def split_vertices(indent, array, offset, triangles, size):
+    """The batches' loads and triangles for a load of array + offset's triangles, size vertices at most each."""
     out, batch = [], []
 
     def flush():
@@ -144,7 +145,7 @@ def split_vertices(indent, array, offset, triangles):
 
     lines = []
     for t in triangles:
-        if len({v for u in batch + [t] for v in u[:3]}) > 16:
+        if len({v for u in batch + [t] for v in u[:3]}) > size:
             lines += flush()
         batch.append(t)
     return lines + flush()
@@ -153,7 +154,8 @@ def split_vertices(indent, array, offset, triangles):
 def main():
     out = []
     cycles, forced = 1, False
-    load, triangles = None, []  # a load past Fast3D's buffer, and its triangles so far
+    size = int(sys.argv[3])
+    load, triangles = None, []  # a load past the microcode's buffer, and its triangles so far
     text = faces(metal(vanilla_dls.rewrite(sys.argv[1], open(sys.argv[1]).read())))
     for line in text.splitlines(keepends=True):
         indent = re.match(r"\s*", line).group(0)
@@ -163,10 +165,10 @@ def main():
                 v = [int(a, 0) for a in m.group(2).split(",")]
                 triangles += [tuple(v[i:i + 4]) for i in range(0, len(v), 4)]
                 continue
-            out += split_vertices(*load, triangles)
+            out += split_vertices(*load, triangles, size)
             load, triangles = None, []
         m = VERTEX.match(line)
-        if m and int(m.group(4)) > 16:
+        if m and int(m.group(4)) > size:
             load = (m.group(1), m.group(2), int(m.group(3)))
             continue
         halves = load_halves(out, line)

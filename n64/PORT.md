@@ -86,7 +86,8 @@ visits only those, straight from the boot, and `N64_AUTOPLAY_DO=metal` (or `star
 into each; `N64_AUTOPLAY_DO=star`, in BOB, gets King Bob-omb's star as a player does (him beaten, his dialog,
 the star's cutscene, the star, the dance, the save and the castle); `N64_AUTOPLAY_DO=klepto`, in SSL's first
 act, logs the sync objects owned and punches Klepto, who should drop his star. `N64_AUTOPLAY_CHARACTER=1` plays as Luigi (2 Toad,
-3 Waluigi, 4 Wario).
+3 Waluigi, 4 Wario, 5 on the packs' characters in the order found, Mario where there's none), which linked consoles
+see too.
 
 The game logs to the IS-Viewer (Ares shows it; a SummerCart64 can pass it to a computer, the ROM's
 `0x03FF0000`) every 60 frames where a frame's time went (the game's logic, drawing, the wait for the
@@ -476,7 +477,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   lists them: each block is linked twice, at 0 and at 0x01000000, and the words that differ by that are its
   pointers into itself; its uses of the game's functions are placeholders the game fills by their names,
   `gN64Exports`, so no block needs the game's addresses), its body's and caps' geo layouts made into graph nodes
-  right after its data,
+  right after its data (in the room its row says they take: `characters.py`'s `graph_nodes` counts the nodes its
+  geo layouts make, each struct's bytes as `GRAPH_NODES` has them, which the game's table asserts; a pack's from
+  before rows said, a quarter of its data),
   and registered under its characters' model ids. A character is used while a player has it
   (`network_player_update_model` asks for it as each frame begins, offline too, `src/pc/network/network.c`: the
   player panel's pick, made while DJUI draws, waits for it, as a character let go then would still be drawn by the
@@ -485,8 +488,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Marios drawn again from last frame's lists, `body_again`), and its memory reused once the RSP and RDP have drawn
   the frames sent (the scheduler's display tasks, waited for up to 100 ms; after that, three frames on), so a player
   switching goes straight from one character to the next. One that doesn't fit while the others are in use is
-  drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-70 ms (Ares; the graph
-  nodes 14-41 KB), one long frame where a player changes character. The packs' characters come
+  drawn as Mario, tried again every 8 frames and when something's let go. A load takes 20-80 ms (Ares; the graph
+  nodes 14-57 KB, the most with a far model), one long frame where a player changes character. The packs' characters come
   after coopdx's in the character list (`CT_N64_PACK`, `src/game/characters.h`), which the game makes as it starts,
   as long as the characters its packs have: `CT_MAX` is that count on the console (`gCharacterCount`) and
   `gCharacters` a table from the heap, coopdx's five copied into it, or coopdx's own five where no pack adds any.
@@ -530,7 +533,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   loads into the RSP's buffer, fast64's skinned
   joints kept, two-texture combines in two cycles with the layer's mode set again after, `gsSPN64LayerMode`;
   triangles laid on others, as fast64's eyes on a face, in the RDP's decal mode, which coopdx's PC renderer's
-  depth test doesn't need; a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch
+  depth test doesn't need (not the same triangles drawn again in another material, nine in ten of them the same:
+  Sandy's glass helmet's dome on its highlights, which the alpha test cuts out, was drawn only where those were); a CI palette no longer than its TLUT load, the PNG's transparent colors one; a switch
   a Lua function picks for only its first case, which is all the console draws, and what nothing draws left out),
   makes the blocks and the pack, and its life icons
   (16x16, RGBA16, a PNG or DynOS's `.tex` of one: the HUD's and the player list's head, `hudHeadTexture`). Extra Characters
@@ -552,6 +556,20 @@ near a player would need coopdx's network spawning, so their ids agree between c
   made again with every texture at most 4 KB, then 2 KB and so on to 256 bytes, or, still too big (its vertices
   and display lists alone), not made, struck out in the window's list. The Spongebob mod's 10 characters: 9 made,
   each drawn in the `characters` test.
+  The app gives each character a far model besides (`netplay/app/src/convert/model/far.rs`, meshoptimizer's
+  simplifier, the `meshopt` crate), as Mario has his medium poly body: from 600 units from the camera, where a
+  player's own character was in 96% of the fps test's frames and the others in 93% (a scratch build's count of
+  Mario's level of detail, three consoles in Ares), its body's lists under each switch's first case drawn with about
+  a third of their triangles (each of a list's runs a material, a vertex's copies in a file's array joined, the error
+  2% of its biggest part's size, the triangles that read a parent's vertices kept), loaded from arrays of their
+  own, a batch at once; lists in decal mode, and those they lie on, as they are. The pack's block gets 9-19 KB more (and
+  its graph nodes, a second skeleton, 13-24 KB). A character it doesn't fit with has none (the Spongebob mod's THE
+  QUICKSTER, 349 KB without; made fitting with their textures smaller still, Spongebob's face was a blur up close),
+  nor one that would keep more than 80% of its triangles (Patrick, Plankton). In the 3-console fps test (`N64_AUTOPLAY_CHARACTER=5`, a pack appended), each Spongebob in
+  view cost the RSP 10-12.5 ms a frame more than a Mario, Susie 4-5.5, WaPeach 2-4.5; Spongebobs took BOB, JRB and
+  CCM to 22-26 fps in Ares, whose RDP takes no time. With far models: Spongebob 0.6-7, Susie about a Mario's (-0.8
+  to 2.3), WaPeach 1-3; Spongebobs' BOB and CCM 29.9 fps, JRB 27.3-29.6. A switch's other cases (a blink, a look
+  aside, the metal cap) are the near model's from afar too.
   coopdx's player color commands, which set the primitive or environment color but its alpha
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
@@ -607,7 +625,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   changes rely on some. Where they're in its engine, `TARGET_N64` blocks: the near plane (vanilla's,
   for the depth precision decals need), the light count where models copy lights (`n64/port.h`). Where
   they're in models, the build rewrites them (`n64/tools/rdp_models.py`): one-cycle combines reading a
-  second texture, 64x64 textures loaded whole (twice TMEM), Toad's 63-vertex loads. coopdx also changed the
+  second texture, 64x64 textures loaded whole (twice TMEM), Toad's 63-vertex loads (past the microcode's vertex
+  buffer, F3DEX3's 56). coopdx also changed the
   render state of 144 of vanilla's display lists in 83 models (most a decal combine made a modulating one,
   which its renderer lights and fogs itself): on the RSP a fogged one's shade alpha is the fog, 0 up close,
   so BOB's Chain Chomp gate drew nothing, and lit ones come out shaded. The build uses vanilla's display

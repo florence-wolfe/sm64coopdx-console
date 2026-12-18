@@ -61,6 +61,8 @@ struct N64CharacterAsset {
                          Mario's */
     u32 colorSites;   /* its player colors' table (n64/tools/dynos_to_c.py's n64_color_sites), or 0 */
     u8 hasPalette;
+    u16 nodes;        /* its graph nodes' bytes, in 16s (characters.py's graph_nodes): the room they take after its
+                         data; 0 in a pack made before rows had it, which is given a quarter of its data */
     u32 palette[8];   /* a pack character's palette (its first), each part's RGB */
     const u8 *icon;   /* a pack character's life icon (16x16 RGBA16), or NULL for its base's (in a pack: its place
                          in the pack, or 0) */

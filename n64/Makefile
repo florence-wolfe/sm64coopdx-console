@@ -352,7 +352,7 @@ RDP_GROUP_O_FILES := $(RDP_GROUPS:%=$(BUILD_DIR)/actors/%.o)
 $(BUILD_DIR)/n64gen/actors/%/model.inc.c: actors/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py \
                                           $(N64)/vanilla_dls.txt
 	$(V)mkdir -p $(dir $@)
-	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
+	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@ $(CHAR_VERTEX_BUFFER)
 $(RDP_GROUPS:%=$(BUILD_DIR)/n64gen/actors/%.c): $(BUILD_DIR)/n64gen/actors/%.c: actors/%.c
 	$(V)cp $< $@
 # coopdx's metal textures halved along their long side, to fit TMEM twice (rdp_models.py).
@@ -407,7 +407,7 @@ $(CHAR_PACK:%=$(CHAR_DIR)/%/model.inc.c): $(CHAR_DIR)/%/model.inc.c: $(N64_CHARA
 	$(call print,Converting:,$(N64_CHARACTER_PACK)/actors/$*_*geo.bin,$@)
 	$(V)$(CHARACTERS_PY) convert $(N64_CHARACTERS) $(N64_CHARACTER_PACK) $* $(CHAR_DIR) $(CHAR_VERTEX_BUFFER)
 $(CHAR_DIR)/%/model.rdp.inc.c: $(CHAR_DIR)/%/model.inc.c $(TOOLS_DIR)/rdp_models.py $(TOOLS_DIR)/vanilla_dls.py
-	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@
+	$(V)$(PYTHON) -B $(TOOLS_DIR)/rdp_models.py $< $@ $(CHAR_VERTEX_BUFFER)
 # Its voices: the pack's clips, which n64/tools/characters.py voices decodes into DIR/voices/*.aiff on the
 # computer (with ffmpeg, which the container hasn't), each given a codebook and encoded as the game's samples are
 # (tabledesign, vadpcm_enc), and each character's made a bank of the sound engine's in its block.
