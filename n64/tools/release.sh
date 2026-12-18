@@ -44,7 +44,9 @@ Characters from Character Select mods, such as [[CS] Extra Characters PLUS](http
 
 Characters are drawn simpler from a short way off, as Mario is, which is where they are most of the time: the app gives each a far model with fewer triangles (the heaviest, such as the Spongebob mod's, about a third), so heavy characters cost the frame much less. The packs list shows what each pack's heaviest character costs the console.
 
-New: the player menu shows the whole name of the character and of the palette preset under their boxes, and in Mario cam the camera icon is a pack character's own head. Fixed: characters whose heads were missing (the Triple Baka Pack's, whose mod hides its wings with the cap's switch), and far models keep their shapes (Brian Griffin's head no longer goes flat as the camera moves).
+The player menu shows the whole name of the character and of the palette preset under their boxes, and in Mario cam the camera icon is a pack character's own head.
+
+New: characters whose eyes are one texture drawn in two palettes are made too (the Triple Baka Pack's Luigi Teto, Shadow Teto, Silver Neru and Wario Neru). Fixed: far models keep small details such as eyes (Hatsune Miku's eyes no longer go blank from a short way off). This release's ROM is v0.0.8's game: a console with v0.0.8 needs only the new app.
 EOF
 )
 if gh release view "$version" --repo "$repo" > /dev/null 2>&1; then
