@@ -498,7 +498,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   character's (`forceChar`: sounds, animations) but for its name and models (ids from 5000,
   `N64_PACK_MODEL_ID`; a cap it hasn't is Mario's). Each character's palette is a preset (coopdx's five, then each
   pack character's first, or its base's colors under its name), and
-  a preset's colors follow the character a player picks; colors the player made stay (`n64/src/djui_panels.c`).
+  a preset's colors follow the character a player picks; colors the player made stay (`n64/src/djui_panels.c`). The
+  player panel's character and preset boxes show their choice's place in the list, its whole name under each (a box
+  has room for a name's start only), and the camera HUD's Mario-cam head is a pack character's life icon, as
+  Character Select shows it (`src/game/hud.c`).
   The characters come in packs (`n64/src/characters.h`): a header, a row for each character, the names of the
   game's functions its blocks use, the life icons, the blocks and the voices' ADPCM, every place an offset in the
   pack. The game reads them from the ROM's addresses as it starts (`n64_characters_init`): its own, coopdx's four,
@@ -559,10 +562,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   The app gives each character a far model besides (`netplay/app/src/convert/model/far.rs`, meshoptimizer's
   simplifier, the `meshopt` crate), as Mario has his medium poly body: from 600 units from the camera, where a
   player's own character was in 96% of the fps test's frames and the others in 93% (a scratch build's count of
-  Mario's level of detail, three consoles in Ares), its body's lists under each switch's first case drawn with about
-  a third of their triangles (each of a list's runs a material, a vertex's copies in a file's array joined, the error
-  2% of its biggest part's size, the triangles that read a parent's vertices kept), loaded from arrays of their
-  own, a batch at once; lists in decal mode, and those they lie on, as they are. The pack's block gets 9-19 KB more (and
+  Mario's level of detail, three consoles in Ares), its body's lists under each switch's first case drawn with fewer
+  triangles, the heaviest's about a third (each of a list's runs a material, a vertex's copies in a file's array
+  joined, the error 8 of its units, about a pixel there, as 2% of its biggest part's size had made Brian's head a
+  box with no ears, the triangles that read a parent's vertices kept), loaded from arrays of their own, a batch at
+  once; lists in decal mode, and those they lie on, as they are. The pack's block gets 9-19 KB more (and
   its graph nodes, a second skeleton, 13-24 KB). A character it doesn't fit with has none (the Spongebob mod's THE
   QUICKSTER, 349 KB without; made fitting with their textures smaller still, Spongebob's face was a blur up close),
   nor one that would keep more than 80% of its triangles (Patrick, Plankton). In the 3-console fps test (`N64_AUTOPLAY_CHARACTER=5`, a pack appended), each Spongebob in
@@ -573,8 +577,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   coopdx's player color commands, which set the primitive or environment color but its alpha
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
-  so the vanish cap fades every part (`src/game/mario_misc.c`). Their Lua geo functions are a switch's case 0
-  until the game has them in C (a name it hasn't is `lua_geo`, `n64/src/characters.c`); their movesets aren't in.
+  so the vanish cap fades every part (`src/game/mario_misc.c`). coopdx's switch functions set a case only on a
+  switch: a mod calling one from a GEO_ASM (the Triple Baka Pack's, `geo_switch_mario_cap_on_off` for its wings)
+  wrote past the smaller node, on the console into the next node's flags, its head not drawn. Their Lua geo
+  functions are a switch's case 0 until the game has them in C (a name it hasn't is `lua_geo`,
+  `n64/src/characters.c`); their movesets aren't in.
   Voices: vanilla's sound player, the console's (its sound data is vanilla's), has no channel for coopdx's
   characters' voice banks, so coopdx's other four had none on the console; they and a pack's characters now have
   theirs, each character's a bank of the sound engine's in its block (`voice.inc.c`: an instrument for each sound

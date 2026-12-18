@@ -27,7 +27,7 @@ player list shows), a peer gone, and the character packs the app put in the cart
 game to read (`app/src/packs.rs`; the console answers with what it has): in the window those a host
 ticks, of the pack files in the folder Settings names and the characters of the Character Select mods in it
 (folders or zips), which the app makes packs of into the folder's `converted/`, each character with a far model too (its
-body with about a third of the triangles, drawn from 600 units from the camera, `app/src/convert/model/far.rs`), removed with the mod (`app/src/convert/`,
+body with fewer triangles (the heaviest's about a third), drawn from 600 units from the camera, `app/src/convert/model/far.rs`), removed with the mod (`app/src/convert/`,
 `app/src/library.rs`; `sm64coopdx-console-online convert MOD OUTDIR` for one mod); on the command line each
 `--pack PATH`. A guest's are the host's: its app asks the host's for them as it connects, its player says yes
 to the list (unless it has them all), and it gets those it hasn't, keeps them in its packs folder's `received/`

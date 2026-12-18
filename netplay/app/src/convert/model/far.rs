@@ -17,8 +17,10 @@ const NEAR_FROM: i16 = -2048;
 const FAR_TO: i16 = 32767;
 /// How many of a list's triangles the simplifier aims for (Mario's medium poly body has 27% of his).
 const KEEP: f32 = 0.3;
-/// How far it may move the surface, of the biggest of the body's parts.
-const ERROR: f32 = 0.02;
+/// How far it may move the surface, in the model's units: about a pixel from FAR units away (the console's 240
+/// lines over its 45-degree view: 2.1 units there), a body drawn at a quarter of its units (its geo's scale, as
+/// Mario's). Twice that (2% of the model's biggest part) made Brian's head a box with no ears.
+const ERROR: f32 = 8.0;
 /// A list with fewer triangles than this keeps them.
 const FEWEST: usize = 8;
 /// A far model that would keep more of the triangles is none: its memory for little (one whose lists are mostly in
@@ -152,18 +154,10 @@ impl Converter {
                 return Err(format!("{name} has a far copy's name already"));
             }
         }
-        // the error allowed, in the model's units: of the biggest part (each part's vertices are its bone's)
-        let (mut low, mut high) = ([i64::MAX; 3], [i64::MIN; 3]);
-        for v in self.vertices.values().flatten() {
-            for k in 0..3 {
-                (low[k], high[k]) = (low[k].min(v.pos[k]), high[k].max(v.pos[k]));
-            }
-        }
-        let size = (0..3).map(|k| ((high[k] - low[k]).max(0) as f32).powi(2)).sum::<f32>().sqrt();
         let (mut near, mut far) = (0, 0);
         let mut made = vec![];
         for name in self.cmds.keys().filter(|n| copied.contains(*n)) {
-            let (cmds, array, n, f) = self.far_list(name, &copied, ERROR * size)?;
+            let (cmds, array, n, f) = self.far_list(name, &copied)?;
             (near, far) = (near + n, far + f);
             made.push((name.clone(), cmds, array));
         }
@@ -242,7 +236,7 @@ impl Converter {
     /// buffer holds; those that read slots a parent's list left (pinned) as they are, and the vertices they read
     /// where they are; its last vertices loaded again at its end, where a child's list reads them (keep); and its
     /// calls to lists with a far copy calling the copy.
-    fn far_list(&self, name: &str, copied: &HashSet<String>, error: f32) -> Result<(Vec<Cmd>, Vec<Vertex>, usize, usize), String> {
+    fn far_list(&self, name: &str, copied: &HashSet<String>) -> Result<(Vec<Cmd>, Vec<Vertex>, usize, usize), String> {
         let cmds = &self.cmds[name];
         let pinned = &self.inherited[name];
         let base = pinned.iter().max().map_or(0, |m| m + 1);
@@ -319,7 +313,7 @@ impl Converter {
                 ATTRIBUTES * 4,
                 &locks,
                 target,
-                error,
+                ERROR,
                 meshopt::SimplifyOptions::ErrorAbsolute,
                 None,
             )
@@ -490,7 +484,7 @@ mod tests {
         c.inherited.insert("list".into(), BTreeSet::from([0, 1]));
         c.keep.insert("list".into(), 3);
 
-        let (out, array, near, far) = c.far_list("list", &HashSet::new(), 10.0).unwrap();
+        let (out, array, near, far) = c.far_list("list", &HashSet::new()).unwrap();
         assert_eq!(near, 73);
         assert!(far < 30, "{far} triangles");
         c.vertices.insert(far_name("list_vtx"), array);

@@ -163,7 +163,8 @@ Gfx *geo_switch_anim_state(s32 callContext, struct GraphNode *node) {
     struct Object *obj;
     struct GraphNodeSwitchCase *switchCase;
 
-    if (callContext == GEO_CONTEXT_RENDER) {
+    // a switch's only: a mod may call this from a GEO_ASM, a smaller node (on the console, the next node's flags)
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
         obj = (struct Object *) gCurGraphNodeObject; // TODO: change global type to Object pointer
 
         // move to a local var because GraphNodes are passed in all geo functions.

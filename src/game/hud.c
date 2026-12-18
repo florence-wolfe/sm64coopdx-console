@@ -24,6 +24,9 @@
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 #include "data/dynos_mgr_builtin_externs.h"
+#ifdef TARGET_N64
+#include "n64/src/characters.h"
+#endif
 
 extern bool gDjuiInMainMenu;
 u8 gOverrideHideHud;
@@ -568,6 +571,15 @@ void render_hud_camera_status(void) {
 
     switch (sCameraHUD.status & CAM_STATUS_MODE_GROUP) {
         case CAM_STATUS_MARIO:
+#ifdef TARGET_N64
+            /* a pack character's own life icon (16x16 RGBA16, as the glyphs are), as Character Select shows it: the
+             * camera head it has is its base's */
+            if (gMarioStates[0].character && n64_character_asset(gMarioStates[0].character->type)
+                && n64_character_asset(gMarioStates[0].character->type)->icon) {
+                render_hud_tex_lut(x + 16, y, (u8 *) n64_character_asset(gMarioStates[0].character->type)->icon);
+                break;
+            }
+#endif
             render_hud_tex_lut(x + 16, y, (*cameraLUT)[(gMarioStates[0].character) ? gMarioStates[0].character->cameraHudHead : GLYPH_CAM_MARIO_HEAD]);
             break;
         case CAM_STATUS_LAKITU:

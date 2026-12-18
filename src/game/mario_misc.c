@@ -445,7 +445,8 @@ Gfx* geo_switch_mario_stand_run(s32 callContext, struct GraphNode* node, UNUSED 
     struct GraphNodeSwitchCase* switchCase = (struct GraphNodeSwitchCase*) node;
     struct MarioBodyState* bodyState = geo_get_body_state();
 
-    if (callContext == GEO_CONTEXT_RENDER) {
+    // a switch's only: a mod may call this from a GEO_ASM, a smaller node (on the console, the next node's flags)
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
         // assign result. 0 if moving, 1 if stationary.
         switchCase->selectedCase = ((bodyState->action & ACT_FLAG_STATIONARY) == 0);
     }
@@ -460,7 +461,8 @@ Gfx* geo_switch_mario_eyes(s32 callContext, struct GraphNode* node, UNUSED Mat4*
     struct MarioBodyState* bodyState = geo_get_body_state();
     s16 blinkFrame;
 
-    if (callContext == GEO_CONTEXT_RENDER) {
+    // a switch's only (geo_switch_mario_stand_run)
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
         if (bodyState->eyeState == 0) {
             blinkFrame = ((switchCase->parameter * 32 + (gAreaUpdateCounter + geo_get_processing_object_index() * 32)) >> 1) & 0x1F;
             if (blinkFrame < 7) {
@@ -568,7 +570,8 @@ Gfx* geo_switch_mario_hand(s32 callContext, struct GraphNode* node, UNUSED Mat4*
     struct GraphNodeSwitchCase* switchCase = (struct GraphNodeSwitchCase*) node;
     struct MarioBodyState* bodyState = geo_get_body_state();
 
-    if (callContext == GEO_CONTEXT_RENDER) {
+    // a switch's only (geo_switch_mario_stand_run)
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
         if (bodyState->handState == MARIO_HAND_FISTS) {
             // switch between fists (0) and open (1)
             switchCase->selectedCase = ((bodyState->action & ACT_FLAG_SWIMMING_OR_FLYING) != 0);
@@ -627,7 +630,8 @@ Gfx* geo_switch_mario_cap_effect(s32 callContext, struct GraphNode* node, UNUSED
     struct GraphNodeSwitchCase* switchCase = (struct GraphNodeSwitchCase*) node;
     struct MarioBodyState* bodyState = geo_get_body_state();
 
-    if (callContext == GEO_CONTEXT_RENDER) {
+    // a switch's only (geo_switch_mario_stand_run)
+    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
         switchCase->selectedCase = bodyState->modelState >> 8;
     }
     return NULL;
@@ -645,7 +649,8 @@ Gfx* geo_switch_mario_cap_on_off(s32 callContext, struct GraphNode* node, UNUSED
 
     if (callContext == GEO_CONTEXT_RENDER) {
         if (switchCase == NULL || bodyState == NULL) { return NULL; }
-        switchCase->selectedCase = bodyState->capState & 1;
+        // a switch's only (geo_switch_mario_stand_run): a mod may call this from a GEO_ASM for its wings alone
+        if (node->type == GRAPH_NODE_TYPE_SWITCH_CASE) { switchCase->selectedCase = bodyState->capState & 1; }
         while (next && (next != node)) {
             if (next->type == GRAPH_NODE_TYPE_TRANSLATION_ROTATION) {
                 if (bodyState->capState & 2) {

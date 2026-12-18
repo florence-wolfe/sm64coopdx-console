@@ -171,10 +171,28 @@ static unsigned int sCurrentPlayerPart = PANTS;
 static unsigned int sSliderChannels[3] = { 0 };
 
 static struct DjuiSelectionbox *sPalettePresetSelection = NULL;
+/* The character's and the preset's whole names, under their boxes, which show their places in the list (a box has
+ * room for a name's start only). */
+static struct DjuiText *sCharacterName = NULL;
+static struct DjuiText *sPresetName = NULL;
 static struct DjuiSlider *sSliderR = NULL;
 static struct DjuiSlider *sSliderG = NULL;
 static struct DjuiSlider *sSliderB = NULL;
 static struct DjuiRect *sColorRect = NULL;
+
+static struct DjuiText *djui_panel_player_name_create(struct DjuiBase *body) {
+    struct DjuiText *text = djui_text_create(body, "");
+    djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+    djui_base_set_size(&text->base, 1.0f, 32);
+    djui_base_set_color(&text->base, 220, 220, 220, 255);
+    djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    return text;
+}
+
+static void djui_panel_player_update_preset_name(void) {
+    if (!sPresetName) { return; }
+    djui_text_set_text(sPresetName, sPalettePresetIndex == 0 ? DLANG(PALETTE, CUSTOM) : gCharacters[sPalettePresetIndex - 1].name);
+}
 
 struct DjuiText *gDjuiPaletteToggle = NULL; /* src/game/camera.c's palette editor shows it while Z toggles the cap */
 
@@ -234,6 +252,7 @@ static void djui_panel_player_edit_palette_destroy(struct DjuiBase *caller) {
     if (sPalettePresetSelection) {
         sPalettePresetIndex = djui_panel_player_palette_index();
         djui_selectionbox_update_value(&sPalettePresetSelection->base);
+        djui_panel_player_update_preset_name();
     }
     (*sSavedDestroy)(caller);
 }
@@ -300,6 +319,7 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
     djui_panel_player_update_palette_display();
 
     if (configPlayerModel >= CT_MAX) { configPlayerModel = CT_MARIO; }
+    if (sCharacterName) { djui_text_set_text(sCharacterName, gCharacters[configPlayerModel].name); }
     if (gNetworkPlayers[0].overrideModelIndex == gNetworkPlayers[0].modelIndex) { gNetworkPlayers[0].overrideModelIndex = configPlayerModel; }
     /* a preset's colors follow the character, to its own; colors the player made stay */
     if (djui_panel_player_palette_index() != 0) {
@@ -308,6 +328,7 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
         if (sPalettePresetSelection) {
             sPalettePresetIndex = djui_panel_player_palette_index();
             djui_selectionbox_update_value(&sPalettePresetSelection->base);
+            djui_panel_player_update_preset_name();
         }
     }
 
@@ -320,6 +341,7 @@ static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
 }
 
 static void djui_panel_player_update_preset_palette(UNUSED struct DjuiBase *caller) {
+    djui_panel_player_update_preset_name();
     if (sPalettePresetIndex < 1) { return; }
     configPlayerPalette = preset_palette(sPalettePresetIndex - 1);
     djui_panel_player_update_palette_display();
@@ -331,6 +353,7 @@ static void djui_panel_player_destroy(UNUSED struct DjuiBase *caller) {
     void n64_settings_save(void); /* n64/src/settings.c: the character and colors, if they changed */
     gDjuiInPlayerMenu = false;
     sPalettePresetSelection = NULL;
+    sCharacterName = sPresetName = NULL;
     n64_settings_save();
 }
 
@@ -340,19 +363,29 @@ void djui_panel_player_create(struct DjuiBase *caller) {
 
     struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(PLAYER, PLAYER_TITLE), true);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
+    /* half the rows' usual space between them, for the names': the body has 384 units under the header (the
+     * screen's 480 at DJUI's 0.5), its rows 8 + 4 * (8 + 32) + 3 * (8 + 64), the cap's two lines last */
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 8);
 
-    /* the presets' names, the player's own colors' then each character's, which are the characters' choices too
-     * (the boxes copy them); from the heap, as their number is the game's to find and $fp isn't the stack's
-     * (gDisplayListHead's, so no array of a length found here) */
-    char **names = malloc((PRESET_COUNT + 1) * sizeof(*names));
-    names[0] = DLANG(PALETTE, CUSTOM);
-    for (u32 i = 0; i < PRESET_COUNT; i++) { names[i + 1] = gCharacters[i].name; }
-    djui_selectionbox_create(body, DLANG(PLAYER, MODEL), names + 1, CT_MAX, &configPlayerModel, djui_panel_player_value_changed);
+    /* the boxes' choices, each its place in its list (the boxes copy them): the characters', then the presets' (the
+     * player's own colors, then each character's); from the heap, as their number is the game's to find and $fp
+     * isn't the stack's (gDisplayListHead's, so no array of a length found here) */
+    char **places = malloc((PRESET_COUNT + 1) * sizeof(*places));
+    char (*texts)[8] = malloc((PRESET_COUNT + 1) * sizeof(*texts));
+    for (u32 i = 0; i < PRESET_COUNT + 1; i++) { places[i] = texts[i]; }
+    for (u32 i = 0; i < CT_MAX; i++) { sprintf(texts[i], "%u/%u", i + 1, (u32) CT_MAX); }
+    djui_selectionbox_create(body, DLANG(PLAYER, MODEL), places, CT_MAX, &configPlayerModel, djui_panel_player_value_changed);
+    sCharacterName = djui_panel_player_name_create(body);
+    djui_text_set_text(sCharacterName, gCharacters[configPlayerModel < CT_MAX ? configPlayerModel : CT_MARIO].name);
 
+    for (u32 i = 0; i < PRESET_COUNT + 1; i++) { sprintf(texts[i], "%u/%u", i + 1, (u32) PRESET_COUNT + 1); }
     sPalettePresetIndex = djui_panel_player_palette_index();
-    sPalettePresetSelection = djui_selectionbox_create(body, DLANG(PLAYER, PALETTE_PRESET), names, PRESET_COUNT + 1,
+    sPalettePresetSelection = djui_selectionbox_create(body, DLANG(PLAYER, PALETTE_PRESET), places, PRESET_COUNT + 1,
                                                        &sPalettePresetIndex, djui_panel_player_update_preset_palette);
-    free(names);
+    sPresetName = djui_panel_player_name_create(body);
+    djui_panel_player_update_preset_name();
+    free(places);
+    free(texts);
 
     djui_button_create(body, DLANG(PLAYER, EDIT_PALETTE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_edit_palette_create);
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
