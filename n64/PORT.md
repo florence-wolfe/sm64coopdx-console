@@ -555,7 +555,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (lewton's of the Ogg, a sample's last bit from ffmpeg's). Where those tools would stop, it goes on: a texture
   DynOS has empty (its PNG wasn't there) drawn grey, a bigger square life icon made 16x16, each costume a character
   of its own, a texture loaded as a rectangle that still doesn't fit TMEM halved until it does (its loads, tiles'
-  lines, masks, shifts and sizes with it, as a block's are); and a character whose block doesn't fit the pool is
+  lines, masks, shifts and sizes with it, as a block's are), a CI texture read through two palettes a copy for each
+  (on PC a mod's texture is drawn in its PNG's colors whatever palette is loaded: the Triple Baka Pack's Luigi Teto,
+  Shadow Teto, Silver Neru and Wario Neru); and a character whose block doesn't fit the pool is
   made again with every texture at most 4 KB, then 2 KB and so on to 256 bytes, or, still too big (its vertices
   and display lists alone), not made, struck out in the window's list. The Spongebob mod's 10 characters: 9 made,
   each drawn in the `characters` test.
@@ -565,8 +567,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Mario's level of detail, three consoles in Ares), its body's lists under each switch's first case drawn with fewer
   triangles, the heaviest's about a third (each of a list's runs a material, a vertex's copies in a file's array
   joined, the error 8 of its units, about a pixel there, as 2% of its biggest part's size had made Brian's head a
-  box with no ears, the triangles that read a parent's vertices kept), loaded from arrays of their own, a batch at
-  once; lists in decal mode, and those they lie on, as they are. The pack's block gets 9-19 KB more (and
+  box with no ears, the triangles that read a parent's vertices kept, a list of fewer than 32 kept whole, as merging
+  an eye patch's few vertices smeared its texture), loaded from arrays of their own, a batch at once; lists in
+  decal mode, and those they lie on, as they are. The pack's block gets 9-19 KB more (and
   its graph nodes, a second skeleton, 13-24 KB). A character it doesn't fit with has none (the Spongebob mod's THE
   QUICKSTER, 349 KB without; made fitting with their textures smaller still, Spongebob's face was a blur up close),
   nor one that would keep more than 80% of its triangles (Patrick, Plankton). In the 3-console fps test (`N64_AUTOPLAY_CHARACTER=5`, a pack appended), each Spongebob in

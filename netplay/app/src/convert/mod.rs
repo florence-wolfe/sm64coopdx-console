@@ -54,7 +54,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app or for another game (pack.rs's abi) are made again.
-const REVISION: u32 = 5;
+const REVISION: u32 = 6;
 
 /// What made a pack: the app's version, the converter's revision and the game it's for.
 pub fn identity() -> String {

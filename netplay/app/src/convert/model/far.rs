@@ -21,8 +21,10 @@ const KEEP: f32 = 0.3;
 /// lines over its 45-degree view: 2.1 units there), a body drawn at a quarter of its units (its geo's scale, as
 /// Mario's). Twice that (2% of the model's biggest part) made Brian's head a box with no ears.
 const ERROR: f32 = 8.0;
-/// A list with fewer triangles than this keeps them.
-const FEWEST: usize = 8;
+/// A list with fewer triangles than this keeps them: a detail (eyes, a mouth, a logo), its texture mapped tightly on
+/// a few vertices, which merged smeared it (Hatsune Miku's eyes went a white box), for a few points more of the
+/// triangles kept.
+const FEWEST: usize = 32;
 /// A far model that would keep more of the triangles is none: its memory for little (one whose lists are mostly in
 /// decal mode).
 const WORTH: f32 = 0.8;

@@ -773,6 +773,15 @@ impl Converter {
             tex = format!("{src}_as_{fmt}{}", BITS[tile.siz as usize]);
             self.issue("textures read in two formats (a copy for each)", tex.clone());
         }
+        // a CI texture read through another palette than before: a copy for each (on PC a mod's texture is drawn in
+        // its PNG's colors whatever palette is loaded, DynOS uploading its own, data/dynos_mgr_tex.cpp)
+        if tile.fmt == 2
+            && let Some((pal, _)) = tlut
+            && self.textures.get(&tex).is_some_and(|t| t.palettes.iter().any(|(p, _)| p != pal))
+        {
+            tex = format!("{tex}_with_{pal}");
+            self.issue("textures read through two palettes (a copy for each)", tex.clone());
+        }
         if let Cmd::Timg { tex: t, .. } = &mut self.cmds[li][image] {
             *t = Some(tex.clone());
         }
