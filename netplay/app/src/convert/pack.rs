@@ -12,6 +12,8 @@ const TOOL: &str = include_str!("../../../../n64/tools/characters.py");
 const MAGIC: &[u8; 8] = b"N64CPACK";
 const HEADER: usize = 32;
 const ROW: usize = 136;
+/// A level's row (struct N64LevelAsset), after the characters'.
+const LEVEL_ROW: usize = 52;
 const CHECKSUM: usize = 24;
 /// F3DEX3's vertex buffer, what the packs' display lists are for (the release's microcode).
 const VERTEX_BUFFER: u32 = 56;
@@ -121,7 +123,7 @@ pub fn abi() -> u32 {
     crate::packs::crc32(&[text.as_bytes()])
 }
 
-pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
+pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<Vec<u8>, String> {
     let exports = tool_list("EXPORTS");
     let mut blob = vec![];
     let mut rows: Vec<Vec<u8>> = vec![];
@@ -202,9 +204,46 @@ pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
         voice_at.push(at);
     }
     blob.resize(blob.len().next_multiple_of(16), 0);
+    // each level's block, as a character's, and its row: its name, its block's place, sizes and tables, its script
+    let mut level_rows: Vec<Vec<u8>> = vec![];
+    for l in levels {
+        let name = l.name.as_bytes();
+        if name.len() > 31 {
+            return Err(format!("{}: a name longer than a row's 31 bytes", l.name));
+        }
+        let b = &l.block;
+        let offset = blob.len();
+        blob.extend(&b.data);
+        for r in &b.relocs {
+            blob.extend(r.to_be_bytes());
+        }
+        for (off, symbol) in &b.imports {
+            if !exports.contains(&symbol.as_str()) {
+                return Err(format!("{}: it uses {symbol}, which isn't the game's to give", l.name));
+            }
+            let index = imports.iter().position(|n| n == symbol).unwrap_or_else(|| {
+                imports.push(symbol.clone());
+                imports.len() - 1
+            });
+            blob.extend(off.to_be_bytes());
+            blob.extend((index as u16).to_be_bytes());
+            blob.extend([0, 0]);
+        }
+        blob.resize(blob.len().next_multiple_of(16), 0);
+        let mut row = vec![0; 32];
+        row[..name.len()].copy_from_slice(name);
+        row.extend((offset as u32).to_be_bytes()); // its place, past the head (below)
+        row.extend((b.data.len() as u32).to_be_bytes());
+        row.extend((b.relocs.len() as u16).to_be_bytes());
+        row.extend((b.imports.len() as u16).to_be_bytes());
+        row.extend([0; 4]); // its first import (the game's), and padding
+        row.extend(l.script.to_be_bytes());
+        debug_assert_eq!(row.len(), LEVEL_ROW);
+        level_rows.push(row);
+    }
     // the places, now that the head's size is known
     let names: Vec<u8> = imports.iter().flat_map(|n| n.bytes().chain([0])).collect();
-    let icons_at = HEADER + ROW * rows.len() + names.len();
+    let icons_at = HEADER + ROW * rows.len() + LEVEL_ROW * level_rows.len() + names.len();
     let head = (icons_at + 512 * icons.len()).next_multiple_of(16);
     let abi = abi();
     let mut body = vec![];
@@ -214,13 +253,19 @@ pub fn pack(characters: &[Converted]) -> Result<Vec<u8>, String> {
     body.extend((head as u32).to_be_bytes());
     body.extend((rows.len() as u16).to_be_bytes());
     body.extend((imports.len() as u16).to_be_bytes());
-    body.extend([0; 8]); // its checksum (below) and padding
+    body.extend([0; 4]); // its checksum (below)
+    body.extend((level_rows.len() as u32).to_be_bytes());
     for (i, mut row) in rows.into_iter().enumerate() {
         let word = |row: &mut Vec<u8>, at: usize, v: u32| row[at..at + 4].copy_from_slice(&v.to_be_bytes());
         let offset = u32::from_be_bytes(row[36..40].try_into().unwrap());
         word(&mut row, 36, offset + head as u32);
         word(&mut row, 116, fixups[i].map_or(0, |k| (icons_at + 512 * k) as u32));
         word(&mut row, 124, (head + voice_at[i]) as u32);
+        body.extend(row);
+    }
+    for mut row in level_rows {
+        let offset = u32::from_be_bytes(row[32..36].try_into().unwrap());
+        row[32..36].copy_from_slice(&(offset + head as u32).to_be_bytes());
         body.extend(row);
     }
     body.extend(names);

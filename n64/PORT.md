@@ -606,6 +606,29 @@ near a player would need coopdx's network spawning, so their ids agree between c
   note plays one of its samples. Each CharacterSound is a sound id, the three the game plays as one of the next few
   (yah-wah-hoo, panting, yahoo-waha-yippee) as many, each a clip of the voice's in turn; those a pack character
   hasn't are its base's.
+- **Levels from packs** (`n64/src/levels.c`, the app's `netplay/app/src/convert/level.rs`; a first step towards a
+  mod's game modes from the app, December 2026): a mod's level (its `levels/NAME.lvl`, DynOS's) made a block in a
+  pack, `sm64coopdx-console-online convert-level LEVEL.lvl OUT.pack` (then `characters.py append` or `deliver`).
+  Its display lists, textures and geo layouts are converted as a character's (with the area's screen, camera and
+  background geo commands; fast64's `G_CULLDL` left out, each mesh drawn), its collision, macro objects, objects'
+  paths and moving textures are the game's 16-bit words, and its level scripts are each command's words packed as
+  the console's macros pack them (a PC packs a command's fields in another order), pointers into the block made
+  relocations and the game's own (`bhvMario`, the camera's geo functions, `lvl_init_or_update`) imports from
+  `gN64Exports`; DynOS's segment loads, which have no addresses (a PC has every segment), become no-ops of the same
+  length, so what points into a script still points to the same command. An object placed by Lua names
+  (`E_MODEL_*`, `id_bhv*`) gets coopdx's numbers for them in the app, which the console's interpreter takes as they
+  are (`src/engine/level_script.c`); one of the mod's own (a name coopdx hasn't) is left out, a no-op too. A pack's
+  header's last word counts its levels, whose rows follow its characters' (a pack made before has none); the game
+  numbers them from coopdx's `CUSTOM_LEVEL_NUM_START` (50) on, in the order found, and the level table's last test
+  (`levels/scripts.c`) sends a warp to one there: its block is read into the level region (REGION_07, a vanilla
+  level's data's) and linked as a character's (`n64_block_load`), and its script run. A level with no object at a
+  warp node has Mario at its `MARIO_POS` (`src/game/level_update.c`), as DynOS does. Flood Expanded's 11: Competition
+  (33 KB) in Ares (`N64_AUTOPLAY_LEVELS=50 N64_AUTOPLAY_DO=level`): loaded in 7 ms, Mario dropped onto its floor and
+  standing, its 347 surfaces, 30 fps (logic 1.2 ms, RSP 6.5). Of the others, CO (465 KB), CTT, FCS, MC, UP and
+  Casino convert; AP, CS, Voting and Wansion set fog or a `G_MOVEWORD` the converter doesn't write yet. Not yet:
+  `G_PACKED_NORMALS_EXT` (dropped, so lit meshes' vertex colors are read as normals), the vanilla segments a level's
+  objects need (only the permanent ones are loaded), skyboxes, a level's music and name, entering one but by
+  autoplay, CO's collision (about 1 MB of surfaces).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

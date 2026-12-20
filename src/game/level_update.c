@@ -47,6 +47,9 @@
 // used for getting gMainMenuSounds
 #include "pc/djui/djui_panel_menu_options.h"
 #include "pc/lua/smlua_hooks.h"
+#ifdef TARGET_N64
+#include "pc/lua/utils/smlua_level_utils.h"
+#endif
 #include "pc/mods/mods.h"
 #include "pc/nametags.h"
 
@@ -434,6 +437,19 @@ void init_mario_after_warp(void) {
     if (spawnNode == NULL || spawnNode->object == NULL) { spawnNode = area_get_warp_node(0xFA); }
     if (spawnNode == NULL || spawnNode->object == NULL) { spawnNode = area_get_warp_node(0x00); }
     if (spawnNode == NULL || spawnNode->object == NULL) { spawnNode = area_get_any_warp_node(); }
+#ifdef TARGET_N64
+    // a pack's level with no object at a warp node (n64/src/levels.c): Mario where its MARIO_POS puts him, as coopdx's
+    // DynOS does for a level with no warp object (data/dynos_level.cpp's DYNOS_LEVEL_MARIO_POS_WARP_ID)
+    static struct Object sMarioPos;
+    static struct ObjectWarpNode sMarioPosNode = { .object = &sMarioPos };
+    if ((spawnNode == NULL || spawnNode->object == NULL) && gCurrLevelNum >= CUSTOM_LEVEL_NUM_START) {
+        sMarioPos.oPosX = gMarioSpawnInfo->startPos[0];
+        sMarioPos.oPosY = gMarioSpawnInfo->startPos[1];
+        sMarioPos.oPosZ = gMarioSpawnInfo->startPos[2];
+        sMarioPos.oMoveAngleYaw = gMarioSpawnInfo->startAngle[1];
+        spawnNode = &sMarioPosNode;
+    }
+#endif
     if (spawnNode == NULL || spawnNode->object == NULL) { return; }
 
     u32 marioSpawnType = get_mario_spawn_type(spawnNode->object);

@@ -176,6 +176,9 @@ pub fn decode(w0: u32, w1: u32, ptr: Option<Ptr>) -> Result<Cmd, String> {
         }
         0xFD => Cmd::Timg { fmt: bits(w0, 21, 3), siz: bits(w0, 19, 2), width: bits(w0, 0, 12) + 1, ptr: ptr_(), raw: w1, tex: None },
         0x00 | 0xE0 => Cmd::Noop,
+        // G_CULLDL: skip the list if its first vertices' box is off the screen, which fast64 starts a level's meshes
+        // with; left out (dynos_to_c.py has none: no character has one), each mesh drawn
+        0x03 => Cmd::Dropped,
         op => return Err(format!("a command 0x{op:02X} ({w0:08X} {w1:08X})")),
     })
 }

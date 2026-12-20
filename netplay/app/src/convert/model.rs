@@ -138,8 +138,12 @@ pub struct Converter {
 pub(super) fn geo_length(words: &[(u32, Option<Ptr>)], i: usize) -> Result<usize, String> {
     let (op, b) = (words[i].0 & 255, (words[i].0 >> 8) & 255);
     Ok(match op {
-        0x01 | 0x03 | 0x04 | 0x05 | 0x0B | 0x0C | 0x17 | 0x20 => 1,
-        0x00 | 0x02 | 0x0D | 0x0E | 0x15 | 0x16 | 0x18 | 0x22 | 0x23 => 2,
+        0x01 | 0x03 | 0x04 | 0x05 | 0x09 | 0x0B | 0x0C | 0x17 | 0x20 => 1,
+        0x00 | 0x02 | 0x0D | 0x0E | 0x15 | 0x16 | 0x18 | 0x19 | 0x22 | 0x23 => 2,
+        // a level's area: its screen, its camera's frustum (and function) and its camera
+        0x08 => 3,
+        0x0A => 2 + usize::from(b != 0),
+        0x0F => 5,
         0x10 => {
             let kind = (b >> 4) & 7;
             (if kind == 0 { 4 } else if kind == 1 || kind == 2 { 2 } else { 1 }) + (b >> 7) as usize
@@ -1727,6 +1731,26 @@ impl Converter {
         })
     }
 
+    /// Whether name is one of the files' nodes resolve reads (a level's script also points to the game's own).
+    pub(super) fn knows(&self, name: &str) -> bool {
+        let name = self.alias.get(name).map(String::as_str).unwrap_or(name);
+        self.lights.contains_key(name)
+            || self.lights_t.contains_key(name)
+            || self.ambients_t.contains_key(name)
+            || self.vertices.contains_key(name)
+            || self.cmds.contains_key(name)
+            || self.geos.contains_key(name)
+            || self.texlists.contains_key(name)
+            || self.pngs.contains_key(&self.tex_name(name))
+            || self.palettes.contains(name)
+            || self.tops.values().any(|t| t == name)
+    }
+
+    /// A pointer of the files' as write's objects have it (once they're written).
+    pub(super) fn resolve_read(&mut self, p: Option<Ptr>) -> Result<Pointer, String> {
+        self.resolve(&Pointer::Read(p))
+    }
+
     fn site(&mut self, site: [i64; 6]) -> usize {
         let n = self.color_sites.len();
         *self.color_sites.entry(site).or_insert(n)
@@ -2059,6 +2083,38 @@ impl Converter {
                 0x0C => {
                     o.word(bbh(op, b, 0));
                     i += 1;
+                }
+                0x08 => {
+                    o.word(bbh(op, 0, half));
+                    o.word(hh(i + 1)?);
+                    o.word(hh(i + 2)?);
+                    i += 3;
+                }
+                0x09 => {
+                    o.word(bbh(op, 0, half));
+                    i += 1;
+                }
+                0x0A => {
+                    o.word(bbh(op, b, half));
+                    o.word(hh(i + 1)?);
+                    if b != 0 {
+                        ptr(self, &mut o, i + 2)?;
+                        i += 1;
+                    }
+                    i += 2;
+                }
+                0x0F => {
+                    o.word(bbh(op, 0, half));
+                    for k in 1..4 {
+                        o.word(hh(i + k)?);
+                    }
+                    ptr(self, &mut o, i + 4)?;
+                    i += 5;
+                }
+                0x19 => {
+                    o.word(bbh(op, 0, half));
+                    ptr(self, &mut o, i + 1)?;
+                    i += 2;
                 }
                 0x0D => {
                     o.word(bbh(op, 0, 0));

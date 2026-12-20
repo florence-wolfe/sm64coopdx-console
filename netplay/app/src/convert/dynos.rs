@@ -19,6 +19,13 @@ const T_GEO: u8 = 5;
 const T_ANIM: u8 = 8;
 const T_ANIM_TABLE: u8 = 9;
 const T_GFXDYN: u8 = 10;
+const T_COLLISION: u8 = 11;
+const T_LEVEL_SCRIPT: u8 = 12;
+const T_MACRO: u8 = 13;
+const T_TRAJECTORY: u8 = 14;
+const T_MOVTEX: u8 = 15;
+const T_MOVTEXQC: u8 = 16;
+const T_ROOMS: u8 = 17;
 const T_LIGHT_T: u8 = 18;
 const T_AMBIENT_T: u8 = 19;
 const T_TEXLIST: u8 = 20;
@@ -67,6 +74,16 @@ pub struct Model {
     pub dls: IndexMap<String, Vec<(u32, u32, Option<Ptr>)>>,
     pub geos: IndexMap<String, Vec<(u32, Option<Ptr>)>>,
     pub anims: u32,
+    // a level's (levels/*.lvl), which a character's file hasn't: its collision, its macro objects, its objects'
+    // paths and its moving textures as the game's 16-bit words, its level scripts' words as its geo layouts', its
+    // moving textures' lists (each an id and a pointer) and its rooms
+    pub collisions: IndexMap<String, Vec<i16>>,
+    pub level_scripts: IndexMap<String, Vec<(u32, Option<Ptr>)>>,
+    pub macros: IndexMap<String, Vec<i16>>,
+    pub trajectories: IndexMap<String, Vec<i16>>,
+    pub movtexs: IndexMap<String, Vec<i16>>,
+    pub movtexqcs: IndexMap<String, Vec<(i16, Option<Ptr>)>>,
+    pub rooms: IndexMap<String, Vec<u8>>,
 }
 
 struct Reader<'a> {
@@ -91,6 +108,12 @@ impl<'a> Reader<'a> {
 
     fn s32(&mut self) -> Result<i32, String> {
         Ok(self.u32()? as i32)
+    }
+
+    /// A count, then that many 16-bit words.
+    fn halves(&mut self) -> Result<Vec<i16>, String> {
+        let n = self.u32()? as usize;
+        Ok(self.take(n.checked_mul(2).ok_or("a count too big")?)?.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
     }
 
     /// A name: its length, then its bytes, each a character (Latin-1).
@@ -231,6 +254,43 @@ impl Model {
                     r.string()?;
                     r.u32()?;
                     r.u8()?;
+                }
+                T_COLLISION | T_MACRO | T_TRAJECTORY | T_MOVTEX => {
+                    let name = r.string()?;
+                    let words = r.halves()?;
+                    match t {
+                        T_COLLISION => m.collisions.insert(name, words),
+                        T_MACRO => m.macros.insert(name, words),
+                        T_TRAJECTORY => m.trajectories.insert(name, words),
+                        _ => m.movtexs.insert(name, words),
+                    };
+                }
+                T_LEVEL_SCRIPT => {
+                    let name = r.string()?;
+                    let n = r.u32()?;
+                    let mut words = vec![];
+                    for _ in 0..n {
+                        let w = r.u32()?;
+                        words.push((w, r.pointer(w)?));
+                    }
+                    m.level_scripts.insert(name, words);
+                }
+                T_MOVTEXQC => {
+                    let name = r.string()?;
+                    let n = r.u32()?;
+                    let mut items = vec![];
+                    for _ in 0..n {
+                        let b = r.take(2)?;
+                        let id = i16::from_le_bytes([b[0], b[1]]);
+                        let value = r.u32()?;
+                        items.push((id, r.pointer(value)?));
+                    }
+                    m.movtexqcs.insert(name, items);
+                }
+                T_ROOMS => {
+                    let name = r.string()?;
+                    let n = r.u32()? as usize;
+                    m.rooms.insert(name, r.take(n)?.to_vec());
                 }
                 // animations come last; the console's characters have Mario's
                 T_ANIM | T_ANIM_TABLE => {

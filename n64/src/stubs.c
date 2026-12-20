@@ -219,7 +219,7 @@ bool dynos_behavior_get_active_mod_index(UNUSED BehaviorScript *bhvScript, UNUSE
 const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u32 index) { return NULL; }
 Collision *dynos_collision_get(UNUSED const char *collisionName) { return NULL; }
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
-bool dynos_level_is_vanilla_level(UNUSED s32 level) { return true; }
+bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
 void dynos_level_load_background(UNUSED void *ptr) {}
 bool dynos_warp_to_start_level(void) { return false; }
 const void *dynos_geolayout_get(UNUSED const char *name) { return NULL; }

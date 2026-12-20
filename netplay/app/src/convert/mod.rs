@@ -5,6 +5,7 @@
 mod block;
 mod dynos;
 mod gbi;
+mod level;
 mod lua;
 mod model;
 mod pack;
@@ -160,21 +161,35 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
         Err(e) => made.push(format!("no far model (its simpler body, drawn from 600 units away): {e}")),
     }
     issues.extend(made);
-    Ok((pack::pack(&[converted])?, issues))
+    Ok((pack::pack(&[converted], &[])?, issues))
 }
 
 /// The most bytes a texture of a character too big for the console's character memory is given, each tried in turn.
 const TEXTURE_CAPS: [usize; 5] = [4096, 2048, 1024, 512, 256];
 
+/// A mod's level (its levels/NAME.lvl, file being its name) made a pack of its own (level.rs), and what was left out.
+pub fn level_pack(file: &str, raw: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let l = level::convert(file, raw)?;
+    let issues = l.issues.iter().map(|(kind, what)| format!("{kind}: {}", what.iter().cloned().collect::<Vec<_>>().join(", "))).collect();
+    Ok((pack::pack(&[], &[l])?, issues))
+}
+
+/// One of the console's memory regions' address (n64/regions.h).
+fn region(name: &str) -> usize {
+    let regions = include_str!("../../../../n64/regions.h");
+    let define = format!("#define {name} 0x");
+    let at = regions.find(&define).unwrap() + define.len();
+    u32::from_str_radix(&regions[at..at + 8], 16).unwrap() as usize
+}
+
 /// The console's character pool's bytes, from REGION_1B to REGIONS_END (n64/regions.h).
 pub fn character_memory() -> usize {
-    let regions = include_str!("../../../../n64/regions.h");
-    let address = |name: &str| {
-        let define = format!("#define {name} 0x");
-        let at = regions.find(&define).unwrap() + define.len();
-        u32::from_str_radix(&regions[at..at + 8], 16).unwrap() as usize
-    };
-    address("REGIONS_END") - address("REGION_1B")
+    region("REGIONS_END") - region("REGION_1B")
+}
+
+/// The console's level region's bytes (REGION_07's), where a level's block goes with its tables.
+pub fn level_memory() -> usize {
+    region("REGION_08") - region("REGION_07")
 }
 
 /// Whether a character fits the console's character pool as n64/src/characters.c's load wants it: its data and
@@ -553,7 +568,7 @@ mod tests {
             }
             converted.push(super::converted(&source, &character, &clips, &mut vec![], None, false).unwrap_or_else(|e| panic!("{}: {e}", character.name)));
         }
-        let mine = super::pack::pack(&converted).unwrap();
+        let mine = super::pack::pack(&converted, &[]).unwrap();
         let theirs = std::fs::read(&built).unwrap();
         let first = mine.iter().zip(&theirs).position(|(a, b)| a != b);
         println!("{}: {} characters, {} bytes, the build's {}; first difference at {first:x?}", built.display(), converted.len(), mine.len(), theirs.len());

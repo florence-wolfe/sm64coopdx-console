@@ -947,6 +947,11 @@ static void level_cmd_cleardemoptr(void)
 
 static bool find_lua_param(uintptr_t *param, u32 offset, u32 luaParams, u32 luaParamFlag) {
     *param = CMD_GET(uintptr_t, offset);
+#ifdef TARGET_N64
+    // the console has no Lua: a pack's level (n64/src/levels.c) has each Lua name's number in its place, the app's
+    // converter's (netplay/app/src/convert/level.rs)
+    return true;
+#endif
     if (luaParams & luaParamFlag) {
         if (gLevelScriptModIndex == -1) {
             LOG_ERROR("Could not find level script mod index");

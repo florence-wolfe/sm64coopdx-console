@@ -24,9 +24,9 @@ struct N64VoiceBank {
 /* A pack: characters as a file (n64/tools/characters.py pack), which the game reads from the ROM. The ROM's own
  * (coopdx's other four, the last thing in it: its characters segment, n64/sm64.ld) is the first, and each other's
  * right after the one before (characters.py append). A pack is this header, a row for each of its characters (struct
- * N64CharacterAsset), the names of the game's functions its blocks use (each ended by a 0, in the order the blocks'
- * imports count them), its icons, and from `head` on its blocks and its voices' ADPCM. After the last pack is an end
- * mark, a header with no size, which is where the next one goes. */
+ * N64CharacterAsset), a row for each of its levels (struct N64LevelAsset), the names of the game's functions its
+ * blocks use (each ended by a 0, in the order the blocks' imports count them), its icons, and from `head` on its blocks
+ * and its voices' ADPCM. After the last pack is an end mark, a header with no size, which is where the next one goes. */
 #define N64_PACK_MAGIC "N64CPACK"
 struct N64PackHeader {
     char magic[8];
@@ -38,7 +38,7 @@ struct N64PackHeader {
     u32 checksum;     /* the CRC-32 of the pack's bytes, with this as 0: what tells a pack from another, and from a
                          damaged copy of itself (characters.py append refuses one; the game doesn't read a pack
                          through to check) */
-    u32 unused;
+    u32 levels;       /* its levels' rows, after its characters' (0 in a pack made before packs had levels) */
 };
 
 /* A character's row in its pack, and in the game's table (n64/src/characters.c), which has the pack's places made the
@@ -70,7 +70,20 @@ struct N64CharacterAsset {
     u32 voiceRom;     /* their ADPCM's place in the ROM (in a pack: in the pack) */
     u64 voices;       /* the CharacterSounds it has voices for, a bit each (the others are its base's, or its own) */
 };
+/* A level's row in its pack (the app's netplay/app/src/convert/level.rs makes it), and in the game's table (n64/src/
+ * levels.c), which has the pack's places made the ROM's. Its block is as a character's: its data, linked at 0, then its
+ * relocations and imports. */
+struct N64LevelAsset {
+    char name[32];    /* its level script's name (what Lua's level_register names the level by) */
+    u32 rom;          /* its block's place in the ROM (in a pack: in the pack) */
+    u32 size;         /* its data's bytes */
+    u16 relocs, imports;
+    u16 firstImport;  /* its pack's first name among the game's imports (in a pack: 0) */
+    u16 unused;
+    u32 script;       /* its level script, an offset in its data */
+};
 STATIC_ASSERT(sizeof(struct N64PackHeader) == 32, "characters.py's PACK_HEADER");
+STATIC_ASSERT(sizeof(struct N64LevelAsset) == 52, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
 STATIC_ASSERT(sizeof(struct N64CharacterAsset) == 136, "characters.py's PACK_ROW");
 
 /* The game's functions a block may use, by name, and what a pack must have been made for to be read (characters.py's
@@ -113,6 +126,11 @@ bool n64_characters_deliver(bool delivered);
 u32 n64_characters_delivered(const u32 **checksums);
 /* A character's row, or NULL (Mario). */
 const struct N64CharacterAsset *n64_character_asset(u8 character);
+/* The packs' levels' rows, each level's number CUSTOM_LEVEL_NUM_START on in the order found: a level's, or NULL. */
+const struct N64LevelAsset *n64_level_asset(s16 levelNum);
+/* A block (a character's, a level's) read from the ROM into at, with its tables after its data, and its pointers made
+ * to point where it is: its relocations, and its imports (from firstImport on in the game's list of the packs' names). */
+void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport);
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't
  * be (the pool full of characters in use, or drawn). Only before the frame's drawing (the network update, the
  * game's logic): a character let go to make room is reused once the frames sent are drawn, and the frame being

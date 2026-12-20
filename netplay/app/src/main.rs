@@ -248,6 +248,25 @@ fn attach_console() {
 fn attach_console() {}
 
 /// The convert command: a mod's characters made packs, each with what it leaves out.
+/// A mod's level (its levels/NAME.lvl) made a pack of its own (convert/level.rs): for trying one on the console.
+fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
+    let (Some(file), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert-level LEVEL.lvl OUT.pack?") };
+    let made = std::fs::read(&file).map_err(|e| e.to_string()).and_then(|raw| convert::level_pack(&file, &raw));
+    let (pack, issues) = made.unwrap_or_else(|why| {
+        eprintln!("{file}: {why}");
+        std::process::exit(1)
+    });
+    if let Err(e) = std::fs::write(&out, &pack) {
+        eprintln!("{out}: {e}");
+        std::process::exit(1);
+    }
+    println!("{file}: {out}, {} KB", pack.len() / 1024);
+    for issue in &issues {
+        println!("  {issue}");
+    }
+    std::process::exit(0)
+}
+
 fn convert(mut args: impl Iterator<Item = String>) -> ! {
     let (Some(source), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert MOD OUTDIR?") };
     let made = library::convert_to(Path::new(&source), Path::new(&out), |done, of| {
@@ -290,7 +309,8 @@ fn main() {
         Some("host") => true,
         Some("join") => false,
         Some("convert") => convert(args),
-        _ => usage("host, join or convert?"),
+        Some("convert-level") => convert_level(args),
+        _ => usage("host, join, convert or convert-level?"),
     };
     let setup = parse_args(args, host);
     let mut terminal = Terminal::default();

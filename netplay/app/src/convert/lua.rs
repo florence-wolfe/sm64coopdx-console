@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 const FUNCTIONS: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_functions.txt"));
-const CONSTANTS: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_constants.lua"));
+pub(super) const CONSTANTS: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_constants.lua"));
 const SANDBOX: &str = include_str!("sandbox.lua");
 const MEMORY: usize = 256 << 20;
 /// Instructions, in thousands.

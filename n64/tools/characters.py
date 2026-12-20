@@ -67,14 +67,18 @@ IMPORT_A, IMPORT_B = 0xF0000000, 0xF8000000  # the game's symbols' placeholders 
 # the CRC-32 (zlib's) of the pack's bytes with the checksum's own as 0: what tells a pack from another, and from a
 # damaged copy of itself.
 PACK_MAGIC = b"N64CPACK"
-PACK_HEADER = ">8sIIIHHI4x"                # magic, size, abi, head, characters, imports, checksum
+PACK_HEADER = ">8sIIIHHII"                 # magic, size, abi, head, characters, imports, checksum, levels
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
 PACK_ROW = ">32sBBHIIHH5I2IIBxH8IIIIQ"     # struct N64CharacterAsset
 PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
 PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/characters.h's N64_PACKS_DELIVERED)
-# The game's functions a block may use (its geo layouts' nodes'), which the game finds by name (gN64Exports). A pack's
-# Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until it has them in C, here.
-EXPORTS = ["geo_mario_set_player_colors", "geo_mario_hand_foot_scaler", "geo_mario_rotate_wing_cap_wings",
+# The game's functions a block may use (its geo layouts' nodes', a level's script's), which the game finds by name
+# (gN64Exports). A pack's Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until
+# it has them in C, here. A level's (the app's netplay/app/src/convert/level.rs) are its area's camera, skybox and
+# weather, its script's level function and the behaviors it places.
+EXPORTS = ["bhvMario", "bhvSpinAirborneWarp", "geo_camera_main", "geo_camera_fov", "geo_envfx_main", "geo_skybox_main",
+           "lvl_init_or_update",
+           "geo_mario_set_player_colors", "geo_mario_hand_foot_scaler", "geo_mario_rotate_wing_cap_wings",
            "geo_switch_mario_hand_grab_pos", "geo_switch_mario_hand", "geo_switch_mario_eyes",
            "geo_mirror_mario_backface_culling", "geo_switch_mario_cap_on_off", "geo_update_layer_transparency",
            "geo_switch_anim_state", "geo_move_mario_part_from_parent", "geo_mario_tilt_torso", "geo_mario_head_rotation",
@@ -565,7 +569,7 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
     head = icons_at + 512 * len(icons)
     head += -head % 16
     abi = pack_abi(vertex_buffer)
-    body = bytearray(struct.pack(PACK_HEADER, PACK_MAGIC, head + len(blob), abi, head, len(rows), len(imports), 0))
+    body = bytearray(struct.pack(PACK_HEADER, PACK_MAGIC, head + len(blob), abi, head, len(rows), len(imports), 0, 0))
     for i, r in enumerate(rows):
         r[4] += head
         r[-4] = icons_at + 512 * r[-4] if r[-4] is not None else 0
@@ -574,7 +578,7 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
     body += import_names + b"".join(icons)
     body += bytes(head - len(body)) + blob
     struct.pack_into(">I", body, PACK_CHECKSUM, pack_checksum(bytes(body)))
-    body += struct.pack(PACK_HEADER, PACK_MAGIC, 0, abi, 0, 0, 0, 0)
+    body += struct.pack(PACK_HEADER, PACK_MAGIC, 0, abi, 0, 0, 0, 0, 0)
     open(out, "wb").write(bytes(body))
 
 
@@ -591,7 +595,7 @@ def cmd_append(rom, *packs_out, at=None):
             sys.exit(f"{rom} doesn't end with a pack's end mark")
         if pack[:len(PACK_MAGIC)] != PACK_MAGIC or struct.unpack_from(PACK_HEADER, pack)[2] != abi:
             sys.exit(f"{path} isn't a pack made for {rom}'s game (its microcode, its voices; characters.py pack)")
-        _, size, _, _, _, _, checksum = struct.unpack_from(PACK_HEADER, pack)
+        _, size, _, _, _, _, checksum, _ = struct.unpack_from(PACK_HEADER, pack)
         if len(pack) != size + mark or pack_checksum(pack[:size]) != checksum:
             sys.exit(f"{path} is damaged: its bytes aren't those it was made with (its size, its checksum)")
         data[-mark:] = pack

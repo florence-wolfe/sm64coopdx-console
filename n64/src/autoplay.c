@@ -41,6 +41,8 @@
 #include "mods/horse.h"
 #include "mods/hide_and_seek.h"
 #include "host_settings.h"
+#include "engine/surface_load.h"
+#include "pc/lua/utils/smlua_level_utils.h"
 #include "audio/internal.h"
 #include "audio/heap.h"
 #include "audio/load.h"
@@ -273,6 +275,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + MENU_FRAMES + 60) /* each character's turn, the menu's */
 #elif defined(N64_AUTOPLAY_DO_packs)
 #define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_level)
+#define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -1029,6 +1033,45 @@ static void packs_steps(OSContPad *pad, u32 t) {
         printf("autoplay: checks done\n");
     }
 }
+#ifdef N64_AUTOPLAY_DO_level
+/* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50: a pack's first level, n64/src/levels.c): the warp has taken Mario into
+ * it, where its MARIO_POS puts him (it has no spawn object); he's dropped from 300 above there, lands on its floor,
+ * and stays (its collision the level's); then pictures from where the camera is and turned (SHOT_ON='autoplay:
+ * level: shot'), the game held 2.5 seconds each. */
+#define LEVEL_FRAMES 360
+static void level_steps(OSContPad *pad, u32 t) {
+    static Vec3f sStart;
+    struct MarioState *m = &gMarioStates[0];
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) {
+        check(gCurrLevelNum >= CUSTOM_LEVEL_NUM_START, "in the pack's level", gCurrLevelNum);
+        check(m->marioObj != NULL, "Mario there", 0);
+        printf("autoplay: level: Mario at %d %d %d, floor %s at %d, %d static surfaces, %d allocated, heap peak %u\n",
+               (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2], m->floor != NULL ? "found" : "none",
+               (s32) m->floorHeight, gNumStaticSurfaces, gSurfacesAllocated, gHeapPeak);
+        vec3f_copy(sStart, m->pos);
+        m->pos[1] += 300;
+        vec3f_set(m->vel, 0, 0, 0);
+        set_mario_action(m, ACT_FREEFALL, 0);
+    }
+    if (t == 90) {
+        check(m->floor != NULL, "a floor under Mario", 0);
+        check(m->pos[1] == m->floorHeight && m->floorHeight > sStart[1] - 1 && m->floorHeight < sStart[1] + 1,
+              "landed where he started", (s32) m->pos[1]);
+        check(!(m->action & ACT_FLAG_AIR), "standing", (s32) m->action);
+    }
+    if (t == 100 || t == 220) {
+        printf("autoplay: level: shot %u, frame %u\n", t, gGlobalTimer);
+        for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
+    }
+    if (t >= 120 && t < 200 && t % 20 < 2) { pad->button |= R_CBUTTONS; } /* the camera turned around him */
+    if (t == LEVEL_FRAMES - 1) {
+        check(m->pos[1] == m->floorHeight && m->floor != NULL, "still on its floor", (s32) m->pos[1]);
+        printf("autoplay: level: done, heap peak %u, frame %u\n", gHeapPeak, gGlobalTimer);
+    }
+}
+#endif
 
 /* N64_AUTOPLAY_DO=hostmods (in BOB, consoles linked; checks.py): the game's settings and mods, the host's
  * (n64/src/host_settings.c). Before anyone joins, the host has Faster Swimming on and nametags off as its
@@ -2883,6 +2926,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_packs
     if (t >= 240 && t < 240 + PACKS_FRAMES) { packs_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_level
+    if (t >= 240 && t < 240 + LEVEL_FRAMES) { level_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     if (t >= 240) { stars_steps(pad, t); return; }

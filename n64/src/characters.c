@@ -23,7 +23,10 @@
  * The player's computer can put more packs in the cartridge's memory while the game runs (N64_PACKS_DELIVERED,
  * n64/src/characters.h), and then says so: the game makes its tables again, with their characters after the ROM's
  * (n64_characters_deliver), and again without them when the computer says they're not to be had any more. The ROM's
- * characters stay loaded through it, each block given its new row. */
+ * characters stay loaded through it, each block given its new row.
+ *
+ * A pack can have levels too (a mod's, the app's netplay/app/src/convert/level.rs makes them): their rows are kept
+ * here, in the order found, and n64/src/levels.c loads one when a warp goes to it. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +49,7 @@
 #include "pc/network/network_player.h"
 #include "audio/internal.h"
 #include "audio/load.h"
+#include "pc/lua/utils/smlua_level_utils.h"
 
 extern u8 _n64_charactersSegmentRomStart[];
 extern Gfx mario_cap_seg3_dl_03022F48[];
@@ -91,6 +95,10 @@ static bool sDropping;                     /* the tables are about to be made ag
 static volatile bool sRemaking;            /* the tables are being made again: the sound thread finds no voices */
 static u32 sDeliveredSums[N64_PACKS_DELIVERED_MAX]; /* each delivered pack's checksum */
 static u8 sDeliveredPacks;
+/* The packs' levels, each one's number CUSTOM_LEVEL_NUM_START on in the order found. */
+#define MAX_PACK_LEVELS 32
+static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
+static u8 sLevelCount;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
     struct Character *c = &gCharacters[character];
@@ -112,6 +120,23 @@ static void rom_read(u8 *dst, u32 rom, u32 size) {
     }
 }
 
+void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport) {
+    rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
+    u32 *reloc = (u32 *) (at + size);
+    for (u32 i = 0; i < relocs; i++) {
+        *(u32 *) (at + reloc[i]) += (u32) at;
+    }
+    u32 *import = reloc + relocs;
+    for (u32 i = 0; i < imports; i++) {
+        *(u32 *) (at + import[2 * i]) = (u32) sImports[firstImport + (import[2 * i + 1] >> 16)];
+    }
+}
+
+const struct N64LevelAsset *n64_level_asset(s16 levelNum) {
+    s32 i = levelNum - CUSTOM_LEVEL_NUM_START;
+    return i >= 0 && i < sLevelCount ? &sLevels[i] : NULL;
+}
+
 /* A pack's Lua geo function (a name the game hasn't), until the game has it in C: a switch's case 0. */
 static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *context) {
     if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
@@ -125,7 +150,8 @@ static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *contex
  * those added. */
 static void add_pack(u32 rom, const struct N64PackHeader *h) {
     const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
-    const char *name = (const char *) &rows[h->characters];
+    const struct N64LevelAsset *levels = (const struct N64LevelAsset *) &rows[h->characters];
+    const char *name = (const char *) &levels[h->levels];
     u16 firstImport = sImportCount;
     for (u32 i = 0; i < h->imports; i++, name += strlen(name) + 1) {
         void *address = lua_geo;
@@ -178,7 +204,18 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
         }
         set_cap_enemy(a->character, a, NULL);
     }
-    printf("characters: the pack at %08x: %u characters, checksum %08x\n", rom, h->characters, h->checksum);
+    for (u32 i = 0; i < h->levels; i++) {
+        if (sLevelCount == MAX_PACK_LEVELS) {
+            printf("characters: the levels' list is full, without %s\n", levels[i].name);
+            continue;
+        }
+        struct N64LevelAsset *l = &sLevels[sLevelCount++];
+        *l = levels[i];
+        l->firstImport = firstImport;
+        l->rom += rom;
+    }
+    printf("characters: the pack at %08x: %u characters, %u levels, checksum %08x\n", rom, h->characters, h->levels,
+           h->checksum);
 }
 
 /* The packs from rom on, in turn, each one's head read into the heap for the while (the pool has the characters
@@ -358,15 +395,7 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
     if (slot == NULL) { return NULL; }
 
     OSTime start = osGetTime();
-    rom_read(gap, a->rom, need);
-    u32 *relocs = (u32 *) (gap + a->size);
-    for (u32 i = 0; i < a->relocs; i++) {
-        *(u32 *) (gap + relocs[i]) += (u32) gap;
-    }
-    u32 *imports = relocs + a->relocs;
-    for (u32 i = 0; i < a->imports; i++) {
-        *(u32 *) (gap + imports[2 * i]) = (u32) sImports[a->firstImport + (imports[2 * i + 1] >> 16)];
-    }
+    n64_block_load(gap, a->rom, a->size, a->relocs, a->imports, a->firstImport);
     if (a->voices != 0) { /* its voices' samples, in the ROM after the blocks */
         struct N64VoiceBank *v = (struct N64VoiceBank *) (gap + a->voiceBank);
         for (u32 i = 0; i < v->sampleCount; i++) {
@@ -521,7 +550,7 @@ bool n64_characters_deliver(bool delivered) {
     free(sFailed);
     free(sImports);
     gCharacterCount = CT_N64_PACK;
-    sPackCharacters = sImportCount = sDeliveredPacks = 0;
+    sPackCharacters = sImportCount = sDeliveredPacks = sLevelCount = 0;
     make_tables(delivered);
     for (s32 i = 0; i < MAX_LOADED; i++) {
         struct Loaded *l = &sLoaded[i];

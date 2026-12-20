@@ -42,6 +42,9 @@
 #define DEFINE_LEVEL(_0, _1, _2, _3, _4, _5, _6, _7, _8, _9, _10) + 3
 static const LevelScript script_exec_level_table[2
   #include "level_defines.h"
+#ifdef TARGET_N64
+  + 3 // a pack's level's JUMP_IF (below)
+#endif
 ];
 #undef DEFINE_LEVEL
 #undef STUB_LEVEL
@@ -205,9 +208,17 @@ static const LevelScript script_L5[] = {
 
 #define DEFINE_LEVEL(_0, levelenum, _2, folder, _4, _5, _6, _7, _8, _9, _10) JUMP_IF(OP_EQ, levelenum, script_exec_ ## folder),
 
+#ifdef TARGET_N64
+// a pack's level (n64/src/levels.c), as coopdx numbers a mod's (src/pc/lua/utils/smlua_level_utils.h)
+#include "pc/lua/utils/smlua_level_utils.h"
+extern LevelScript gN64CustomLevelScript[];
+#endif
 static const LevelScript script_exec_level_table[] = {
     GET_OR_SET(/*op*/ OP_GET, /*var*/ VAR_CURR_LEVEL_NUM),
     #include "levels/level_defines.h"
+#ifdef TARGET_N64
+    JUMP_IF(/*op*/ OP_GEQ, /*arg*/ CUSTOM_LEVEL_NUM_START, gN64CustomLevelScript),
+#endif
     EXIT(),
 };
 #undef DEFINE_LEVEL
