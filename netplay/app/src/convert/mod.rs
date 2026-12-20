@@ -8,6 +8,9 @@ mod gbi;
 mod code;
 mod level;
 mod lua;
+// what's to come of mods' scripts compiled (Flood's) reads them
+#[allow(dead_code)]
+mod luac;
 mod model;
 mod pack;
 mod source;
