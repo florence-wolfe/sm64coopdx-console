@@ -759,7 +759,11 @@ static void swim_steps(OSContPad *pad, u32 t) {
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 240) {
-        sFound = deep_water_run(sStart, &sYaw);
+        const struct BuiltinMod *fs = n64_mod_named("Faster Swimming");
+        printf("autoplay: swim: Faster Swimming at %08x, %s\n", (u32) fs,
+               fs == NULL ? "none" : fs == &gModFasterSwimming ? "the game's" : "a pack's");
+        check(fs != NULL, "has Faster Swimming", (u32) fs);
+        sFound = fs != NULL && deep_water_run(sStart, &sYaw);
         printf("autoplay: swim: deep water %d at %d %d %d, yaw %04x\n", sFound, (s32) sStart[0], (s32) sStart[1],
                (s32) sStart[2], (u16) sYaw);
     }
@@ -767,7 +771,8 @@ static void swim_steps(OSContPad *pad, u32 t) {
         u32 start = 250 + run * 100;
         if (t == start) {
             u8 mod = 0;
-            while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+            /* by its name: the game's, or a pack's (N64_PACK_MODS) */
+            while (gBuiltinMods[mod] != n64_mod_named("Faster Swimming")) { mod++; }
             gBuiltinModsEnabled = run == 1 ? 1u << mod : 0;
             vec3f_copy(m->pos, sStart);
             vec3f_set(m->vel, 0, 0, 0);
@@ -956,7 +961,10 @@ static bool drawn_as(const struct MarioState *m, u8 k) {
 }
 
 static void packs_steps(OSContPad *pad, u32 t) {
-    static u32 sFirst, sHeap, sAsked, sVoiceFrames;
+    static u32 sFirst, sHeap, sAsked, sVoiceFrames, sModsHeap, sMods;
+    /* the game without Faster Swimming (N64_PACK_MODS): a delivered pack has it (characters.py deliver ROM PACK
+     * faster_swimming.pack OUT), added as the pack is and kept, its code, after the pack's gone */
+    bool packMod = &gModFasterSwimming == NULL;
     static bool sDone, sVoiced;
     static Vec3f sStart;
     struct MarioState *m = &gMarioStates[0], *left = &gMarioStates[1];
@@ -994,13 +1002,19 @@ static void packs_steps(OSContPad *pad, u32 t) {
 
     if (t == 50) {
         sHeap = gHeapUsed;
+        sModsHeap = n64_mods_heap();
         check(drawn_as(m, CT_LUIGI), "Luigi drawn, before any pack is delivered", sFirst);
+        if (packMod) { check(n64_mod_named("Faster Swimming") == NULL, "no Faster Swimming, before", gBuiltinModCount); }
     }
     if (t == 119) {
         u32 packs = n64_characters_delivered(&sums);
         check(sDone && CT_MAX > sFirst && packs > 0, "the delivered packs' characters in the list", CT_MAX - sFirst);
         check(drawn_as(m, CT_LUIGI), "Luigi still drawn, the packs had", sAsked);
         printf("autoplay: packs: %u delivered, the first's checksum %08x\n", packs, packs > 0 ? sums[0] : 0);
+        if (packMod) {
+            check(n64_mod_named("Faster Swimming") != NULL, "Faster Swimming from the delivered pack", gBuiltinModCount);
+            sMods = gBuiltinModCount;
+        }
     }
     if (t == 150) { check(drawn_as(m, sFirst), "the delivered character drawn", sFirst); }
     if (voiced && (t == 152 || t == 480)) { play_character_sound(m, CHAR_SOUND_YAHOO); }
@@ -1019,9 +1033,14 @@ static void packs_steps(OSContPad *pad, u32 t) {
               sAsked);
         check(drawn_as(m, CT_LUIGI), "Luigi still drawn, the packs gone", CT_MAX);
         check(drawn_as(left, CT_MARIO), "one who left as the delivered character is Mario", left->marioObj != NULL);
-        check(gHeapUsed == sHeap, "the heap as it was", gHeapUsed - sHeap);
+        check(gHeapUsed - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, but the mods' code kept",
+              gHeapUsed - sHeap);
+        if (packMod) { check(n64_mod_named("Faster Swimming") != NULL, "Faster Swimming kept", gBuiltinModCount); }
     }
-    if (t == 439) { check(sDone && CT_MAX > sFirst, "the packs had again", sAsked); }
+    if (t == 439) {
+        check(sDone && CT_MAX > sFirst, "the packs had again", sAsked);
+        if (packMod) { check(gBuiltinModCount == sMods, "Faster Swimming not added again", gBuiltinModCount); }
+    }
     if (t == 470) { check(drawn_as(m, sFirst), "the delivered character drawn again", sFirst); }
     if (t == 485) { sVoiced = voiced; }
     if (t == PACKS_FRAMES - 1) {
@@ -1030,7 +1049,7 @@ static void packs_steps(OSContPad *pad, u32 t) {
         check(np->overrideModelIndex == CT_MARIO && np->modelIndex == CT_MARIO && configPlayerModel == CT_MARIO,
               "the pick that's gone is Mario", np->overrideModelIndex);
         check(drawn_as(m, CT_MARIO), "Mario drawn", CT_MAX);
-        check(gHeapUsed == sHeap, "the heap as it was, again", gHeapUsed - sHeap);
+        check(gHeapUsed - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, again", gHeapUsed - sHeap);
         printf("autoplay: checks done\n");
     }
 }
@@ -1140,7 +1159,7 @@ static void hostmods_steps(OSContPad *pad, u32 t) {
         { 990, 993, START_BUTTON, TRUE, "panels closed and unpaused" },
     };
     u8 mod = 0;
-    while (gBuiltinMods[mod] != &gModFasterSwimming) { mod++; }
+    while (gBuiltinMods[mod] != n64_mod_named("Faster Swimming")) { mod++; }
     bool host = gNetworkType == NT_SERVER;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
@@ -3393,7 +3412,7 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
 #ifdef N64_AUTOPLAY_DO_hostmods
-    host_before_joins(&gModFasterSwimming, FALSE);
+    host_before_joins(n64_mod_named("Faster Swimming"), FALSE);
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     host_before_joins(NULL, TRUE); /* its mod, switched on later (stars_steps) */

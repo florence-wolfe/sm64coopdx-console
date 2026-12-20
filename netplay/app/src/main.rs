@@ -247,7 +247,6 @@ fn attach_console() {
 #[cfg(not(windows))]
 fn attach_console() {}
 
-/// The convert command: a mod's characters made packs, each with what it leaves out.
 /// A mod's levels (its levels/NAME.lvl files) made a pack (convert/level.rs): for trying them on the console, where
 /// they're numbered from 50 in this order.
 fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
@@ -281,6 +280,36 @@ fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
     std::process::exit(0)
 }
 
+/// Mods' code (the console's built-in mods made packs', build/.../pack_mods/NAME.o) made a pack, for trying it on the
+/// console (a ROM made with N64_PACK_MODS leaves those out).
+fn convert_mod(mut args: impl Iterator<Item = String>) -> ! {
+    let Some(out) = args.next() else { usage("convert-mod OUT.pack MOD.o...?") };
+    let mut read = vec![];
+    for file in args {
+        match std::fs::read(&file) {
+            Ok(raw) => read.push((file, raw)),
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if read.is_empty() {
+        usage("convert-mod OUT.pack MOD.o...?");
+    }
+    let pack = convert::mod_pack(&read).unwrap_or_else(|why| {
+        eprintln!("{why}");
+        std::process::exit(1)
+    });
+    if let Err(e) = std::fs::write(&out, &pack) {
+        eprintln!("{out}: {e}");
+        std::process::exit(1);
+    }
+    println!("{out}: {} mods, {} KB", read.len(), pack.len().div_ceil(1024));
+    std::process::exit(0)
+}
+
+/// The convert command: a mod's characters made packs, each with what it leaves out.
 fn convert(mut args: impl Iterator<Item = String>) -> ! {
     let (Some(source), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert MOD OUTDIR?") };
     let made = library::convert_to(Path::new(&source), Path::new(&out), |done, of| {
@@ -324,7 +353,8 @@ fn main() {
         Some("join") => false,
         Some("convert") => convert(args),
         Some("convert-level") => convert_level(args),
-        _ => usage("host, join, convert or convert-level?"),
+        Some("convert-mod") => convert_mod(args),
+        _ => usage("host, join, convert, convert-level or convert-mod?"),
     };
     let setup = parse_args(args, host);
     let mut terminal = Terminal::default();

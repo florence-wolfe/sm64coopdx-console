@@ -12,15 +12,35 @@
 #include "pc/network/packets/packet.h"
 #include "mods.h"
 
-const struct BuiltinMod *const gBuiltinMods[] = {
+static const struct BuiltinMod *const sGameMods[] = {
     &gModFasterSwimming,
     &gModPersonalStarCount,
     &gModHorse,
     &gModHideAndSeek,
 };
-const u8 gBuiltinModCount = sizeof(gBuiltinMods) / sizeof(gBuiltinMods[0]);
+const struct BuiltinMod *gBuiltinMods[MAX_MODS];
+u8 gBuiltinModCount = 0;
 u32 gBuiltinModsEnabled = 0;
-STATIC_ASSERT(sizeof(gBuiltinMods) / sizeof(gBuiltinMods[0]) <= 32, "a bit each in gBuiltinModsEnabled");
+STATIC_ASSERT(MAX_MODS <= 32, "a bit each in gBuiltinModsEnabled");
+
+void n64_mods_list(void) {
+    for (u32 i = 0; i < ARRAY_COUNT(sGameMods); i++) {
+        if (sGameMods[i] != NULL) { gBuiltinMods[gBuiltinModCount++] = sGameMods[i]; }
+    }
+}
+
+bool n64_mod_add(const struct BuiltinMod *mod) {
+    if (gBuiltinModCount == MAX_MODS) { return false; }
+    gBuiltinMods[gBuiltinModCount++] = mod;
+    return true;
+}
+
+const struct BuiltinMod *n64_mod_named(const char *name) {
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        if (strcmp(gBuiltinMods[i]->name, name) == 0) { return gBuiltinMods[i]; }
+    }
+    return NULL;
+}
 
 enum ModMessage {
     MOD_SHARED,  /* host to players: a mod's shared values */

@@ -14,6 +14,8 @@ const HEADER: usize = 32;
 const ROW: usize = 136;
 /// A level's row (struct N64LevelAsset), after the characters'.
 const LEVEL_ROW: usize = 60;
+/// struct N64ModAsset
+const MOD_ROW: usize = 56;
 const CHECKSUM: usize = 24;
 /// F3DEX3's vertex buffer, what the packs' display lists are for (the release's microcode).
 const VERTEX_BUFFER: u32 = 56;
@@ -123,7 +125,7 @@ pub fn abi() -> u32 {
     crate::packs::crc32(&[text.as_bytes()])
 }
 
-pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<Vec<u8>, String> {
+pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[super::code::Code]) -> Result<Vec<u8>, String> {
     let exports = tool_list("EXPORTS");
     let mut blob = vec![];
     let mut rows: Vec<Vec<u8>> = vec![];
@@ -245,9 +247,52 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<
         debug_assert_eq!(row.len(), LEVEL_ROW);
         level_rows.push(row);
     }
+    // each mod's block, its code and data then its relocations (each its place, what it points to, its addend; n64/src/
+    // characters.h's struct N64CodeReloc), and its row: its name, its block's place and sizes, its struct BuiltinMod
+    let mut mod_rows: Vec<Vec<u8>> = vec![];
+    let code_exports: Vec<&str> = super::code::exports().collect();
+    for m in mods {
+        let name = m.name.as_bytes();
+        if name.len() > 31 {
+            return Err(format!("{}: a name longer than a row's 31 bytes", m.name));
+        }
+        if m.data.len() % 16 != 0 {
+            return Err(format!("{}: its data not a multiple of 16 bytes", m.name));
+        }
+        let offset = blob.len();
+        blob.extend(&m.data);
+        for r in &m.relocs {
+            let symbol = match &r.symbol {
+                None => u32::MAX, // N64_RELOC_SELF
+                Some(symbol) => {
+                    if !code_exports.contains(&symbol.as_str()) {
+                        return Err(format!("{}: it uses {symbol}, which isn't the game's to give", m.name));
+                    }
+                    imports.iter().position(|n| n == symbol).unwrap_or_else(|| {
+                        imports.push(symbol.clone());
+                        imports.len() - 1
+                    }) as u32
+                }
+            };
+            blob.extend((r.offset | (r.kind as u32) << 30).to_be_bytes());
+            blob.extend(symbol.to_be_bytes());
+            blob.extend(r.addend.to_be_bytes());
+        }
+        blob.resize(blob.len().next_multiple_of(16), 0);
+        let mut row = vec![0; 32];
+        row[..name.len()].copy_from_slice(name);
+        row.extend((offset as u32).to_be_bytes()); // its place, past the head (below)
+        row.extend((m.data.len() as u32).to_be_bytes());
+        row.extend(m.bss.to_be_bytes());
+        row.extend((m.relocs.len() as u32).to_be_bytes());
+        row.extend(m.module.to_be_bytes());
+        row.extend([0; 4]);
+        debug_assert_eq!(row.len(), MOD_ROW);
+        mod_rows.push(row);
+    }
     // the places, now that the head's size is known
     let names: Vec<u8> = imports.iter().flat_map(|n| n.bytes().chain([0])).collect();
-    let icons_at = HEADER + ROW * rows.len() + LEVEL_ROW * level_rows.len() + names.len();
+    let icons_at = HEADER + ROW * rows.len() + LEVEL_ROW * level_rows.len() + MOD_ROW * mod_rows.len() + names.len();
     let head = (icons_at + 512 * icons.len()).next_multiple_of(16);
     let abi = abi();
     let mut body = vec![];
@@ -258,7 +303,8 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<
     body.extend((rows.len() as u16).to_be_bytes());
     body.extend((imports.len() as u16).to_be_bytes());
     body.extend([0; 4]); // its checksum (below)
-    body.extend((level_rows.len() as u32).to_be_bytes());
+    body.extend((level_rows.len() as u16).to_be_bytes());
+    body.extend((mod_rows.len() as u16).to_be_bytes());
     for (i, mut row) in rows.into_iter().enumerate() {
         let word = |row: &mut Vec<u8>, at: usize, v: u32| row[at..at + 4].copy_from_slice(&v.to_be_bytes());
         let offset = u32::from_be_bytes(row[36..40].try_into().unwrap());
@@ -267,7 +313,7 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<
         word(&mut row, 124, (head + voice_at[i]) as u32);
         body.extend(row);
     }
-    for mut row in level_rows {
+    for mut row in level_rows.into_iter().chain(mod_rows) {
         let offset = u32::from_be_bytes(row[32..36].try_into().unwrap());
         row[32..36].copy_from_slice(&(offset + head as u32).to_be_bytes());
         body.extend(row);

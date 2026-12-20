@@ -5,6 +5,7 @@
 mod block;
 mod dynos;
 mod gbi;
+mod code;
 mod level;
 mod lua;
 mod model;
@@ -161,7 +162,7 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
         Err(e) => made.push(format!("no far model (its simpler body, drawn from 600 units away): {e}")),
     }
     issues.extend(made);
-    Ok((pack::pack(&[converted], &[])?, issues))
+    Ok((pack::pack(&[converted], &[], &[])?, issues))
 }
 
 /// The most bytes a texture of a character too big for the console's character memory is given, each tried in turn.
@@ -178,7 +179,18 @@ pub fn level_pack(files: &[(String, Vec<u8>)]) -> Result<(Vec<u8>, Vec<String>),
         }
         levels.push(l);
     }
-    Ok((pack::pack(&[], &levels)?, issues))
+    Ok((pack::pack(&[], &levels, &[])?, issues))
+}
+
+/// Mods' code (MIPS objects: the console's built-in mods made packs', n64/Makefile's pack_mods), each a block in a
+/// pack, named by its file's stem.
+pub fn mod_pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    let mut mods = vec![];
+    for (file, raw) in files {
+        let stem = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or(file);
+        mods.push(code::convert(stem, raw)?);
+    }
+    pack::pack(&[], &[], &mods)
 }
 
 /// One of the console's memory regions' address (n64/regions.h).
@@ -575,7 +587,7 @@ mod tests {
             }
             converted.push(super::converted(&source, &character, &clips, &mut vec![], None, false).unwrap_or_else(|e| panic!("{}: {e}", character.name)));
         }
-        let mine = super::pack::pack(&converted, &[]).unwrap();
+        let mine = super::pack::pack(&converted, &[], &[]).unwrap();
         let theirs = std::fs::read(&built).unwrap();
         let first = mine.iter().zip(&theirs).position(|(a, b)| a != b);
         println!("{}: {} characters, {} bytes, the build's {}; first difference at {first:x?}", built.display(), converted.len(), mine.len(), theirs.len());

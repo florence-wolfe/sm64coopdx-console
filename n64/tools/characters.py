@@ -67,7 +67,7 @@ IMPORT_A, IMPORT_B = 0xF0000000, 0xF8000000  # the game's symbols' placeholders 
 # the CRC-32 (zlib's) of the pack's bytes with the checksum's own as 0: what tells a pack from another, and from a
 # damaged copy of itself.
 PACK_MAGIC = b"N64CPACK"
-PACK_HEADER = ">8sIIIHHII"                 # magic, size, abi, head, characters, imports, checksum, levels
+PACK_HEADER = ">8sIIIHHIHH"                # magic, size, abi, head, characters, imports, checksum, levels, mods
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
 PACK_ROW = ">32sBBHIIHH5I2IIBxH8IIIIQ"     # struct N64CharacterAsset
 PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
@@ -505,11 +505,19 @@ def graph_nodes(data, geos):
     return -(-total // 16) * 16
 
 
+def code_exports():
+    """The game's functions and variables a mod's code may use (code_exports.txt), after EXPORTS in its table."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "code_exports.txt")
+    names = [line.strip() for line in open(path) if line.strip() and not line.startswith("#")]
+    return [n for n in names if n not in EXPORTS]
+
+
 def cmd_table(work, vertex_buffer, seqs, seqs_out, out_c):
     ids, names, _ = voice_ids()
     script = voice_sequence(seqs, seqs_out, os.path.join(work, "voices"))
     # by the assembler's names, which can't clash with the game's declarations of them
-    decls = "".join(f"extern u8 n64_export_{i}[] __asm__(\"{n}\");\n" for i, n in enumerate(EXPORTS))
+    exports = EXPORTS + code_exports()
+    decls = "".join(f"extern u8 n64_export_{i}[] __asm__(\"{n}\");\n" for i, n in enumerate(exports))
     open(out_c, "w").write(
         "/* The game's side of the character packs (n64/tools/characters.py, n64/src/characters.c): its functions their\n"
         " * blocks may use, by name, and the packs it reads. */\n"
@@ -519,8 +527,8 @@ def cmd_table(work, vertex_buffer, seqs, seqs_out, out_c):
         "".join(f"STATIC_ASSERT(sizeof(struct {s}) == {n}, \"characters.py's GRAPH_NODES\");\n"
                 for s, n in sorted(set(GRAPH_NODES.values()) | {GRAPH_NODE_SCALE_XYZ})) + "\n" +
         decls + "\nconst struct N64Export gN64Exports[] = {\n" +
-        "".join(f"    {{ \"{n}\", n64_export_{i} }},\n" for i, n in enumerate(EXPORTS)) + "};\n"
-        f"const u32 gN64ExportCount = {len(EXPORTS)};\n"
+        "".join(f"    {{ \"{n}\", n64_export_{i} }},\n" for i, n in enumerate(exports)) + "};\n"
+        f"const u32 gN64ExportCount = {len(exports)};\n"
         f"const u32 gN64PackAbi = 0x{pack_abi(vertex_buffer):08X};\n\n"
         "/* A character's voices: each CharacterSound's sound id on their channel (n64/tools/characters.py), and\n"
         " * the channel's script, its offset in the sound player sequence. */\n"
@@ -597,7 +605,7 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
     head = icons_at + 512 * len(icons)
     head += -head % 16
     abi = pack_abi(vertex_buffer)
-    body = bytearray(struct.pack(PACK_HEADER, PACK_MAGIC, head + len(blob), abi, head, len(rows), len(imports), 0, 0))
+    body = bytearray(struct.pack(PACK_HEADER, PACK_MAGIC, head + len(blob), abi, head, len(rows), len(imports), 0, 0, 0))
     for i, r in enumerate(rows):
         r[4] += head
         r[-4] = icons_at + 512 * r[-4] if r[-4] is not None else 0
@@ -606,7 +614,7 @@ def cmd_pack(path, pack, build, vertex_buffer, out):
     body += import_names + b"".join(icons)
     body += bytes(head - len(body)) + blob
     struct.pack_into(">I", body, PACK_CHECKSUM, pack_checksum(bytes(body)))
-    body += struct.pack(PACK_HEADER, PACK_MAGIC, 0, abi, 0, 0, 0, 0, 0)
+    body += struct.pack(PACK_HEADER, PACK_MAGIC, 0, abi, 0, 0, 0, 0, 0, 0)
     open(out, "wb").write(bytes(body))
 
 
@@ -623,7 +631,7 @@ def cmd_append(rom, *packs_out, at=None):
             sys.exit(f"{rom} doesn't end with a pack's end mark")
         if pack[:len(PACK_MAGIC)] != PACK_MAGIC or struct.unpack_from(PACK_HEADER, pack)[2] != abi:
             sys.exit(f"{path} isn't a pack made for {rom}'s game (its microcode, its voices; characters.py pack)")
-        _, size, _, _, _, _, checksum, _ = struct.unpack_from(PACK_HEADER, pack)
+        _, size, _, _, _, _, checksum, _, _ = struct.unpack_from(PACK_HEADER, pack)
         if len(pack) != size + mark or pack_checksum(pack[:size]) != checksum:
             sys.exit(f"{path} is damaged: its bytes aren't those it was made with (its size, its checksum)")
         data[-mark:] = pack

@@ -35,6 +35,7 @@
 #include "types.h"
 #include "n64/regions.h"
 #include "n64/src/characters.h"
+#include "n64/src/mods.h"
 #include "engine/graph_node.h"
 #include "engine/geo_layout.h"
 #include "game/characters.h"
@@ -98,6 +99,11 @@ static u8 sDeliveredPacks;
 /* The packs' levels, each one's number CUSTOM_LEVEL_NUM_START on in the order found. */
 #define MAX_PACK_LEVELS 32
 static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
+/* The packs' mods added, each its pack's checksum and row: the ROM's packs' as the game starts, a delivered pack's as it's
+ * first delivered, each kept (its code may be running, its objects' behaviors may be its) until the game restarts. */
+static struct { u32 checksum, row; } sModsAdded[MAX_MODS];
+static u32 sModsAddedCount;
+static u32 sModsHeap; /* the heap their code takes */
 static u8 sLevelCount;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
@@ -120,23 +126,6 @@ static void rom_read(u8 *dst, u32 rom, u32 size) {
     }
 }
 
-void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport) {
-    rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
-    u32 *reloc = (u32 *) (at + size);
-    for (u32 i = 0; i < relocs; i++) {
-        *(u32 *) (at + reloc[i]) += (u32) at;
-    }
-    u32 *import = reloc + relocs;
-    for (u32 i = 0; i < imports; i++) {
-        *(u32 *) (at + import[2 * i]) = (u32) sImports[firstImport + (import[2 * i + 1] >> 16)];
-    }
-}
-
-const struct N64LevelAsset *n64_level_asset(s16 levelNum) {
-    s32 i = levelNum - CUSTOM_LEVEL_NUM_START;
-    return i >= 0 && i < sLevelCount ? &sLevels[i] : NULL;
-}
-
 /* A pack's Lua geo function (a name the game hasn't), until the game has it in C: a switch's case 0. */
 static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *context) {
     if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
@@ -145,16 +134,89 @@ static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *contex
     return NULL;
 }
 
+void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport) {
+    rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
+    u32 *reloc = (u32 *) (at + size);
+    for (u32 i = 0; i < relocs; i++) {
+        *(u32 *) (at + reloc[i]) += (u32) at;
+    }
+    u32 *import = reloc + relocs;
+    for (u32 i = 0; i < imports; i++) {
+        void *address = sImports[firstImport + (import[2 * i + 1] >> 16)];
+        *(u32 *) (at + import[2 * i]) = (u32) (address != NULL ? address : lua_geo);
+    }
+}
+
+/* A pack's mod (n64/src/mods.h): its block of code read into the heap and linked there (struct N64CodeReloc), its
+ * zeroed bytes zeroed, and the caches told (the instructions are fetched from memory, where the data cache hasn't
+ * written them yet, and the instruction cache may have lines of what the heap had there before); then it's one of the
+ * game's mods. Not one that uses a name the game hasn't (names: its pack's). */
+static bool add_mod(const struct N64ModAsset *row, u32 rom, u16 firstImport, const char *names) {
+    extern u32 gHeapUsed; /* n64/src/libc.c */
+    u32 heap = gHeapUsed, read = ALIGN16(row->size + row->relocs * sizeof(struct N64CodeReloc));
+    u8 *at = malloc(MAX(read, row->size + row->bss));
+    if (at == NULL) {
+        printf("mods: no room for %s's code (%u bytes)\n", row->name, MAX(read, row->size + row->bss));
+        return false;
+    }
+    rom_read(at, rom + row->rom, read);
+    const struct N64CodeReloc *r = (const struct N64CodeReloc *) (at + row->size);
+    for (u32 i = 0; i < row->relocs; i++, r++) {
+        u32 value = (u32) at;
+        if (r->symbol != N64_RELOC_SELF) {
+            value = (u32) sImports[firstImport + r->symbol];
+            if (value == 0) {
+                const char *name = names;
+                for (u32 k = 0; k < r->symbol; k++) { name += strlen(name) + 1; }
+                printf("mods: %s uses %s, which this game hasn't\n", row->name, name);
+                free(at);
+                return false;
+            }
+        }
+        value += r->addend;
+        u32 *p = (u32 *) (at + (r->place & 0x3FFFFFFF));
+        switch (r->place >> 30) {
+            case N64_RELOC_32: *p = value; break;
+            case N64_RELOC_26: *p = (*p & 0xFC000000) | ((value >> 2) & 0x03FFFFFF); break;
+            case N64_RELOC_HI16: *p = (*p & 0xFFFF0000) | (((value + 0x8000) >> 16) & 0xFFFF); break;
+            case N64_RELOC_LO16: *p = (*p & 0xFFFF0000) | (value & 0xFFFF); break;
+        }
+    }
+    bzero(at + row->size, row->bss);
+    osWritebackDCache(at, row->size + row->bss);
+    osInvalICache(at, row->size);
+    const struct BuiltinMod *mod = (const struct BuiltinMod *) (at + row->mod);
+    if (!n64_mod_add(mod)) {
+        printf("mods: the list is full, without %s\n", row->name);
+        free(at);
+        return false;
+    }
+    sModsHeap += gHeapUsed - heap;
+    printf("mods: %s (%s) at %08x: %u bytes and %u zeroed, %u relocations\n", mod->name, row->name, (u32) at,
+           row->size, row->bss, row->relocs);
+    return true;
+}
+
+u32 n64_mods_heap(void) {
+    return sModsHeap;
+}
+
+const struct N64LevelAsset *n64_level_asset(s16 levelNum) {
+    s32 i = levelNum - CUSTOM_LEVEL_NUM_START;
+    return i >= 0 && i < sLevelCount ? &sLevels[i] : NULL;
+}
+
 /* A pack's characters, from its head (its header, rows, names and icons, read from rom): the game's functions its
  * names are, then each row kept as its character's, a coopdx character's its own and any other's the next after
  * those added. */
 static void add_pack(u32 rom, const struct N64PackHeader *h) {
     const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
     const struct N64LevelAsset *levels = (const struct N64LevelAsset *) &rows[h->characters];
-    const char *name = (const char *) &levels[h->levels];
+    const struct N64ModAsset *mods = (const struct N64ModAsset *) &levels[h->levels];
+    const char *names = (const char *) &mods[h->mods], *name = names;
     u16 firstImport = sImportCount;
     for (u32 i = 0; i < h->imports; i++, name += strlen(name) + 1) {
-        void *address = lua_geo;
+        void *address = NULL; /* none the game has: a block's Lua geo function's (lua_geo), not a mod's */
         for (u32 k = 0; k < gN64ExportCount; k++) {
             if (strcmp(name, gN64Exports[k].name) == 0) { address = gN64Exports[k].address; }
         }
@@ -214,8 +276,19 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
         l->firstImport = firstImport;
         l->rom += rom;
     }
-    printf("characters: the pack at %08x: %u characters, %u levels, checksum %08x\n", rom, h->characters, h->levels,
-           h->checksum);
+    /* its mods, but those added already (as the tables were made before) */
+    for (u32 i = 0; i < h->mods; i++) {
+        bool added = FALSE;
+        for (u32 k = 0; k < sModsAddedCount; k++) {
+            added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
+        }
+        if (!added && sModsAddedCount < MAX_MODS && add_mod(&mods[i], rom, firstImport, names)) {
+            sModsAdded[sModsAddedCount].checksum = h->checksum;
+            sModsAdded[sModsAddedCount++].row = i;
+        }
+    }
+    printf("characters: the pack at %08x: %u characters, %u levels, %u mods, checksum %08x\n", rom, h->characters,
+           h->levels, h->mods, h->checksum);
 }
 
 /* The packs from rom on, in turn, each one's head read into the heap for the while (the pool has the characters

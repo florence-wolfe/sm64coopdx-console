@@ -28,6 +28,8 @@ endif
 # N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR: a Character Select pack's characters made a pack
 # file and put after the ROM, from the pack's directory (its actors/*.bin, and its voices, which
 # n64/tools/characters.py voices decodes on the computer first; Characters, below).
+# N64_PACK_MODS="faster_swimming ...": those built-in mods (n64/src/mods/NAME.c) left out of the game, for a pack's
+# (each one's code made a block by the app's convert-mod from build/.../pack_mods/NAME.o) to have instead.
 # Sound, the RSP audio task (src/audio/external.c); N64_AUDIO=0 for none.
 N64_AUDIO ?= 1
 ifeq ($(N64_AUDIO),1)
@@ -202,11 +204,17 @@ MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
 # refers to it (--gc-sections, below; n64/sm64.ld keeps what it places by file): coopdx's for its PC menus
 # and Lua mods, vanilla's unused ones.
 $(MAIN_O_FILES): GAME_CFLAGS += -ffunction-sections -fdata-sections
+# A built-in mod made a pack's instead (N64_PACK_MODS, above) is left out of the game.
+MAIN_O_FILES  := $(filter-out $(N64_PACK_MODS:%=$(BUILD_DIR)/$(N64)/src/mods/%.o),$(MAIN_O_FILES))
+# Each built-in mod's code as a pack's (n64/src/mods.h), for the app to make a block of (its convert-mod): made as
+# the game's is but with no small data (-G 0: $gp reaches the game's only).
+PACK_MOD_O_FILES := $(patsubst $(N64)/src/mods/%.c,$(BUILD_DIR)/pack_mods/%.o,$(wildcard $(N64)/src/mods/*.c))
 ULTRA_O_FILES   := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
                    $(foreach file,$(ULTRA_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 GODDARD_O_FILES := $(foreach file,$(GODDARD_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 
-DEP_FILES := $(O_FILES:.o=.d) $(ULTRA_O_FILES:.o=.d) $(GODDARD_O_FILES:.o=.d) $(BUILD_DIR)/sm64.ld.d
+DEP_FILES := $(O_FILES:.o=.d) $(ULTRA_O_FILES:.o=.d) $(GODDARD_O_FILES:.o=.d) $(BUILD_DIR)/sm64.ld.d \
+             $(PACK_MOD_O_FILES:.o=.d)
 
 #==============================================================================#
 # Flags                                                                        #
@@ -270,7 +278,7 @@ clean:
 ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) $(dir $(PC_C_FILES)) \
             $(N64)/segments \
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
-            rom_assets n64gen n64gen/actors) $(MIO0_DIR)
+            rom_assets n64gen n64gen/actors pack_mods) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
 # Every object made again when the compiler's flags change, which make doesn't see: one made with others than the
 # rest's (-ffixed-fp's register, -G's small data) breaks the game.
@@ -471,7 +479,8 @@ $(CHAR_DIR)/%/character.json: $(CHAR_DIR)/%/a.bin $(CHAR_DIR)/%/b.bin $(CHAR_DIR
 	$(V)$(CHARACTERS_PY) block $(@D)/a.bin $(@D)/b.bin $(@D)/provide-a.ld $(@D)/a.syms $(@D)/character.blk $@
 # The game's side of the packs: its functions their blocks may use, by name, and what a pack must have been made
 # for (its microcode, its voices' sound ids).
-$(BUILD_DIR)/n64gen/character_table.c: $(TOOLS_DIR)/characters.py src/game/characters.h $(BUILD_DIR)/sound/sequences.bin
+$(BUILD_DIR)/n64gen/character_table.c: $(TOOLS_DIR)/characters.py $(TOOLS_DIR)/code_exports.txt src/game/characters.h \
+                                       $(BUILD_DIR)/sound/sequences.bin
 	$(V)$(CHARACTERS_PY) table $(CHAR_DIR) $(CHAR_VERTEX_BUFFER) $(BUILD_DIR)/sound/sequences.bin \
 	    $(BUILD_DIR)/n64gen/sequences.bin $@
 # vanilla's sequences, the sound player's with the characters' voices' channel added
@@ -593,6 +602,25 @@ $(BUILD_DIR)/%.o: $(BUILD_DIR)/%.c
 
 $(GU_C_FILES:%.c=$(BUILD_DIR)/%.o): $(BUILD_DIR)/%.o: %.c
 	$(compile_game)
+$(BUILD_DIR)/pack_mods/%.o: $(N64)/src/mods/%.c $(CFLAGS_STAMP)
+	$(call print,Compiling:,$<,$@)
+	$(V)$(CC) -c $(GAME_CFLAGS) -G 0 -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
+# Each name they use one the game gives (n64/tools/code_exports.txt), so that any of them can be a pack's.
+$(BUILD_DIR)/pack_mods/imports.ok: $(PACK_MOD_O_FILES) $(TOOLS_DIR)/code_exports.txt
+	$(V)$(CROSS)nm -u $(PACK_MOD_O_FILES) | awk 'NR == FNR { if (!/^#/) given[$$1] = 1; next } \
+	    /^ +U / && !given[$$2] { print "n64/src/mods: " $$2 " is no name the game gives (n64/tools/code_exports.txt)"; bad = 1 } \
+	    END { exit bad }' $(TOOLS_DIR)/code_exports.txt - && touch $@
+# Each linked by the linker, for the app's test of its own linking (netplay/app/src/convert/code.rs): at 0x80400000, the
+# Nth of the game's names at 0x80208000 + 0x1234 N; its strings and constants not merged with their likes, as the app
+# places its sections whole. Made by `make pack-mod-tests`.
+$(BUILD_DIR)/pack_mods/%.ref.bin: $(BUILD_DIR)/pack_mods/%.o $(TOOLS_DIR)/code_exports.txt $(TOOLS_DIR)/pack_mod_test.ld
+	$(V)$(OBJCOPY) $$($(CROSS)readelf -SW $< | sed -n 's/.*\] \(\.rodata[^ ]*\) .* AMS\{0,1\} .*/--set-section-flags \1=alloc,load,readonly,data,contents/p') \
+	    $< $(@:.bin=.whole.o)
+	$(V)$(LD) -T $(TOOLS_DIR)/pack_mod_test.ld -e 0x80400000 -o $(@:.bin=.elf) $(@:.bin=.whole.o) \
+	    $$(awk '!/^#/ { printf "--defsym=%s=0x%x ", $$1, 2149613568 + 4660 * n++ }' $(TOOLS_DIR)/code_exports.txt)
+	$(V)$(OBJCOPY) -O binary -j .text $(@:.bin=.elf) $@
+pack-mod-tests: $(PACK_MOD_O_FILES:.o=.ref.bin)
+.PHONY: pack-mod-tests
 $(ULTRA_O_FILES): GAME_CFLAGS = $(ULTRA_CFLAGS)
 $(BUILD_DIR)/$(N64)/lib/src/%.o: $(N64)/lib/src/%.c
 	$(call print,Compiling:,$<,$@)
@@ -636,7 +664,7 @@ $(ELF): $(MAIN_O_FILES) $(MIO0_OBJ_FILES) $(SEG_FILES) $(BUILD_DIR)/sm64.ld $(N6
 	    $(BUILD_DIR)/n64gen/characters.bin.o \
 	    --start-group -lultra -lgoddard $(LIBGCC) --end-group
 
-$(ROM): $(ELF) $(CHAR_PACK_FILE) $(CHAR_STAMP)
+$(ROM): $(ELF) $(CHAR_PACK_FILE) $(CHAR_STAMP) $(BUILD_DIR)/pack_mods/imports.ok
 	$(call print,Building ROM:,$<,$@)
 	$(V)$(OBJCOPY) --pad-to=0x800000 --gap-fill=0xFF $< $(@:.z64=.bin) -O binary
 	$(V)$(N64CKSUM) $(@:.z64=.bin) $@

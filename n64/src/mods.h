@@ -37,17 +37,23 @@ struct BuiltinMod {
     void (*keep)(void);
 };
 
-/* Every console's, in the same order (n64/src/mods.c): which are on is the host's choice. */
-extern const struct BuiltinMod *const gBuiltinMods[];
-extern const u8 gBuiltinModCount;
+/* Every console's, in the same order (n64/src/mods.c): the game's, then its packs' (n64/src/characters.c); which are
+ * on is the host's choice. */
+#define MAX_MODS 32
+extern const struct BuiltinMod *gBuiltinMods[MAX_MODS];
+extern u8 gBuiltinModCount;
 extern u32 gBuiltinModsEnabled; /* bit i: gBuiltinMods[i] */
 
+void n64_mods_list(void); /* the game's own, as it starts: before its packs' */
+bool n64_mod_add(const struct BuiltinMod *mod); /* a pack's, after them; FALSE: no room */
+const struct BuiltinMod *n64_mod_named(const char *name); /* NULL: none */
 bool n64_mod_enabled(const struct BuiltinMod *mod);
 /* to the host's copy of the mod (this console's own, delivered now, when it's the host) */
 void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 length);
 void n64_mod_storage_save(const struct BuiltinMod *mod);
 
-extern const struct BuiltinMod gModFasterSwimming;
-extern const struct BuiltinMod gModPersonalStarCount;
-extern const struct BuiltinMod gModHorse;
-extern const struct BuiltinMod gModHideAndSeek;
+/* weak: one made a pack's instead (N64_PACK_MODS, n64/Makefile) isn't the game's, and its address is NULL */
+extern const struct BuiltinMod gModFasterSwimming __attribute__((weak));
+extern const struct BuiltinMod gModPersonalStarCount __attribute__((weak));
+extern const struct BuiltinMod gModHorse __attribute__((weak));
+extern const struct BuiltinMod gModHideAndSeek __attribute__((weak));

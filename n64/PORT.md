@@ -657,6 +657,29 @@ near a player would need coopdx's network spawning, so their ids agree between c
   models are forgotten as the next level loads. FCS, MC and UP have theirs, each on its copy's collision (the level
   test checks it). Not yet: the mod's own objects (Flood's behaviors), textures bigger than TMEM drawn in pieces
   (shrunk instead: Wansion's 512x512 skies to 32x64), a level's music and name, entering one but by autoplay.
+- **Mods' code from packs** (`n64/src/characters.c`'s `add_mod`, the app's `netplay/app/src/convert/code.rs`; the
+  way a mod compiled by the app will come, Flood's first). A pack's mod row has a block of code: a MIPS object
+  (`.o`) laid out at 0, its instructions, read-only data and data padded to 16, then its zeroed bytes, and its
+  relocations, each its place (offset and kind: a word, a jump's 26 bits, a HI16 or a LO16), what it points to
+  (the block's start or one of its pack's names) and its addend, whole (the app pairs each HI16 with its LO16).
+  As it reads a pack (the ROM's as the game starts, a delivered one's as it's delivered) the game reads each of
+  its mods into the heap, links it there, zeroes its bss, writes back the data cache and invalidates the
+  instruction cache, and adds its `struct BuiltinMod` (its `gMod...`) to the game's after the game's own
+  (`gBuiltinMods`, now a list with room for 32); one that uses a name the game doesn't give isn't added. Each is
+  added once (by its pack's checksum and its row), and kept, its pack delivered or not, until the game restarts:
+  its code may be running, its objects' behaviors may be its (the packs test checks that, a delivered Faster
+  Swimming kept and not added again, and the heap back but for its code). The names a mod's code may use are `n64/tools/code_exports.txt` (the four built-in
+  mods' 142, in the game's export table after the characters' and levels'); the build makes each built-in mod a
+  pack's object too (`build/.../pack_mods/NAME.o`, `-G 0`: no small data, which only the game's `$gp` reaches)
+  and fails if one uses a name not in the list. `N64_PACK_MODS="faster_swimming"` leaves that mod out of the game
+  (the game's mods are weak references), and `sm64coopdx-console-online convert-mod OUT.pack NAME.o...` makes the
+  pack: the swim test passes with Faster Swimming from one (718 units to 359). The app's linking is checked
+  against the linker's (`make pack-mod-tests`, the app's ignored test): all four built-in mods, Hide & Seek's 1,881
+  relocations among them, byte for byte (the reference with the merging of equal strings off, as the app places
+  sections whole). Not yet: mods told apart across consoles (the mods on are bits of each console's list, in the
+  order it found them; and a delivered mod's EEPROM storage isn't read), a compiler in the app, and the game calling a
+  mod but through its hooks (Personal Star Count, HORSE and Hide & Seek are called by name, so they stay the
+  game's).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

@@ -38,7 +38,8 @@ struct N64PackHeader {
     u32 checksum;     /* the CRC-32 of the pack's bytes, with this as 0: what tells a pack from another, and from a
                          damaged copy of itself (characters.py append refuses one; the game doesn't read a pack
                          through to check) */
-    u32 levels;       /* its levels' rows, after its characters' (0 in a pack made before packs had levels) */
+    u16 levels;       /* its levels' rows, after its characters' (0 in a pack made before packs had levels) */
+    u16 mods;         /* its mods' rows, after its levels' (likewise) */
 };
 
 /* A character's row in its pack, and in the game's table (n64/src/characters.c), which has the pack's places made the
@@ -86,8 +87,31 @@ struct N64LevelAsset {
     u16 surfaces;     /* its static surfaces (its collision's triangles) and their nodes in its cells, at most: its */
     u32 nodes;        /* pools' sizes, which then don't grow (src/engine/surface_load.c) */
 };
+/* A mod's row in its pack (the app's netplay/app/src/convert/code.rs makes it): its code (a built-in mod's, n64/src/
+ * mods.h), which the game reads into the heap and links there as it reads the pack. Its block is its code and data,
+ * linked at 0, then its relocations (struct N64CodeReloc); after its data, its zeroed bytes. */
+struct N64ModAsset {
+    char name[32];    /* its file's */
+    u32 rom;          /* its block's place in the ROM (in a pack: in the pack) */
+    u32 size;         /* its code's and data's bytes, a multiple of 16 */
+    u32 bss;          /* its zeroed bytes */
+    u32 relocs;
+    u32 mod;          /* its struct BuiltinMod, an offset in its data */
+    u32 unused;
+};
+/* A place in a block of code made what it points to where the block is: an instruction's field of the address, or a
+ * word. Its kind is MIPS's relocation's (N64_RELOC_*); what it points to, the block's start or one of its pack's
+ * names (the game's), plus the addend. */
+enum { N64_RELOC_32, N64_RELOC_26, N64_RELOC_HI16, N64_RELOC_LO16 };
+#define N64_RELOC_SELF 0xFFFFFFFF
+struct N64CodeReloc {
+    u32 place;        /* the offset in the block, its kind in the top two bits */
+    u32 symbol;       /* N64_RELOC_SELF, or which of its pack's names */
+    s32 addend;
+};
 STATIC_ASSERT(sizeof(struct N64PackHeader) == 32, "characters.py's PACK_HEADER");
 STATIC_ASSERT(sizeof(struct N64LevelAsset) == 60, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
+STATIC_ASSERT(sizeof(struct N64ModAsset) == 56, "the app's MOD_ROW (netplay/app/src/convert/pack.rs)");
 STATIC_ASSERT(sizeof(struct N64CharacterAsset) == 136, "characters.py's PACK_ROW");
 
 /* The game's functions a block may use, by name, and what a pack must have been made for to be read (characters.py's
@@ -135,6 +159,7 @@ const struct N64LevelAsset *n64_level_asset(s16 levelNum);
 /* A block (a character's, a level's) read from the ROM into at, with its tables after its data, and its pointers made
  * to point where it is: its relocations, and its imports (from firstImport on in the game's list of the packs' names). */
 void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport);
+u32 n64_mods_heap(void); /* the heap the packs' mods' code takes */
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't
  * be (the pool full of characters in use, or drawn). Only before the frame's drawing (the network update, the
  * game's logic): a character let go to make room is reused once the frames sent are drawn, and the frame being
