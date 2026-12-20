@@ -149,9 +149,9 @@ include Makefile.split
 SEGMENTS := $(filter-out custom_font custom_textures,$(SEGMENTS))
 ACTOR_GROUPS := $(filter-out zcustom0,$(ACTOR_GROUPS))
 SEG_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.elf) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.elf) \
-             $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.elf)
+             $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.elf) $(BUILD_DIR)/bin/vanilla_objects.elf
 MIO0_FILES := $(SEGMENTS:%=$(BUILD_DIR)/bin/%.mio0) $(ACTOR_GROUPS:%=$(BUILD_DIR)/actors/%.mio0) \
-              $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.mio0)
+              $(LEVEL_FILES:%=$(BUILD_DIR)/levels/%.mio0) $(BUILD_DIR)/bin/vanilla_objects.mio0
 MIO0_OBJ_FILES := $(MIO0_FILES:.mio0=.mio0.o)
 
 # Each asset segment is linked at its RAM region (n64/regions.h), by its segment number. coopdx's error model
@@ -268,6 +268,7 @@ clean:
 	$(RM) -r $(BUILD_DIR)
 
 ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIRS) $(ULTRA_SRC_DIRS) $(dir $(PC_C_FILES)) \
+            $(N64)/segments \
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
             rom_assets n64gen n64gen/actors) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
@@ -542,6 +543,11 @@ $(BUILD_DIR)/actors/common1.elf: $(BUILD_DIR)/actors/common1.o $(BUILD_DIR)/acto
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
 $(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
+# Copies of the vanilla objects a pack's level may place whose data is another level's (n64/segments/vanilla_objects.c):
+# a segment of their own in the texture bins' region, their symbols the originals' with n64_copy_ before them.
+$(BUILD_DIR)/bin/vanilla_objects.o: $(BUILD_DIR)/$(N64)/segments/vanilla_objects.o
+	$(V)$(OBJCOPY) --prefix-symbols=n64_copy_ $< $@
+$(BUILD_DIR)/bin/vanilla_objects.elf: SEGMENT_ADDRESS := 0x09000000
 $(BUILD_DIR)/%.bin: $(BUILD_DIR)/%.elf
 	$(V)$(OBJCOPY) -O binary --only-section=.data $< $@
 $(BUILD_DIR)/levels/%/leveldata.bin: $(BUILD_DIR)/levels/%/leveldata.elf

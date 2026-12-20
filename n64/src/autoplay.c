@@ -42,6 +42,7 @@
 #include "mods/hide_and_seek.h"
 #include "host_settings.h"
 #include "engine/surface_load.h"
+#include "n64/regions.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "audio/internal.h"
 #include "audio/heap.h"
@@ -1056,6 +1057,19 @@ static void level_steps(OSContPad *pad, u32 t) {
         m->pos[1] += 300;
         vec3f_set(m->vel, 0, 0, 0);
         set_mario_action(m, ACT_FREEFALL, 0);
+    }
+    if (t == 30) { /* another vanilla level's objects (n64/segments/vanilla_objects.c), on their copies' collision */
+        u32 placed = 0, copied = 0;
+        for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+            struct Object *o = &gObjectPool[i];
+            if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || !(obj_has_behavior(o, bhvSeesawPlatform)
+                || obj_has_behavior(o, bhvRotatingPlatform) || obj_has_behavior(o, bhvSwingPlatform))) {
+                continue;
+            }
+            placed++;
+            copied += (u8 *) o->collisionData >= (u8 *) REGION_09 && (u8 *) o->collisionData < (u8 *) REGION_0A;
+        }
+        check(copied == placed, "another level's objects on their copies' collision", placed);
     }
     if (t == 90) {
         check(level_landed(m), "landed on its floor or in its water", gCurrLevelNum);

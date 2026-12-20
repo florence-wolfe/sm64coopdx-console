@@ -179,6 +179,7 @@ SECTIONS
     MIO0_SEG(grass, 0x09000000)
     MIO0_SEG(outside, 0x09000000)
     MIO0_SEG(inside, 0x09000000)
+    MIO0_SEG(vanilla_objects, 0x09000000) /* n64/segments/vanilla_objects.c */
     MIO0_SEG(effect, 0x0B000000)
 
 #define STUB_LEVEL(_0, _1, _2, _3, _4, _5, _6, _7, _8)

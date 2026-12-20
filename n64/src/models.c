@@ -169,6 +169,8 @@ static struct GraphNode *load_and_register(u32 *aId, enum ModelPool aModelPool, 
 }
 
 struct GraphNode *dynos_model_load_geo(u32 *aId, enum ModelPool aModelPool, void *aAsset, bool aDeDuplicate) {
+    const void *n64_vanilla_copy(const void *original); /* n64/src/levels.c: another level's object's, in a pack's */
+    aAsset = (void *) n64_vanilla_copy(aAsset);
     return load_and_register(aId, aModelPool, aAsset, 0, NULL, aDeDuplicate, MLT_GEO);
 }
 

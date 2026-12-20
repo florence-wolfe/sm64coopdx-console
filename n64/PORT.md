@@ -643,11 +643,20 @@ near a player would need coopdx's network spawning, so their ids agree between c
   12 ms, of 1024 at 4.6). Flood Expanded's 11 in Ares (`N64_AUTOPLAY_LEVELS="50 ... 60"
   N64_AUTOPLAY_DO=level`, its levels in one pack, Flood's floor limits and collision fixes set as its scripts set them):
   every one loaded (7-96 ms), Mario on its floor (CTT's at y -12534) and staying, 30 fps (logic 2.4-7.3 ms, RSP and
-  RDP 4-14), the heap at its fullest 885 KB (CO's 10,869 surfaces). Not yet: the objects whose models are another
-  vanilla level's (Bowser courses' seesaws, TTC's hexagon, RR's swinging platform: their data, and their behaviors'
-  collision, are that level's, in the level region), the mod's own objects (Flood's behaviors), textures bigger
-  than TMEM drawn in pieces (shrunk instead: Wansion's 512x512 skies to 32x64), a level's music and name, entering one
-  but by autoplay.
+  RDP 4-14).
+  A level's lists are put in order once its surfaces are all there, each one first at its list's head: one surface
+  at a time, add_surface walking each list, CO's (a thousand floors in a cell) took 3.7 s, past the watchdog's 3 (the
+  crash screen came and went); now 1.0. Its pools are as long as its surfaces and nodes (the row's counts), not
+  doubling as they grew (CO's heap at its fullest 885 KB, now 830; the run's fullest leaves 117 KB).
+  Objects whose models are another vanilla level's (Bowser courses' seesaws, TTC's hexagon, RR's swinging platform),
+  their data and their behaviors' collision in that level's data, in the level region: a segment of copies of them
+  (`n64/segments/vanilla_objects.c`, their textures from their levels' texture bins), in the texture bins' region,
+  which a pack's level doesn't otherwise load, their symbols the originals' with `n64_copy_` before them; while a level
+  that loads it is loaded, the copies stand in for the originals (`n64_vanilla_copy`, n64/src/levels.c) as a model
+  loads (`dynos_model_load_geo`) and as an object's collision does (`load_object_collision_model`), and their
+  models are forgotten as the next level loads. FCS, MC and UP have theirs, each on its copy's collision (the level
+  test checks it). Not yet: the mod's own objects (Flood's behaviors), textures bigger than TMEM drawn in pieces
+  (shrunk instead: Wansion's 512x512 skies to 32x64), a level's music and name, entering one but by autoplay.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

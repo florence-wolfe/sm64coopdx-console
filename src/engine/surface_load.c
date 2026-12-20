@@ -196,13 +196,16 @@ static void clear_spatial_partition(SpatialPartitionCell *cells) {
 struct SurfaceArena {
     u8 *spans[ARENA_SPANS][2];
     u32 count;
+    u32 surfaces, nodes; /* the pools' sizes */
 };
 static struct SurfaceArena sArena, sNextArena;
 static u32 sArenaSpan;
 static u8 *sArenaAt;
 
-void n64_surface_arena(u8 *(*spans)[2], u32 count) {
+void n64_surface_arena(u8 *(*spans)[2], u32 count, u32 surfaces, u32 nodes) {
     sNextArena.count = count < ARENA_SPANS ? count : ARENA_SPANS;
+    sNextArena.surfaces = surfaces;
+    sNextArena.nodes = nodes;
     for (u32 i = 0; i < sNextArena.count; i++) {
         sNextArena.spans[i][0] = spans[i][0];
         sNextArena.spans[i][1] = spans[i][1];
@@ -227,6 +230,65 @@ static void arena_free(void *p) {
         if ((u8 *) p >= sArena.spans[i][0] && (u8 *) p < sArena.spans[i][1]) { return; }
     }
     free(p);
+}
+
+/* While a pack's level (one with an arena) loads its static surfaces, each goes at the head of its lists, and the lists
+ * are put in order once they're all there (sort_static_cells): coopdx's levels' lists, a thousand floors long in CO's
+ * cells, took seconds put in order one surface at a time, add_surface walking each list (the watchdog's 3 s passed).
+ * The order is add_surface's: a floor's or ceiling's priority, highest first, then the order they came in; a wall's
+ * the order it came in. */
+static bool sDeferOrder;
+
+static s32 node_priority(struct SurfaceNode *n, s32 listIndex) {
+    s32 sortDir = listIndex == SPATIAL_PARTITION_FLOORS ? 1 : -1;
+    return (gLevelValues.fixCollisionBugs ? n->surface->upperY : n->surface->vertex1[1]) * sortDir;
+}
+
+/* A list of nodes, the last one added first, in add_surface's order: reversed, then merged in runs that double. */
+static struct SurfaceNode *order_list(struct SurfaceNode *head, s32 listIndex) {
+    struct SurfaceNode *in = NULL;
+    while (head != NULL) { /* the order they came in */
+        struct SurfaceNode *next = head->next;
+        head->next = in;
+        in = head;
+        head = next;
+    }
+    if (listIndex == SPATIAL_PARTITION_WALLS) { return in; }
+    for (u32 run = 1;; run *= 2) {
+        struct SurfaceNode *out = NULL, **tail = &out, *p = in;
+        u32 merges = 0;
+        while (p != NULL) {
+            struct SurfaceNode *q = p;
+            u32 pn = 0, qn = run;
+            while (pn < run && q != NULL) { q = q->next; pn++; }
+            merges++;
+            while (pn > 0 || (qn > 0 && q != NULL)) {
+                struct SurfaceNode **take;
+                if (pn == 0) { take = &q; qn--; }
+                else if (qn == 0 || q == NULL) { take = &p; pn--; }
+                /* stable: the first run's wins a tie */
+                else if (node_priority(q, listIndex) > node_priority(p, listIndex)) { take = &q; qn--; }
+                else { take = &p; pn--; }
+                struct SurfaceNode *n = *take;
+                *take = n->next;
+                *tail = n;
+                tail = &n->next;
+            }
+            p = q;
+        }
+        *tail = NULL;
+        in = out;
+        if (merges <= 1) { return in; }
+    }
+}
+
+static void sort_static_cells(void) {
+    for (s32 i = 0; i < NUM_CELLS * NUM_CELLS; i++) {
+        for (s32 k = 0; k < 3; k++) {
+            struct SurfaceNode *list = &gStaticSurfacePartition[i][k];
+            list->next = order_list(list->next, k);
+        }
+    }
 }
 
 void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells) {
@@ -342,6 +404,11 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
     }
 
 #ifdef TARGET_N64
+    if (sDeferOrder && surface->poolType == SURFACE_POOL_STATIC) { /* put in order once all are there */
+        newNode->next = list->next;
+        list->next = newNode;
+        return;
+    }
     // A wall goes last, its priority and the others' all 0: found without reading each one's surface, a cache
     // miss each
     if (sortDir == 0) {
@@ -853,10 +920,10 @@ void alloc_surface_pools(void) {
 #ifdef TARGET_N64
     // a pack's level's from its arena (n64_surface_arena): the last level's freed first, as its arena had them
     bool arena = sNextArena.count != 0;
-    sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, 0x1000, arena ? arena_alloc : malloc,
-                                                 arena ? arena_free : free);
-    sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, 0x400, arena ? arena_alloc : malloc,
-                                                 arena ? arena_free : smlua_free_surface);
+    sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, arena ? MAX(sNextArena.nodes, 0x1000) : 0x1000,
+                                                 arena ? arena_alloc : malloc, arena ? arena_free : free);
+    sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, arena ? MAX(sNextArena.surfaces, 0x400) : 0x400,
+                                                 arena ? arena_alloc : malloc, arena ? arena_free : smlua_free_surface);
     sArena = sNextArena;
     sArenaSpan = 0;
     sArenaAt = sArena.count != 0 ? sArena.spans[0][0] : NULL;
@@ -945,6 +1012,9 @@ void load_area_terrain(s16 index, s16 *data, s8 *surfaceRooms, s16 *macroObjects
     gSurfacesAllocated = 0;
 
     clear_static_surfaces();
+#ifdef TARGET_N64
+    sDeferOrder = sArena.count != 0; /* a pack's level */
+#endif
 
     // A while loop iterating through each section of the level data. Sections of data
     // are prefixed by a terrain "type." This type is reused for surfaces as the surface
@@ -970,6 +1040,12 @@ void load_area_terrain(s16 index, s16 *data, s8 *surfaceRooms, s16 *macroObjects
             continue;
         }
     }
+#ifdef TARGET_N64
+    if (sDeferOrder) {
+        sort_static_cells();
+        sDeferOrder = false;
+    }
+#endif
 
     if (macroObjects != NULL && *macroObjects != -1) {
         // If the first macro object presetID is within the range [0, 29].
@@ -1160,6 +1236,11 @@ static void load_object_collision_model_internal(bool isSOC) {
     static bool sIsLoadingCollision = false;
 
     if (!gCurrentObject) { return; }
+#ifdef TARGET_N64
+    // in a pack's level, an object whose collision is another vanilla level's has its copy's (n64/src/levels.c)
+    const void *n64_vanilla_copy(const void *original);
+    gCurrentObject->collisionData = (Collision *) n64_vanilla_copy(gCurrentObject->collisionData);
+#endif
     if (gCurrentObject->collisionData == NULL) { return; }
     if (sIsLoadingCollision) { return; }
 

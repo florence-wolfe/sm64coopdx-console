@@ -5,7 +5,9 @@
  * its pointers made to point there, and its level script run. Its collision has the cells it needs (coopdx's extended
  * bounds, src/engine/surface_load.h), more than vanilla's in the level region after its block, and its surfaces and
  * their nodes are in the memory it doesn't use (the rest of the level region, the regions of the segments it doesn't
- * load), then the heap's; a vanilla level's are vanilla's again (lvl_n64_vanilla_cells, the level table's first). */
+ * load), then the heap's; a vanilla level's are vanilla's again (lvl_n64_vanilla_cells, the level table's first).
+ * A level that loads the copies of the vanilla objects whose data is another level's (n64/segments/vanilla_objects.c,
+ * segment 9) has them stand in for the originals (n64_vanilla_copy): its objects' models, and their collision. */
 #include <ultra64.h>
 #include <stdio.h>
 #include "sm64.h"
@@ -14,12 +16,33 @@
 #include "n64/regions.h"
 #include "n64/src/characters.h"
 #include "engine/surface_load.h"
+#include "engine/geo_layout.h"
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 s32 lvl_n64_custom_level_load(s16 arg, s32 unused);
 s32 lvl_n64_vanilla_cells(s16 arg, s32 unused);
 
 #define ALIGN16(val) (((val) + 0xF) & ~0xF)
+void n64_models_forget(void *start, void *end); /* n64/src/models.c */
+
+/* The originals the copies stand in for, each's copy (n64/segments/vanilla_objects.c's, the build's n64_copy_ names). */
+#define COPY(type, name) extern const type name[], n64_copy_##name[];
+#define COPIES(X) X(GeoLayout, geo_bitdw_000540) X(GeoLayout, bits_geo_000670) X(GeoLayout, ttc_geo_0002E0) \
+                  X(GeoLayout, rr_geo_000860) X(Collision, bitdw_seg7_collision_0700F70C) \
+                  X(Collision, wf_seg7_collision_rotating_platform) X(Collision, rr_seg7_collision_pendulum)
+COPIES(COPY)
+#undef COPY
+#define COPY(type, name) { name, n64_copy_##name },
+static const struct { const void *original, *copy; } sCopies[] = { COPIES(COPY) };
+#undef COPY
+static bool sCopiesLoaded; /* the level loaded loads them */
+
+const void *n64_vanilla_copy(const void *original) {
+    for (u32 i = 0; sCopiesLoaded && i < ARRAY_COUNT(sCopies); i++) {
+        if (sCopies[i].original == original) { return sCopies[i].copy; }
+    }
+    return original;
+}
 
 /* The level's script run as a vanilla level's (script_exec_level_table's EXECUTE then RETURN), its entry, EXECUTE's
  * last word (ENTRY_WORD), the one the warp goes to: written by lvl_n64_custom_level_load before it. */
@@ -43,6 +66,7 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
     n64_block_load((u8 *) REGION_07, a->rom, a->size, a->relocs, a->imports, a->firstImport);
     osWritebackDCache((void *) REGION_07, a->size); /* for the RSP, which reads its display lists and textures */
     gN64CustomLevelScript[ENTRY_WORD] = (LevelScript) (REGION_07 + a->script);
+    sCopiesLoaded = a->segments >> 0x09 & 1;
     SpatialPartitionCell *cellsAt = cells > 16 ? (SpatialPartitionCell *) (REGION_07 + need) : NULL;
     n64_surface_cells(cells, shift, cellsAt, cells > 16 ? cellsAt + cells * cells : NULL);
     /* the memory it lends its surfaces: the level region's rest, the regions of the segments it doesn't load */
@@ -58,7 +82,7 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
         spans[count++][1] = (u8 *) sLent[i].end;
         lent += sLent[i].end - sLent[i].start;
     }
-    n64_surface_arena(spans, count);
+    n64_surface_arena(spans, count, a->surfaces, a->nodes);
     printf("levels: %s (level %d) loaded, %u KB in %u us; %u cells a side of %u (%u KB); %u KB lent its surfaces\n",
            a->name, gCurrLevelNum, need / 1024, (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */,
            cells, 1u << shift, cellBytes / 1024, lent / 1024);
@@ -67,6 +91,11 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
 
 s32 lvl_n64_vanilla_cells(UNUSED s16 arg, UNUSED s32 unused) {
     if (gN64Cells != 16 || gN64CellShift != 10) { n64_surface_cells(16, 10, NULL, NULL); }
-    n64_surface_arena(NULL, 0); /* its surfaces each from the heap, as vanilla's */
+    n64_surface_arena(NULL, 0, 0, 0); /* its surfaces each from the heap, as vanilla's */
+    /* the copies' models forgotten as their segment goes (a texture bin, or the next level's surfaces, in its place) */
+    if (sCopiesLoaded) {
+        n64_models_forget((void *) REGION_09, (void *) REGION_0A);
+        sCopiesLoaded = FALSE;
+    }
     return 0;
 }

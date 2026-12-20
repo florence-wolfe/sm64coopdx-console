@@ -25,6 +25,9 @@ pub struct Level {
     pub cell_shift: u8,
     /// The segments its script loads, a bit each (the console lends the regions of those it doesn't to its surfaces).
     pub segments: u16,
+    /// Its static surfaces and their nodes in its cells, at most: the console's pools' sizes.
+    pub surfaces: u16,
+    pub nodes: u32,
     pub issues: BTreeMap<&'static str, BTreeSet<String>>,
 }
 
@@ -80,6 +83,9 @@ fn first(kind: First, w: u32) -> u32 {
 
 /// Where each of coopdx's models is (build.rs): an actors' segment (common0, common1, group0-17) or `level NAME`.
 const PLACES: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_model_places.txt"));
+/// The models of another vanilla level's data the console has copies of (n64/segments/vanilla_objects.c), which a
+/// level loads with segment 9.
+const COPIES: [&str; 4] = ["E_MODEL_BITDW_SEESAW_PLATFORM", "E_MODEL_BITS_SEESAW_PLATFORM", "E_MODEL_TTC_ROTATING_HEXAGON", "E_MODEL_RR_SWINGING_PLATFORM"];
 /// The skyboxes' segments by their backgrounds' ids (src/game/skybox.c's sSkyboxTextures).
 const SKYBOXES: [&str; 10] = ["water", "bitfs", "wdw", "cloud_floor", "ccm", "ssl", "bbh", "bitdw", "clouds", "bits"];
 
@@ -208,9 +214,10 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     }
     let farthest = terrain.iter().flat_map(|(b, _)| b.map(i32::abs)).max().unwrap_or(0);
     let places: HashMap<&str, &str> = PLACES.lines().filter_map(|l| l.split_once(' ')).collect();
-    let (mut common0, mut groups) = (false, BTreeSet::new());
+    let (mut common0, mut groups, mut copies) = (false, BTreeSet::new(), false);
     for (_, p) in &scripts[&name] {
         let Some(Ptr::Lua(token)) = p else { continue };
+        copies |= COPIES.contains(&token.as_str());
         match places.get(token.as_str()).copied() {
             Some("common0") => common0 = true,
             Some(g) if g.starts_with("group") && g != "group0" => {
@@ -229,6 +236,9 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     }
     if effects {
         inserted.extend(load_mio0(0x0B, "effect"));
+    }
+    if copies {
+        inserted.extend(load_mio0(0x09, "vanilla_objects"));
     }
     if skyboxes.len() > 1 {
         issues.entry("skyboxes past the first (its drawn in their place)").or_default().extend(skyboxes.iter().skip(1).map(|b| b.to_string()));
@@ -347,6 +357,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
                 for (_, p) in &words[i + 1..i + count] {
                     if let Some(Ptr::Lua(token)) = p
                         && places.get(token.as_str()).is_some_and(|p| p.starts_with("level "))
+                        && !COPIES.contains(&token.as_str())
                     {
                         issues.entry("objects of another vanilla level's models (left out)").or_default().insert(token.clone());
                         left_out = Some(String::new());
@@ -419,11 +430,13 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     }
     fits.sort();
     let &(too_big, floors, bytes, cells, shift) = fits.first().ok_or_else(|| format!("{file}: collision past the console's cells' reach ({farthest})"))?;
+    let nodes = cell_lists(&terrain, cells, shift).0;
+    let surfaces = u16::try_from(terrain.len()).map_err(|_| format!("{file}: {} collision triangles, more than the console counts", terrain.len()))?;
     if too_big {
         issues.entry("collision past the memory it lends (the rest from the heap)").or_default().insert(format!("{} KB of {} KB", bytes / 1024, lent / 1024));
     }
     issues.entry("collision cells").or_default().insert(format!("{cells} a side of {} (its longest list {floors} floors, {} KB)", 1 << shift, bytes / 1024));
-    Ok(Level { name, block, script, cells: cells as u8, cell_shift: shift as u8, segments, issues })
+    Ok(Level { name, block, script, cells: cells as u8, cell_shift: shift as u8, segments, surfaces, nodes: nodes as u32, issues })
 }
 
 #[cfg(test)]

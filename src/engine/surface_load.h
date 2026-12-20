@@ -58,8 +58,9 @@ extern SpatialPartitionCell *gDynamicSurfacePartition;
 void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells);
 /* The memory the next level's static surfaces and their nodes come from (count spans, each its start and end; 0: the
  * heap, each its own allocation, as vanilla's): a pack's level's (n64/src/levels.c), what it doesn't use, then the
- * heap's. Taken up as the level allocates its surfaces' pools (alloc_surface_pools). */
-void n64_surface_arena(u8 *(*spans)[2], u32 count);
+ * heap's; and how many there are, its pools' sizes (their arrays of pointers otherwise grow by doubling, a copy each
+ * time). Taken up as the level allocates its surfaces' pools (alloc_surface_pools). */
+void n64_surface_arena(u8 *(*spans)[2], u32 count, u32 surfaces, u32 nodes);
 #else
 extern SpatialPartitionCell gStaticSurfacePartition[NUM_CELLS][NUM_CELLS];
 extern SpatialPartitionCell gDynamicSurfacePartition[NUM_CELLS][NUM_CELLS];
