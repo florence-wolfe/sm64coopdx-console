@@ -248,19 +248,33 @@ fn attach_console() {
 fn attach_console() {}
 
 /// The convert command: a mod's characters made packs, each with what it leaves out.
-/// A mod's level (its levels/NAME.lvl) made a pack of its own (convert/level.rs): for trying one on the console.
+/// A mod's levels (its levels/NAME.lvl files) made a pack (convert/level.rs): for trying them on the console, where
+/// they're numbered from 50 in this order.
 fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
-    let (Some(file), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert-level LEVEL.lvl OUT.pack?") };
-    let made = std::fs::read(&file).map_err(|e| e.to_string()).and_then(|raw| convert::level_pack(&file, &raw));
-    let (pack, issues) = made.unwrap_or_else(|why| {
-        eprintln!("{file}: {why}");
+    let Some(out) = args.next() else { usage("convert-level OUT.pack LEVEL.lvl...?") };
+    let files: Vec<String> = args.collect();
+    if files.is_empty() {
+        usage("convert-level OUT.pack LEVEL.lvl...?");
+    }
+    let mut read = vec![];
+    for file in &files {
+        match std::fs::read(file) {
+            Ok(raw) => read.push((file.clone(), raw)),
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let (pack, issues) = convert::level_pack(&read).unwrap_or_else(|why| {
+        eprintln!("{why}");
         std::process::exit(1)
     });
     if let Err(e) = std::fs::write(&out, &pack) {
         eprintln!("{out}: {e}");
         std::process::exit(1);
     }
-    println!("{file}: {out}, {} KB", pack.len() / 1024);
+    println!("{out}: {} levels, {} KB", files.len(), pack.len() / 1024);
     for issue in &issues {
         println!("  {issue}");
     }

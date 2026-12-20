@@ -52,6 +52,9 @@ pub enum Cmd {
     Texture { s: i64, t: i64, level: i64, tile: i64, on: i64 },
     Geometry { clear: u32, set: u32 },
     NumLights(i64),
+    /// A G_MOVEWORD F3DEX3 has as F3DEX2 does: the fog's factors (G_MW_FOG), or coopdx's fresnel's, which are
+    /// F3DEX3's (G_MW_FX, G_MWO_FRESNEL).
+    MoveWord { index: i64, offset: i64, data: u32 },
     Light { ptr: Pointer, n: i64 },
     Dl { ptr: Pointer, raw: u32, branch: bool },
     End,
@@ -126,6 +129,9 @@ pub fn decode(w0: u32, w1: u32, ptr: Option<Ptr>) -> Result<Cmd, String> {
         0xD9 => Cmd::Geometry { clear: !w0 & 0xFF_FFFF, set: w1 },
         // G_MW_NUMLIGHT, F3DEX2's: the count times 24
         0xDB if bits(w0, 16, 8) == 0x02 => Cmd::NumLights(i64::from(w1 / 24)),
+        0xDB if bits(w0, 16, 8) == 0x08 || (bits(w0, 16, 8) == 0x00 && bits(w0, 0, 16) == 0x0C) => {
+            Cmd::MoveWord { index: bits(w0, 16, 8), offset: bits(w0, 0, 16), data: w1 }
+        }
         0xDB => return Err(format!("a G_MOVEWORD of index {}", bits(w0, 16, 8))),
         0xDC => {
             if bits(w0, 0, 8) != 0x0A {
@@ -303,6 +309,7 @@ pub fn encode(c: &Cmd, out: &mut Object) -> Result<(), String> {
             }
         }
         Cmd::NumLights(n) => num_lights(out, *n)?,
+        Cmd::MoveWord { index, offset, data } => gfx(out, 0xDB << 24 | shl(*index, 16, 8) | shl(*offset, 0, 16), *data),
         Cmd::Light { ptr, n } => light(out, ptr, *n)?,
         Cmd::Dl { ptr, branch, .. } => {
             out.word(0xDE << 24 | shl(i64::from(*branch), 16, 8));

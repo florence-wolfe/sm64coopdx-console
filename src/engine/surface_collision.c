@@ -368,15 +368,15 @@ s32 find_wall_collisions(struct WallCollisionData *colData) {
 
     // World (level) consists of a 16x16 grid. Find where the collision is on
     // the grid (round toward -inf)
-    cellX = ((x + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
-    cellZ = ((z + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
+    cellX = CELL_OF(x + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
+    cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
-    node = gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_WALLS].next;
+    node = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next;
     numCollisions += find_wall_collisions_from_list(node, colData);
 
     // Check for surfaces that are a part of level geometry.
-    node = gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_WALLS].next;
+    node = PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next;
     numCollisions += find_wall_collisions_from_list(node, colData);
 
     // Increment the debug tracker.
@@ -543,15 +543,15 @@ f32 find_ceil(f32 posX, f32 posY, f32 posZ, RET struct Surface **pceil) {
 #endif
 
     // Each level is split into cells to limit load, find the appropriate cell.
-    cellX = ((x + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
-    cellZ = ((z + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
+    cellX = CELL_OF(x + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
+    cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
-    surfaceList = gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_CEILS].next;
+    surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_CEILS].next;
     dynamicCeil = find_ceil_from_list(surfaceList, x, y, z, &dynamicHeight);
 
     // Check for surfaces that are a part of level geometry.
-    surfaceList = gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_CEILS].next;
+    surfaceList = PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_CEILS].next;
     ceil = find_ceil_from_list(surfaceList, x, y, z, &height);
 
     if (dynamicHeight < height) {
@@ -624,10 +624,19 @@ u8 gInterpolatingSurfaces;
  * Iterate through the list of floors and find the first floor under a given point.
  */
 #ifdef TARGET_N64
+static struct Surface *find_floor_from_list_int(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight);
+static struct Surface *find_floor_from_list_float(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight);
+/* A vanilla level's: its edge tests in integers (below), exact within its boundary; a pack's level's bigger cells'
+ * coordinates (n64/src/levels.c) could overflow them, so it has coopdx's, in floats, as on PC. */
+static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
+    return LEVEL_BOUNDARY_MAX == 0x2000 ? find_floor_from_list_int(surfaceNode, x, y, z, pheight)
+                                        : find_floor_from_list_float(surfaceNode, x, y, z, pheight);
+}
+
 /* The console's: vanilla's bounds test in integers, where coopdx's, in floats, took twice the time on the
  * VR4300 (BOB: floor searches 5.9% of the CPU, vanilla's 2.7%), first; coopdx's checks otherwise, but its
  * interpolation, which only its PC renderer's frames between game frames do (gInterpolatingSurfaces). */
-static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
+static struct Surface *find_floor_from_list_int(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
     struct Surface *floor = NULL;
 
     // set pheight to lowest value
@@ -717,8 +726,12 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
     }
     return floor;
 }
+#endif
+#ifdef TARGET_N64
+static struct Surface *find_floor_from_list_float(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
 #else
 static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 y, s32 z, f32 *pheight) {
+#endif
     register struct Surface *surf;
     register f32 x1, z1, x2, z2, x3, z3;
     f32 nx, ny, nz;
@@ -885,7 +898,6 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
     //  <Fixed when gLevelValues.fixCollisionBugs != 0>
     return floor;
 }
-#endif
 
 /**
  * Find the height of the highest floor below a point.
@@ -916,7 +928,7 @@ f32 unused_find_dynamic_floor(f32 xPos, f32 yPos, f32 zPos, struct Surface **pfl
     s16 cellX = ((x + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
     s16 cellZ = ((z + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
 
-    surfaceList = gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_FLOORS].next;
+    surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
     floor = find_floor_from_list(surfaceList, x, y, z, &floorHeight);
 
     *pfloor = floor;
@@ -955,15 +967,15 @@ f32 find_floor(f32 xPos, f32 yPos, f32 zPos, RET struct Surface **pfloor) {
 #endif
 
     // Each level is split into cells to limit load, find the appropriate cell.
-    cellX = ((x + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
-    cellZ = ((z + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
+    cellX = CELL_OF(x + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
+    cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
-    surfaceList = gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_FLOORS].next;
+    surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
     dynamicFloor = find_floor_from_list(surfaceList, x, y, z, &dynamicHeight);
 
     // Check for surfaces that are a part of level geometry.
-    surfaceList = gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_FLOORS].next;
+    surfaceList = PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
     floor = find_floor_from_list(surfaceList, x, y, z, &height);
 
     // To prevent the Merry-Go-Round room from loading when Mario passes above the hole that leads
@@ -1118,22 +1130,22 @@ void debug_surface_list_info(f32 xPos, f32 zPos) {
     s32 cellX = (xPos + LEVEL_BOUNDARY_MAX) / CELL_SIZE;
     s32 cellZ = (zPos + LEVEL_BOUNDARY_MAX) / CELL_SIZE;
 
-    list = gStaticSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_FLOORS].next;
+    list = PARTITION_CELL(gStaticSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_FLOORS].next;
     numFloors += surface_list_length(list);
 
-    list = gDynamicSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_FLOORS].next;
+    list = PARTITION_CELL(gDynamicSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_FLOORS].next;
     numFloors += surface_list_length(list);
 
-    list = gStaticSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_WALLS].next;
+    list = PARTITION_CELL(gStaticSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_WALLS].next;
     numWalls += surface_list_length(list);
 
-    list = gDynamicSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_WALLS].next;
+    list = PARTITION_CELL(gDynamicSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_WALLS].next;
     numWalls += surface_list_length(list);
 
-    list = gStaticSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_CEILS].next;
+    list = PARTITION_CELL(gStaticSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_CEILS].next;
     numCeils += surface_list_length(list);
 
-    list = gDynamicSurfacePartition[cellZ & NUM_CELLS_INDEX][cellX & NUM_CELLS_INDEX][SPATIAL_PARTITION_CEILS].next;
+    list = PARTITION_CELL(gDynamicSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_CEILS].next;
     numCeils += surface_list_length(list);
 
     print_debug_top_down_mapinfo("area   %x", cellZ * NUM_CELLS + cellX);
@@ -1306,16 +1318,16 @@ void find_surface_on_ray_cell(s16 cellX, s16 cellZ, Vec3f orig, Vec3f normalized
         // Iterate through each surface in this partition
         if (normalized_dir[1] > -0.99f)
         {
-            find_surface_on_ray_list(gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_CEILS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
-            find_surface_on_ray_list(gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_CEILS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+            find_surface_on_ray_list(PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_CEILS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+            find_surface_on_ray_list(PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_CEILS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
         }
         if (normalized_dir[1] < 0.99f)
         {
-            find_surface_on_ray_list(gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_FLOORS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
-            find_surface_on_ray_list(gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_FLOORS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+            find_surface_on_ray_list(PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+            find_surface_on_ray_list(PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
         }
-        find_surface_on_ray_list(gStaticSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_WALLS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
-        find_surface_on_ray_list(gDynamicSurfacePartition[cellZ][cellX][SPATIAL_PARTITION_WALLS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+        find_surface_on_ray_list(PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
+        find_surface_on_ray_list(PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next, orig, normalized_dir, dir_length, hit_surface, hit_pos, max_length);
     }
 }
 

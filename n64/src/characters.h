@@ -79,11 +79,14 @@ struct N64LevelAsset {
     u32 size;         /* its data's bytes */
     u16 relocs, imports;
     u16 firstImport;  /* its pack's first name among the game's imports (in a pack: 0) */
-    u16 unused;
+    u8 cells;         /* its collision cells a side (16 or 32: src/engine/surface_load.h) */
+    u8 cellShift;     /* and each cell's size, 1 << it (10 to 12) */
     u32 script;       /* its level script, an offset in its data */
+    u16 segments;     /* the segments its script loads, a bit each (n64/regions.h's regions it uses) */
+    u16 unused;
 };
 STATIC_ASSERT(sizeof(struct N64PackHeader) == 32, "characters.py's PACK_HEADER");
-STATIC_ASSERT(sizeof(struct N64LevelAsset) == 52, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
+STATIC_ASSERT(sizeof(struct N64LevelAsset) == 56, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
 STATIC_ASSERT(sizeof(struct N64CharacterAsset) == 136, "characters.py's PACK_ROW");
 
 /* The game's functions a block may use, by name, and what a pack must have been made for to be read (characters.py's

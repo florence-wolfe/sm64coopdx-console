@@ -20,6 +20,17 @@ const VERTEX_BUFFER: i64 = 56;
 const BITS: [i64; 4] = [4, 8, 16, 32];
 const FMT_NAME: [&str; 5] = ["rgba", "yuv", "ci", "ia", "i"];
 const GEOMETRY: u32 = 0x1 | 0x4 | 0x200 | 0x400 | 0x10000 | 0x20000 | 0x40000 | 0x80000 | 0x100000 | 0x200000;
+/// coopdx's geometry mode bits for what F3DEX3 has under others (include/PR/gbi_extension.h, n64/include/PR/
+/// gbi_f3dex3.h): packed normals (each vertex's normal in its flag, as F3DEX3 packs it), fresnel's color and alpha.
+const COOPDX_TO_F3DEX3: [(u32, u32); 3] = [(0x80, 0x800), (0x40, 0x4000), (0x40_0000, 0x8000)];
+/// coopdx's geometry mode bits F3DEX3 hasn't (its lighting engine, light map and culling inverted), which are others
+/// of F3DEX3's: left out.
+const COOPDX_ONLY: u32 = 0x4000 | 0x800 | 0x100;
+
+/// Geometry mode bits as F3DEX3 has them.
+fn f3dex3_geometry(bits: u32) -> u32 {
+    COOPDX_TO_F3DEX3.iter().fold(bits & !COOPDX_ONLY, |b, &(coopdx, f3dex3)| if bits & coopdx != 0 { b & !coopdx | f3dex3 } else { b })
+}
 /// n64_color_sites' kinds (src/game/mario_misc.c).
 const SITE_PRIM_PART: i64 = 0;
 const SITE_ENV_PART: i64 = 1;
@@ -28,7 +39,7 @@ const SITE_ENV_RGB: i64 = 2;
 const DEEPEST: usize = 64;
 
 /// data/dynos_mgr_builtin.cpp's sDynosBuiltinFuncs names, in its order (a geo function's index in a file).
-fn builtin_functions() -> Vec<&'static str> {
+pub(super) fn builtin_functions() -> Vec<&'static str> {
     let text = include_str!("../../../../data/dynos_mgr_builtin.cpp");
     let table = &text[text.find("sDynosBuiltinFuncs[] = {").unwrap()..];
     let mut rest = &table[..table.find("\n};").unwrap()];
@@ -1786,12 +1797,16 @@ impl Converter {
                 }
                 Cmd::Geometry { clear: 0, set: 0 } => continue,
                 Cmd::Geometry { clear, set } => {
+                    let known = COOPDX_TO_F3DEX3.iter().fold(GEOMETRY, |k, &(coopdx, _)| k | coopdx);
                     for bit in [clear, set] {
-                        if bit & !GEOMETRY != 0 {
-                            self.issue("unknown geometry mode bits", format!("0x{:X}", bit & !GEOMETRY));
+                        if bit & COOPDX_ONLY != 0 {
+                            self.issue("coopdx's geometry modes F3DEX3 hasn't (left out)", format!("0x{:X}", bit & COOPDX_ONLY));
+                        }
+                        if bit & !known & !COOPDX_ONLY != 0 {
+                            self.issue("unknown geometry mode bits", format!("0x{:X}", bit & !known & !COOPDX_ONLY));
                         }
                     }
-                    Cmd::Geometry { clear, set }
+                    Cmd::Geometry { clear: f3dex3_geometry(clear), set: f3dex3_geometry(set) }
                 }
                 Cmd::Light { ptr, n } => Cmd::Light { ptr: self.resolve(&ptr)?, n },
                 Cmd::Dl { ptr, raw, branch } => {
@@ -2218,6 +2233,15 @@ impl Converter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coopdx_s_geometry_modes_are_f3dex3_s() {
+        // packed normals, fresnel's color and alpha moved; the lighting engine, light map and culling inverted left
+        // out; the vanilla ones as they are
+        assert_eq!(f3dex3_geometry(0x80 | 0x40 | 0x40_0000), 0x800 | 0x4000 | 0x8000);
+        assert_eq!(f3dex3_geometry(0x4000 | 0x800 | 0x100 | 0x2_0000), 0x2_0000);
+        assert_eq!(f3dex3_geometry(0x800 | 0x80), 0x800);
+    }
 
     #[test]
     fn the_same_triangles_drawn_again_in_another_order_aren_t_drawn_in_decal_mode() {

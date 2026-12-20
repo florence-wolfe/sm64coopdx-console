@@ -13,7 +13,7 @@ const MAGIC: &[u8; 8] = b"N64CPACK";
 const HEADER: usize = 32;
 const ROW: usize = 136;
 /// A level's row (struct N64LevelAsset), after the characters'.
-const LEVEL_ROW: usize = 52;
+const LEVEL_ROW: usize = 56;
 const CHECKSUM: usize = 24;
 /// F3DEX3's vertex buffer, what the packs' display lists are for (the release's microcode).
 const VERTEX_BUFFER: u32 = 56;
@@ -236,8 +236,11 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level]) -> Result<
         row.extend((b.data.len() as u32).to_be_bytes());
         row.extend((b.relocs.len() as u16).to_be_bytes());
         row.extend((b.imports.len() as u16).to_be_bytes());
-        row.extend([0; 4]); // its first import (the game's), and padding
+        row.extend([0, 0]); // its first import (the game's)
+        row.extend([l.cells, l.cell_shift]);
         row.extend(l.script.to_be_bytes());
+        row.extend(l.segments.to_be_bytes());
+        row.extend([0, 0]);
         debug_assert_eq!(row.len(), LEVEL_ROW);
         level_rows.push(row);
     }

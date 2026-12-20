@@ -167,15 +167,22 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
 /// The most bytes a texture of a character too big for the console's character memory is given, each tried in turn.
 const TEXTURE_CAPS: [usize; 5] = [4096, 2048, 1024, 512, 256];
 
-/// A mod's level (its levels/NAME.lvl, file being its name) made a pack of its own (level.rs), and what was left out.
-pub fn level_pack(file: &str, raw: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
-    let l = level::convert(file, raw)?;
-    let issues = l.issues.iter().map(|(kind, what)| format!("{kind}: {}", what.iter().cloned().collect::<Vec<_>>().join(", "))).collect();
-    Ok((pack::pack(&[], &[l])?, issues))
+/// A mod's levels (its levels/NAME.lvl files, each its name and bytes) made a pack (level.rs), in their order, and
+/// what was left out of each.
+pub fn level_pack(files: &[(String, Vec<u8>)]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let (mut levels, mut issues) = (vec![], vec![]);
+    for (file, raw) in files {
+        let l = level::convert(file, raw)?;
+        for (kind, what) in &l.issues {
+            issues.push(format!("{}: {kind}: {}", l.name, what.iter().cloned().collect::<Vec<_>>().join(", ")));
+        }
+        levels.push(l);
+    }
+    Ok((pack::pack(&[], &levels)?, issues))
 }
 
 /// One of the console's memory regions' address (n64/regions.h).
-fn region(name: &str) -> usize {
+pub(super) fn region(name: &str) -> usize {
     let regions = include_str!("../../../../n64/regions.h");
     let define = format!("#define {name} 0x");
     let at = regions.find(&define).unwrap() + define.len();

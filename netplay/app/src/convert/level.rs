@@ -19,6 +19,12 @@ pub struct Level {
     pub name: String,
     pub block: Block,
     pub script: u32,
+    /// Its collision cells a side and each one's size, 1 << cell_shift (src/engine/surface_load.h; cells): as many
+    /// as its collision's farthest x or z needs, as small as the memory it lends its surfaces holds.
+    pub cells: u8,
+    pub cell_shift: u8,
+    /// The segments its script loads, a bit each (the console lends the regions of those it doesn't to its surfaces).
+    pub segments: u16,
     pub issues: BTreeMap<&'static str, BTreeSet<String>>,
 }
 
@@ -72,6 +78,77 @@ fn first(kind: First, w: u32) -> u32 {
     }
 }
 
+/// Where each of coopdx's models is (build.rs): an actors' segment (common0, common1, group0-17) or `level NAME`.
+const PLACES: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_model_places.txt"));
+/// The skyboxes' segments by their backgrounds' ids (src/game/skybox.c's sSkyboxTextures).
+const SKYBOXES: [&str; 10] = ["water", "bitfs", "wdw", "cloud_floor", "ccm", "ssl", "bbh", "bitdw", "clouds", "bits"];
+
+/// A segment's load from the ROM as a vanilla level's script has it (LOAD_MIO0, n64/src/segments.c), its addresses
+/// the game's to give.
+fn load_mio0(segment: u32, name: &str) -> [Pointer; 3] {
+    let rom = |end: &str| Pointer::To(Target::Import(format!("_{name}_mio0SegmentRom{end}")));
+    [Pointer::Word(0x180C_0000 | segment), rom("Start"), rom("End")]
+}
+
+/// The surface types whose triangles have a fourth word, their force (src/engine/surface_load.c's surface_has_force).
+const FORCE: [i16; 7] = [0x04, 0x0E, 0x24, 0x25, 0x27, 0x2C, 0x2D];
+/// The console's bytes of a surface, a surface's node and a cell (struct Surface, struct SurfaceNode, and three nodes).
+const SURFACE: usize = 76;
+const NODE: usize = 16;
+const CELL: usize = 48;
+/// The heap the console may give a level's surfaces past the memory the level lends them.
+const HEAP_FOR_SURFACES: usize = 320 << 10;
+
+/// A collision's triangles (COL_INIT's vertices, then each type's triangles up to COL_TRI_STOP): each one's x and z
+/// bounds, and whether it's a floor (its normal's y over gLevelValues.floorNormalMinY's 0.01).
+fn triangles(collision: &[i16]) -> Vec<([i32; 4], bool)> {
+    let n = collision.get(1).map_or(0, |&n| n.max(0) as usize);
+    let vertex = |k: i16| collision.get(2 + 3 * k.max(0) as usize..5 + 3 * k.max(0) as usize).map(|v| [v[0], v[1], v[2]].map(i32::from));
+    let (mut out, mut i) = (vec![], 2 + 3 * n);
+    while i + 1 < collision.len() && collision[i] != 0x41 {
+        let (kind, count) = (collision[i], collision[i + 1].max(0) as usize);
+        i += 2;
+        for _ in 0..count {
+            let Some(t) = collision.get(i..i + 3) else { break };
+            i += if FORCE.contains(&kind) { 4 } else { 3 };
+            let (Some(a), Some(b), Some(c)) = (vertex(t[0]), vertex(t[1]), vertex(t[2])) else { continue };
+            let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(f64::from);
+            let length = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let floor = length > 0.0 && normal[1] / length > 0.01;
+            let (xs, zs) = ([a[0], b[0], c[0]], [a[2], b[2], c[2]]);
+            out.push(([*xs.iter().min().unwrap(), *xs.iter().max().unwrap(), *zs.iter().min().unwrap(), *zs.iter().max().unwrap()], floor));
+        }
+    }
+    out
+}
+
+/// The nodes a level's triangles take in cells cells a side of 1 << shift, each one in each cell its x and z touch
+/// (add_surface's lower_cell_index and upper_cell_index, 50 units' margins), and its longest list of floors.
+fn cell_lists(triangles: &[([i32; 4], bool)], cells: i32, shift: u32) -> (usize, usize) {
+    let (size, bound) = (1 << shift, (cells << shift) >> 1);
+    let lower = |c: i32| {
+        let c = (c + bound).max(0);
+        (c / size - i32::from(c % size < 50)).max(0)
+    };
+    let upper = |c: i32| {
+        let c = (c + bound).max(0);
+        (c / size + i32::from(c % size > size - 50)).min(cells - 1)
+    };
+    let (mut nodes, mut floors) = (0, HashMap::new());
+    for &([x0, x1, z0, z1], floor) in triangles {
+        for x in lower(x0)..=upper(x1) {
+            for z in lower(z0)..=upper(z1) {
+                nodes += 1;
+                if floor {
+                    *floors.entry((x, z)).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    (nodes, floors.values().copied().max().unwrap_or(0))
+}
+
 /// coopdx's constants' numbers (E_MODEL_*, id_bhv*: what an object's Lua parameters name), from its script.
 fn constants() -> HashMap<&'static str, i64> {
     CONSTANTS
@@ -101,10 +178,103 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     if !scripts.contains_key(&name) {
         return Err(format!("{file}: no level script named {name}"));
     }
+    let mut issues: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
+
+    // What a vanilla level's script loads and a DynOS level's has empty (a PC has every segment): its skybox (its
+    // area's background, drawn by geo_skybox_main), and the actors' segments its objects' models are in, with their
+    // models (script_func_global_N, levels/scripts.c), put after its level pool's allocation as a vanilla level's
+    let funcs = super::model::builtin_functions();
+    let func = |f: i32| usize::try_from(if f < 0 { funcs.len() as i64 + i64::from(f) } else { i64::from(f) }).ok().and_then(|k| funcs.get(k).copied());
+    let (mut skyboxes, mut effects) = (BTreeSet::new(), false);
+    for words in model.geos.values() {
+        for (i, (w, p)) in words.iter().enumerate() {
+            let calls = |name| matches!(words.get(i + 1), Some((_, Some(Ptr::Func(f)))) if func(*f) == Some(name));
+            if p.is_none() && w & 0xFF == 0x19 && calls("geo_skybox_main") {
+                skyboxes.insert(w >> 16);
+            }
+            // its weather (snow, bubbles, lava's...), whose textures are in the effect segment
+            if p.is_none() && w & 0xFF == 0x18 && w >> 16 != 0 && calls("geo_envfx_main") {
+                effects = true;
+            }
+        }
+    }
+    // its static collision's (the collisions its script's TERRAIN commands name) triangles and farthest x or z
+    let mut terrain = vec![];
+    let script_words = &scripts[&name];
+    for (k, (w, _)) in script_words.iter().enumerate() {
+        if w & 0xFF == 0x2E && w >> 8 & 0xFF == 8 && let Some((_, Some(Ptr::To(n, _)))) = script_words.get(k + 1) && let Some(c) = collisions.get(n) {
+            terrain.extend(triangles(c));
+        }
+    }
+    let farthest = terrain.iter().flat_map(|(b, _)| b.map(i32::abs)).max().unwrap_or(0);
+    let places: HashMap<&str, &str> = PLACES.lines().filter_map(|l| l.split_once(' ')).collect();
+    let (mut common0, mut groups) = (false, BTreeSet::new());
+    for (_, p) in &scripts[&name] {
+        let Some(Ptr::Lua(token)) = p else { continue };
+        match places.get(token.as_str()).copied() {
+            Some("common0") => common0 = true,
+            Some(g) if g.starts_with("group") && g != "group0" => {
+                groups.insert(g[5..].parse::<u32>().unwrap());
+            }
+            _ => {}
+        }
+    }
+    let mut inserted: Vec<Pointer> = vec![];
+    match skyboxes.iter().next() {
+        Some(&bg) if (bg as usize) < SKYBOXES.len() => inserted.extend(load_mio0(0x0A, &format!("{}_skybox", SKYBOXES[bg as usize]))),
+        Some(bg) => {
+            issues.entry("skyboxes the game hasn't (none drawn)").or_default().insert(format!("{bg}"));
+        }
+        None => {}
+    }
+    if effects {
+        inserted.extend(load_mio0(0x0B, "effect"));
+    }
+    if skyboxes.len() > 1 {
+        issues.entry("skyboxes past the first (its drawn in their place)").or_default().extend(skyboxes.iter().skip(1).map(|b| b.to_string()));
+    }
+    // a group of 1 to 11 in segment 5's region, of 12 to 17 in segment 6's, one each, as a vanilla level has them
+    let mut region_groups = vec![];
+    for (segment, range) in [(0x05, 1..=11), (0x06, 12..=17)] {
+        let mut these = groups.iter().filter(|g| range.contains(*g));
+        if let Some(&g) = these.next() {
+            inserted.extend(load_mio0(segment, &format!("group{g}")));
+            region_groups.push(g);
+        }
+        let more: Vec<String> = these.map(|g| format!("group{g}")).collect();
+        if !more.is_empty() {
+            issues.entry("actors' segments past one a region (their objects drawn with the error model)").or_default().extend(more);
+        }
+    }
+    if common0 {
+        inserted.extend(load_mio0(0x08, "common0"));
+        inserted.extend([Pointer::Word(0x0608_0000), Pointer::To(Target::Import("script_func_global_1".into()))]);
+    }
+    for g in region_groups {
+        inserted.extend([Pointer::Word(0x0608_0000), Pointer::To(Target::Import(format!("script_func_global_{}", g + 1)))]);
+    }
+    // the segments it loads (LOAD_MIO0's segment, its word's last byte)
+    let segments = inserted.iter().filter_map(|p| match p {
+        Pointer::Word(w) if w >> 16 == 0x180C => Some(1u16 << (w & 0xFF)),
+        _ => None,
+    }).fold(0, |a, b| a | b);
+    // where: after its script's ALLOC_LEVEL_POOL (its first), which what points past moves along with
+    let entry = &scripts[&name];
+    let mut alloc_at = None;
+    let mut k = 0;
+    while k < entry.len() {
+        if entry[k].0 & 0xFF == 0x1D {
+            alloc_at = Some(k);
+            break;
+        }
+        k += ((entry[k].0 >> 8 & 0xFF) as usize / 4).max(1);
+    }
+    let alloc_at = alloc_at.ok_or_else(|| format!("{file}: its script has no ALLOC_LEVEL_POOL"))?;
+    let shift = inserted.len() as u32;
     // its geo layouts' file named apart from its script (the converter names a file's last geo layout by it)
     let mut c = Converter::new(vec![(format!("{name}_area"), model)], None)?;
     let mut objects = c.write()?;
-    let mut issues = std::mem::take(&mut c.issues);
+    issues.extend(std::mem::take(&mut c.issues));
     let values = constants();
 
     // a pointer of the level's: to its own parts, to the graphics the converter wrote, or to the game's
@@ -115,7 +285,10 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
                 let v = values.get(token.as_str()).ok_or_else(|| format!("Lua's {token}"))?;
                 Pointer::Word(*v as u32)
             }
-            Some(Ptr::To(n, off)) if scripts.contains_key(n) => Pointer::To(Target::Sym(n.clone(), off * 4)),
+            Some(Ptr::To(n, off)) if scripts.contains_key(n) => {
+                let off = if *n == name && *off as usize > alloc_at { off + shift } else { *off };
+                Pointer::To(Target::Sym(n.clone(), off * 4))
+            }
             Some(Ptr::To(n, _)) if collisions.contains_key(n) || halves.contains_key(n) || movtexqcs.contains_key(n) || rooms.contains_key(n) => {
                 Pointer::To(Target::Sym(n.clone(), 0))
             }
@@ -169,6 +342,17 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
             let mut cmd_words = Object { name: String::new(), global: false, align: 4, bytes: vec![], fixups: vec![] };
             cmd_words.word(first(kind, w));
             let mut left_out = None;
+            // an object whose model is another vanilla level's (its data in the level region, where this one is)
+            if matches!(cmd, 0x3F | 0x40 | 0x43) {
+                for (_, p) in &words[i + 1..i + count] {
+                    if let Some(Ptr::Lua(token)) = p
+                        && places.get(token.as_str()).is_some_and(|p| p.starts_with("level "))
+                    {
+                        issues.entry("objects of another vanilla level's models (left out)").or_default().insert(token.clone());
+                        left_out = Some(String::new());
+                    }
+                }
+            }
             for (k, kind) in rest.iter().enumerate() {
                 let (w, p) = &words[i + 1 + k];
                 match kind {
@@ -188,13 +372,20 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
             }
             match left_out {
                 Some(token) => {
-                    issues.entry("objects of the mod's own (left out)").or_default().insert(token);
+                    if !token.is_empty() {
+                        issues.entry("objects of the mod's own (left out)").or_default().insert(token);
+                    }
                     nop(&mut o);
                 }
                 None => {
                     let at = o.bytes.len();
                     o.fixups.extend(cmd_words.fixups.into_iter().map(|(off, t)| (at + off, t)));
                     o.bytes.extend(cmd_words.bytes);
+                }
+            }
+            if *n == name && i == alloc_at {
+                for p in &inserted {
+                    o.pointer(p);
                 }
             }
             i += count;
@@ -207,7 +398,32 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     if need > super::level_memory() {
         return Err(format!("{file}: too big for the console: {} KB, its level memory {} KB", need / 1024, super::level_memory() / 1024));
     }
-    Ok(Level { name, block, script, issues })
+    // its cells (n64/src/levels.c): of those that reach its farthest x or z, the one whose longest list of floors is
+    // the shortest (a floor's search reads its cell's), as its surfaces, their nodes and its cells past 16 a side fit
+    // the memory it lends them (the level region's rest, the regions of the segments it doesn't load) and some heap
+    let region = super::region;
+    let lent = [(0x05, "REGION_05", "REGION_06"), (0x06, "REGION_06", "REGION_07"), (0x09, "REGION_09", "REGION_0A"), (0x0A, "REGION_0A", "REGION_0B"), (0x0B, "REGION_0B", "REGION_1A")]
+        .iter()
+        .filter(|(segment, ..)| segments >> segment & 1 == 0)
+        .map(|(_, start, end)| region(end) - region(start))
+        .sum::<usize>()
+        + super::level_memory()
+        - need
+        + HEAP_FOR_SURFACES;
+    let candidates = [(16, 10), (32, 10), (16, 11), (64, 10), (32, 11), (16, 12)];
+    let mut fits = vec![];
+    for (cells, shift) in candidates.into_iter().filter(|&(c, s)| (c << s) >> 1 > farthest) {
+        let (nodes, floors) = cell_lists(&terrain, cells, shift);
+        let bytes = terrain.len() * SURFACE + nodes * NODE + if cells > 16 { 2 * (cells * cells) as usize * CELL } else { 0 };
+        fits.push((bytes > lent, floors, bytes, cells, shift));
+    }
+    fits.sort();
+    let &(too_big, floors, bytes, cells, shift) = fits.first().ok_or_else(|| format!("{file}: collision past the console's cells' reach ({farthest})"))?;
+    if too_big {
+        issues.entry("collision past the memory it lends (the rest from the heap)").or_default().insert(format!("{} KB of {} KB", bytes / 1024, lent / 1024));
+    }
+    issues.entry("collision cells").or_default().insert(format!("{cells} a side of {} (its longest list {floors} floors, {} KB)", 1 << shift, bytes / 1024));
+    Ok(Level { name, block, script, cells: cells as u8, cell_shift: shift as u8, segments, issues })
 }
 
 #[cfg(test)]

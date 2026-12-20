@@ -25,8 +25,16 @@
  * Partitions for course and object surfaces. The arrays represent
  * the 16x16 cells that each level is split into.
  */
+#ifdef TARGET_N64
+/* vanilla's cells, a vanilla level's (n64_surface_cells) */
+static SpatialPartitionCell sVanillaStaticCells[16 * 16], sVanillaDynamicCells[16 * 16];
+s32 gN64Cells = 16, gN64CellShift = 10;
+SpatialPartitionCell *gStaticSurfacePartition = sVanillaStaticCells;
+SpatialPartitionCell *gDynamicSurfacePartition = sVanillaDynamicCells;
+#else
 SpatialPartitionCell gStaticSurfacePartition[NUM_CELLS][NUM_CELLS];
 SpatialPartitionCell gDynamicSurfacePartition[NUM_CELLS][NUM_CELLS];
+#endif
 
 /**
  * The total number of surface nodes allocated (a node is allocated for each
@@ -146,8 +154,9 @@ static void count_object_surfaces(struct Object *obj) {
 
 /* The dynamic partition's cells that got a surface since it was last cleared (clear_dynamic_surfaces), the only
  * ones with lists: clearing every cell wrote 6 KB a frame, most of the data cache's 8. Past the room here (a cell
- * emptied by remove_surface_from_partition is put down again when it's next filled), all of them again. */
-static SpatialPartitionCell *sFilled[NUM_CELLS * NUM_CELLS];
+ * emptied by remove_surface_from_partition is put down again when it's next filled; a vanilla level's cells' count,
+ * which a pack's level's more cells may pass), all of them again. */
+static SpatialPartitionCell *sFilled[16 * 16];
 static u32 sFilledCount;
 static bool sFilledOverflow;
 
@@ -179,11 +188,64 @@ static void clear_spatial_partition(SpatialPartitionCell *cells) {
     }
 }
 
+#ifdef TARGET_N64
+/* A pack's level's static surfaces and nodes, one after another in the memory it lends (n64_surface_arena), then
+ * the heap's: each its own allocation from the heap, as vanilla has them, cost a node twice its bytes. The current
+ * level's spans, and the next's, which the current's become once its pools have been freed with the current's. */
+#define ARENA_SPANS 8
+struct SurfaceArena {
+    u8 *spans[ARENA_SPANS][2];
+    u32 count;
+};
+static struct SurfaceArena sArena, sNextArena;
+static u32 sArenaSpan;
+static u8 *sArenaAt;
+
+void n64_surface_arena(u8 *(*spans)[2], u32 count) {
+    sNextArena.count = count < ARENA_SPANS ? count : ARENA_SPANS;
+    for (u32 i = 0; i < sNextArena.count; i++) {
+        sNextArena.spans[i][0] = spans[i][0];
+        sNextArena.spans[i][1] = spans[i][1];
+    }
+}
+
+static void *arena_alloc(size_t size) {
+    uintptr_t align = size % 16 == 0 ? 16 : 4; /* a node a data cache line, as the heap's (struct SurfaceNode) */
+    while (sArenaSpan < sArena.count) {
+        u8 *at = (u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1));
+        if (at + size <= sArena.spans[sArenaSpan][1]) {
+            sArenaAt = at + size;
+            return at;
+        }
+        if (++sArenaSpan < sArena.count) { sArenaAt = sArena.spans[sArenaSpan][0]; }
+    }
+    return malloc(size);
+}
+
+static void arena_free(void *p) {
+    for (u32 i = 0; i < sArena.count; i++) {
+        if ((u8 *) p >= sArena.spans[i][0] && (u8 *) p < sArena.spans[i][1]) { return; }
+    }
+    free(p);
+}
+
+void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells) {
+    gN64Cells = cells;
+    gN64CellShift = shift;
+    gStaticSurfacePartition = staticCells != NULL ? staticCells : sVanillaStaticCells;
+    gDynamicSurfacePartition = dynamicCells != NULL ? dynamicCells : sVanillaDynamicCells;
+    clear_spatial_partition(gStaticSurfacePartition);
+    clear_spatial_partition(gDynamicSurfacePartition);
+    sFilledCount = 0;
+    sFilledOverflow = false;
+}
+#endif
+
 /**
  * Clears the static (level) surface partitions for new use.
  */
 static void clear_static_surfaces(void) {
-    clear_spatial_partition(&gStaticSurfacePartition[0][0]);
+    clear_spatial_partition(&PARTITION_CELL(gStaticSurfacePartition, 0, 0));
 
     // Invalidate Lua CObjects for surfaces that are about to be recycled
     if (sSurfaceStaticPool) {
@@ -272,11 +334,11 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
 
     if (surface->poolType == SURFACE_POOL_DYNAMIC) {
 #ifdef TARGET_N64
-        fill_dynamic_cell(&gDynamicSurfacePartition[cellZ][cellX]);
+        fill_dynamic_cell(&PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX));
 #endif
-        list = &gDynamicSurfacePartition[cellZ][cellX][listIndex];
+        list = &PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[listIndex];
     } else {
-        list = &gStaticSurfacePartition[cellZ][cellX][listIndex];
+        list = &PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[listIndex];
     }
 
 #ifdef TARGET_N64
@@ -331,12 +393,12 @@ static s16 lower_cell_index(s32 coord) {
     }
 
     // [0, 16)
-    index = coord / CELL_SIZE;
+    index = CELL_OF(coord);
 
     // Include extra cell if close to boundary
     //! Some wall checks are larger than the buffer, meaning wall checks can
     //  miss walls that are near a cell border.
-    if (coord % CELL_SIZE < 50) {
+    if (IN_CELL(coord) < 50) {
         index -= 1;
     }
 
@@ -363,12 +425,12 @@ static s16 upper_cell_index(s32 coord) {
     }
 
     // [0, 16)
-    index = coord / CELL_SIZE;
+    index = CELL_OF(coord);
 
     // Include extra cell if close to boundary
     //! Some wall checks are larger than the buffer, meaning wall checks can
     //  miss walls that are near a cell border.
-    if (coord % CELL_SIZE > CELL_SIZE - 50) {
+    if (IN_CELL(coord) > CELL_SIZE - 50) {
         index += 1;
     }
 
@@ -460,9 +522,13 @@ void remove_surface_from_partition(struct Surface *surface) {
     s32 poolType = surface->poolType;
     bool isDynamic = (poolType == SURFACE_POOL_DYNAMIC);
 
+#ifdef TARGET_N64
+    SpatialPartitionCell *partition = isDynamic ? gDynamicSurfacePartition : gStaticSurfacePartition;
+#else
     SpatialPartitionCell (*partition)[NUM_CELLS] = isDynamic
         ? gDynamicSurfacePartition
         : gStaticSurfacePartition;
+#endif
 
     struct GrowingArray *nodePool;
 
@@ -475,7 +541,7 @@ void remove_surface_from_partition(struct Surface *surface) {
     for (s32 cellZ = 0; cellZ < NUM_CELLS; cellZ++) {
         for (s32 cellX = 0; cellX < NUM_CELLS; cellX++) {
             for (s32 listIndex = 0; listIndex < 3; listIndex++) {
-                struct SurfaceNode *prev = &partition[cellZ][cellX][listIndex];
+                struct SurfaceNode *prev = &PARTITION_CELL(partition, cellZ, cellX)[listIndex];
                 struct SurfaceNode *node = prev->next;
 
                 while (node != NULL) {
@@ -784,8 +850,20 @@ void alloc_surface_pools(void) {
     clear_static_surfaces();
     clear_dynamic_surfaces();
 
+#ifdef TARGET_N64
+    // a pack's level's from its arena (n64_surface_arena): the last level's freed first, as its arena had them
+    bool arena = sNextArena.count != 0;
+    sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, 0x1000, arena ? arena_alloc : malloc,
+                                                 arena ? arena_free : free);
+    sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, 0x400, arena ? arena_alloc : malloc,
+                                                 arena ? arena_free : smlua_free_surface);
+    sArena = sNextArena;
+    sArenaSpan = 0;
+    sArenaAt = sArena.count != 0 ? sArena.spans[0][0] : NULL;
+#else
     sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, 0x1000, malloc, free);
     sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, 0x400, malloc, smlua_free_surface);
+#endif
 
     sSurfaceSOCNodePool     = growing_array_init(sSurfaceSOCNodePool, 0x800, malloc, free);
     sSurfaceSOCPool         = growing_array_init(sSurfaceSOCPool, 0x200, malloc, smlua_free_surface);
@@ -945,12 +1023,12 @@ void clear_dynamic_surfaces(void) {
             (*sFilled[i])[SPATIAL_PARTITION_WALLS].next = NULL;
         }
     } else {
-        clear_spatial_partition(&gDynamicSurfacePartition[0][0]);
+        clear_spatial_partition(&PARTITION_CELL(gDynamicSurfacePartition, 0, 0));
         sFilledOverflow = false;
     }
     sFilledCount = 0;
 #else
-    clear_spatial_partition(&gDynamicSurfacePartition[0][0]);
+    clear_spatial_partition(&PARTITION_CELL(gDynamicSurfacePartition, 0, 0));
 #endif
 
 #ifdef TARGET_N64

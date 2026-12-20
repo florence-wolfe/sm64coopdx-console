@@ -1034,41 +1034,42 @@ static void packs_steps(OSContPad *pad, u32 t) {
     }
 }
 #ifdef N64_AUTOPLAY_DO_level
-/* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50: a pack's first level, n64/src/levels.c): the warp has taken Mario into
- * it, where its MARIO_POS puts him (it has no spawn object); he's dropped from 300 above there, lands on its floor,
- * and stays (its collision the level's); then pictures from where the camera is and turned (SHOT_ON='autoplay:
- * level: shot'), the game held 2.5 seconds each. */
+/* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50 and on: a pack's levels, n64/src/levels.c): in each, the warp has taken
+ * Mario to where the level puts him (its spawn object, or its MARIO_POS); he's dropped from 300 above there and lands
+ * on its floor or in its water, and stays (its collision the level's); then pictures from where the camera is and
+ * turned (SHOT_ON='autoplay: level: shot'), the game held 2.5 seconds each. */
 #define LEVEL_FRAMES 360
+static bool level_landed(const struct MarioState *m) {
+    return m->floor != NULL && (m->action & ACT_FLAG_SWIMMING || (m->pos[1] == m->floorHeight && !(m->action & ACT_FLAG_AIR)));
+}
+
 static void level_steps(OSContPad *pad, u32 t) {
-    static Vec3f sStart;
     struct MarioState *m = &gMarioStates[0];
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 0) {
-        check(gCurrLevelNum >= CUSTOM_LEVEL_NUM_START, "in the pack's level", gCurrLevelNum);
-        check(m->marioObj != NULL, "Mario there", 0);
-        printf("autoplay: level: Mario at %d %d %d, floor %s at %d, %d static surfaces, %d allocated, heap peak %u\n",
-               (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2], m->floor != NULL ? "found" : "none",
-               (s32) m->floorHeight, gNumStaticSurfaces, gSurfacesAllocated, gHeapPeak);
-        vec3f_copy(sStart, m->pos);
+        check(gCurrLevelNum >= CUSTOM_LEVEL_NUM_START, "in a pack's level", gCurrLevelNum);
+        check(m->marioObj != NULL, "Mario there", gCurrLevelNum);
+        printf("autoplay: level %d: Mario at %d %d %d, floor %s at %d, action %08x, %d static surfaces, heap peak %u\n",
+               gCurrLevelNum, (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2], m->floor != NULL ? "found" : "none",
+               (s32) m->floorHeight, m->action, gNumStaticSurfaces, gHeapPeak);
         m->pos[1] += 300;
         vec3f_set(m->vel, 0, 0, 0);
         set_mario_action(m, ACT_FREEFALL, 0);
     }
     if (t == 90) {
-        check(m->floor != NULL, "a floor under Mario", 0);
-        check(m->pos[1] == m->floorHeight && m->floorHeight > sStart[1] - 1 && m->floorHeight < sStart[1] + 1,
-              "landed where he started", (s32) m->pos[1]);
-        check(!(m->action & ACT_FLAG_AIR), "standing", (s32) m->action);
+        check(level_landed(m), "landed on its floor or in its water", gCurrLevelNum);
+        printf("autoplay: level %d: Mario at %d %d %d, floor at %d, action %08x\n", gCurrLevelNum, (s32) m->pos[0],
+               (s32) m->pos[1], (s32) m->pos[2], (s32) m->floorHeight, m->action);
     }
     if (t == 100 || t == 220) {
-        printf("autoplay: level: shot %u, frame %u\n", t, gGlobalTimer);
+        printf("autoplay: level: shot %d %u, frame %u\n", gCurrLevelNum, t, gGlobalTimer);
         for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
     }
     if (t >= 120 && t < 200 && t % 20 < 2) { pad->button |= R_CBUTTONS; } /* the camera turned around him */
     if (t == LEVEL_FRAMES - 1) {
-        check(m->pos[1] == m->floorHeight && m->floor != NULL, "still on its floor", (s32) m->pos[1]);
-        printf("autoplay: level: done, heap peak %u, frame %u\n", gHeapPeak, gGlobalTimer);
+        check(level_landed(m), "still on its floor or in its water", gCurrLevelNum);
+        printf("autoplay: level %d: done, heap peak %u, frame %u\n", gCurrLevelNum, gHeapPeak, gGlobalTimer);
     }
 }
 #endif
@@ -2894,6 +2895,15 @@ static void tour_courses(OSContPad *pad) {
 #elif defined(N64_AUTOPLAY_MOD_horse) /* a run of its first star, the host's: everyone in it once it starts */
         if (gNetworkType == NT_SERVER) { n64_horse_test_run(get_level_course_num(sCourses[sCourse])); }
 #else
+#ifdef N64_AUTOPLAY_DO_level
+        /* the game as Flood (Flood Expanded's b-assets.luac) sets it up, whose levels are made for it: a lower floor
+         * limit (CTT's floors are under vanilla's -11000), coopdx's collision fixes, but rounded corners */
+        gLevelValues.floorLowerLimit = -20000;
+        gLevelValues.floorLowerLimitMisc = -19000;
+        gLevelValues.floorLowerLimitShadow = -19000;
+        gLevelValues.fixCollisionBugs = TRUE;
+        gLevelValues.fixCollisionBugsRoundedCorners = FALSE;
+#endif
         warp_to(sCourses[sCourse], 1, 0x0A);
 #endif
         sWarped = sFrames;

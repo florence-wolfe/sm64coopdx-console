@@ -35,8 +35,38 @@ enum
 
 typedef struct SurfaceNode SpatialPartitionCell[3];
 
+#ifdef TARGET_N64
+/* The console's collision cells: a vanilla level's vanilla's, 16 a side of 0x400 (its boundary 0x2000); a pack's
+ * level's (n64/src/levels.c) as many and as big as its collision needs (coopdx's are 64 a side of 0x400, its extended
+ * bounds' mode 3, src/engine/extended_bounds.h, whose lists would take more memory than the console has: bigger cells
+ * keep a level's surfaces in fewer), more than 16 in memory the level lends; a partition's cells z by x. */
+extern s32 gN64Cells, gN64CellShift;
+extern SpatialPartitionCell *gStaticSurfacePartition;
+extern SpatialPartitionCell *gDynamicSurfacePartition;
+#undef CELL_SIZE
+#define CELL_SIZE (1 << gN64CellShift)
+#undef LEVEL_BOUNDARY_MAX
+#define LEVEL_BOUNDARY_MAX ((gN64Cells << gN64CellShift) >> 1)
+#undef NUM_CELLS
+#define NUM_CELLS gN64Cells
+#define PARTITION_CELL(partition, z, x) ((partition)[(z) * NUM_CELLS + (x)])
+/* a coordinate's cell, and its place in it, the boundary added (so never negative: the shift is the division) */
+#define CELL_OF(coord) ((coord) >> gN64CellShift)
+#define IN_CELL(coord) ((coord) & (CELL_SIZE - 1))
+/* A level's cells, cells a side of 1 << shift (16 and 10: vanilla's), the static and dynamic partitions' at those (NULL:
+ * vanilla's own), cleared. */
+void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells);
+/* The memory the next level's static surfaces and their nodes come from (count spans, each its start and end; 0: the
+ * heap, each its own allocation, as vanilla's): a pack's level's (n64/src/levels.c), what it doesn't use, then the
+ * heap's. Taken up as the level allocates its surfaces' pools (alloc_surface_pools). */
+void n64_surface_arena(u8 *(*spans)[2], u32 count);
+#else
 extern SpatialPartitionCell gStaticSurfacePartition[NUM_CELLS][NUM_CELLS];
 extern SpatialPartitionCell gDynamicSurfacePartition[NUM_CELLS][NUM_CELLS];
+#define PARTITION_CELL(partition, z, x) ((partition)[z][x])
+#define CELL_OF(coord) ((coord) / CELL_SIZE)
+#define IN_CELL(coord) ((coord) % CELL_SIZE)
+#endif
 
 extern s32 gSurfaceNodesAllocated;
 extern s32 gSurfacesAllocated;

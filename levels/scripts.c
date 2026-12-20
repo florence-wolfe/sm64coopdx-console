@@ -43,7 +43,7 @@
 static const LevelScript script_exec_level_table[2
   #include "level_defines.h"
 #ifdef TARGET_N64
-  + 3 // a pack's level's JUMP_IF (below)
+  + 2 + 3 // vanilla's collision cells' CALL, a pack's level's JUMP_IF (below)
 #endif
 ];
 #undef DEFINE_LEVEL
@@ -212,8 +212,13 @@ static const LevelScript script_L5[] = {
 // a pack's level (n64/src/levels.c), as coopdx numbers a mod's (src/pc/lua/utils/smlua_level_utils.h)
 #include "pc/lua/utils/smlua_level_utils.h"
 extern LevelScript gN64CustomLevelScript[];
+s32 lvl_n64_vanilla_cells(s16 arg, s32 unused);
 #endif
 static const LevelScript script_exec_level_table[] = {
+#ifdef TARGET_N64
+    // a vanilla level's collision cells, after a pack's level's bigger ones (n64/src/levels.c)
+    CALL(/*arg*/ 0, /*func*/ lvl_n64_vanilla_cells),
+#endif
     GET_OR_SET(/*op*/ OP_GET, /*var*/ VAR_CURR_LEVEL_NUM),
     #include "levels/level_defines.h"
 #ifdef TARGET_N64

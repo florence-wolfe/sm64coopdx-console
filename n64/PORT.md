@@ -622,13 +622,32 @@ near a player would need coopdx's network spawning, so their ids agree between c
   numbers them from coopdx's `CUSTOM_LEVEL_NUM_START` (50) on, in the order found, and the level table's last test
   (`levels/scripts.c`) sends a warp to one there: its block is read into the level region (REGION_07, a vanilla
   level's data's) and linked as a character's (`n64_block_load`), and its script run. A level with no object at a
-  warp node has Mario at its `MARIO_POS` (`src/game/level_update.c`), as DynOS does. Flood Expanded's 11: Competition
-  (33 KB) in Ares (`N64_AUTOPLAY_LEVELS=50 N64_AUTOPLAY_DO=level`): loaded in 7 ms, Mario dropped onto its floor and
-  standing, its 347 surfaces, 30 fps (logic 1.2 ms, RSP 6.5). Of the others, CO (465 KB), CTT, FCS, MC, UP and
-  Casino convert; AP, CS, Voting and Wansion set fog or a `G_MOVEWORD` the converter doesn't write yet. Not yet:
-  `G_PACKED_NORMALS_EXT` (dropped, so lit meshes' vertex colors are read as normals), the vanilla segments a level's
-  objects need (only the permanent ones are loaded), skyboxes, a level's music and name, entering one but by
-  autoplay, CO's collision (about 1 MB of surfaces).
+  warp node has Mario at its `MARIO_POS` (`src/game/level_update.c`), as DynOS does.
+  What a vanilla level's script loads and a DynOS level's has empty (a PC has every segment) the converter puts back
+  after its `ALLOC_LEVEL_POOL` (what points past moves along): its skybox (its area's background drawn by
+  `geo_skybox_main`), the effect segment for its weather (`geo_envfx_main` with a mode), and the actors' segments its
+  objects' models are in (common0, a group of 1-11 and one of 12-17, the app's build script finding each `E_MODEL_*`'s
+  from coopdx's sources) with their models' scripts (`script_func_global_N`), each the game's to give by name.
+  Display lists: fast64's `G_CULLDL` left out; fog and coopdx's fresnel words, and its packed normals and fresnel
+  geometry modes, as F3DEX3 has them (coopdx copied them from it, under other bits); its lighting engine, light map
+  and inverted culling left out (F3DEX3 hasn't them, and their bits are others of its).
+  Collision: coopdx's levels reach ±32768 (its extended bounds), the console's vanilla ±8192, outside which nothing
+  collides (CTT's start is at y -11963, UP's at z 9077). The console's cells are now as many and as big as a level
+  needs (`gN64Cells`, `gN64CellShift`, `src/engine/surface_load.h`; a vanilla level's vanilla's, its searches the same),
+  and a pack's level's floors are searched with coopdx's float tests (the console's integer ones are exact only
+  within vanilla's bounds). A surface is a node in each cell it touches: coopdx's 64 cells of 1024 made Competition's
+  347 big floors 17,000 nodes, and each of the heap's allocations costs about twice a node's 16 bytes, so a pack's
+  level's static surfaces and nodes come from the memory it doesn't use (the level region's rest, the regions of the
+  segments it doesn't load: up to 1.3 MB), then the heap (`n64_surface_arena`), and the app picks its cells, of those
+  that reach its farthest x or z, for the shortest longest list of floors that fits (cells of 4096 had AP's logic at
+  12 ms, of 1024 at 4.6). Flood Expanded's 11 in Ares (`N64_AUTOPLAY_LEVELS="50 ... 60"
+  N64_AUTOPLAY_DO=level`, its levels in one pack, Flood's floor limits and collision fixes set as its scripts set them):
+  every one loaded (7-96 ms), Mario on its floor (CTT's at y -12534) and staying, 30 fps (logic 2.4-7.3 ms, RSP and
+  RDP 4-14), the heap at its fullest 885 KB (CO's 10,869 surfaces). Not yet: the objects whose models are another
+  vanilla level's (Bowser courses' seesaws, TTC's hexagon, RR's swinging platform: their data, and their behaviors'
+  collision, are that level's, in the level region), the mod's own objects (Flood's behaviors), textures bigger
+  than TMEM drawn in pieces (shrunk instead: Wansion's 512x512 skies to 32x64), a level's music and name, entering one
+  but by autoplay.
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1
