@@ -387,9 +387,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `the_console_has_coopdx_s_constants` has each the same as coopdx's own Lua makes it, but for the four the console's
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
-  (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s; another is a stand-in that
-  says so in the log once and gives nothing. Among those on purpose, until there's a backup save slot, what writes the
-  save (`save_file_*`): Flood erases the slot it has switched to, which would be the player's.
+  (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
+  (151: what Flood uses but for textures, sound files, models, collision and animations of its own, editing display lists,
+  lighting and shaders, a mod's files, and messages), each coopdx's own by its generated binding, paged, so they take
+  9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
+  once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
+  (coopdx's backup slot), never the player's own (`n64_lua_save_file_set_flags`): Flood sets flags before it goes to that
+  copy, which on PC stay in the player's file.
+  `n64/tools/lua_tests/functions` is a mod that calls them and checks what each gives, for `N64_AUTOPLAY_DO=luamod`
+  (which checks the player's save too, in memory and in the cartridge); what draws, acts on the current object or sends
+  waits for the hooks and messages.
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
   The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48

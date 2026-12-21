@@ -1,0 +1,225 @@
+-- name: Function Test
+-- description: coopdx's functions for Lua, called on the console (N64_AUTOPLAY_DO=luamod): what each gives.
+
+-- as the console's own tests log theirs (n64/src/autoplay.c, read by n64/tools/checks.py)
+local function check(what, ok, got)
+    local n = math.type(tonumber(got)) and math.floor(tonumber(got)) or 0
+    print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (" .. n .. ")")
+    if not ok then print("lua: " .. what .. " gave " .. tostring(got)) end
+end
+local function is(what, got, wanted) check(what, got == wanted, got) end
+local function near(what, got, wanted, by)
+    check(what, type(got) == "number" and math.abs(got - wanted) <= (by or 0.001), got)
+end
+local function vec(x, y, z) return { x = x, y = y, z = z } end
+local function vec_near(what, v, x, y, z)
+    check(what, math.abs(v.x - x) + math.abs(v.y - y) + math.abs(v.z - z) < 0.01, v.x)
+    if math.abs(v.x - x) + math.abs(v.y - y) + math.abs(v.z - z) >= 0.01 then print("lua: ", v.x, v.y, v.z) end
+end
+
+-- numbers
+near("sins", sins(0x4000), 1)
+near("coss", coss(0x8000), -1)
+is("atan2s", atan2s(1, 1), 0x2000)
+is("degrees_to_sm64", degrees_to_sm64(90), 0x4000)
+near("sm64_to_radians", sm64_to_radians(0x4000), math.pi / 2)
+is("approach_f32 up", approach_f32(0, 10, 3, 4), 3)
+is("approach_f32 down", approach_f32(0, -10, 3, 4), -4)
+is("approach_f32_symmetric", approach_f32_symmetric(0, 10, 4), 4)
+is("approach_f32_asymptotic", approach_f32_asymptotic(0, 10, 0.5), 5)
+is("approach_s16_asymptotic", approach_s16_asymptotic(0, 100, 4), 25)
+
+-- vectors, Lua's tables as coopdx's functions write them
+local v = vec(1, 2, 3)
+vec_near("vec3f_copy", vec3f_copy(vec(0, 0, 0), v), 1, 2, 3)
+vec3f_add(v, vec(10, 20, 30))
+vec_near("vec3f_add writes its table", v, 11, 22, 33)
+vec3f_sub(v, vec(1, 2, 3))
+vec_near("vec3f_sub", v, 10, 20, 30)
+near("vec3f_dist", vec3f_dist(vec(0, 0, 0), vec(3, 4, 0)), 5)
+near("vec3f_hdist", vec3f_hdist(vec(0, 9, 0), vec(3, 0, 4)), 5)
+v = vec(0, 0, 100)
+vec3f_rotate_zxy(v, vec(0, 0x4000, 0))
+vec_near("vec3f_rotate_zxy, a quarter turn", v, 100, 0, 0)
+is("calculate_yaw", calculate_yaw(vec(0, 0, 0), vec(100, 0, 0)), 0x4000)
+is("calculate_pitch", calculate_pitch(vec(0, 0, 0), vec(0, 100, 100)), 0x2000)
+
+-- tables and text
+local deep = { a = { 1 } }
+is("table_copy, its tables the same", table_copy(deep).a, deep.a)
+local copy = table_deepcopy(deep)
+check("table_deepcopy, its tables copied", copy.a ~= deep.a and copy.a[1] == 1, copy.a[1])
+is("get_uncolored_string", get_uncolored_string("\\#ff0000\\red"), "red")
+is("return_self", return_self(5), 5)
+
+-- the game and its players
+local m = gMarioStates[0]
+is("network_is_server", network_is_server(), true)
+is("network_is_moderator", network_is_moderator(), false)
+is("network_local_index_from_global", network_local_index_from_global(gNetworkPlayers[0].globalIndex), 0)
+is("network_global_index_from_local", network_global_index_from_local(0), gNetworkPlayers[0].globalIndex)
+check("is_player_active", is_player_active(m) ~= 0, is_player_active(m))
+is("network_get_player_text_color_string", network_get_player_text_color_string(0):sub(1, 2), "\\#")
+network_player_set_description(gNetworkPlayers[0], "tested", 1, 2, 3, 255)
+is("network_player_set_description", gNetworkPlayers[0].description, "tested")
+network_player_set_description(gNetworkPlayers[0], "", 0, 0, 0, 0)
+is("get_level_course_num", get_level_course_num(LEVEL_BOB), COURSE_BOB)
+is("get_level_name", get_level_name(COURSE_BOB, LEVEL_BOB, 1), "Bob-Omb Battlefield")
+is("get_level_name_ascii in capitals", get_level_name_ascii(COURSE_BOB, LEVEL_BOB, 1, 1), "BOB-OMB BATTLEFIELD")
+check("get_global_timer", get_global_timer() > 0, get_global_timer())
+check("get_time", math.type(get_time()) == "integer" and get_time() >= 0, get_time())
+is("get_date_and_time", get_date_and_time().year, 126)
+is("get_dialog_id, none", get_dialog_id(), -1)
+is("get_active_mod", get_active_mod().name, "Function Test")
+is("get_behavior_name_from_id", get_behavior_name_from_id(id_bhvMario), "bhvMario")
+set_volume_level(64)
+near("set_volume_level", get_volume_level(), 64, 0.5)
+set_volume_level(127)
+
+is("get_local_discord_id", get_local_discord_id(), "0")
+check("allocate_mario_action", allocate_mario_action(ACT_GROUP_AIRBORNE | ACT_FLAG_AIR) & ACT_FLAG_CUSTOM_ACTION ~= 0, 0)
+is("camera_config_is_free_cam_enabled", camera_config_is_free_cam_enabled(), false)
+is("camera_config_is_mouse_look_enabled", camera_config_is_mouse_look_enabled(), false)
+is("djui_is_playerlist_open", djui_is_playerlist_open(), false)
+is("djui_attempting_to_open_playerlist", djui_attempting_to_open_playerlist(), false)
+local tempo = sequence_player_get_tempo(SEQ_PLAYER_LEVEL)
+sequence_player_set_tempo(SEQ_PLAYER_LEVEL, tempo + 10)
+is("sequence_player_set_tempo", sequence_player_get_tempo(SEQ_PLAYER_LEVEL), tempo + 10)
+sequence_player_set_tempo(SEQ_PLAYER_LEVEL, tempo)
+
+-- Mario
+local action = m.action
+mario_set_forward_vel(m, 20)
+near("mario_set_forward_vel", m.forwardVel, 20)
+mario_set_forward_vel(m, 0)
+set_mario_action(m, ACT_JUMP, 0)
+is("set_mario_action", m.action, ACT_JUMP)
+set_mario_action(m, ACT_IDLE, 0)
+is("and back", m.action, ACT_IDLE)
+mario_drop_held_object(m)
+m.forwardVel, m.squishTimer = 20, 5
+init_single_mario(m) -- where he starts, up in the air
+is("init_single_mario", m.forwardVel + m.squishTimer, 0)
+set_mario_action(m, ACT_IDLE, 0)
+local camera = m.area.camera
+local mode = camera.mode
+set_camera_mode(camera, CAMERA_MODE_CLOSE, 1)
+is("set_camera_mode", camera.mode, CAMERA_MODE_CLOSE)
+set_camera_mode(camera, mode, 1)
+is("and back to its own", camera.mode, mode)
+reset_camera(camera)
+skip_camera_interpolation()
+near("find_floor_height", find_floor_height(m.pos.x, m.pos.y + 100, m.pos.z), m.floorHeight, 1)
+local ray = collision_find_surface_on_ray(m.pos.x, m.pos.y + 100, m.pos.z, 0, -3000, 0)
+check("collision_find_surface_on_ray", ray.surface ~= nil, 0)
+near("where it hits", ray.hitPos.y, m.floorHeight, 2)
+
+-- objects (once the mods are loaded: coopdx spawns none before)
+hook_event(HOOK_ON_MODS_LOADED, function()
+local o = m.marioObj
+is("obj_get_first", obj_get_first(OBJ_LIST_PLAYER), o)
+is("obj_get_first_with_behavior_id", obj_get_first_with_behavior_id(id_bhvMario), o)
+is("obj_has_behavior_id", obj_has_behavior_id(o, id_bhvMario), 1)
+is("obj_get_next, the next player's", obj_get_next(o), gMarioStates[1].marioObj)
+is("obj_get_next_with_same_behavior_id", obj_get_next_with_same_behavior_id(o), gMarioStates[1].marioObj)
+local set = false
+local box = spawn_non_sync_object(id_bhvStaticObject, E_MODEL_BREAKABLE_BOX, 100, 5000, -200, function(b)
+    b.oBehParams2ndByte = 7
+    set = true
+end)
+check("spawn_non_sync_object", box ~= nil and set, box and box.oBehParams2ndByte or 0)
+if box ~= nil then
+    vec_near("where it was put", vec(box.oPosX, box.oPosY, box.oPosZ), 100, 5000, -200)
+    is("its setup function's field", box.oBehParams2ndByte, 7)
+    obj_scale(box, 2.5)
+    near("obj_scale", box.header.gfx.scale.x, 2.5)
+    obj_set_hitbox_radius_and_height(box, 60, 80)
+    near("obj_set_hitbox_radius_and_height", box.hitboxRadius + box.hitboxHeight, 140)
+    obj_set_pos(box, 0, 5000, 0)
+    near("dist_between_object_and_point", dist_between_object_and_point(box, 0, 5000, 300), 300)
+    box.oForwardVel, box.oMoveAngleYaw = 10, 0x4000
+    obj_move_xyz_using_fvel_and_yaw(box)
+    near("obj_move_xyz_using_fvel_and_yaw", box.oPosX, 10)
+    box.oForwardVel, box.oMoveAnglePitch = 10, 0x4000
+    obj_compute_vel_from_move_pitch(10)
+    is("nearest_mario_state_to_object", nearest_mario_state_to_object(box), m)
+    is("obj_get_nearest_object_with_behavior_id", obj_get_nearest_object_with_behavior_id(o, id_bhvStaticObject) ~= nil, true)
+    local other = spawn_non_sync_object(id_bhvStaticObject, E_MODEL_NONE, 0, 5000, 0, nil)
+    obj_set_hitbox_radius_and_height(other, 60, 80)
+    is("obj_check_hitbox_overlap", obj_check_hitbox_overlap(box, other), true)
+    obj_set_pos(other, 3000, 5000, 0)
+    is("and not, apart", obj_check_hitbox_overlap(box, other), false)
+    near("dist_between_objects", dist_between_objects(box, other), 2990, 1)
+    obj_set_pos(box, 0, 5000, 0)
+    box.oMoveAngleYaw = 0
+    obj_rotate_towards_point(box, vec(100, 5000, 0), 0, 0, 1, 1)
+    is("obj_rotate_towards_point", box.oMoveAngleYaw, 0x4000)
+    obj_set_model_extended(box, E_MODEL_1UP)
+    obj_skip_interpolation(box)
+    local synced = spawn_sync_object(id_bhvStaticObject, E_MODEL_NONE, 0, 5000, 0, nil)
+    check("spawn_sync_object, its id", synced ~= nil and synced.oSyncID ~= 0, synced and synced.oSyncID or 0)
+    if synced ~= nil then obj_mark_for_deletion(synced) end
+    obj_mark_for_deletion(box)
+    obj_mark_for_deletion(other)
+    is("obj_mark_for_deletion", box.activeFlags, ACTIVE_FLAG_DEACTIVATED)
+end
+check("every one of the objects' ran", true, 0)
+end)
+
+-- the HUD's state (what it draws: hooks')
+djui_hud_set_resolution(RESOLUTION_N64)
+is("djui_hud_get_resolution", djui_hud_get_resolution(), RESOLUTION_N64)
+is("djui_hud_get_screen_height", djui_hud_get_screen_height(), 240)
+is("djui_hud_get_screen_width", djui_hud_get_screen_width(), 320)
+djui_hud_set_mouse_locked(false)
+is("djui_hud_get_raw_mouse_x, no mouse", djui_hud_get_raw_mouse_x() + djui_hud_get_raw_mouse_y(), 0)
+djui_hud_reset_scissor()
+djui_hud_set_rotation_interpolated(0, 0.5, 0.5, 0x1000, 0.5, 0.5)
+djui_hud_set_color(10, 20, 30, 40)
+local c = djui_hud_get_color()
+is("djui_hud_get_color", c.r + c.g * 256 + c.b * 65536 + c.a * 16777216, 10 + 20 * 256 + 30 * 65536 + 40 * 16777216)
+djui_hud_reset_color()
+is("djui_hud_reset_color", djui_hud_get_color().r, 255)
+djui_hud_set_filter(FILTER_LINEAR)
+is("djui_hud_get_filter", djui_hud_get_filter(), FILTER_LINEAR)
+djui_hud_set_filter(FILTER_NEAREST)
+djui_hud_set_rotation(0x2000, 0.5, 0.5)
+is("djui_hud_get_rotation", (djui_hud_get_rotation()), 0x2000)
+djui_hud_set_rotation(0, 0, 0)
+
+-- what's heard and seen: that they run
+play_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource)
+play_sound_with_freq_scale(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource, 1.5)
+stop_sound(SOUND_MENU_CLICK_FILE_SELECT, gGlobalSoundSource)
+play_mario_jump_sound(m)
+play_sound_cbutton_up()
+play_sound_cbutton_down()
+play_puzzle_jingle()
+play_race_fanfare()
+fade_volume_scale(SEQ_PLAYER_LEVEL, 64, 10)
+fade_volume_scale(SEQ_PLAYER_LEVEL, 127, 10)
+check("get_current_background_music_default_volume", get_current_background_music_default_volume() >= 0, 0)
+seq_player_fade_out(SEQ_PLAYER_LEVEL, 10)
+play_music(SEQ_PLAYER_LEVEL, 4 << 8 | SEQ_LEVEL_GRASS, 0)
+set_background_music(0, SEQ_LEVEL_GRASS, 0)
+play_transition(WARP_TRANSITION_FADE_FROM_COLOR, 10, 0, 0, 0)
+djui_popup_create("Function Test", 1)
+djui_popup_create_global("Function Test, to all", 1)
+djui_chat_message_create("no chat here")
+log_to_console("Function Test", CONSOLE_MESSAGE_INFO)
+disable_time_stop()
+set_ttc_speed_setting(TTC_SPEED_SLOW)
+set_override_near(100)
+set_override_far(20000)
+camera_freeze()
+camera_unfreeze()
+set_override_fov(50)
+set_override_fov(0)
+check("every one ran", true, 0)
+
+-- the save: the file's other copy, the player's left alone (which the console's own test checks)
+save_file_set_using_backup_slot(true)
+save_file_erase_current_backup_save()
+is("the backup slot, erased", save_file_get_flags(), 0)
+save_file_set_flags(SAVE_FLAG_HAVE_WING_CAP)
+is("save_file_set_flags", save_file_get_flags() & SAVE_FLAG_HAVE_WING_CAP, SAVE_FLAG_HAVE_WING_CAP)

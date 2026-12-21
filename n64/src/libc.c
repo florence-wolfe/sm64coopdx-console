@@ -586,6 +586,14 @@ int rand(void) {
 void srand(unsigned seed) { sRandom = seed; }
 
 int abs(int x) { return x < 0 ? -x : x; }
+/* no clock: the time since the console came on, from the start of 2026 */
+struct tm *localtime(const time_t *t) {
+    static struct tm sTime;
+    sTime.tm_sec = *t % 60, sTime.tm_min = *t / 60 % 60, sTime.tm_hour = *t / 3600 % 24;
+    sTime.tm_mday = 1, sTime.tm_mon = 0, sTime.tm_year = 2026 - 1900;
+    return &sTime;
+}
+
 time_t time(time_t *t) {
     time_t now = (time_t) (osGetTime() / 46875000); /* the CPU counter's rate */
     if (t) { *t = now; }

@@ -8,7 +8,20 @@
 #include <stdlib.h>
 #include "types.h"
 #include "macros.h"
+#include "game/camera.h"
+#include "game/envfx_snow.h"
+#include "game/hud.h"
+#include "game/ingame_menu.h"
+#include "game/level_geo.h"
+#include "game/object_helpers.h"
+#include "game/rendering_graph_node.h"
+#include "game/save_file.h"
+#include "game/skybox.h"
+#include "pc/pc_main.h"
 #include "pc/lua/smlua.h"
+#include "pc/lua/utils/smlua_audio_utils.h"
+#include "pc/lua/utils/smlua_misc_utils.h"
+#include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/mods/mods.h"
 #include "laotmod.h"
 #include "characters.h"
@@ -66,6 +79,19 @@ void smlua_free(void *ptr, u16 lot) {
     }
 }
 
+/* A mod's flags for the save: only in its file's other copy (coopdx's backup slot), never the player's own. Flood sets
+ * the caps and doors it wants before it goes to that copy, which on PC leaves them in the player's file for good. */
+void n64_lua_save_file_set_flags(u32 flags) {
+    extern u8 gSaveFileUsingBackupSlot; /* src/game/save_file.c */
+    static bool sSaid;
+    if (gSaveFileUsingBackupSlot) {
+        save_file_set_flags(flags);
+    } else if (!sSaid) {
+        sSaid = true;
+        printf("lua: save flags %08x not set: they're the player's own file's\n", flags);
+    }
+}
+
 /* ---- the packs' Lua mods ---- */
 
 #define MAX_LUA_MODS 4
@@ -101,10 +127,36 @@ static u32 mods_on(const struct laot_Mod **mods) {
 PAGED(void, smlua_init, void);
 PAGED(void, smlua_shutdown, void);
 
+/* What mods change of the game's by coopdx's functions, as it was: coopdx does so as a game ends (src/pc/network/
+ * network.c's network_shutdown), where here a mod can be switched off in one. */
+static void undo_changes(void) {
+    extern u8 gOverrideFreezeCamera;
+    extern s16 gTTCSpeedSetting;
+    save_file_set_using_backup_slot(false); /* the player's own file, which they left alone */
+    gOverrideFreezeCamera = false;
+    gOverrideHideHud = FALSE;
+    gOverrideNear = 0;
+    gOverrideFar = 0;
+    gOverrideFOV = 0;
+    gRoomOverride = -1;
+    gOverrideBackground = -1;
+    gOverrideEnvFx = ENVFX_MODE_NO_OVERRIDE;
+    gOverrideAllowToxicGasCamera = FALSE;
+    camera_reset_overrides();
+    romhack_camera_reset_settings();
+    gTTCSpeedSetting = 0;
+    gOverrideDialogPos = 0;
+    gOverrideDialogColor = 0;
+    gDialogMinWidth = 0;
+    gLuaVolumeMaster = gLuaVolumeLevel = gLuaVolumeSfx = gLuaVolumeEnv = 127;
+    audio_custom_update_volume();
+}
+
 void smlua_shutdown(void) {
     if (!sOn) { return; }
     n64smlua_shutdown();
     sOn = false;
+    undo_changes();
     sLoadedCount = 0;
     n64_lua_activate(sLoaded, 0);
 }

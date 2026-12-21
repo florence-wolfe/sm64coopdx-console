@@ -41,6 +41,7 @@
 #include "pc/lua/smlua_hooks.h"
 #include "pc/lua/smlua_utils.h"
 #include "pc/lua/utils/smlua_audio_utils.h"
+#include "audio/external.h"
 #include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/lua/utils/smlua_gfx_utils.h"
 #include "pc/lua/utils/smlua_level_utils.h"
@@ -163,6 +164,15 @@ bool gGameInited = true; /* what coopdx's hooks wait for */
 struct PcDebug gPcDebug = { 0 };
 void lua_profiler_start_counter(UNUSED struct Mod *mod) {}
 void lua_profiler_stop_counter(UNUSED struct Mod *mod) {}
+u8 gLuaVolumeMaster = 127, gLuaVolumeLevel = 127, gLuaVolumeSfx = 127, gLuaVolumeEnv = 127;
+void audio_custom_update_volume(void) { /* coopdx's (src/pc/pc_main.c), with no volume settings but the mods' */
+    f32 master = gLuaVolumeMaster / 127.0f;
+    set_sequence_player_volume(SEQ_PLAYER_LEVEL, master * gLuaVolumeLevel / 127.0f);
+    set_sequence_player_volume(SEQ_PLAYER_SFX, master * gLuaVolumeSfx / 127.0f);
+    set_sequence_player_volume(SEQ_PLAYER_ENV, master * gLuaVolumeEnv / 127.0f);
+}
+void djui_chat_message_create(UNUSED const char *message) {} /* no chat */
+void network_send_global_popup(UNUSED const char *message, UNUSED int lines) {} /* only here, yet */
 u32 gN64LuaErrors; /* and warnings */
 void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
     static char sLast[64];
@@ -199,6 +209,7 @@ bool dynos_behavior_get_active_mod_index(UNUSED BehaviorScript *bhvScript, UNUSE
                                          UNUSED s32 *modFileIndex) { return false; }
 const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u32 index) { return NULL; }
 Collision *dynos_collision_get(UNUSED const char *collisionName) { return NULL; }
+bool dynos_texture_get_from_data(UNUSED const Texture *tex, UNUSED struct TextureInfo *outTextureInfo) { return false; }
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
 bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
 void dynos_level_load_background(UNUSED void *ptr) {}

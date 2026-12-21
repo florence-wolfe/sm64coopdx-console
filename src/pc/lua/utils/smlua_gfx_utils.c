@@ -4,6 +4,7 @@
 #include "game/skybox.h"
 #include "geo_commands.h"
 
+#ifndef TARGET_N64 // (the console has no shaders)
 bool get_shader_flag_enabled(enum ShaderFlag flag) {
     if (flag < 0 || flag >= SHADER_FLAG_MAX) { return false; }
     return gShaderFlags[flag];
@@ -37,6 +38,7 @@ AT_STARTUP void clear_all_shader_flags(void) {
     memset(gShaderFlags, 0, sizeof(s32) * SHADER_FLAG_MAX);
     memcpy(gShaderFlagValues, gDefaultShaderFlagValues, sizeof(f32) * SHADER_FLAG_MAX);
 }
+#endif
 
 ///
 
@@ -152,6 +154,8 @@ void set_skybox_color(u8 index, u8 value) {
     if (index > 2) { return; }
     gSkyboxColor[index] = value;
 }
+
+#ifndef TARGET_N64 // (the console's commands aren't these)
 
   ///////////////////
  // Display lists //
@@ -518,3 +522,5 @@ void vtx_delete(Vtx *vtx) {
 void vtx_delete_all() {
     dynos_vtx_delete_all();
 }
+
+#endif

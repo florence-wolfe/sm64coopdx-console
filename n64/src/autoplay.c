@@ -823,7 +823,8 @@ static void lua_steps(OSContPad *pad, u32 t) {
 
 /* N64_AUTOPLAY_DO=luamod (one console, in BOB): the ROM's packs' first Lua mod (the app's convert-lua) switched on: Lua
  * starts with it, each of its scripts loaded and run once, the game going on; then off, its memory given back; and on and
- * off again, which keeps no more than the first time did. */
+ * off again, which keeps no more than the first time did. The player's own save stays as it was, in the game's memory and
+ * the cartridge's: a mod has the file's other copy (coopdx's backup slot). */
 #ifdef N64_AUTOPLAY_DO_luamod
 #include "lauxlib.h"
 #include "laotmod.h"
@@ -833,6 +834,9 @@ static void lua_steps(OSContPad *pad, u32 t) {
 static void luamod_steps(OSContPad *pad, u32 t) {
     static u32 sHeap, sBefore, sOff;
     static u8 sIndex;
+    static struct SaveBuffer sSave ALIGNED8, sMemory, sNow ALIGNED8;
+    extern struct SaveBuffer gSaveBuffer; /* src/game/save_file.c */
+    s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
     const struct laot_Mod *mod = n64_lua_mod(0);
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
@@ -841,6 +845,10 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         if (mod == NULL) { return; }
         sHeap = gHeapUsed;
         sBefore = gBuiltinModsEnabled;
+        save_file_set_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1, 1); /* a file with something in it */
+        save_file_do_save(gCurrSaveFileNum - 1, TRUE);
+        n64_save_read(0, &sSave, sizeof(sSave));
+        sMemory = gSaveBuffer;
         while (strcmp(gBuiltinMods[sIndex]->name, mod->name) != 0) { sIndex++; }
     }
     if (t == 0 || t == 130) { gBuiltinModsEnabled |= 1u << sIndex; }
@@ -857,6 +865,14 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     if (t == 255) {
         check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff, "on and off again, no more kept", gHeapUsed - sOff);
+        extern u8 gSaveFileUsingBackupSlot;
+        n64_save_read(0, &sNow, sizeof(sNow));
+        u32 changed = 0;
+        for (u32 file = 0; file < NUM_SAVE_FILES; file++) {
+            changed += memcmp(&sNow.files[file][0], &sSave.files[file][0], sizeof(struct SaveFile)) != 0;
+            changed += memcmp(&gSaveBuffer.files[file][0], &sMemory.files[file][0], sizeof(struct SaveFile)) != 0;
+        }
+        check(changed == 0 && !gSaveFileUsingBackupSlot, "the player's own save as it was", changed);
         printf("autoplay: checks done\n");
     }
 }

@@ -1,5 +1,6 @@
 /* Included before all else by coopdx's Lua's files (src/pc/lua/smlua*.c, n64/Makefile): their functions that the game
- * calls are named so here, as the game's own by those names (n64/src/lua_calls.c) call them only when there's Lua. */
+ * calls are named so here, as the game's own by those names (n64/src/lua_calls.c) call them only when there's Lua. And
+ * what Lua calls of the game's that's otherwise for it here. */
 #pragma once
 #include "n64gen/lua_event_names.h"
 #define smlua_init n64smlua_init
@@ -23,3 +24,4 @@
 #define smlua_override_behavior n64smlua_override_behavior
 #define smlua_pcall n64smlua_pcall
 #define smlua_push_object n64smlua_push_object
+#define save_file_set_flags n64_lua_save_file_set_flags

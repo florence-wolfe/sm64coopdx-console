@@ -181,7 +181,8 @@ LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _function
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c \
-                   $(LUA_C_FILES) src/pc/mods/mods_utils.c $(addprefix src/pc/lua/utils/smlua_,level_utils.c misc_utils.c)
+                   $(LUA_C_FILES) src/pc/mods/mods_utils.c $(addprefix src/pc/lua/utils/smlua_,level_utils.c misc_utils.c camera_utils.c collision_utils.c \
+                     gfx_utils.c)
 C_FILES         := $(filter-out src/menu/ingame_text.c $(N64)/src/link_$(LINK_OUT).c actors/zcustom0.c actors/zcustom0_geo.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
                    $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c $(BUILD_DIR)/n64gen/mod_hooks.c \
                    $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c $(BUILD_DIR)/n64gen/character_table.c

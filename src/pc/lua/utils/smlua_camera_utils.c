@@ -126,6 +126,7 @@ u8 camera_romhack_get_collisions(void) {
     return gRomhackCameraSettings.collisions;
 }
 
+#ifndef TARGET_N64 // (the console has no free camera: n64/src/stubs.c)
 bool camera_config_is_free_cam_enabled(void) {
     return sOverrideEnableCamera.override ? sOverrideEnableCamera.value : configEnableFreeCamera;
 }
@@ -255,6 +256,8 @@ void camera_config_set_deceleration(u32 value) {
     sOverrideCameraDegrade.override = true;
     newcam_init_settings();
 }
+
+#endif
 
 bool camera_get_checking_surfaces(void) {
     return gCheckingSurfaceCollisionsForCamera;
