@@ -34,42 +34,95 @@ static inline lua_Number luaV_aotfloat (unsigned long long bits) {
 
 #define Protect(x)	{ {x;}; base = ci->u.l.base; }
 
-#define checkGC(L,c)  \
-	{ luaC_condGC(L, L->top = (c),  /* limit of live values */ \
-                         Protect(L->top = ci->top));  /* restore top */ \
-           luai_threadyield(L); }
-
 /*
-** copy of 'luaV_gettable', but protecting the call to potential
-** metamethod (which can reallocate the stack)
+** What compiled code calls of the runtime: from a mod's pack, through a
+** table of jumps to them (laottable.c) at LAOT_TABLE, the same in every
+** version of the game (n64/sm64.ld), so that its code is the same
+** wherever each is. Packs keep their code: only add to its end.
 */
-#define gettableProtected(L,t,k,v)  { const TValue *slot; \
-  if (luaV_fastget(L,t,k,slot,luaH_get)) { setobj2s(L, v, slot); } \
-  else Protect(luaV_finishget(L,t,k,v,slot)); }
+#define LAOT_FUNCTIONS(X) \
+  X(luaV_aotload) \
+  X(luaD_call) \
+  X(luaD_poscall) \
+  X(luaV_aotgetstr) \
+  X(luaV_aotgetint) \
+  X(luaV_aotget) \
+  X(luaV_aotsetstr) \
+  X(luaV_aotsetint) \
+  X(luaV_aotset) \
+  X(luaV_aotself) \
+  X(luaV_aotadd) \
+  X(luaV_aotsub) \
+  X(luaV_aotmul) \
+  X(luaV_aotdiv) \
+  X(luaV_aotmod) \
+  X(luaV_aotidiv) \
+  X(luaV_aotpow) \
+  X(luaV_aotband) \
+  X(luaV_aotbor) \
+  X(luaV_aotbxor) \
+  X(luaV_aotshl) \
+  X(luaV_aotshr) \
+  X(luaV_aotunm) \
+  X(luaV_aotbnot) \
+  X(luaV_aotnewtable) \
+  X(luaV_aotconcat) \
+  X(luaV_aotforloop) \
+  X(luaV_aottforcall) \
+  X(luaV_forprep) \
+  X(luaV_closure) \
+  X(luaV_vararg) \
+  X(luaV_setlist) \
+  X(luaV_objlen) \
+  X(luaV_equalobj) \
+  X(luaV_lessthan) \
+  X(luaV_lessequal) \
+  X(luaF_close) \
+  X(luaC_upvalbarrier_)
 
-/* same for 'luaV_settable' */
-#define settableProtected(L,t,k,v) { const TValue *slot; \
-  if (!luaV_fastset(L,t,k,slot,luaH_get,v)) \
-    Protect(luaV_finishset(L,t,k,v,slot)); }
-
-/*
-** the same, a key a constant: a short string ('s', a TString *) or an
-** integer ('i'), looked for as 'luaH_get' would look for it
-*/
-#define getshrstrProtected(L,t,s,v)  { const TValue *slot; \
-  if (luaV_fastget(L,t,s,slot,luaH_getshortstr)) { setobj2s(L, v, slot); } \
-  else Protect(luaV_finishgetstr(L,t,s,v,slot)); }
-
-#define getintProtected(L,t,i,v)  { const TValue *slot; \
-  if (luaV_fastget(L,t,i,slot,luaH_getint)) { setobj2s(L, v, slot); } \
-  else Protect(luaV_finishgetint(L,t,i,v,slot)); }
-
-#define setshrstrProtected(L,t,s,v) { const TValue *slot; \
-  if (!luaV_fastset(L,t,s,slot,luaH_getshortstr,v)) \
-    Protect(luaV_finishsetstr(L,t,s,v,slot)); }
-
-#define setintProtected(L,t,i,v) { const TValue *slot; \
-  if (!luaV_fastset(L,t,i,slot,luaH_getint,v)) \
-    Protect(luaV_finishsetint(L,t,i,v,slot)); }
+#if defined(LAOT_PACK)  /* compiled for a pack */
+#include "laottable.h"
+#define LAOT_INDEX(f)	laot_i_##f,
+enum { LAOT_FUNCTIONS(LAOT_INDEX) laot_count };
+#define laot_f(f)	(*(__typeof__(&f))(LAOT_TABLE + 8 * laot_i_##f))
+#define luaV_aotload	laot_f(luaV_aotload)
+#define luaD_call	laot_f(luaD_call)
+#define luaD_poscall	laot_f(luaD_poscall)
+#define luaV_aotgetstr	laot_f(luaV_aotgetstr)
+#define luaV_aotgetint	laot_f(luaV_aotgetint)
+#define luaV_aotget	laot_f(luaV_aotget)
+#define luaV_aotsetstr	laot_f(luaV_aotsetstr)
+#define luaV_aotsetint	laot_f(luaV_aotsetint)
+#define luaV_aotset	laot_f(luaV_aotset)
+#define luaV_aotself	laot_f(luaV_aotself)
+#define luaV_aotadd	laot_f(luaV_aotadd)
+#define luaV_aotsub	laot_f(luaV_aotsub)
+#define luaV_aotmul	laot_f(luaV_aotmul)
+#define luaV_aotdiv	laot_f(luaV_aotdiv)
+#define luaV_aotmod	laot_f(luaV_aotmod)
+#define luaV_aotidiv	laot_f(luaV_aotidiv)
+#define luaV_aotpow	laot_f(luaV_aotpow)
+#define luaV_aotband	laot_f(luaV_aotband)
+#define luaV_aotbor	laot_f(luaV_aotbor)
+#define luaV_aotbxor	laot_f(luaV_aotbxor)
+#define luaV_aotshl	laot_f(luaV_aotshl)
+#define luaV_aotshr	laot_f(luaV_aotshr)
+#define luaV_aotunm	laot_f(luaV_aotunm)
+#define luaV_aotbnot	laot_f(luaV_aotbnot)
+#define luaV_aotnewtable	laot_f(luaV_aotnewtable)
+#define luaV_aotconcat	laot_f(luaV_aotconcat)
+#define luaV_aotforloop	laot_f(luaV_aotforloop)
+#define luaV_aottforcall	laot_f(luaV_aottforcall)
+#define luaV_forprep	laot_f(luaV_forprep)
+#define luaV_closure	laot_f(luaV_closure)
+#define luaV_vararg	laot_f(luaV_vararg)
+#define luaV_setlist	laot_f(luaV_setlist)
+#define luaV_objlen	laot_f(luaV_objlen)
+#define luaV_equalobj	laot_f(luaV_equalobj)
+#define luaV_lessthan	laot_f(luaV_lessthan)
+#define luaV_lessequal	laot_f(luaV_lessequal)
+#define luaF_close	laot_f(luaF_close)
+#define luaC_upvalbarrier_	laot_f(luaC_upvalbarrier_)
+#endif
 
 #endif

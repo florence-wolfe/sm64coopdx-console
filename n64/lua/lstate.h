@@ -135,9 +135,12 @@ typedef struct CallInfo {
 /* a compiled script's strings (luaV_aotload), roots of the collector's */
 typedef struct AotStrings {
   struct AotStrings *next;
-  TString **s;
-  int n;
+  int size;
+  int n;  /* made so far */
+  TString *s[1];  /* 'size' of them */
 } AotStrings;
+
+#define sizeaotstrings(n)	(sizeof(AotStrings) + (n) * sizeof(TString *))
 #endif
 
 

@@ -256,9 +256,18 @@ typedef struct lua_TValue {
 
 
 
+#if defined(LUA_AOT)
+/* (its value as a double, whatever it is, and its type: two loads and two
+   stores, where GCC, compiling for size, calls memcpy) */
+#define setobj(L,obj1,obj2) \
+	{ TValue *io1=(obj1); const TValue *io2=(obj2); \
+	  io1->value_.n = io2->value_.n; io1->tt_ = io2->tt_; \
+	  (void)L; checkliveness(L,io1); }
+#else
 #define setobj(L,obj1,obj2) \
 	{ TValue *io1=(obj1); *io1 = *(obj2); \
 	  (void)L; checkliveness(L,io1); }
+#endif
 
 
 /*

@@ -628,7 +628,7 @@ $(BUILD_DIR)/%.o: $(BUILD_DIR)/%.c
 # (as the app compiles a mod's Lua: small, and calling the game's long)
 $(LUA_TEST_O_FILES): $(BUILD_DIR)/lua_test/%.o: build/lua_test/%.c $(CFLAGS_STAMP)
 	$(call print,Compiling:,$<,$@)
-	$(V)$(CC) -c $(TARGET_CFLAGS) $(ARCH_CFLAGS) -Os -G 0 -mlong-calls -std=gnu11 $(GAME_INC) -I$(N64)/src -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
+	$(V)$(CC) -c $(TARGET_CFLAGS) $(ARCH_CFLAGS) -Os -G 0 -mlong-calls -std=gnu11 -DLAOT_PACK $(GAME_INC) -I$(N64)/src -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
 
 $(GU_C_FILES:%.c=$(BUILD_DIR)/%.o): $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

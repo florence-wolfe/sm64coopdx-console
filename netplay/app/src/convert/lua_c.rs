@@ -48,7 +48,6 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
     let mut strings = Strings::default();
     strings.of(main);
     let mut out = String::from("/* made by the app of a script's Lua (netplay/app/src/convert/lua_c.rs) */\n#include \"laot.h\"\n");
-    write!(out, "\n/* its strings (luaV_aotload makes them) */\nstatic TString *strs[{}];\n", strings.all.len().max(1)).unwrap();
     let mut n = 0;
     function(main, &strings, &mut n, &mut out);
     out += "\nstatic const lua_AotFunction functions[] = {";
@@ -79,7 +78,7 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
     write!(
         out,
         "\n}};\n\nint {entry} (lua_State *L) {{\n  return luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      \
-         strs, texts, lengths, {}, {});\n}}\n",
+         texts, lengths, {}, {});\n}}\n",
         strings.all.len(),
         c_string(name.as_bytes())
     )
@@ -161,21 +160,21 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     };
     // t[key] into `to`, and t[key] = value
     let get = |t: &str, x: u32, to: &str| match key(x) {
-        Key::Short(s) => format!("getshrstrProtected(L, {t}, strs[{s}], {to});"),
-        Key::Integer(i) => format!("getintProtected(L, {t}, {}, {to});", c_integer(i)),
+        Key::Short(s) => format!("Protect(luaV_aotgetstr(L, {t}, strs[{s}], {to}));"),
+        Key::Integer(i) => format!("Protect(luaV_aotgetint(L, {t}, {}, {to}));", c_integer(i)),
         Key::Other => {
             let (declare, k) = operand(x, "kc");
-            format!("{{ {declare}gettableProtected(L, {t}, {k}, {to}); }}")
+            format!("{{ {declare}Protect(luaV_aotget(L, {t}, {k}, {to})); }}")
         }
     };
     let put = |t: &str, x: u32, value: u32| {
         let (declare, v) = operand(value, "kv");
         match key(x) {
-            Key::Short(s) => format!("{{ {declare}setshrstrProtected(L, {t}, strs[{s}], {v}); }}"),
-            Key::Integer(i) => format!("{{ {declare}setintProtected(L, {t}, {}, {v}); }}", c_integer(i)),
+            Key::Short(s) => format!("{{ {declare}Protect(luaV_aotsetstr(L, {t}, strs[{s}], {v})); }}"),
+            Key::Integer(i) => format!("{{ {declare}Protect(luaV_aotsetint(L, {t}, {}, {v})); }}", c_integer(i)),
             Key::Other => {
                 let (declare_k, k) = operand(x, "kk");
-                format!("{{ {declare}{declare_k}settableProtected(L, {t}, {k}, {v}); }}")
+                format!("{{ {declare}{declare_k}Protect(luaV_aotset(L, {t}, {k}, {v})); }}")
             }
         }
     };
@@ -207,124 +206,41 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
             Op::SetTabUp => put(&format!("cl->upvals[{a}]->v"), b, cc),
             Op::SetUpval => format!("{{ UpVal *uv = cl->upvals[{b}]; setobj(L, uv->v, {}); luaC_upvalbarrier(L, uv); }}", r(a)),
             Op::SetTable => put(&r(a), b, cc),
-            Op::NewTable => {
-                let resize = if b != 0 || cc != 0 { format!(" luaH_resize(L, t, {}, {});", fb2int(b), fb2int(cc)) } else { String::new() };
-                format!("{{ Table *t = luaH_new(L); sethvalue(L, {}, t);{resize} checkGC(L, base+{}); }}", r(a), a + 1)
-            }
+            Op::NewTable => format!("Protect(luaV_aotnewtable(L, {}, {}, {}));", r(a), fb2int(b), fb2int(cc)),
             Op::SelfOp => {
-                let (_, (dc, rc)) = rk_bc();
-                // its key a string: a constant's looked for as luaH_getstr would
-                let (find, key, declare) = match rk(cc) {
+                let (_, (declare, rc)) = rk_bc();
+                let (declare, key) = match rk(cc) {
                     Rk::Constant(k) => match &f.constants[k as usize] {
-                        Constant::String(s) => {
-                            let n = strings.index[s];
-                            let find = if s.len() <= MAX_SHORT { "luaH_getshortstr" } else { "luaH_getstr" };
-                            (find, format!("strs[{n}]"), format!("TValue kc; setsvalue2s(L, &kc, strs[{n}]); "))
-                        }
-                        _ => ("luaH_getstr", "tsvalue(&kc)".to_string(), dc.clone()),
+                        Constant::String(s) => (String::new(), format!("strs[{}]", strings.index[s])),
+                        _ => (declare, format!("tsvalue({rc})")),
                     },
-                    Rk::Register(x) => ("luaH_getstr", format!("tsvalue(base+{x})"), String::new()),
+                    Rk::Register(_) => (declare, format!("tsvalue({rc})")),
                 };
-                format!(
-                    "{{ const TValue *aux; StkId ra = {}; StkId rb = {};\n  \
-                     setobjs2s(L, ra + 1, rb);\n  \
-                     if (luaV_fastget(L, rb, {key}, aux, {find})) {{ setobj2s(L, ra, aux); }}\n  \
-                     else {{ {declare}Protect(luaV_finishget(L, rb, {rc}, ra, aux)); }} }}",
-                    r(a),
-                    r(b)
-                )
+                format!("{{ {declare}Protect(luaV_aotself(L, {}, {}, {key})); }}", r(a), r(b))
             }
-            Op::Add | Op::Sub | Op::Mul => {
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::IDiv | Op::Pow | Op::BAnd | Op::BOr | Op::BXor | Op::Shl | Op::Shr => {
                 let ((db, rb), (dc, rc)) = rk_bc();
-                let (op, num, tm) = match i.op() {
-                    Op::Add => ("+", "luai_numadd", "TM_ADD"),
-                    Op::Sub => ("-", "luai_numsub", "TM_SUB"),
-                    _ => ("*", "luai_nummul", "TM_MUL"),
+                let op = match i.op() {
+                    Op::Add => "add",
+                    Op::Sub => "sub",
+                    Op::Mul => "mul",
+                    Op::Div => "div",
+                    Op::Mod => "mod",
+                    Op::IDiv => "idiv",
+                    Op::Pow => "pow",
+                    Op::BAnd => "band",
+                    Op::BOr => "bor",
+                    Op::BXor => "bxor",
+                    Op::Shl => "shl",
+                    _ => "shr",
                 };
-                format!(
-                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
-                     if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, intop({op}, ivalue(rb), ivalue(rc))); }}\n  \
-                     else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, {num}(L, nb, nc)); }}\n  \
-                     else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a)
-                )
+                format!("{{ {db}{dc}Protect(luaV_aot{op}(L, {}, {rb}, {rc})); }}", r(a))
             }
-            Op::Div | Op::Pow => {
-                let ((db, rb), (dc, rc)) = rk_bc();
-                let (num, tm) = if i.op() == Op::Div { ("luai_numdiv", "TM_DIV") } else { ("luai_numpow", "TM_POW") };
-                format!(
-                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
-                     if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, {num}(L, nb, nc)); }}\n  \
-                     else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a)
-                )
-            }
-            Op::Mod => {
-                let ((db, rb), (dc, rc)) = rk_bc();
-                format!(
-                "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
-                 if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, luaV_mod(L, ivalue(rb), ivalue(rc))); }}\n  \
-                 else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ lua_Number m; luai_nummod(L, nb, nc, m); setfltvalue(ra, m); }}\n  \
-                 else {{ Protect(luaT_trybinTM(L, rb, rc, ra, TM_MOD)); }} }}",
-                    r(a)
-                )
-            }
-            Op::IDiv => {
-                let ((db, rb), (dc, rc)) = rk_bc();
-                format!(
-                "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
-                 if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, luaV_div(L, ivalue(rb), ivalue(rc))); }}\n  \
-                 else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, luai_numidiv(L, nb, nc)); }}\n  \
-                 else {{ Protect(luaT_trybinTM(L, rb, rc, ra, TM_IDIV)); }} }}",
-                    r(a)
-                )
-            }
-            Op::BAnd | Op::BOr | Op::BXor | Op::Shl | Op::Shr => {
-                let ((db, rb), (dc, rc)) = rk_bc();
-                let (value, tm) = match i.op() {
-                    Op::BAnd => ("intop(&, ib, ic)", "TM_BAND"),
-                    Op::BOr => ("intop(|, ib, ic)", "TM_BOR"),
-                    Op::BXor => ("intop(^, ib, ic)", "TM_BXOR"),
-                    Op::Shl => ("luaV_shiftl(ib, ic)", "TM_SHL"),
-                    _ => ("luaV_shiftl(ib, -ic)", "TM_SHR"),
-                };
-                format!(
-                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Integer ib; lua_Integer ic;\n  \
-                     if (tointeger(rb, &ib) && tointeger(rc, &ic)) {{ setivalue(ra, {value}); }}\n  \
-                     else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a)
-                )
-            }
-            Op::Unm => format!(
-                "{{ StkId ra = {}; TValue *rb = {}; lua_Number nb;\n  \
-                 if (ttisinteger(rb)) {{ setivalue(ra, intop(-, 0, ivalue(rb))); }}\n  \
-                 else if (tonumber(rb, &nb)) {{ setfltvalue(ra, luai_numunm(L, nb)); }}\n  \
-                 else {{ Protect(luaT_trybinTM(L, rb, rb, ra, TM_UNM)); }} }}",
-                r(a),
-                r(b)
-            ),
-            Op::BNot => format!(
-                "{{ StkId ra = {}; TValue *rb = {}; lua_Integer ib;\n  \
-                 if (tointeger(rb, &ib)) {{ setivalue(ra, intop(^, ~l_castS2U(0), ib)); }}\n  \
-                 else {{ Protect(luaT_trybinTM(L, rb, rb, ra, TM_BNOT)); }} }}",
-                r(a),
-                r(b)
-            ),
+            Op::Unm => format!("Protect(luaV_aotunm(L, {}, {}));", r(a), r(b)),
+            Op::BNot => format!("Protect(luaV_aotbnot(L, {}, {}));", r(a), r(b)),
             Op::Not => format!("{{ int res = l_isfalse({}); setbvalue({}, res); }}", r(b), r(a)),
             Op::Len => format!("Protect(luaV_objlen(L, {}, {}));", r(a), r(b)),
-            Op::Concat => format!(
-                "{{ StkId ra; StkId rb;\n  \
-                 L->top = base + {} + 1;\n  \
-                 Protect(luaV_concat(L, {}));\n  \
-                 ra = {}; rb = {};\n  \
-                 setobjs2s(L, ra, rb);\n  \
-                 checkGC(L, (ra >= rb ? ra + 1 : rb));\n  \
-                 L->top = ci->top; }}",
-                cc,
-                cc - b + 1,
-                r(a),
-                r(b)
-            ),
+            Op::Concat => format!("Protect(luaV_aotconcat(L, {a}, {b}, {cc}));"),
             Op::Jmp if a != 0 => format!("luaF_close(L, ci->u.l.base + {});\n  goto L{};", a - 1, jump(pc)),
             Op::Jmp => format!("goto L{};", jump(pc)),
             Op::Eq | Op::Lt | Op::Le => {
@@ -355,35 +271,12 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
                 let n = if b != 0 { format!("{}", b - 1) } else { "cast_int(L->top - ra)".into() };
                 format!("{{ StkId ra = {};{close} luaD_poscall(L, ci, ra, {n}); return; }}", r(a))
             }
-            Op::ForLoop => format!(
-                "{{ StkId ra = {};\n  \
-                 if (ttisinteger(ra)) {{\n    \
-                 lua_Integer step = ivalue(ra + 2);\n    \
-                 lua_Integer idx = intop(+, ivalue(ra), step);\n    \
-                 lua_Integer limit = ivalue(ra + 1);\n    \
-                 if ((0 < step) ? (idx <= limit) : (limit <= idx)) {{ chgivalue(ra, idx); setivalue(ra + 3, idx); goto L{t}; }}\n  \
-                 }}\n  \
-                 else {{\n    \
-                 lua_Number step = fltvalue(ra + 2);\n    \
-                 lua_Number idx = luai_numadd(L, fltvalue(ra), step);\n    \
-                 lua_Number limit = fltvalue(ra + 1);\n    \
-                 if (luai_numlt(0, step) ? luai_numle(idx, limit) : luai_numle(limit, idx)) {{ chgfltvalue(ra, idx); setfltvalue(ra + 3, idx); goto L{t}; }}\n  \
-                 }} }}",
-                r(a),
-                t = jump(pc)
-            ),
+            Op::ForLoop => format!("if (luaV_aotforloop(L, {})) goto L{};", r(a), jump(pc)),
             Op::ForPrep => format!("luaV_forprep(L, {});\n  goto L{};", r(a), jump(pc)),
-            Op::TForCall => format!(
-                "{{ StkId ra = {}; StkId cb = ra + 3;\n  \
-                 setobjs2s(L, cb+2, ra+2); setobjs2s(L, cb+1, ra+1); setobjs2s(L, cb, ra);\n  \
-                 L->top = cb + 3;\n  \
-                 Protect(luaD_call(L, cb, {cc}));\n  \
-                 L->top = ci->top; }}",
-                r(a)
-            ),
+            Op::TForCall => format!("Protect(luaV_aottforcall(L, {}, {cc}));", r(a)),
             Op::TForLoop => format!("{{ StkId ra = {}; if (!ttisnil(ra + 1)) {{ setobjs2s(L, ra, ra + 1); goto L{}; }} }}", r(a), jump(pc)),
             Op::SetList => format!("luaV_setlist(L, ci, {}, {b}, {});", r(a), if cc != 0 { cc } else { extra() }),
-            Op::Closure => format!("luaV_closure(L, cl, {}, base, {});\n  checkGC(L, base+{});", i.bx(), r(a), a + 1),
+            Op::Closure => format!("Protect(luaV_closure(L, cl, {}, base, {}));", i.bx(), r(a)),
             Op::VarArg => format!("luaV_vararg(L, ci, {a}, {b});\n  base = ci->u.l.base;"),
             Op::ExtraArg => String::new(),
         };
@@ -394,7 +287,8 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     writeln!(
         out,
         "\n/* lines {}-{} */\nstatic void f{me} (lua_State *L, CallInfo *ci) {{\n  \
-         LClosure *cl = clLvalue(ci->func);\n  StkId base = ci->u.l.base;\n  (void)cl;\n{c}}}",
+         LClosure *cl = clLvalue(ci->func);\n  StkId base = ci->u.l.base;\n  \
+         TString **strs = (TString **)cl->p->k;\n  (void)strs;\n{c}}}",
         f.line_defined,
         f.last_line_defined
     )
@@ -923,7 +817,7 @@ end"#,
             let (source, object) = (dir.join(format!("{i}.c")), dir.join(format!("{i}.o")));
             std::fs::write(&source, &c).unwrap();
             let built = Command::new(&gcc)
-                .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-I"])
+                .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK", "-I"])
                 .arg(&runtime)
                 .arg(&source)
                 .arg("-o")

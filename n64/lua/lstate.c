@@ -256,7 +256,7 @@ static void close_state (lua_State *L) {
   while (g->aotstrings != NULL) {
     AotStrings *a = g->aotstrings;
     g->aotstrings = a->next;
-    luaM_free(L, a);
+    luaM_freemem(L, a, sizeaotstrings(a->size));
   }
 #endif
   luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);

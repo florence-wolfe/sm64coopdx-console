@@ -13,6 +13,7 @@ OUTPUT_ARCH (mips)
  * here by its file, which nothing refers to by name (the boot code, the entry, the asset segments, the
  * sound data and the buffers), is kept (KEEP). */
 #include "n64/regions.h"
+#include "n64/lua/laottable.h"
 
 #define BEGIN_SEG(name, addr) \
     _##name##SegmentStart = ADDR(.name); \
@@ -91,6 +92,9 @@ SECTIONS
     BEGIN_SEG(main, 0x80000400) SUBALIGN(16)
     {
         KEEP(BUILD_DIR/n64/asm/entry.o(.text));
+        /* Lua's functions for mods' compiled code (n64/lua/laottable.c), at the address packs' has (LAOT_TABLE) */
+        . = LAOT_TABLE - 0x80000400;
+        *(.laot_table)
 #ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
 #include "n64/hot_functions.ld"
 #endif

@@ -10,6 +10,7 @@
 #include "lua_host.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include "laottable.h"
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
@@ -81,6 +82,8 @@ static int lua_panic(lua_State *L) {
 }
 
 lua_State *n64_lua_open(void) {
+    extern u8 laot_table[]; /* n64/lua/laottable.c: where the link should have it */
+    if ((u32) laot_table != LAOT_TABLE) { n64_fatal("Lua's functions misplaced", (u32) laot_table, LAOT_TABLE); }
     static const luaL_Reg sLibraries[] = {
         { "_G", luaopen_base },
         { LUA_TABLIBNAME, luaopen_table },

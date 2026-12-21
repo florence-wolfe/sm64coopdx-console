@@ -116,21 +116,44 @@ LUAI_FUNC void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
 LUAI_FUNC void luaV_vararg (lua_State *L, CallInfo *ci, int a, int b);
 LUAI_FUNC void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n,
                              int c);
-LUAI_FUNC void luaV_finishgetstr (lua_State *L, const TValue *t, TString *s,
-                                  StkId val, const TValue *slot);
-LUAI_FUNC void luaV_finishgetint (lua_State *L, const TValue *t,
-                                  lua_Integer i, StkId val,
-                                  const TValue *slot);
-LUAI_FUNC void luaV_finishsetstr (lua_State *L, const TValue *t, TString *s,
-                                  StkId val, const TValue *slot);
-LUAI_FUNC void luaV_finishsetint (lua_State *L, const TValue *t,
-                                  lua_Integer i, StkId val,
-                                  const TValue *slot);
+LUAI_FUNC void luaV_aotget (lua_State *L, const TValue *t, TValue *key,
+                            StkId val);
+LUAI_FUNC void luaV_aotgetstr (lua_State *L, const TValue *t, TString *s,
+                               StkId val);
+LUAI_FUNC void luaV_aotgetint (lua_State *L, const TValue *t, lua_Integer i,
+                               StkId val);
+LUAI_FUNC void luaV_aotset (lua_State *L, const TValue *t, TValue *key,
+                            StkId val);
+LUAI_FUNC void luaV_aotsetstr (lua_State *L, const TValue *t, TString *s,
+                               StkId val);
+LUAI_FUNC void luaV_aotsetint (lua_State *L, const TValue *t, lua_Integer i,
+                               StkId val);
+LUAI_FUNC void luaV_aotself (lua_State *L, StkId ra, StkId rb, TString *key);
+#define aotbinary(name)	LUAI_FUNC void name (lua_State *L, StkId ra, \
+                                       const TValue *rb, const TValue *rc)
+aotbinary(luaV_aotadd);
+aotbinary(luaV_aotsub);
+aotbinary(luaV_aotmul);
+aotbinary(luaV_aotmod);
+aotbinary(luaV_aotidiv);
+aotbinary(luaV_aotdiv);
+aotbinary(luaV_aotpow);
+aotbinary(luaV_aotband);
+aotbinary(luaV_aotbor);
+aotbinary(luaV_aotbxor);
+aotbinary(luaV_aotshl);
+aotbinary(luaV_aotshr);
+LUAI_FUNC void luaV_aotunm (lua_State *L, StkId ra, const TValue *rb);
+LUAI_FUNC void luaV_aotbnot (lua_State *L, StkId ra, const TValue *rb);
+LUAI_FUNC void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
+                                 unsigned int nhsize);
+LUAI_FUNC void luaV_aotconcat (lua_State *L, int a, int b, int c);
+LUAI_FUNC int luaV_aotforloop (lua_State *L, StkId ra);
+LUAI_FUNC void luaV_aottforcall (lua_State *L, StkId ra, int c);
 LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
                             const lua_AotFunction *functions, int count,
-                            TString **strings, const char *texts,
-                            const unsigned int *lengths, int nstrings,
-                            const char *name);
+                            const char *texts, const unsigned int *lengths,
+                            int nstrings, const char *name);
 #endif
 
 #endif

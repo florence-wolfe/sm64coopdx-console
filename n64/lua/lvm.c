@@ -764,7 +764,7 @@ void luaV_forprep (lua_State *L, StkId ra) {
 }
 
 
-/* OP_CLOSURE, but for its 'checkGC' */
+/* OP_CLOSURE */
 void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
                    StkId ra) {
   Proto *p = cl->p->p[bx];
@@ -773,6 +773,7 @@ void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
     pushclosure(L, p, cl->upvals, base, ra);  /* create a new one */
   else
     setclLvalue(L, ra, ncl);  /* push cashed closure */
+  luaC_condGC(L, L->top = ra + 1, L->top = L->ci->top);
 }
 
 
@@ -817,33 +818,198 @@ void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n, int c) {
 }
 
 
-/* luaV_finishget and luaV_finishset, the key a string or an integer */
-void luaV_finishgetstr (lua_State *L, const TValue *t, TString *s, StkId val,
-                        const TValue *slot) {
-  TValue key;
-  setsvalue(L, &key, s);
-  luaV_finishget(L, t, &key, val, slot);
+/* 'luaV_gettable', its key any value, a short string or an integer */
+void luaV_aotget (lua_State *L, const TValue *t, TValue *key, StkId val) {
+  luaV_gettable(L, t, key, val);
 }
 
-void luaV_finishgetint (lua_State *L, const TValue *t, lua_Integer i,
-                        StkId val, const TValue *slot) {
-  TValue key;
-  setivalue(&key, i);
-  luaV_finishget(L, t, &key, val, slot);
+void luaV_aotgetstr (lua_State *L, const TValue *t, TString *s, StkId val) {
+  const TValue *slot;
+  if (luaV_fastget(L, t, s, slot, luaH_getshortstr)) { setobj2s(L, val, slot); }
+  else {
+    TValue key;
+    setsvalue(L, &key, s);
+    luaV_finishget(L, t, &key, val, slot);
+  }
 }
 
-void luaV_finishsetstr (lua_State *L, const TValue *t, TString *s, StkId val,
-                        const TValue *slot) {
-  TValue key;
-  setsvalue(L, &key, s);
-  luaV_finishset(L, t, &key, val, slot);
+void luaV_aotgetint (lua_State *L, const TValue *t, lua_Integer i,
+                     StkId val) {
+  const TValue *slot;
+  if (luaV_fastget(L, t, i, slot, luaH_getint)) { setobj2s(L, val, slot); }
+  else {
+    TValue key;
+    setivalue(&key, i);
+    luaV_finishget(L, t, &key, val, slot);
+  }
 }
 
-void luaV_finishsetint (lua_State *L, const TValue *t, lua_Integer i,
-                        StkId val, const TValue *slot) {
-  TValue key;
-  setivalue(&key, i);
-  luaV_finishset(L, t, &key, val, slot);
+
+/* and 'luaV_settable' */
+void luaV_aotset (lua_State *L, const TValue *t, TValue *key, StkId val) {
+  luaV_settable(L, t, key, val);
+}
+
+void luaV_aotsetstr (lua_State *L, const TValue *t, TString *s, StkId val) {
+  const TValue *slot;
+  if (!luaV_fastset(L, t, s, slot, luaH_getshortstr, val)) {
+    TValue key;
+    setsvalue(L, &key, s);
+    luaV_finishset(L, t, &key, val, slot);
+  }
+}
+
+void luaV_aotsetint (lua_State *L, const TValue *t, lua_Integer i,
+                     StkId val) {
+  const TValue *slot;
+  if (!luaV_fastset(L, t, i, slot, luaH_getint, val)) {
+    TValue key;
+    setivalue(&key, i);
+    luaV_finishset(L, t, &key, val, slot);
+  }
+}
+
+
+/* OP_SELF */
+void luaV_aotself (lua_State *L, StkId ra, StkId rb, TString *key) {
+  const TValue *aux;
+  setobjs2s(L, ra + 1, rb);
+  if (luaV_fastget(L, rb, key, aux, luaH_getstr)) { setobj2s(L, ra, aux); }
+  else {
+    TValue k;
+    setsvalue(L, &k, key);
+    luaV_finishget(L, rb, &k, ra, aux);
+  }
+}
+
+
+/* the arithmetic: 'i' of two integers, else 'n' of two numbers, else its
+   metamethod */
+#define aotarith(name,i,n,tm) \
+void name (lua_State *L, StkId ra, const TValue *rb, const TValue *rc) { \
+  lua_Number nb; lua_Number nc; \
+  if (ttisinteger(rb) && ttisinteger(rc)) { \
+    lua_Integer ib = ivalue(rb); lua_Integer ic = ivalue(rc); \
+    setivalue(ra, i); \
+  } \
+  else if (tonumber(rb, &nb) && tonumber(rc, &nc)) { setfltvalue(ra, n); } \
+  else { luaT_trybinTM(L, rb, rc, ra, tm); } }
+
+static lua_Number aotnummod (lua_State *L, lua_Number a, lua_Number b) {
+  lua_Number m;
+  UNUSED(L);
+  luai_nummod(L, a, b, m);
+  return m;
+}
+
+aotarith(luaV_aotadd, intop(+, ib, ic), luai_numadd(L, nb, nc), TM_ADD)
+aotarith(luaV_aotsub, intop(-, ib, ic), luai_numsub(L, nb, nc), TM_SUB)
+aotarith(luaV_aotmul, intop(*, ib, ic), luai_nummul(L, nb, nc), TM_MUL)
+aotarith(luaV_aotmod, luaV_mod(L, ib, ic), aotnummod(L, nb, nc), TM_MOD)
+aotarith(luaV_aotidiv, luaV_div(L, ib, ic), luai_numidiv(L, nb, nc), TM_IDIV)
+
+/* those always of floats */
+#define aotfloat(name,n,tm) \
+void name (lua_State *L, StkId ra, const TValue *rb, const TValue *rc) { \
+  lua_Number nb; lua_Number nc; \
+  if (tonumber(rb, &nb) && tonumber(rc, &nc)) { setfltvalue(ra, n); } \
+  else { luaT_trybinTM(L, rb, rc, ra, tm); } }
+
+aotfloat(luaV_aotdiv, luai_numdiv(L, nb, nc), TM_DIV)
+aotfloat(luaV_aotpow, luai_numpow(L, nb, nc), TM_POW)
+
+/* and of integers */
+#define aotbits(name,i,tm) \
+void name (lua_State *L, StkId ra, const TValue *rb, const TValue *rc) { \
+  lua_Integer ib; lua_Integer ic; \
+  if (tointeger(rb, &ib) && tointeger(rc, &ic)) { setivalue(ra, i); } \
+  else { luaT_trybinTM(L, rb, rc, ra, tm); } }
+
+aotbits(luaV_aotband, intop(&, ib, ic), TM_BAND)
+aotbits(luaV_aotbor, intop(|, ib, ic), TM_BOR)
+aotbits(luaV_aotbxor, intop(^, ib, ic), TM_BXOR)
+aotbits(luaV_aotshl, luaV_shiftl(ib, ic), TM_SHL)
+aotbits(luaV_aotshr, luaV_shiftl(ib, -ic), TM_SHR)
+
+void luaV_aotunm (lua_State *L, StkId ra, const TValue *rb) {
+  lua_Number nb;
+  if (ttisinteger(rb)) { setivalue(ra, intop(-, 0, ivalue(rb))); }
+  else if (tonumber(rb, &nb)) { setfltvalue(ra, luai_numunm(L, nb)); }
+  else { luaT_trybinTM(L, rb, rb, ra, TM_UNM); }
+}
+
+void luaV_aotbnot (lua_State *L, StkId ra, const TValue *rb) {
+  lua_Integer ib;
+  if (tointeger(rb, &ib)) { setivalue(ra, intop(^, ~l_castS2U(0), ib)); }
+  else { luaT_trybinTM(L, rb, rb, ra, TM_BNOT); }
+}
+
+
+/* 'checkGC', 'c' the limit of the live values (the stack may move) */
+#define aotcheckGC(L,c) \
+	luaC_condGC(L, L->top = (c), L->top = L->ci->top)
+
+/* OP_NEWTABLE, its sizes given */
+void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
+                       unsigned int nhsize) {
+  Table *t = luaH_new(L);
+  sethvalue(L, ra, t);
+  if (nasize != 0 || nhsize != 0)
+    luaH_resize(L, t, nasize, nhsize);
+  aotcheckGC(L, ra + 1);
+}
+
+
+/* OP_CONCAT: its registers */
+void luaV_aotconcat (lua_State *L, int a, int b, int c) {
+  StkId ra; StkId rb;
+  L->top = L->ci->u.l.base + c + 1;
+  luaV_concat(L, c - b + 1);
+  ra = L->ci->u.l.base + a;  /* (it may have moved the stack) */
+  rb = L->ci->u.l.base + b;
+  setobjs2s(L, ra, rb);
+  aotcheckGC(L, (ra >= rb ? ra + 1 : rb));
+  L->top = L->ci->top;
+}
+
+
+/* OP_FORLOOP: whether it goes on */
+int luaV_aotforloop (lua_State *L, StkId ra) {
+  UNUSED(L);
+  if (ttisinteger(ra)) {
+    lua_Integer step = ivalue(ra + 2);
+    lua_Integer idx = intop(+, ivalue(ra), step);
+    lua_Integer limit = ivalue(ra + 1);
+    if ((0 < step) ? (idx <= limit) : (limit <= idx)) {
+      chgivalue(ra, idx);
+      setivalue(ra + 3, idx);
+      return 1;
+    }
+  }
+  else {
+    lua_Number step = fltvalue(ra + 2);
+    lua_Number idx = luai_numadd(L, fltvalue(ra), step);
+    lua_Number limit = fltvalue(ra + 1);
+    if (luai_numlt(0, step) ? luai_numle(idx, limit)
+                            : luai_numle(limit, idx)) {
+      chgfltvalue(ra, idx);
+      setfltvalue(ra + 3, idx);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+
+/* OP_TFORCALL */
+void luaV_aottforcall (lua_State *L, StkId ra, int c) {
+  StkId cb = ra + 3;
+  setobjs2s(L, cb + 2, ra + 2);
+  setobjs2s(L, cb + 1, ra + 1);
+  setobjs2s(L, cb, ra);
+  L->top = cb + 3;
+  luaD_call(L, cb, c);
+  L->top = L->ci->top;
 }
 
 
@@ -861,19 +1027,20 @@ static const char *aotreader (lua_State *L, void *ud, size_t *size) {
 }
 
 /* 'p' and the functions it makes (in their order, depth first) given
-   their code, from functions[*n] on; how many there were */
+   their code, from functions[n] on, and their script's strings (as their
+   constants, which they have none of); how many there were */
 static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
-                      int n) {
+                      int n, TString **strings) {
   int i;
   if (n < count) p->aot = functions[n];
+  p->k = (TValue *)strings;
   n++;
   for (i = 0; i < p->sizep; i++)
-    n = aotattach(p->p[i], functions, count, n);
+    n = aotattach(p->p[i], functions, count, n, strings);
   return n;
 }
 
 typedef struct AotStringsMade {
-  TString **strings;
   const char *texts;
   const unsigned int *lengths;
   int n;
@@ -883,36 +1050,34 @@ typedef struct AotStringsMade {
 static int aotstrings (lua_State *L) {
   AotStringsMade *m = (AotStringsMade *)lua_touserdata(L, 1);
   global_State *g = G(L);
-  AotStrings *a = luaM_new(L, AotStrings);
+  AotStrings *a = (AotStrings *)luaM_malloc(L, sizeaotstrings(m->n));
   const char *text = m->texts;
-  a->s = m->strings;
+  a->size = m->n;
   a->n = 0;
   a->next = g->aotstrings;
   g->aotstrings = a;
   for (; a->n < m->n; a->n++) {
-    m->strings[a->n] = luaS_newlstr(L, text, m->lengths[a->n]);
+    a->s[a->n] = luaS_newlstr(L, text, m->lengths[a->n]);
     text += m->lengths[a->n];
   }
   return 0;
 }
 
 /*
-** A compiled script: its strings made (its code's 'strings', from
-** 'texts', each 'lengths' long: its constants, which its prototypes
-** don't keep), then its functions' prototypes (its bytecode without
+** A compiled script: its strings made (from 'texts', each 'lengths'
+** long: its constants, which its prototypes don't keep), then its functions' prototypes (its bytecode without
 ** its instructions, constants or debug information) loaded as lua_load
 ** does, each given its code (all its functions', in their order, depth
 ** first); pushes its main function (else the error).
 */
 int luaV_aotload (lua_State *L, const char *protos, size_t size,
                   const lua_AotFunction *functions, int count,
-                  TString **strings, const char *texts,
-                  const unsigned int *lengths, int nstrings,
-                  const char *name) {
+                  const char *texts, const unsigned int *lengths,
+                  int nstrings, const char *name) {
   AotBuffer b;
   AotStringsMade m;
+  TString **strings;
   int status;
-  m.strings = strings;
   m.texts = texts;
   m.lengths = lengths;
   m.n = nstrings;
@@ -921,11 +1086,13 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
   status = lua_pcall(L, 1, 0, 0);
   if (status != LUA_OK)
     return status;
+  strings = G(L)->aotstrings->s;
   b.s = protos;
   b.size = size;
   status = lua_load(L, aotreader, &b, name, "b");
   if (status == LUA_OK &&
-      aotattach(clLvalue(L->top - 1)->p, functions, count, 0) != count) {
+      aotattach(clLvalue(L->top - 1)->p, functions, count, 0, strings)
+        != count) {
     lua_pop(L, 1);
     lua_pushfstring(L, "%s: its functions and their code don't match", name);
     status = LUA_ERRSYNTAX;

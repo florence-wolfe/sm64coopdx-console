@@ -336,8 +336,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   200 deep at most and a tail call keeps its caller's frame. Errors keep no line or variable names. Its test compiles
   our own Lua programs (every instruction's every way, constants of each kind) with the runtime for the machine it
   runs on and compares what they print with Lua's own (mlua's 5.3.6). Flood's 48 scripts compile with the app's GCC
-  (`-Os`, freestanding): 2.40 MB of code, 134 KB of data; loaded, 229 KB of Lua's memory on a 64-bit PC (373 KB with
+  (`-Os`, freestanding): 780 KB of code, 116 KB of data; loaded, 229 KB of Lua's memory on a 64-bit PC (373 KB with
   each function's constants), about 150 KB on the console.
+  What an instruction does is mostly the runtime's (`lvm.c`'s `luaV_aot*`: a table's get and set, whole, arithmetic,
+  loops, closures), in RAM and shared, each site only its call: written out in each function's code, Flood's was 2.40 MB
+  (three times the pages to copy, and slower in every test), 4,200 of its values' copies calls of memcpy, which GCC makes
+  of a 16-byte struct's for size (`setobj` copies its two fields). Compiled code names nothing of the game's: it calls
+  the runtime through a table of jumps at an address that never moves (`laottable.h`, 0x80000500; `laot.h`'s
+  `LAOT_FUNCTIONS`, only ever added to), and finds its script's strings through its prototype (`Proto.k`, which has no
+  constants), in Lua's memory. So a pack's block is only read, all its relocations its own, which the app can work out
+  as it lays the pack out: a page is run as it's copied in, nothing in it to fix.
   It has a C library of its own (`n64/lua/laotlib.c`, wherever it's compiled, so that the test below is of it too): the
   game's maths is single precision even for doubles, and libultra's `%g` inexact and its infinities PC's not, and
   neither can change (the game's state is exact). Its maths is msun's (within an ulp of glibc's but for tan, sinh, cosh
