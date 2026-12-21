@@ -51,6 +51,7 @@
 #include "data/dynos.c.h"
 #include "characters.h"
 #include "behavior_table.h"
+#include "paging.h"
 s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
@@ -743,6 +744,55 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
         printf("autoplay: checks done\n");
     }
 }
+
+/* N64_AUTOPLAY_DO=paging (one console, in BOB, its music playing): code paged in from the cartridge as it's run
+ * (n64/src/paging.c, n64/src/paging_test.c): four functions, each in a page pair of its own reading a table in another,
+ * through two frames, so that a call copies its pairs in again into frames that had other code. Each gives what it
+ * should (the cartridge's code, not a frame's from before), what's mapped isn't copied again, and with a call a frame
+ * for 300 frames, each copying, the game and its music go on; and what a copy costs. */
+#ifdef N64_AUTOPLAY_DO_paging
+static void paging_steps(OSContPad *pad, u32 t) {
+    extern u32 (*const gN64PagedTest[4])(u32);
+    u32 n64_paged_test_expected(u32 n, u32 x);
+    extern u8 _pagedSegmentRomStart[], _pagedSegmentRomEnd[];
+    extern volatile s32 gAudioFrameCount; /* src/audio/data.c */
+    static u32 sAudio, sWrong, sFaults;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) {
+        n64_paging_init((u32) _pagedSegmentRomStart, _pagedSegmentRomEnd - _pagedSegmentRomStart, 2);
+        printf("autoplay: paging: %u bytes at %08x of the cartridge, two frames, frame %u\n",
+               (u32) (_pagedSegmentRomEnd - _pagedSegmentRomStart), (u32) _pagedSegmentRomStart, gGlobalTimer);
+    }
+    if (t == 10) {
+        u32 got = gN64PagedTest[0](7);
+        check(got == n64_paged_test_expected(0, 7) && gN64PagingFaults == 2,
+              "paged code runs, its pair and its table's copied in", gN64PagingFaults);
+        got = gN64PagedTest[0](8);
+        check(got == n64_paged_test_expected(0, 8) && gN64PagingFaults == 2, "called again, nothing copied",
+              gN64PagingFaults);
+    }
+    if (t == 20) {
+        bool right = TRUE;
+        for (u32 n = 1; n < 4; n++) { right &= gN64PagedTest[n](n) == n64_paged_test_expected(n, n); }
+        sFaults = gN64PagingFaults;
+        right &= gN64PagedTest[0](9) == n64_paged_test_expected(0, 9);
+        check(right && gN64PagingFaults == sFaults + 2, "each right, the first again in frames that had others' code",
+              gN64PagingFaults);
+        sAudio = gAudioFrameCount;
+        sFaults = gN64PagingFaults;
+    }
+    if (t > 20 && t <= 320 && gN64PagedTest[t % 4](t) != n64_paged_test_expected(t % 4, t)) { sWrong++; }
+    if (t == 330) {
+        check(sWrong == 0 && gN64PagingFaults - sFaults >= 300, "300 frames of calls, each copying, all right",
+              gN64PagingFaults - sFaults);
+        check(gAudioFrameCount - sAudio >= 200, "the music went on meanwhile (its frames)", gAudioFrameCount - sAudio);
+        printf("autoplay: paging: %u copies, %u us each on average, %u us at most\n", gN64PagingFaults,
+               gN64PagingCycles / gN64PagingFaults * 64 / 3000, gN64PagingMostCycles * 64 / 3000);
+        printf("autoplay: checks done\n");
+    }
+}
+#endif
 
 /* The host's star is in its save, read from the SRAM itself (n64/src/save.c): the file's first copy whole, by its
  * signature's sum as a start checks it, with the star. */
@@ -3030,6 +3080,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_modstorage
     if (t >= 240) { modstorage_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_paging
+    if (t >= 240) { paging_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_swim
     if (t >= 240) { swim_steps(pad, t); return; }

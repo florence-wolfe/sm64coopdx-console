@@ -134,6 +134,14 @@ SECTIONS
     }
     END_NOLOAD(framebuffers)
 
+    /* Code paged in from the cartridge as it's run (n64/src/paging.c): at its window (n64/src/paging.h's
+     * N64_PAGED_BASE), which the TLB maps, in its sections' names' order. */
+    BEGIN_SEG(paged, 0x7F000000)
+    {
+        KEEP(*(SORT(.paged.*)));
+    }
+    END_SEG(paged)
+
     /* The ROM-only data: the compressed asset segments (the address is their segment's, which only
      * names it: n64/src/segments.c loads it into its region) and the sound data. */
     MIO0_SEG(segment2, 0x02000000)

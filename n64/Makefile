@@ -37,7 +37,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; modstorage: packs' mods' storage on the EEPROM, mods coming as they do from packs, one console, in BOB (9), its EEPROM blank; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; modstorage: packs' mods' storage in the save, mods coming as they do from packs, one console, in BOB (9), its save blank; paging: code paged in from the cartridge through the TLB as it's run, one console, in BOB (9); lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
@@ -604,6 +604,9 @@ endef
 $(BUILD_DIR)/src/pc/network/version.o: GAME_CFLAGS += -DN64_RELEASE=$(N64_RELEASE)
 $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 
+# Code paged in from the cartridge (n64/src/paging.c) calls the game's long: its addresses aren't the game's 256 MB.
+$(BUILD_DIR)/$(N64)/src/paging_test.o: GAME_CFLAGS += -mlong-calls
+
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)
 $(BUILD_DIR)/%.o: $(BUILD_DIR)/%.c
@@ -691,9 +694,9 @@ $(BUILD_DIR)/sm64coopdx-console.bps: $(ROM) $(BASEROM) $(TOOLS_DIR)/bps.py
 # Compile everything, keep going, and list what fails: the port's to-do list.
 compile-check: $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 
-# The test build's options aren't in its file names: its script is compiled each time.
-$(BUILD_DIR)/$(N64)/src/autoplay.o: GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
-$(BUILD_DIR)/$(N64)/src/autoplay.o: FORCE
+# The test build's options aren't in its file names: its script is compiled each time (and the paging test's code).
+$(BUILD_DIR)/$(N64)/src/autoplay.o $(BUILD_DIR)/$(N64)/src/paging_test.o: GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
+$(BUILD_DIR)/$(N64)/src/autoplay.o $(BUILD_DIR)/$(N64)/src/paging_test.o: FORCE
 FORCE:
 
 .PHONY: all clean default compile-check patch FORCE
