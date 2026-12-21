@@ -60,30 +60,37 @@ jobs:
           (cd "$GCC" && ./contrib/download_prerequisites)
       - name: Build
         run: |
+          SRC=$PWD/src
+          # binutils' assembler and GCC's driver and cc1 for mips-elf, into $1, to run on $2 (this machine if none)
+          toolchain() {
+            local P=$1 host=$2 dir=build/${2:-native} zlib='' static='' ldflags=''
+            if [[ $RUNNER_OS == macOS ]]; then
+              # macOS's own zlib: the one binutils and GCC bundle (1.2's) doesn't build with its SDK (fdopen)
+              zlib=--with-system-zlib
+            else
+              # GCC's C++ library linked in (Linux's needs only glibc), and Windows' MinGW's too (no DLLs beside it)
+              static=--with-static-standard-libraries
+              [[ -n $host ]] && ldflags=-static
+            fi
+            mkdir -p "$dir/binutils" "$dir/gcc"
+            (cd "$dir/binutils" && LDFLAGS=$ldflags "$SRC/$BINUTILS/configure" --target=mips-elf --prefix="$P" \
+              ${host:+--host=$host} --disable-nls --disable-werror --disable-gdb --disable-gdbserver --disable-sim \
+              --disable-gprofng --disable-libctf --without-zstd $zlib && make -j4 all-gas && make install-gas)
+            (cd "$dir/gcc" && LDFLAGS=$ldflags "$SRC/$GCC/configure" --target=mips-elf --prefix="$P" \
+              ${host:+--host=$host} --with-arch=vr4300 --with-abi=32 --with-float=hard --disable-multilib \
+              --enable-languages=c --without-headers --disable-nls --disable-shared --disable-threads --disable-libssp \
+              --disable-libquadmath --disable-libgomp --disable-libatomic --disable-lto --without-zstd $zlib $static \
+              && make -j4 all-gcc && make install-gcc)
+          }
+          # the macOS the app runs on (netplay/packaging/Info.plist)
+          [[ $RUNNER_OS == macOS ]] && export MACOSX_DEPLOYMENT_TARGET=11.0
           host=${{ matrix.host }}
-          P=$PWD/prefix
-          if [[ $RUNNER_OS == macOS ]]; then
-            # the macOS the app runs on (netplay/packaging/Info.plist), and macOS's own zlib: the one binutils and
-            # GCC bundle (1.2's) doesn't build with its SDK (fdopen)
-            export MACOSX_DEPLOYMENT_TARGET=11.0
-            zlib=--with-system-zlib
-          else
-            # GCC's C++ library linked in (Linux's needs only glibc), and Windows' MinGW's too (no DLLs beside it)
-            static=--with-static-standard-libraries
-            [[ -n $host ]] && export LDFLAGS=-static
+          if [[ -n $host ]]; then
+            # Windows' is built by one of this machine's (its build runs a mips-elf GCC: a Canadian cross)
+            toolchain "$PWD/native"
+            export PATH=$PWD/native/bin:$PATH
           fi
-          mkdir -p build/binutils build/gcc
-          cd build/binutils
-          "../../src/$BINUTILS/configure" --target=mips-elf --prefix="$P" ${host:+--host=$host} --disable-nls \
-            --disable-werror --disable-gdb --disable-gdbserver --disable-sim --disable-gprofng --disable-libctf \
-            --without-zstd $zlib
-          make -j4 all-gas && make install-gas
-          cd ../gcc
-          "../../src/$GCC/configure" --target=mips-elf --prefix="$P" ${host:+--host=$host} --with-arch=vr4300 \
-            --with-abi=32 --with-float=hard --disable-multilib --enable-languages=c --without-headers --disable-nls \
-            --disable-shared --disable-threads --disable-libssp --disable-libquadmath --disable-libgomp \
-            --disable-libatomic --disable-lto --without-zstd $zlib $static
-          make -j4 all-gcc && make install-gcc
+          toolchain "$PWD/prefix" "$host"
       - name: Package
         run: |
           version=${GCC#gcc-}
