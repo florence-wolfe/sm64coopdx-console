@@ -1019,14 +1019,19 @@ impl App {
                 ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // a list that may go on below
                 egui::ScrollArea::vertical().max_height(120.0).auto_shrink([false, true]).show(ui, |ui| {
                     for (p, have) in packs.iter().zip(&have) {
-                        let size = if *have { "you have it".to_string() } else { crate::sync::size_text(p.size as usize) };
+                        // one made of a mod the host downloaded: made here of the same file, from the mod's page
+                        let size = match (*have, &p.source) {
+                            (true, _) => "you have it".to_string(),
+                            (false, Some(_)) => "made here of its mod, from mods.sm64coopdx.com".to_string(),
+                            (false, None) => crate::sync::size_text(p.size as usize),
+                        };
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&p.description).color(TEXT));
                             ui.label(RichText::new(size).small().color(MUTED));
                         });
                     }
                 });
-                let bytes: usize = packs.iter().zip(&have).filter(|(_, h)| !**h).map(|(p, _)| p.size as usize).sum();
+                let bytes: usize = packs.iter().zip(&have).filter(|(p, h)| !**h && p.source.is_none()).map(|(p, _)| p.size as usize).sum();
                 let kept = have.iter().filter(|&&h| h).count();
                 let what = match (bytes, kept) {
                     (0, _) => "You have them all already.".to_string(),

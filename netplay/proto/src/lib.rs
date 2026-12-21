@@ -9,7 +9,7 @@
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
-/// 3: Hello's release.
+/// 3: Hello's release; a pack's mod's source in the list.
 pub const VERSION: u8 = 3;
 pub const MAGIC: [u8; 4] = *b"CDXN";
 /// The longest console datagram a packet carries: the console's longest (its PACKET_LENGTH, 1024 bytes,
@@ -19,10 +19,12 @@ pub const MAX_DATAGRAM: usize = 1100;
 pub const MAX_NAME: usize = 32;
 /// A pack's piece: its bytes from its number times this on.
 pub const CHUNK: usize = 1024;
-/// Entries in a page of the host's packs' list, a page a packet.
-pub const LIST_PAGE: usize = 12;
+/// Entries in a page of the host's packs' list, a page a packet (each with a source at most: 266 bytes).
+pub const LIST_PAGE: usize = 4;
 /// Longest pack description (its characters' names), in bytes of UTF-8.
 pub const MAX_DESCRIPTION: usize = 64;
+/// Longest download address of a pack's mod.
+pub const MAX_SOURCE: usize = 160;
 pub const DEFAULT_APP_PORT: u16 = 46500;
 
 use std::fmt;
@@ -83,6 +85,15 @@ pub struct Offered {
     pub checksum: u32,
     /// Its characters' names.
     pub description: String,
+    /// The mod it's made of, if the host downloaded it (the guest's app makes its own of the same file).
+    pub source: Option<Source>,
+}
+
+/// A mod's file: its download address and SHA-256.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub url: String,
+    pub sha256: [u8; 32],
 }
 
 /// Where a guest is with the host's packs, before its console joins.
@@ -157,6 +168,10 @@ pub fn encode(session: u64, message: &Peer) -> Vec<u8> {
             w.u8(7).u64(session).u8(*page).u8(*pages).u8(entries.len().min(LIST_PAGE) as u8);
             for e in entries.iter().take(LIST_PAGE) {
                 w.u32(e.size).u32(e.checksum).text(&e.description, MAX_DESCRIPTION);
+                match &e.source {
+                    Some(s) => w.u8(1).text(&s.url, MAX_SOURCE).bytes(&s.sha256),
+                    None => w.u8(0),
+                };
             }
         }
         ChunkWant { pack, chunk } => {
@@ -213,7 +228,13 @@ pub fn decode(data: &[u8]) -> Result<(u64, Peer), DecodeError> {
                 }
                 let mut entries = vec![];
                 for _ in 0..count {
-                    entries.push(Offered { size: r.u32()?, checksum: r.u32()?, description: r.text(MAX_DESCRIPTION)? });
+                    let (size, checksum, description) = (r.u32()?, r.u32()?, r.text(MAX_DESCRIPTION)?);
+                    let source = match r.u8()? {
+                        0 => None,
+                        1 => Some(Source { url: r.text(MAX_SOURCE)?, sha256: r.take(32)?.try_into().ok()? }),
+                        _ => return None,
+                    };
+                    entries.push(Offered { size, checksum, description, source });
                 }
                 List { page, pages, entries }
             }
@@ -359,7 +380,17 @@ mod tests {
             Peer::Data { datagram: vec![] },
             Peer::Bye,
             Peer::ListWant { page: 3 },
-            Peer::List { page: 0, pages: 2, entries: vec![Offered { size: 300_000, checksum: 0xC9AE_0870, description: "Toadette".into() }] },
+            Peer::List { page: 0, pages: 2, entries: vec![Offered { size: 300_000, checksum: 0xC9AE_0870, description: "Toadette".into(), source: None }] },
+            Peer::List {
+                page: 1,
+                pages: 2,
+                entries: vec![Offered {
+                    size: 1_400_000,
+                    checksum: 0x1234_5678,
+                    description: "Flood Expanded's levels".into(),
+                    source: Some(Source { url: "https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download".into(), sha256: [0xD2; 32] }),
+                }],
+            },
             Peer::List { page: 0, pages: 1, entries: vec![] },
             Peer::ChunkWant { pack: 4, chunk: 70_000 },
             Peer::Chunk { pack: 4, chunk: 70_000, data: vec![9; CHUNK] },
@@ -380,6 +411,19 @@ mod tests {
             Ok((_, Peer::Data { datagram })) => assert_eq!(datagram.len(), MAX_DATAGRAM),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A page of the list, its entries' texts and sources as long as they may be, in a packet the path takes.
+    #[test]
+    fn a_full_page_of_packs_fits_a_datagram() {
+        let full = Offered {
+            size: u32::MAX,
+            checksum: u32::MAX,
+            description: "d".repeat(MAX_DESCRIPTION),
+            source: Some(Source { url: "u".repeat(MAX_SOURCE), sha256: [0xFF; 32] }),
+        };
+        let packet = encode(u64::MAX, &Peer::List { page: 0, pages: 1, entries: vec![full; LIST_PAGE] });
+        assert!(packet.len() <= MAX_DATAGRAM, "{} bytes", packet.len());
     }
 
     #[test]

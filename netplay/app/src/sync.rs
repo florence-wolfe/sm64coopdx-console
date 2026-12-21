@@ -4,6 +4,7 @@
 //! by checksum), again for any that don't come, then puts them in its console before the console joins
 //! (relay.rs). The host's app answers each request as it comes and keeps nothing for it.
 
+use crate::download;
 use crate::packs::{self, Packs};
 use crate::sc64::PACKS_ROOM;
 use sm64coopdx_online_proto::{CHUNK, Fetch, LIST_PAGE, Offered, Peer};
@@ -169,7 +170,7 @@ pub fn check(list: &[Offered]) -> Result<(), String> {
 }
 
 /// Writes the packs that came into the guest's folder (received/, each by its checksum), and gives every pack's
-/// file, in the list's order.
+/// file, in the list's order: those the guest made of their own of the host's mods (make_own), the player's own.
 pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Result<Vec<PathBuf>, String> {
     let dir = folder.join(packs::RECEIVED);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
@@ -177,7 +178,47 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
         let path = packs::received(folder, &list[i]);
         std::fs::write(&path, bytes).map_err(|e| format!("Can't write {}: {e}", path.display()))?;
     }
-    Ok(list.iter().map(|p| packs::received(folder, p)).collect())
+    Ok(list
+        .iter()
+        .map(|p| {
+            let received = packs::received(folder, p);
+            if received.exists() { received } else { own_pack(folder, p.checksum).unwrap_or(received) }
+        })
+        .collect())
+}
+
+/// Whether the guest has a pack of the host's: one sent before, or its own of the checksum.
+pub fn have(folder: &Path, pack: &Offered) -> bool {
+    packs::have(folder, pack) || own_pack(folder, pack.checksum).is_some()
+}
+
+/// Those of the host's packs made of mods it downloaded, which the guest hasn't, made the guest's own: each one's mod
+/// downloaded from its address (a mods.sm64coopdx.com version's own: no other address of a host's naming is gone to),
+/// the host's file by its SHA-256, and made packs in the folder (library.rs), the host's pack among them as its
+/// checksum has it; so that no level or code of the host's is put in the guest's console (own_code).
+pub fn make_own(folder: &Path, list: &[Offered]) -> Result<(), String> {
+    for p in list {
+        let Some(source) = &p.source else { continue };
+        if have(folder, p) {
+            continue;
+        }
+        if !download::site_version(&source.url) {
+            return Err(format!(
+                "The host's game has a pack made of a mod at {}, which isn't a mods.sm64coopdx.com mod's version: the app \
+                 downloads no other of a host's word.",
+                source.url
+            ));
+        }
+        let d = download::add(&source.url, folder)?;
+        if download::sha256_bytes(&d.sha256) != Some(source.sha256) {
+            return Err(format!("{}: not the host's file (its SHA-256 isn't the host's).", source.url));
+        }
+        crate::library::make(folder, &d.file)?;
+        if own_pack(folder, p.checksum).is_none() {
+            return Err(format!("{}: made, its packs aren't the host's ({:08x} among them).", source.url, p.checksum));
+        }
+    }
+    Ok(())
 }
 
 /// The packs to put in a guest's console, the host's (`paths`, as they came), but for each with levels or mods' code
@@ -229,6 +270,7 @@ pub fn size_text(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn dir(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("sm64coopdx-online-sync-{test}-{}", std::process::id()));
@@ -349,6 +391,45 @@ mod tests {
         assert!(packs::load(&own_code(&folder, "Host", paths).unwrap()).is_ok());
     }
 
+    /// A host's pack made of a mod it downloaded is offered with the mod's address and SHA-256; a guest's app goes to
+    /// no address a host names but a mods.sm64coopdx.com version's own.
+    #[test]
+    fn a_pack_of_a_downloaded_mod_is_offered_with_its_source() {
+        let folder = dir("source-host");
+        std::fs::create_dir_all(folder.join("converted/m.zip")).unwrap();
+        let pack = folder.join("converted/m.zip/Toad.pack");
+        std::fs::write(&pack, packs::named_pack(7, &["Toad"], 100)).unwrap();
+        let url = "https://mods.sm64coopdx.com/mods/m.1/version/5/download";
+        let index = serde_json::json!([{ "page": "https://mods.sm64coopdx.com/mods/m.1/", "from": url, "file": "m.zip", "sha256": "ab".repeat(32) }]);
+        std::fs::write(folder.join(download::INDEX), index.to_string()).unwrap();
+        let offered = packs::load(&[pack]).unwrap().offered();
+        assert_eq!(offered[0].source, Some(sm64coopdx_online_proto::Source { url: url.into(), sha256: [0xAB; 32] }));
+        // a host naming another address: none gone to
+        let mut other = offered.clone();
+        other[0].source.as_mut().unwrap().url = "https://example.com/mod.zip".into();
+        other[0].checksum ^= 1;
+        let why = make_own(&dir("source-guest"), &other).unwrap_err();
+        assert!(why.contains("isn't a mods.sm64coopdx.com mod's version"), "{why}");
+    }
+
+    /// The host's Flood levels (made of the site's mod in HOST_FOLDER, as the app's library makes it): a guest with
+    /// nothing makes its own of the same file from the site, the host's pack by its checksum, which joining puts in.
+    #[test]
+    #[ignore]
+    fn a_guest_makes_its_own_of_the_host_s_mod() {
+        let host = PathBuf::from(std::env::var("HOST_FOLDER").unwrap());
+        let made = std::fs::read_dir(host.join("converted")).unwrap().flatten().map(|e| e.path().join("_levels.pack")).find(|p| p.exists()).unwrap();
+        let offered = packs::load(&[made]).unwrap().offered();
+        assert!(offered[0].source.is_some());
+        let guest = dir("own-guest");
+        make_own(&guest, &offered).unwrap();
+        let paths = keep(&guest, &offered, vec![]).unwrap();
+        assert!(paths[0].starts_with(guest.join("converted")), "{}", paths[0].display());
+        let paths = own_code(&guest, "Host", paths).unwrap();
+        assert_eq!(packs::load(&paths).unwrap().offered()[0].checksum, offered[0].checksum);
+        println!("the guest's own: {}", paths[0].display());
+    }
+
     #[test]
     fn a_guest_keeps_what_it_got_and_has_it_next_time() {
         let files = [packs::named_pack(7, &["Toadette"], 3000)];
@@ -366,12 +447,12 @@ mod tests {
 
     #[test]
     fn packs_too_many_or_too_big_for_a_cartridge_are_refused() {
-        let half = Offered { size: (PACKS_ROOM / 2) as u32, checksum: 1, description: "Half".into() };
+        let half = Offered { size: (PACKS_ROOM / 2) as u32, checksum: 1, description: "Half".into(), source: None };
         assert!(check(&[half.clone(), half.clone()]).is_ok());
-        let more = Offered { size: 1, checksum: 2, description: "More".into() };
+        let more = Offered { size: 1, checksum: 2, description: "More".into(), source: None };
         assert!(check(&[half.clone(), half, more]).unwrap_err().contains("room for"));
         assert!(check(&[]).is_ok());
-        let many = vec![Offered { size: 1000, checksum: 1, description: "One".into() }; MOST_PACKS + 1];
+        let many = vec![Offered { size: 1000, checksum: 1, description: "One".into(), source: None }; MOST_PACKS + 1];
         assert!(check(&many).unwrap_err().contains("more than"));
     }
 }

@@ -45,6 +45,8 @@ struct Pack {
     file: Vec<u8>,
     /// Its characters' names.
     characters: Vec<String>,
+    /// The mod it was made of, if the player downloaded it (download.rs).
+    source: Option<sm64coopdx_online_proto::Source>,
 }
 
 /// The packs to put: one after another and then an end mark (a header with no size), as the game reads
@@ -82,7 +84,8 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
             return Err(format!("{name} is damaged: its bytes aren't those it was made with (its size, its checksum)."));
         }
         crate::check::pack(&file[..size]).map_err(|why| format!("{name} has what a console can't be given safely ({why})."))?;
-        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), characters: names(&file), file: file.clone() });
+        let source = crate::download::source_of(path);
+        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), characters: names(&file), file: file.clone(), source });
         packs.bytes.extend_from_slice(&file[..size]);
     }
     packs.bytes.extend_from_slice(MAGIC);
@@ -93,7 +96,15 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
 impl Packs {
     /// What a host offers its guests: each pack's size, checksum and characters.
     pub fn offered(&self) -> Vec<Offered> {
-        self.packs.iter().map(|p| Offered { size: p.file.len() as u32, checksum: p.checksum, description: p.characters.join(", ") }).collect()
+        self.packs
+            .iter()
+            .map(|p| {
+                // a pack of levels alone: how many
+                let levels = u16::from_be_bytes([p.file[LEVELS], p.file[LEVELS + 1]]);
+                let description = if p.characters.is_empty() && levels != 0 { format!("{levels} levels") } else { p.characters.join(", ") };
+                Offered { size: p.file.len() as u32, checksum: p.checksum, description, source: p.source.clone() }
+            })
+            .collect()
     }
 
     /// A pack's file, by its place.

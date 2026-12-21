@@ -191,6 +191,15 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
     Ok(listing)
 }
 
+/// A mod of the folder (`file`) made packs in its converted/, and indexed as the folder's thread does, which then takes
+/// them as they are: for a guest's app making its own of a host's mod.
+pub fn make(folder: &Path, file: &str) -> Result<Mod, String> {
+    let print = fingerprint(&folder.join(file));
+    let m = convert_to(&folder.join(file), &folder.join(CONVERTED).join(file), |_, _| true)?;
+    write_index(folder, &m, &print);
+    indexed(folder, file, &print).ok_or_else(|| format!("{file}: its packs made, but not indexed"))
+}
+
 fn index_path(folder: &Path, file: &str) -> PathBuf {
     folder.join(CONVERTED).join(file).join("index.json")
 }

@@ -566,12 +566,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   a mod changes and removed when it goes (`netplay/app/src/library.rs`), or of one mod with `sm64coopdx-console-online convert MOD OUTDIR`.
   A mod can come by its page's address too (`netplay/app/src/download.rs`): a mods.sm64coopdx.com page's mod is
   the version its history lists first, by that version's own download address, so that it's the same file whenever
-  it's got again; it's put in the folder under a name its address gives it (`flood-expanded.23 v2212.zip`), and the
+  it's got again; it's put in the folder under a name its address gives it (`flood-expanded.23-v2212.zip`), and the
   folder's `downloaded.json` keeps each one's addresses and SHA-256. A mod's levels (its `levels/*.lvl`) are made one
   pack too, as `convert-level` makes it (the same bytes, so another player's app makes the same of the same file),
   listed and ticked for hosting as a character is; a mod's own game (its scripts, a mod with no characters) is listed
   struck out until the app has its compiler, and a mod with nothing the console can use yet, struck out whole, why on
-  hover.
+  hover. A host's pack made of a mod it downloaded is offered with the mod's version's address and SHA-256 (the
+  apps' list, 4 a page): a guest's app that hasn't it downloads that file (from mods.sm64coopdx.com, the only
+  address of a host's naming it goes to; into the guest's packs folder), checks its SHA-256 is the host's, makes its
+  packs, the host's among them by its checksum, and puts its own in its console (`netplay/app/src/sync.rs`'s
+  `make_own`; tested through two apps and Ares with Flood's levels, the guest's made of the site's file).
   It runs a mod's scripts in a Lua of their own (coopdx's 5.3, without files, programs or loading code but the
   mod's scripts as text; coopdx's functions doing nothing but those the loading needs; Character Select's calls
   recorded) to find its characters, which a manifest gave, and does what `dynos_to_c.py`, `rdp_models.py`, the

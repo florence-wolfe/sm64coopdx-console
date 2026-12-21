@@ -2,7 +2,7 @@
 //! address), and its file is downloaded into the packs folder, where the library makes it packs as it does a mod put
 //! there (library.rs). A page's mod is the version its history lists first, by that version's own download address, so
 //! that it's that version's file whenever it's got again; each file's named by where it's from (no two mods alike, no
-//! name the player picks), and the folder's downloaded.json keeps each one's addresses and SHA-256, which tell another
+//! name the player picks, no spaces), and the folder's downloaded.json keeps each one's addresses and SHA-256, which tell another
 //! player's app the same file. What's downloaded is only read (source.rs reads a zip where it is), never run but as
 //! the converter runs a mod's scripts.
 
@@ -54,15 +54,15 @@ fn resolve(page: &str, get: &dyn Fn(&str) -> Result<String, String>) -> Result<(
             None => first_version(&get(&format!("{SITE}{name}/history"))?, name),
         };
         let id = id.ok_or_else(|| format!("{page}: no version of it to download on its page"))?;
-        return Ok((format!("{SITE}{name}/version/{id}/download"), format!("{name} v{id}.zip")));
+        return Ok((format!("{SITE}{name}/version/{id}/download"), format!("{name}-v{id}.zip")));
     }
     let Some(rest) = page.strip_prefix("https://") else {
         return Err(format!("{page}: not an https address"));
     };
     let last = rest.split(['?', '#']).next().unwrap_or_default().rsplit('/').next().unwrap_or_default();
-    let name: String = format!("{} {last}", rest.split('/').next().unwrap_or_default())
+    let name: String = format!("{}_{last}", rest.split('/').next().unwrap_or_default())
         .chars()
-        .map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' })
+        .map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' })
         .collect();
     let name = if name.to_lowercase().ends_with(".zip") { name } else { format!("{name}.zip") };
     Ok((page.to_string(), name))
@@ -131,6 +131,7 @@ fn add_with(page: &str, folder: &Path, get: &dyn Fn(&str) -> Result<String, Stri
     if let Some(d) = all.iter().find(|d| d.from == from && folder.join(&d.file).is_file()) {
         return Ok(d.clone());
     }
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?; // the one the player named
     let sha256 = fetch(&from, folder, &file)?;
     let d = Downloaded { page: page.trim().to_string(), from, file, sha256 };
     all.retain(|o| o.file != d.file);
@@ -142,6 +143,34 @@ fn add_with(page: &str, folder: &Path, get: &dyn Fn(&str) -> Result<String, Stri
 /// Downloads `page`'s mod into `folder` (once: a version already there is that), and keeps it in the index.
 pub fn add(page: &str, folder: &Path) -> Result<Downloaded, String> {
     add_with(page, folder, &get_text)
+}
+
+/// The mod a pack of the folder's was made of, if it was downloaded: the pack a mod's of converted/FILE/, FILE in the
+/// folder's index; its file's download address and SHA-256.
+pub fn source_of(pack: &Path) -> Option<sm64coopdx_online_proto::Source> {
+    let made = pack.parent()?;
+    let converted = made.parent()?;
+    if converted.file_name()? != crate::library::CONVERTED {
+        return None;
+    }
+    let file = made.file_name()?.to_str()?;
+    let d = index(converted.parent()?).into_iter().find(|d| d.file == file)?;
+    Some(sm64coopdx_online_proto::Source { url: d.from, sha256: sha256_bytes(&d.sha256)? })
+}
+
+/// A SHA-256 written in hex, as bytes.
+pub fn sha256_bytes(hex: &str) -> Option<[u8; 32]> {
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<_>>()?;
+    bytes.try_into().ok()
+}
+
+/// Whether `url` is a mods.sm64coopdx.com mod's version's own download address, the only kind a guest's app gets of a
+/// host's word (not an address of the host's choosing).
+pub fn site_version(url: &str) -> bool {
+    let Some(name) = site_mod(url) else { return false };
+    let rest = &url[SITE.len() + name.len()..];
+    rest.strip_prefix("/version/").and_then(|r| r.strip_suffix("/download")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
 }
 
 /// Deletes a downloaded mod's file and its place in the index (the library then forgets its packs).
@@ -209,19 +238,38 @@ mod tests {
             asked.borrow_mut().push(url.to_string());
             Ok(history.to_string())
         };
-        let newest = ("https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download".to_string(), "flood-expanded.23 v2212.zip".to_string());
+        let newest = ("https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download".to_string(), "flood-expanded.23-v2212.zip".to_string());
         for page in ["https://mods.sm64coopdx.com/mods/flood-expanded.23/", " https://mods.sm64coopdx.com/mods/flood-expanded.23 ", "https://mods.sm64coopdx.com/mods/flood-expanded.23/history"] {
             assert_eq!(resolve(page, &get), Ok(newest.clone()), "{page}");
         }
         assert_eq!(asked.borrow()[0], "https://mods.sm64coopdx.com/mods/flood-expanded.23/history");
         let older = resolve("https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2205/download", &get).unwrap();
-        assert_eq!(older.1, "flood-expanded.23 v2205.zip");
+        assert_eq!(older.1, "flood-expanded.23-v2205.zip");
         assert_eq!(asked.borrow().len(), 3, "a version's own address isn't looked up");
         assert!(resolve("https://mods.sm64coopdx.com/mods/flood-expanded.23/", &|_| Ok("no versions".into())).is_err());
         let other = resolve("https://example.com/files/My Mod.zip?dl=1", &get).unwrap();
-        assert_eq!(other, ("https://example.com/files/My Mod.zip?dl=1".into(), "example.com My Mod.zip".into()));
+        assert_eq!(other, ("https://example.com/files/My Mod.zip?dl=1".into(), "example.com_My_Mod.zip".into()));
         assert!(resolve("http://example.com/mod.zip", &get).is_err());
         assert!(resolve("file:///etc/passwd", &get).is_err());
+    }
+
+    /// Only a site mod's version's own address is one a host may name.
+    #[test]
+    fn a_host_names_only_a_site_version() {
+        assert!(site_version("https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download"));
+        for url in [
+            "https://mods.sm64coopdx.com/mods/flood-expanded.23/",
+            "https://mods.sm64coopdx.com/mods/flood-expanded.23/download",
+            "https://mods.sm64coopdx.com/mods/flood-expanded.23/version/22x/download",
+            "https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download?x=1",
+            "https://mods.sm64coopdx.com/mods/../admin.1/version/1/download",
+            "https://mods.sm64coopdx.com.evil.example/mods/a.1/version/1/download",
+            "https://example.com/mods/a.1/version/1/download",
+        ] {
+            assert!(!site_version(url), "{url}");
+        }
+        assert_eq!(sha256_bytes(&"ab".repeat(32)), Some([0xAB; 32]));
+        assert_eq!(sha256_bytes("abc"), None);
     }
 
     /// A zip downloaded is in the folder with its SHA-256 in the index, once; a file that isn't a zip, or is more than

@@ -112,6 +112,8 @@ enum Joining {
     Listing(sync::Guest),
     /// The player asked whether to have them: the list, and which it has.
     Confirming(Vec<Offered>, Vec<bool>),
+    /// Making its own of those made of mods the host downloaded (sync.rs's make_own), in a thread of its own.
+    Making(Vec<Offered>, std::sync::mpsc::Receiver<Result<(), String>>),
     /// Getting those it hasn't; when to tell how far it's got next.
     Downloading(Vec<Offered>, Download, Instant),
     Joined,
@@ -124,8 +126,24 @@ fn join(console: &mut dyn Link, name: &str, code: Code, host: &str, ui: &mut dyn
     ui.report(Event::Playing(host.to_string()));
 }
 
+/// The guest's own made of the list's packs made of mods the host downloaded, which it hasn't; then the download of
+/// the others it hasn't.
+fn start(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui, folder: &std::path::Path) -> Joining {
+    let make: Vec<&str> = list.iter().zip(have).filter(|(p, h)| !**h && p.source.is_some()).map(|(p, _)| p.description.as_str()).collect();
+    if make.is_empty() {
+        return download(list, have, host, ui);
+    }
+    log(ui, format!("Downloading {} from mods.sm64coopdx.com, to make your own of {host}'s...", make.join(", ")));
+    let (to_relay, made) = std::sync::mpsc::channel();
+    let (folder, offered) = (folder.to_path_buf(), list.clone());
+    std::thread::spawn(move || {
+        let _ = to_relay.send(sync::make_own(&folder, &offered));
+    });
+    Joining::Making(list, made)
+}
+
 /// The download of the list's packs the guest hasn't.
-fn start(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui) -> Joining {
+fn download(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui) -> Joining {
     let get: Vec<usize> = (0..list.len()).filter(|&i| !have[i]).collect();
     let bytes: usize = get.iter().map(|&i| list[i].size as usize).sum();
     if !get.is_empty() {
@@ -428,13 +446,13 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                             bye(net, &connections);
                             return Err(why);
                         }
-                        let have: Vec<bool> = list.iter().map(|p| packs::have(folder, p)).collect();
+                        let have: Vec<bool> = list.iter().map(|p| sync::have(folder, p)).collect();
                         if have.iter().all(|&h| h) {
                             let s = if list.len() == 1 { "" } else { "s" };
                             log(ui, format!("You have {host_name}'s {} character pack{s} already.", list.len()));
-                            start(list, &have, &host_name, ui)
+                            start(list, &have, &host_name, ui, folder)
                         } else if *accept {
-                            start(list, &have, &host_name, ui)
+                            start(list, &have, &host_name, ui, folder)
                         } else {
                             ui.confirm_packs(&host_name, &list, &have);
                             Joining::Confirming(list, have)
@@ -447,7 +465,22 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                         bye(net, &connections);
                         return Ok(format!("You didn't take {host_name}'s character packs, so you didn't join."));
                     }
-                    Some(true) => start(list, &have, &host_name, ui),
+                    Some(true) => start(list, &have, &host_name, ui, folder.as_ref().unwrap()),
+                },
+                Joining::Making(list, made) => match made.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => Joining::Making(list, made),
+                    Ok(Ok(())) => {
+                        let have: Vec<bool> = list.iter().map(|p| sync::have(folder.as_ref().unwrap(), p)).collect();
+                        download(list, &have, &host_name, ui)
+                    }
+                    Ok(Err(why)) => {
+                        bye(net, &connections);
+                        return Err(why);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        bye(net, &connections);
+                        return Err(format!("Making your own of {host_name}'s mods' packs stopped."));
+                    }
                 },
                 Joining::Downloading(list, download, _) if download.done() => {
                     // told twice: the console's answer can take seconds, and a packet can be lost

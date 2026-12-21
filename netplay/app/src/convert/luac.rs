@@ -617,6 +617,50 @@ mod tests {
         println!("{} scripts, {functions} functions, {instructions} instructions", files.len());
     }
 
+    /// What Flood's scripts use (FLOOD its folder): the globals they read and write (`_ENV`'s keys: coopdx's functions
+    /// and constants, Lua's libraries, Flood's own), how often, and their instructions'. For the console's runtime.
+    #[test]
+    #[ignore]
+    fn what_flood_s_scripts_use() {
+        use std::collections::BTreeMap;
+        let folder = std::env::var("FLOOD").expect("FLOOD: Flood Expanded's folder");
+        let (mut reads, mut writes, mut ops) = (BTreeMap::<String, usize>::new(), BTreeMap::<String, usize>::new(), BTreeMap::<String, usize>::new());
+        fn each(f: &Function, reads: &mut BTreeMap<String, usize>, writes: &mut BTreeMap<String, usize>, ops: &mut BTreeMap<String, usize>) {
+            // _ENV: an upvalue named so
+            let env = |u: u32| f.upvalues.get(u as usize).and_then(|u| u.name.as_deref()) == Some("_ENV");
+            let key = |x: u32| match rk(x) {
+                Rk::Constant(k) => match &f.constants[k as usize] {
+                    Constant::String(s) => String::from_utf8_lossy(s).into_owned(),
+                    other => format!("{other:?}"),
+                },
+                Rk::Register(_) => "(a register)".into(),
+            };
+            for i in &f.code {
+                *ops.entry(format!("{:?}", i.op())).or_default() += 1;
+                match i.op() {
+                    Op::GetTabUp if env(i.b()) => *reads.entry(key(i.c())).or_default() += 1,
+                    Op::SetTabUp if env(i.a()) => *writes.entry(key(i.b())).or_default() += 1,
+                    _ => {}
+                }
+            }
+            f.functions.iter().for_each(|g| each(g, reads, writes, ops));
+        }
+        for path in walk(std::path::Path::new(&folder)) {
+            let b = std::fs::read(&path).unwrap();
+            let b = if path.extension().is_some_and(|e| e == "lua") { compile(&b) } else { b };
+            each(&read(&b).unwrap(), &mut reads, &mut writes, &mut ops);
+        }
+        let written: std::collections::BTreeSet<&String> = writes.keys().collect();
+        let mut theirs: Vec<(&String, &usize)> = reads.iter().filter(|(k, _)| !written.contains(k)).collect();
+        theirs.sort_by(|a, b| b.1.cmp(a.1));
+        println!("== instructions: {ops:?}");
+        println!("== globals Flood sets: {}", written.len());
+        println!("== globals read, not Flood's ({}):", theirs.len());
+        for (k, n) in theirs {
+            println!("{n:6} {k}");
+        }
+    }
+
     fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut files = vec![];
         for e in std::fs::read_dir(dir).unwrap() {
