@@ -315,8 +315,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `N64_AUTOPLAY_DO=paging` (BOB, its music playing): four functions in page pairs of their own, each reading a table
   in another, through two entries; each right, frames that had others' code running the new, nothing copied for
   what's mapped, 300 frames of calls each copying with the music on, and last a read past the code paged, the log's
-  FAULT with its address (the crash screen). In Ares 0.80 ms a page (0.90 at most); on a console (SummerCart64), with
-  8 KB pairs copied whole as it first was, 1.51 ms a pair (1.72), its audio never dry, late or dropped meanwhile.
+  FAULT with its address (the crash screen). In Ares 0.80 ms a page (0.90 at most); on a console (SummerCart64) 0.85 ms
+  (0.94; 1.51 for a pair, as it first copied), its audio never dry, late or dropped meanwhile.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
