@@ -267,7 +267,7 @@ fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
             }
         }
     }
-    let (pack, issues) = convert::level_pack(&read).unwrap_or_else(|why| {
+    let (pack, _, issues) = convert::level_pack(&read).unwrap_or_else(|why| {
         eprintln!("{why}");
         std::process::exit(1)
     });

@@ -30,8 +30,8 @@ ticks, of the pack files in the folder Settings names and the characters of the 
 body with fewer triangles (the heaviest's about a third), drawn from 600 units from the camera, `app/src/convert/model/far.rs`), removed with the mod (`app/src/convert/`,
 `app/src/library.rs`; `sm64coopdx-console-online convert MOD OUTDIR` for one mod), mods added by their pages'
 addresses among them (downloaded into the folder, a mods.sm64coopdx.com page's at its newest version's own address,
-each one's SHA-256 kept, `app/src/download.rs`), and those with nothing the console can use yet struck out, why on
-hover; on the command line each
+each one's SHA-256 kept, `app/src/download.rs`), a mod's levels made one pack too, and a mod's own game and those with
+nothing the console can use yet struck out, why on hover; on the command line each
 `--pack PATH`. A guest's are the host's: its app asks the host's for them as it connects, its player says yes
 to the list (unless it has them all), and it gets those it hasn't, keeps them in its packs folder's `received/`
 and puts them in its console before the console joins, telling the host's app how far it is, which its player

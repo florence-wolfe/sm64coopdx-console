@@ -47,9 +47,24 @@ pub struct Mod {
     pub name: String,
     pub state: State,
     pub characters: Vec<Character>,
+    /// Its levels (its levels/*.lvl), if it has any: one pack of them all.
+    pub levels: Option<Levels>,
     /// Its scripts' that failed.
     pub errors: Vec<String>,
 }
+
+#[derive(Clone)]
+pub struct Levels {
+    /// Each one's name (its level script's).
+    pub names: Vec<String>,
+    /// Their pack's path in the folder (with /), or why it couldn't be made.
+    pub pack: Result<String, String>,
+    /// What of them the console leaves out.
+    pub issues: Vec<String>,
+}
+
+/// A mod's levels' pack's name among its characters' packs (no character's file name starts with _).
+const LEVELS_PACK: &str = "_levels";
 
 #[derive(Clone, PartialEq)]
 pub enum State {
@@ -72,7 +87,9 @@ impl Listing {
     /// Every pack, the folder's own, those made of its mods and those received, by its path in the folder: the
     /// order they're sent in.
     pub fn all_packs(&self) -> Vec<String> {
-        let made = self.mods.iter().flat_map(|m| &m.characters).filter_map(|c| c.pack.clone().ok());
+        let made = self.mods.iter().flat_map(|m| {
+            m.characters.iter().filter_map(|c| c.pack.clone().ok()).chain(m.levels.as_ref().and_then(|l| l.pack.clone().ok()))
+        });
         self.packs.iter().cloned().chain(made).chain(self.received.iter().map(|r| r.pack.clone())).collect()
     }
 }
@@ -111,7 +128,7 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
     let source = Source::open(path)?;
     let found = convert::characters(&source)?;
     let mut listing =
-        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], errors: found.errors };
+        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], levels: None, errors: found.errors };
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let (mut written, mut clips) = (vec![], convert::Clips::default());
     for (i, c) in found.characters.iter().enumerate() {
@@ -131,7 +148,7 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
         let pack = convert::convert(&source, &c, &mut clips).and_then(|(pack, more)| {
             issues.extend(more);
             let mut name = file_name(&c.name);
-            while written.contains(&name) {
+            while written.contains(&name) || name == LEVELS_PACK {
                 name += " 2";
             }
             std::fs::write(out.join(format!("{name}.pack")), pack).map_err(|e| format!("it can't be written ({e})"))?;
@@ -139,6 +156,28 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
             Ok(format!("{name}.pack"))
         });
         listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues });
+    }
+    // its levels, one pack of them all, in their files' order (the console numbers them so)
+    let mut levels: Vec<(String, Vec<u8>)> = vec![];
+    let mut paths: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.to_lowercase().ends_with(".lvl")).collect();
+    paths.sort();
+    for p in paths {
+        if let Some(Ok(raw)) = source.read(&p) {
+            levels.push((p, raw));
+        }
+    }
+    if !levels.is_empty() {
+        let pack = format!("{LEVELS_PACK}.pack");
+        listing.levels = Some(match convert::level_pack(&levels) {
+            Ok((bytes, names, issues)) => match std::fs::write(out.join(&pack), bytes) {
+                Ok(()) => {
+                    written.push(LEVELS_PACK.to_string());
+                    Levels { names, pack: Ok(pack), issues }
+                }
+                Err(e) => Levels { names, pack: Err(format!("it can't be written ({e})")), issues },
+            },
+            Err(why) => Levels { names: vec![], pack: Err(why), issues: vec![] },
+        });
     }
     // another conversion's packs
     for entry in std::fs::read_dir(out).into_iter().flatten().flatten() {
@@ -176,7 +215,16 @@ fn indexed(folder: &Path, file: &str, fingerprint: &str) -> Option<Mod> {
             issues: strings(&c["issues"]),
         })
         .collect();
-    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, errors: strings(&index["errors"]) })
+    let l = &index["levels"];
+    let levels = l.is_object().then(|| Levels {
+        names: strings(&l["names"]),
+        pack: match l["pack"].as_str() {
+            Some(pack) => Ok(format!("{CONVERTED}/{file}/{pack}")),
+            None => Err(l["problem"].as_str().unwrap_or_default().into()),
+        },
+        issues: strings(&l["issues"]),
+    });
+    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, levels, errors: strings(&index["errors"]) })
 }
 
 fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
@@ -191,8 +239,16 @@ fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
             serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues })
         })
         .collect();
+    let levels = m.levels.as_ref().map(|l| {
+        let (pack, problem) = match &l.pack {
+            Ok(path) => (path.rsplit('/').next(), None),
+            Err(why) => (None, Some(why)),
+        };
+        serde_json::json!({ "names": l.names, "pack": pack, "problem": problem, "issues": l.issues })
+    });
     let index = serde_json::json!({
         "source": fingerprint, "converter": convert::identity(), "name": m.name, "errors": m.errors, "characters": characters,
+        "levels": levels,
     });
     let _ = std::fs::write(index_path(folder, &m.file), serde_json::to_vec_pretty(&index).unwrap());
 }
@@ -305,7 +361,8 @@ impl Library {
                         None => match indexed(&folder, file, &print) {
                             Some(m) => m,
                             None => {
-                                let mut converting = Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], errors: vec![] };
+                                let mut converting =
+                                    Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], levels: None, errors: vec![] };
                                 let out = folder.join(CONVERTED).join(file);
                                 let made = convert_to(&path, &out, |done, of| {
                                     converting.state = State::Converting { done, of };
@@ -389,6 +446,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A mod's levels: a level file that isn't one listed with why its levels have no pack, through its index too; a
+    /// character's that would be named as their pack isn't.
+    #[test]
+    fn a_mod_s_levels_are_listed_with_their_pack_or_why_not() {
+        let dir = folder("levels");
+        let m = dir.join("Game Mod");
+        std::fs::create_dir_all(m.join("levels")).unwrap();
+        std::fs::write(m.join("main.lua"), b"-- name: Game Mod\n").unwrap();
+        std::fs::write(m.join("levels/level_a_entry.lvl"), b"not a level").unwrap();
+        let listing = convert_to(&m, &dir.join(CONVERTED).join("Game Mod"), |_, _| true).unwrap();
+        let levels = listing.levels.as_ref().unwrap();
+        assert!(levels.pack.is_err() && listing.characters.is_empty(), "{:?}", levels.pack);
+        write_index(&dir, &listing, "print");
+        let again = indexed(&dir, "Game Mod", "print").unwrap();
+        assert_eq!(again.levels.unwrap().pack, levels.pack);
+        // no levels: none
+        std::fs::remove_dir_all(m.join("levels")).unwrap();
+        assert!(convert_to(&m, &dir.join(CONVERTED).join("Game Mod"), |_, _| true).unwrap().levels.is_none());
+    }
+
+    /// Flood Expanded's zip (FLOOD_ZIP): its 11 levels one pack, as convert-level makes it of the same files, which the
+    /// app's check takes.
+    #[test]
+    #[ignore]
+    fn flood_s_levels_are_its_pack() {
+        let zip = PathBuf::from(std::env::var("FLOOD_ZIP").unwrap());
+        let dir = folder("flood");
+        let out = dir.join(CONVERTED).join("flood.zip");
+        let listing = convert_to(&zip, &out, |_, _| true).unwrap();
+        let levels = listing.levels.unwrap();
+        println!("{}: {} levels {:?}, {} issues", listing.name, levels.names.len(), levels.names, levels.issues.len());
+        assert_eq!(levels.names.len(), 11);
+        let pack = std::fs::read(out.join(levels.pack.unwrap())).unwrap();
+        let source = Source::open(&zip).unwrap();
+        let mut files: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.ends_with(".lvl")).collect();
+        files.sort();
+        let files: Vec<(String, Vec<u8>)> = files.into_iter().map(|p| (p.clone(), source.read(&p).unwrap().unwrap())).collect();
+        assert!(pack == convert::level_pack(&files).unwrap().0, "the same pack as convert-level's");
+        crate::check::pack(&pack).unwrap();
     }
 
     #[test]

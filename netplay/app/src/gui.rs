@@ -35,9 +35,12 @@ const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
 const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
 const NO_PACKS_FOLDER: &str = "Choose a character packs folder in Settings first: the host's character packs are downloaded into it.";
-/// A mod with no characters: what the app makes of mods so far.
-const NOTHING_TO_USE: &str = "Nothing in it the console can use yet: it has no characters, and a mod's own game (its \
-                              scripts) needs the app's compiler, which isn't here yet.";
+/// A mod with no characters or levels: what the app makes of mods so far.
+const NOTHING_TO_USE: &str = "Nothing in it the console can use yet: it has no characters or levels, and a mod's own game \
+                              (its scripts) needs the app's compiler, which isn't here yet.";
+/// A mod's own game.
+const NO_COMPILER: &str = "Its scripts are its game, which the console runs only as the app's compiler makes them its \
+                           code, and that isn't here yet.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
 const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
@@ -745,7 +748,7 @@ impl App {
         ui.add_space(4.0);
         let all = self.listing.all_packs();
         let ticked = all.iter().filter(|path| self.settings.packs_ticked.contains(path)).count();
-        caption(ui, &format!("CHARACTER PACKS WHEN YOU HOST: {ticked} OF {}", all.len()));
+        caption(ui, &format!("PACKS WHEN YOU HOST: {ticked} OF {}", all.len()));
         let ticks = &mut self.settings.packs_ticked;
         let tick = |ticks: &mut Vec<String>, path: &String, on: bool| {
             ticks.retain(|other| other != path);
@@ -768,11 +771,12 @@ impl App {
             ui.spacing_mut().scroll.floating_allocated_width = 8.0;
             egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
                 for m in &mods {
-                    let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).collect();
+                    let levels_pack = m.levels.as_ref().and_then(|l| l.pack.as_ref().ok());
+                    let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).chain(levels_pack).collect();
                     let on = packs.iter().filter(|p| ticks.contains(p)).count();
                     let mut all_on = !packs.is_empty() && on == packs.len();
                     // one with nothing the console can use struck out, why on hover
-                    let nothing = m.state == library::State::Done && m.characters.is_empty();
+                    let nothing = m.state == library::State::Done && m.characters.is_empty() && m.levels.is_none();
                     let mut name = RichText::new(&m.name).variation(*b"wght", SEMIBOLD);
                     if nothing {
                         name = name.strikethrough();
@@ -821,10 +825,36 @@ impl App {
                         library::State::Failed(why) => note(ui, format!("Its packs couldn't be made: {why}"), WARN),
                         library::State::Done => {}
                     }
-                    if m.characters.is_empty() {
+                    if nothing {
                         continue;
                     }
                     ui.indent(&m.file, |ui| {
+                        if let Some(l) = &m.levels {
+                            let count = format!("{} level{}", l.names.len(), if l.names.len() == 1 { "" } else { "s" });
+                            let mut about = vec![l.names.join(", ")];
+                            if !l.issues.is_empty() {
+                                about.push(format!("On the console:\n{}", l.issues.join("\n")));
+                            }
+                            match &l.pack {
+                                Ok(path) => {
+                                    let mut on = ticks.contains(path);
+                                    if ui.checkbox(&mut on, count).on_hover_text(about.join("\n\n")).changed() {
+                                        tick(ticks, path, on);
+                                    }
+                                }
+                                Err(why) => {
+                                    let mut off = false;
+                                    let row = egui::Checkbox::new(&mut off, RichText::new("Its levels").strikethrough());
+                                    ui.add_enabled(false, row).on_disabled_hover_text(format!("Their pack couldn't be made: {why}"));
+                                }
+                            }
+                        }
+                        // a mod that isn't Character Select's: its own game, its scripts
+                        if m.characters.is_empty() {
+                            let mut off = false;
+                            let row = egui::Checkbox::new(&mut off, RichText::new("Its game").strikethrough());
+                            ui.add_enabled(false, row).on_disabled_hover_text(NO_COMPILER);
+                        }
                         for c in &m.characters {
                             let name = match &c.costume_of {
                                 Some(of) => format!("{} ({of})", c.name),
