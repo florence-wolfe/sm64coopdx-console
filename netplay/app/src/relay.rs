@@ -21,6 +21,7 @@ use crate::packs::{self, Packs};
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
 use crate::sync::{self, Download};
+use crate::update::VERSION as RELEASE;
 use sm64coopdx_online_proto::{Code, DecodeError, Fetch, Offered, Peer, VERSION, decode, encode};
 use std::collections::VecDeque;
 use std::net::SocketAddrV4;
@@ -222,7 +223,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
 
         // Opening paths: hellos to every address each connection's app might have until it answers.
         for c in connections.iter_mut().filter(|c| !c.connected() && now >= c.next_hello) {
-            let hello = encode(c.session, &Peer::Hello { heard: c.address.is_some(), name: name.to_string() });
+            let hello = encode(c.session, &Peer::Hello { heard: c.address.is_some(), name: name.to_string(), release: RELEASE.into() });
             let targets = c.address.map_or(c.candidates.clone(), |a| vec![a]);
             for to in targets {
                 net.send_to(hello.clone(), to);
@@ -311,13 +312,29 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
             }
             c.last_received = now;
             match message {
-                Peer::Hello { heard, name: their_name } => {
+                Peer::Hello { heard, name: their_name, release } => {
                     if !their_name.is_empty() {
                         c.name = their_name;
                     }
+                    let ours = Peer::Hello { heard: true, name: name.to_string(), release: RELEASE.into() };
+                    // another release's game isn't this one's (its console's packets, its packs): a guest of one
+                    // told why (this hello) and let go, the host's game going on; a host of one, no game to join
+                    if release != RELEASE {
+                        net.send_to(encode(c.session, &ours), from);
+                        let c = connections.remove(index);
+                        console.send(PEER_COMPUTER, vec![PEER_GONE, c.number]);
+                        let why = format!("{}'s app is v{release} and this one v{RELEASE}: everyone in a game needs the same release.", c.name);
+                        if !host {
+                            bye(net, &connections);
+                            return Err(why);
+                        }
+                        log(ui, why);
+                        changed = true;
+                        continue;
+                    }
                     c.heard_us |= heard;
                     if !heard || c.connected() {
-                        net.send_to(encode(c.session, &Peer::Hello { heard: true, name: name.to_string() }), from);
+                        net.send_to(encode(c.session, &ours), from);
                     }
                 }
                 Peer::Ping { sent_us } => {

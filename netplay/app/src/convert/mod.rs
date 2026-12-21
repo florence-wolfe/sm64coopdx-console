@@ -62,6 +62,11 @@ impl Object {
 const REVISION: u32 = 6;
 
 /// What made a pack: the app's version, the converter's revision and the game it's for.
+/// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
+pub fn exported(name: &str) -> bool {
+    pack::exports().contains(&name) || code::exports().any(|e| e == name)
+}
+
 pub fn identity() -> String {
     format!("{} {REVISION} {:08x}", env!("CARGO_PKG_VERSION"), pack::abi())
 }

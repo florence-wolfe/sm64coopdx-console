@@ -285,6 +285,9 @@ DUMMY != mkdir -p $(ALL_DIRS)
 CFLAGS_STAMP := $(BUILD_DIR)/cflags.txt
 DUMMY != echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' | cmp -s - $(CFLAGS_STAMP) || echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' > $(CFLAGS_STAMP)
 $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES): $(CFLAGS_STAMP)
+N64_RELEASE := $(shell sed -n 's/^version = "\(.*\)"/\1/p' netplay/Cargo.toml | head -1)
+RELEASE_STAMP := $(BUILD_DIR)/release.txt
+DUMMY != echo '$(N64_RELEASE)' | cmp -s - $(RELEASE_STAMP) || echo '$(N64_RELEASE)' > $(RELEASE_STAMP)
 
 $(BUILD_DIR)/$(N64)/lib/rsp.o: $(BUILD_DIR)/rsp/rspboot.bin $(BUILD_DIR)/rsp/$(if $(filter 1,$(N64_F3DEX3)),f3dex3,fast3d).bin $(BUILD_DIR)/rsp/audio.bin
 $(BUILD_DIR)/$(N64)/asm/boot.o: $(BUILD_DIR)/ipl3.bin
@@ -594,6 +597,12 @@ define compile_game
 	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) \
 	    -include $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h -o $@ $<
 endef
+
+# The release (the app's, netplay/Cargo.toml's, which n64/tools/release.sh tags), in the game's version, which a
+# joining console's must be (src/pc/network/version.c): C's alone, as the assemblers take only numbers; made again as
+# it changes, as the flags' stamp has it. (make N64_RELEASE=0.0.8 makes another release's, for a test.)
+$(BUILD_DIR)/src/pc/network/version.o: GAME_CFLAGS += -DN64_RELEASE=$(N64_RELEASE)
+$(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

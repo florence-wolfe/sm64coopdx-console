@@ -51,6 +51,11 @@ impl Converted {
 }
 
 /// characters.py's list of a name (`NAME = [...]`) and number (`NAME = N`).
+/// The names of the game's characters' and levels' blocks may use (characters.py's EXPORTS).
+pub fn exports() -> Vec<&'static str> {
+    tool_list("EXPORTS")
+}
+
 fn tool_list(name: &str) -> Vec<&'static str> {
     let at = TOOL.find(&format!("\n{name} = [")).unwrap();
     let list = &TOOL[at..at + TOOL[at..].find(']').unwrap()];

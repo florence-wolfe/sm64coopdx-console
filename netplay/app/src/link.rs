@@ -13,8 +13,9 @@ pub const PEER_COMPUTER: u8 = 0xFE;
 /// peer number, then the datagram, which this app sends each of them (n64/src/net.c's n64_net_send_many).
 pub const PEER_MANY: u8 = 0xFD;
 /// The control messages' and the datagrams' version: the console's must be the same (its hello). 2: PEER_MANY.
-/// 3: PACKS.
-pub const LINK_PROTOCOL: u32 = 3;
+/// 3: PACKS. 4: packs' levels and mods' code, which the console runs as they come, so an app that gives it only the
+/// player's own (sync.rs's own_code) and checks the rest (check.rs).
+pub const LINK_PROTOCOL: u32 = 4;
 /// Control messages, by their first byte (n64/src/link.h's enum LinkControl).
 pub const HELLO: u8 = 1;
 pub const HOST: u8 = 2;

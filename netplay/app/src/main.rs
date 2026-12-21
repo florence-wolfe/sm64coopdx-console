@@ -30,6 +30,7 @@
 // again as it started. (The tests stay a console program, which a terminal shows the output of.)
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+mod check;
 mod console;
 mod convert;
 mod direct;

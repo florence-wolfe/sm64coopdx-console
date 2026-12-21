@@ -180,6 +180,9 @@ void network_receive_join(struct Packet* p) {
     if (memcmp(version, remoteVersion, MAX_VERSION_LENGTH) != 0) {
         network_shutdown(true, false, false, false);
         LOG_ERROR("version mismatch");
+#ifdef TARGET_N64 // where the computer's app shows it (coopdx's log isn't the console's)
+        printf("net: the host's game is %s, this one %s: not joined\n", remoteVersion, version);
+#endif
         char mismatchMessage[256] = { 0 };
         snprintf(mismatchMessage, 256, "\\#ffa0a0\\Error:\\#dcdcdc\\ Version mismatch.\n\nYour version: \\#a0a0ff\\%s\\#dcdcdc\\\nTheir version: \\#a0a0ff\\%s\\#dcdcdc\\\n\nSomeone is out of date!\n", version, remoteVersion);
         djui_panel_join_message_error(mismatchMessage);

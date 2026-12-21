@@ -9,7 +9,8 @@
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
-pub const VERSION: u8 = 2;
+/// 3: Hello's release.
+pub const VERSION: u8 = 3;
 pub const MAGIC: [u8; 4] = *b"CDXN";
 /// The longest console datagram a packet carries: the console's longest (its PACKET_LENGTH, 1024 bytes,
 /// and a 4-byte hash) with room, well under a typical path MTU.
@@ -99,8 +100,8 @@ pub enum Fetch {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Peer {
     /// Sent to every address the other app might have until it answers; `heard` says this app has
-    /// heard from it. `name`: its player's.
-    Hello { heard: bool, name: String },
+    /// heard from it. `name`: its player's; `release`: its app's (everyone in a game has the same).
+    Hello { heard: bool, name: String, release: String },
     /// `sent_us` is the sender's clock, returned as is in the pong.
     Ping { sent_us: u64 },
     Pong { sent_us: u64 },
@@ -133,8 +134,8 @@ pub fn encode(session: u64, message: &Peer) -> Vec<u8> {
     use Peer::*;
     let mut w = Writer::new(MAGIC);
     match message {
-        Hello { heard, name } => {
-            w.u8(1).u64(session).u8(u8::from(*heard)).name(name);
+        Hello { heard, name, release } => {
+            w.u8(1).u64(session).u8(u8::from(*heard)).name(name).name(release);
         }
         Ping { sent_us } => {
             w.u8(2).u64(session).u64(*sent_us);
@@ -193,7 +194,7 @@ pub fn decode(data: &[u8]) -> Result<(u64, Peer), DecodeError> {
         let kind = r.u8()?;
         let session = r.u64()?;
         let message = match kind {
-            1 => Hello { heard: r.flag()?, name: r.name()? },
+            1 => Hello { heard: r.flag()?, name: r.name()?, release: r.name()? },
             2 => Ping { sent_us: r.u64()? },
             3 => Pong { sent_us: r.u64()? },
             4 => {
@@ -351,7 +352,7 @@ mod tests {
     #[test]
     fn peer_round_trip() {
         let messages = [
-            Peer::Hello { heard: true, name: "Flo".into() },
+            Peer::Hello { heard: true, name: "Flo".into(), release: "0.0.10".into() },
             Peer::Ping { sent_us: 123_456 },
             Peer::Pong { sent_us: 123_456 },
             Peer::Data { datagram: vec![7; 1028] },
@@ -384,7 +385,7 @@ mod tests {
     #[test]
     fn long_names_are_cut_at_a_character_boundary() {
         let name = "é".repeat(MAX_NAME); // 2 bytes each
-        match decode(&encode(0, &Peer::Hello { heard: false, name })) {
+        match decode(&encode(0, &Peer::Hello { heard: false, name, release: String::new() })) {
             Ok((_, Peer::Hello { name, .. })) => assert_eq!(name, "é".repeat(MAX_NAME / 2)),
             other => panic!("{other:?}"),
         }

@@ -134,16 +134,21 @@ static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *contex
     return NULL;
 }
 
+/* A block read and linked: but a relocation or import at no word of its data, or of a name the packs haven't, which the
+ * app's check refuses a pack for (netplay/app/src/check.rs), and so the game doesn't write past it. */
 void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport) {
     rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
     u32 *reloc = (u32 *) (at + size);
     for (u32 i = 0; i < relocs; i++) {
-        *(u32 *) (at + reloc[i]) += (u32) at;
+        if (reloc[i] < size && size - reloc[i] >= 4 && !(reloc[i] & 3)) { *(u32 *) (at + reloc[i]) += (u32) at; }
     }
     u32 *import = reloc + relocs;
     for (u32 i = 0; i < imports; i++) {
-        void *address = sImports[firstImport + (import[2 * i + 1] >> 16)];
-        *(u32 *) (at + import[2 * i]) = (u32) (address != NULL ? address : lua_geo);
+        u32 place = import[2 * i], name = firstImport + (import[2 * i + 1] >> 16);
+        void *address = name < sImportCount ? sImports[name] : NULL;
+        if (place < size && size - place >= 4 && !(place & 3)) {
+            *(u32 *) (at + place) = (u32) (address != NULL ? address : lua_geo);
+        }
     }
 }
 
@@ -225,6 +230,11 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
     }
     for (u32 i = 0; i < h->characters; i++) {
         u8 index = rows[i].character;
+        if (index >= CT_N64_PACK || rows[i].base >= CT_N64_PACK) { /* not one of coopdx's: no character's */
+            printf("characters: %s, of character %u and base %u, isn't one this game takes\n", rows[i].name, index,
+                   rows[i].base);
+            continue;
+        }
         if (index == 0) {
             if (sPackCharacters == MAX_PACK_CHARACTERS) {
                 printf("characters: the list is full, without %s\n", rows[i].name);

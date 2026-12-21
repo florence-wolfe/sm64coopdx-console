@@ -482,6 +482,13 @@ Gfx* geo_switch_mario_eyes(s32 callContext, struct GraphNode* node, UNUSED Mat4*
 /**
  * Makes Mario's upper body tilt depending on the rotation stored in his bodyState
  */
+/* The rotation node after a geo function's, which it sets: a mod's model may have another node there (on the console, a
+ * pack's, which a smaller one would be written past), whose rotation goes nowhere. */
+static struct GraphNodeRotation *next_rotation(struct GraphNode *node) {
+    static struct GraphNodeRotation sNotRotation;
+    return node->next->type == GRAPH_NODE_TYPE_ROTATION ? (struct GraphNodeRotation *) node->next : &sNotRotation;
+}
+
 Gfx* geo_mario_tilt_torso(s32 callContext, struct GraphNode* node, Mat4* mtx) {
     Mat4 * curTransform = mtx;
     u8 plrIdx = geo_get_processing_object_index();
@@ -499,7 +506,7 @@ Gfx* geo_mario_tilt_torso(s32 callContext, struct GraphNode* node, Mat4* mtx) {
     struct Character* character = &gCharacters[charIndex];
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        struct GraphNodeRotation* rotNode = (struct GraphNodeRotation*) node->next;
+        struct GraphNodeRotation* rotNode = next_rotation(node);
 
         if (action != ACT_BUTT_SLIDE && action != ACT_HOLD_BUTT_SLIDE && action != ACT_WALKING && action != ACT_RIDING_SHELL_GROUND
         && !bodyState->allowPartRotation) {
@@ -535,7 +542,7 @@ Gfx* geo_mario_head_rotation(s32 callContext, struct GraphNode* node, Mat4* c) {
     bool marioActive = gMarioObjects[plrIdx] != NULL && gMarioObjects[plrIdx]->activeFlags != ACTIVE_FLAG_DEACTIVATED;
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        struct GraphNodeRotation* rotNode = (struct GraphNodeRotation*) node->next;
+        struct GraphNodeRotation* rotNode = next_rotation(node);
         struct Camera* camera = gCurGraphNodeCamera->config.camera;
 
         if (!marioActive) {
@@ -601,7 +608,8 @@ Gfx* geo_switch_mario_hand(s32 callContext, struct GraphNode* node, UNUSED Mat4*
 Gfx* geo_mario_hand_foot_scaler(s32 callContext, struct GraphNode* node, UNUSED Mat4* mtx) {
     static s16 sMarioAttackAnimCounter[MAX_PLAYERS] = { 0 };
     struct GraphNodeGenerated* asGenerated = (struct GraphNodeGenerated*) node;
-    struct GraphNodeScale* scaleNode = (struct GraphNodeScale*) node->next;
+    static struct GraphNodeScale sNotScale; /* as next_rotation's: another node after it, its scale going nowhere */
+    struct GraphNodeScale* scaleNode = node->next->type == GRAPH_NODE_TYPE_SCALE ? (struct GraphNodeScale*) node->next : &sNotScale;
     u8 index = geo_get_processing_object_index();
     struct MarioBodyState* bodyState = geo_get_body_state();
 
@@ -676,7 +684,7 @@ Gfx* geo_mario_rotate_wing_cap_wings(s32 callContext, struct GraphNode* node, UN
     struct MarioBodyState* bodyState = geo_get_body_state();
 
     if (callContext == GEO_CONTEXT_RENDER) {
-        struct GraphNodeRotation* rotNode = (struct GraphNodeRotation*) node->next;
+        struct GraphNodeRotation* rotNode = next_rotation(node);
 
         if (!bodyState->wingFlutter) {
             rotX = (coss((gAreaUpdateCounter & 0xF) << 12) + 1.0f) * 4096.0f;

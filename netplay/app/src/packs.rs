@@ -19,6 +19,7 @@ const SIZE: usize = 8;
 const ABI: usize = 12;
 const CHARACTERS: usize = 20;
 const CHECKSUM: usize = 24;
+const LEVELS: usize = 28;
 const MODS: usize = 30;
 /// A row (struct N64CharacterAsset): its name first, 32 bytes; its block's place and size, its relocations'
 /// count, and its body's geo layout.
@@ -80,6 +81,7 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
         if word(SIZE) as usize != size || crc32(&[&file[..CHECKSUM], &[0; 4], &file[CHECKSUM + 4..size]]) != word(CHECKSUM) {
             return Err(format!("{name} is damaged: its bytes aren't those it was made with (its size, its checksum)."));
         }
+        crate::check::pack(&file[..size]).map_err(|why| format!("{name} has what a console can't be given safely ({why})."))?;
         packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), characters: names(&file), file: file.clone() });
         packs.bytes.extend_from_slice(&file[..size]);
     }
@@ -123,10 +125,12 @@ fn names(file: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// A pack file's checksum, and how many mods' code its header says it has: code its console links and runs.
+/// A pack file's checksum, and how many levels and mods' code its header says it has: what its console runs as it
+/// comes (level scripts, code), which the app doesn't check through (check.rs).
 pub fn code(file: &[u8]) -> Option<(u32, u16)> {
     let checksum = u32::from_be_bytes(file.get(CHECKSUM..CHECKSUM + 4)?.try_into().unwrap());
-    Some((checksum, u16::from_be_bytes(file.get(MODS..MODS + 2)?.try_into().unwrap())))
+    let count = |at: usize| file.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    Some((checksum, count(LEVELS)? + count(MODS)?))
 }
 
 /// A pack file's checksum and characters' names, read from its header and rows only (the rest not read, nor

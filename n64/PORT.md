@@ -522,7 +522,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   only on the app's word (the link's `LINK_PACKS`, `n64/src/net.c`): its tables are made again with those packs'
   characters after the ROM's, or without them (`n64_characters_deliver`), once nothing of a character that goes
   is drawn or heard, and a player who had picked one is Mario. It answers with the checksum of each pack it has
-  from there, which the app checks are those of the packs it put. `N64_AUTOPLAY_DO=packs` tests that in Ares,
+  from there, which the app checks are those of the packs it put. The app puts only packs it has checked
+  (`netplay/app/src/check.rs`, as it reads them): the game trusts a pack's every byte (it adds a block's place at
+  each relocation, writes the game's functions at its imports, runs its geo layouts and has the RSP draw its display
+  lists), so a pack made elsewhere (a host's, one downloaded) must be what the app's converter makes of a character:
+  its geo commands, display list commands and their operands, its player colors' table and voices as the converter
+  writes them; every pointer into the block at a relocation or to what the game gives (segments 0x0D-0x0F, its geo
+  functions by name, the held object's only from a held object's node); within the geo layout's stacks, the master
+  list's 8 layers, F3DEX3's 56 vertices and its display list stack; and a relocation or import only at such a
+  pointer, so that linking doesn't change what was checked. A host's pack with levels or mods' code isn't read so: the
+  player's own of its checksum goes in its place, or they don't join (`sync.rs`'s `own_code`). The game itself skips a
+  relocation or import past its block or of a name the packs haven't, and a row whose character or base isn't one of
+  coopdx's; and the geo functions that set the node after theirs (the torso's and head's rotations, the wings', the
+  hand and foot scaler's scale) set it only if it's of that kind. Every player in a game has the same release: each
+  app's hello says its own (the apps' protocol 3), a host lets a guest of another go and a guest leaves another's
+  host, saying whose is which; the game's version is coopdx's and the console's release (`netplay/Cargo.toml`'s,
+  `src/pc/network/version.c`), which a joining console's must be, as coopdx's join checks it; and the link's protocol
+  4 keeps a ROM that runs packs' levels and code from an app that doesn't check them. `N64_AUTOPLAY_DO=packs` tests that in Ares,
   which has no cartridge to write: its ROM has the pack there already (`characters.py deliver ROM PACK... OUT`).
   A pack is made with `N64_CHARACTERS=n64/characters/PACK.json N64_CHARACTER_PACK=DIR` (the pack's
   directory, with its `actors/*.bin`; under the repository, which the container sees) and put after the ROM built

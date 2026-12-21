@@ -180,18 +180,19 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
     Ok(list.iter().map(|p| packs::received(folder, p)).collect())
 }
 
-/// The packs to put in a guest's console, the host's (`paths`, as they came), but for each with mods' code in it,
-/// which the console would run, the player's own pack of its checksum (one in their folder, a mod's made there or
-/// another): the app puts no code a host sends in a console. Why not, if the player has none of one.
+/// The packs to put in a guest's console, the host's (`paths`, as they came), but for each with levels or mods' code
+/// in it, which the console would run as they come (check.rs doesn't read them through), the player's own pack of its
+/// checksum (one in their folder, a mod's made there or another): the app puts no level or code a host sends in a
+/// console. Why not, if the player has none of one.
 pub fn own_code(folder: &Path, host: &str, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
     let mut out = vec![];
     for path in paths {
         let file = std::fs::read(&path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
         match packs::code(&file) {
-            Some((checksum, mods)) if mods != 0 => out.push(own_pack(folder, checksum).ok_or_else(|| {
+            Some((checksum, run)) if run != 0 => out.push(own_pack(folder, checksum).ok_or_else(|| {
                 format!(
-                    "{host}'s game has mods' code in one of its packs ({checksum:08x}), and the app puts code in your \
-                     console only from packs of your own: make that pack from your own copy of its mods to join."
+                    "{host}'s game has levels or mods' code in one of its packs ({checksum:08x}), and the app puts those \
+                     in your console only from packs of your own: make that pack from your own copy of its mods to join."
                 )
             })?),
             _ => out.push(path),
@@ -313,21 +314,27 @@ mod tests {
         assert_eq!(answer(&packs, &Peer::ChunkWant { pack: 0, chunk: 0 }), None);
     }
 
-    /// `file` (a pack and its end mark) said to have a mod's code, its checksum made again.
-    fn with_code(mut file: Vec<u8>) -> Vec<u8> {
+    /// `file` (a pack and its end mark) said to have a level (at 28) or a mod's code (at 30), its checksum made again.
+    fn with_code(mut file: Vec<u8>, at: usize) -> Vec<u8> {
         let size = file.len() - 32;
-        file[30..32].copy_from_slice(&1u16.to_be_bytes());
+        file[at..at + 2].copy_from_slice(&1u16.to_be_bytes());
         file[24..28].fill(0);
         let checksum = packs::crc32(&[&file[..size]]);
         file[24..28].copy_from_slice(&checksum.to_be_bytes());
         file
     }
 
-    /// A host's pack with mods' code in it never goes in the guest's console: the player's own of its checksum does (a
-    /// mod's made in their folder), and without one they don't join; the host's others go as they came.
+    /// A host's pack with levels or mods' code in it never goes in the guest's console: the player's own of its checksum
+    /// does (a mod's made in their folder), and without one they don't join; the host's others go as they came.
     #[test]
     fn a_host_s_code_is_never_put_in_a_guest_s_console() {
-        let files = [packs::named_pack(7, &["Toadette"], 300), with_code(packs::named_pack(7, &["Flood"], 3000))];
+        let level = with_code(packs::named_pack(7, &[], 200), 28);
+        assert!(own_code(&dir("level-guest"), "Host", vec![{
+            let path = dir("level-host").join("level.pack");
+            std::fs::write(&path, &level).unwrap();
+            path
+        }]).is_err());
+        let files = [packs::named_pack(7, &["Toadette"], 300), with_code(packs::named_pack(7, &["Flood"], 3000), 30)];
         let packs = host("code", &files);
         let (list, got, _) = run(&packs, 0);
         let folder = dir("code-guest");
