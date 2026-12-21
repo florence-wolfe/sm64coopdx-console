@@ -137,7 +137,8 @@ jobs:
           name: ${{ matrix.name }}
       - name: Compile
         run: |
-          mkdir gcc && (cd gcc && unzip -q "../${{ matrix.name }}.zip")
+          # (Windows' Git bash has no unzip; its runners have 7-Zip)
+          if [[ $RUNNER_OS == Windows ]]; then 7z x -ogcc -bso0 "${{ matrix.name }}.zip"; else mkdir gcc && (cd gcc && unzip -q "../${{ matrix.name }}.zip"); fi
           printf '%s\n' \
             'float f(float x) { return x * 0.1f + 3.0f / 7.0f; }' \
             'double g(int n) { double s = 0; for (int i = 1; i <= n; i++) s += 1.0 / i; return s; }' \
