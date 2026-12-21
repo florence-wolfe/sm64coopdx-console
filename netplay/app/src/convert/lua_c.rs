@@ -740,6 +740,67 @@ end"#,
         println!("{} scripts: {code} bytes of code, {data} of data ({c_bytes} of C); the biggest {} ({})", files.len(), biggest.1, biggest.0);
     }
 
+    /// How much of Lua's memory Flood's scripts (FLOOD its folder) take once loaded, their prototypes only (none of
+    /// their functions run): built for this machine, whose pointers may be bigger than the console's.
+    #[test]
+    #[ignore]
+    fn floods_prototypes_loaded() {
+        let folder = std::env::var("FLOOD").expect("FLOOD: Flood Expanded's folder");
+        let dir = std::env::temp_dir().join(format!("lua_c-protos-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let native = Target { big_endian: cfg!(target_endian = "big"), size_t: std::mem::size_of::<usize>() };
+        let mut files = vec![];
+        let mut stack = vec![std::path::PathBuf::from(&folder)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|e| e == "lua" || e == "luac") {
+                    files.push(p);
+                }
+            }
+        }
+        files.sort();
+        let mut sources = vec![];
+        let mut main = String::from("#include <stdio.h>\n#include \"lua.h\"\n#include \"lauxlib.h\"\n");
+        for (i, path) in files.iter().enumerate() {
+            let b = std::fs::read(path).unwrap();
+            let b = if path.extension().is_some_and(|e| e == "lua") {
+                mlua::Lua::new().load(&b).set_name("=script").into_function().unwrap().dump(false)
+            } else {
+                b
+            };
+            let file = dir.join(format!("s{i}.c"));
+            std::fs::write(&file, script(&luac::read(&b).unwrap(), "=script", &format!("s{i}"), native)).unwrap();
+            sources.push(file);
+            main += &format!("int s{i} (lua_State *L);\n");
+        }
+        main += &format!(
+            "int main (void) {{\n  lua_State *L = luaL_newstate();\n  int before;\n  lua_gc(L, LUA_GCCOLLECT, 0);\n  \
+             before = lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);\n{}  lua_gc(L, LUA_GCCOLLECT, 0);\n  \
+             printf(\"%d bytes\\n\", lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0) - before);\n  return 0;\n}}\n",
+            (0..files.len()).map(|i| format!("  if (s{i}(L) != LUA_OK) return 1;\n")).collect::<String>()
+        );
+        std::fs::write(dir.join("main.c"), main).unwrap();
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua");
+        let mut cc = Command::new("cc");
+        cc.args(["-std=gnu99", "-O1", "-w", "-I"]).arg(&runtime);
+        for entry in std::fs::read_dir(&runtime).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "c") {
+                cc.arg(path);
+            }
+        }
+        let program = dir.join("protos");
+        let built = cc.args(&sources).arg(dir.join("main.c")).args(["-lm", "-o"]).arg(&program).output().unwrap();
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&program).output().unwrap();
+        assert!(ran.status.success());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("{} scripts' prototypes loaded: {}", files.len(), String::from_utf8_lossy(&ran.stdout).trim());
+    }
+
     #[test]
     fn compiled_does_what_lua_does() {
         // and a table of more than 511 SETLIST's (an EXTRAARG's), and a NEWTABLE's sizes past a byte
