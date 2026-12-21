@@ -713,6 +713,159 @@ void luaV_finishOp (lua_State *L) {
 
 
 
+#if defined(LUA_AOT)
+/*
+** {==================================================================
+** Functions compiled to C (laot.h): no interpreter; each function's
+** prototype has its compiled code, which does what 'luaV_execute' did
+** for each of its instructions, and is called where it was. Its calls
+** are C calls (luaD_call), so a tail call keeps its caller's frame
+** until it returns. What some instructions do, too long to be in each
+** function's code, is here.
+** ===================================================================
+*/
+
+void luaV_execute (lua_State *L) {
+  CallInfo *ci = L->ci;
+  Proto *p = clLvalue(ci->func)->p;
+  ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
+  if (p->aot == NULL)
+    luaG_runerror(L, "attempt to call a function not compiled");
+  p->aot(L, ci);
+}
+
+
+/* OP_FORPREP, but for its jump */
+void luaV_forprep (lua_State *L, StkId ra) {
+  TValue *init = ra;
+  TValue *plimit = ra + 1;
+  TValue *pstep = ra + 2;
+  lua_Integer ilimit;
+  int stopnow;
+  if (ttisinteger(init) && ttisinteger(pstep) &&
+      forlimit(plimit, &ilimit, ivalue(pstep), &stopnow)) {
+    /* all values are integer */
+    lua_Integer initv = (stopnow ? 0 : ivalue(init));
+    setivalue(plimit, ilimit);
+    setivalue(init, intop(-, initv, ivalue(pstep)));
+  }
+  else {  /* try making all values floats */
+    lua_Number ninit; lua_Number nlimit; lua_Number nstep;
+    if (!tonumber(plimit, &nlimit))
+      luaG_runerror(L, "'for' limit must be a number");
+    setfltvalue(plimit, nlimit);
+    if (!tonumber(pstep, &nstep))
+      luaG_runerror(L, "'for' step must be a number");
+    setfltvalue(pstep, nstep);
+    if (!tonumber(init, &ninit))
+      luaG_runerror(L, "'for' initial value must be a number");
+    setfltvalue(init, luai_numsub(L, ninit, nstep));
+  }
+}
+
+
+/* OP_CLOSURE, but for its 'checkGC' */
+void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
+                   StkId ra) {
+  Proto *p = cl->p->p[bx];
+  LClosure *ncl = getcached(p, cl->upvals, base);  /* cached closure */
+  if (ncl == NULL)  /* no match? */
+    pushclosure(L, p, cl->upvals, base, ra);  /* create a new one */
+  else
+    setclLvalue(L, ra, ncl);  /* push cashed closure */
+}
+
+
+/* OP_VARARG (its caller's 'base' to update after) */
+void luaV_vararg (lua_State *L, CallInfo *ci, int a, int b) {
+  StkId base = ci->u.l.base;
+  StkId ra = base + a;
+  int j;
+  int n = cast_int(base - ci->func) - clLvalue(ci->func)->p->numparams - 1;
+  b--;  /* required results */
+  if (n < 0)  /* less arguments than parameters? */
+    n = 0;  /* no vararg arguments */
+  if (b < 0) {  /* B == 0? */
+    b = n;  /* get all var. arguments */
+    luaD_checkstack(L, n);
+    base = ci->u.l.base;  /* previous call may change the stack */
+    ra = base + a;
+    L->top = ra + n;
+  }
+  for (j = 0; j < b && j < n; j++)
+    setobjs2s(L, ra + j, base - n + j);
+  for (; j < b; j++)  /* complete required results with nil */
+    setnilvalue(ra + j);
+}
+
+
+/* OP_SETLIST, its C (an OP_EXTRAARG's if 0) given */
+void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n, int c) {
+  unsigned int last;
+  Table *h;
+  if (n == 0) n = cast_int(L->top - ra) - 1;
+  h = hvalue(ra);
+  last = ((c-1)*LFIELDS_PER_FLUSH) + n;
+  if (last > h->sizearray)  /* needs more space? */
+    luaH_resizearray(L, h, last);  /* preallocate it at once */
+  for (; n > 0; n--) {
+    TValue *val = ra+n;
+    luaH_setint(L, h, last--, val);
+    luaC_barrierback(L, h, val);
+  }
+  L->top = ci->top;  /* correct top (in case of previous open call) */
+}
+
+
+typedef struct AotBuffer {
+  const char *s;
+  size_t size;
+} AotBuffer;
+
+static const char *aotreader (lua_State *L, void *ud, size_t *size) {
+  AotBuffer *b = (AotBuffer *)ud;
+  UNUSED(L);
+  *size = b->size;
+  b->size = 0;
+  return (*size == 0) ? NULL : b->s;
+}
+
+/* 'p' and the functions it makes (in their order, depth first) given
+   their code, from functions[*n] on; how many there were */
+static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
+                      int n) {
+  int i;
+  if (n < count) p->aot = functions[n];
+  n++;
+  for (i = 0; i < p->sizep; i++)
+    n = aotattach(p->p[i], functions, count, n);
+  return n;
+}
+
+/*
+** A compiled script: its functions' prototypes (its bytecode without
+** its instructions or debug information) loaded as lua_load does, each
+** given its code (all its functions', in their order, depth first);
+** pushes its main function (else the error).
+*/
+int luaV_aotload (lua_State *L, const char *protos, size_t size,
+                  const lua_AotFunction *functions, int count,
+                  const char *name) {
+  AotBuffer b;
+  int status;
+  b.s = protos;
+  b.size = size;
+  status = lua_load(L, aotreader, &b, name, "b");
+  if (status == LUA_OK &&
+      aotattach(clLvalue(L->top - 1)->p, functions, count, 0) != count) {
+    lua_pop(L, 1);
+    lua_pushfstring(L, "%s: its functions and their code don't match", name);
+    status = LUA_ERRSYNTAX;
+  }
+  return status;
+}
+
+#else
 /*
 ** {==================================================================
 ** Function 'luaV_execute': main interpreter loop
@@ -1317,6 +1470,8 @@ void luaV_execute (lua_State *L) {
     }
   }
 }
+
+#endif
 
 /* }================================================================== */
 

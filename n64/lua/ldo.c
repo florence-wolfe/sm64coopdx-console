@@ -772,8 +772,13 @@ static void f_parser (lua_State *L, void *ud) {
     cl = luaU_undump(L, p->z, p->name);
   }
   else {
+#if defined(LUA_AOT)  /* no parser */
+    luaO_pushfstring(L, "attempt to load a text chunk (no parser)");
+    luaD_throw(L, LUA_ERRSYNTAX);
+#else
     checkmode(L, p->mode, "text");
     cl = luaY_parser(L, p->z, &p->buff, &p->dyd, p->name, c);
+#endif
   }
   lua_assert(cl->nupvalues == cl->p->sizeupvalues);
   luaF_initupvals(L, cl);

@@ -109,5 +109,16 @@ LUAI_FUNC lua_Integer luaV_div (lua_State *L, lua_Integer x, lua_Integer y);
 LUAI_FUNC lua_Integer luaV_mod (lua_State *L, lua_Integer x, lua_Integer y);
 LUAI_FUNC lua_Integer luaV_shiftl (lua_Integer x, lua_Integer y);
 LUAI_FUNC void luaV_objlen (lua_State *L, StkId ra, const TValue *rb);
+#if defined(LUA_AOT)
+LUAI_FUNC void luaV_forprep (lua_State *L, StkId ra);
+LUAI_FUNC void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
+                             StkId ra);
+LUAI_FUNC void luaV_vararg (lua_State *L, CallInfo *ci, int a, int b);
+LUAI_FUNC void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n,
+                             int c);
+LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
+                            const lua_AotFunction *functions, int count,
+                            const char *name);
+#endif
 
 #endif

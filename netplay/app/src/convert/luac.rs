@@ -395,6 +395,69 @@ pub fn read(b: &[u8]) -> Result<Function, String> {
     Ok(f)
 }
 
+/// `main`'s functions' prototypes as lua_dump dumps them stripped and without their instructions either: all that
+/// n64/lua's luaV_aotload needs of a compiled script (each function's sizes, constants, upvalues and the functions it
+/// makes), its main's source kept for errors; for a machine of `big_endian` byte order whose size_t is `size_t` bytes
+/// (lundump.c reads them as its own).
+pub fn prototypes(main: &Function, big_endian: bool, size_t: usize) -> Vec<u8> {
+    fn bytes<const N: usize>(le: [u8; N], big_endian: bool, out: &mut Vec<u8>) {
+        if big_endian { out.extend(le.iter().rev()) } else { out.extend(le) }
+    }
+    fn dump(f: &Function, main: bool, big_endian: bool, size_t: usize, out: &mut Vec<u8>) {
+        let int = |n: u32, out: &mut Vec<u8>| bytes(n.to_le_bytes(), big_endian, out);
+        let string = |s: &[u8], out: &mut Vec<u8>| {
+            if s.len() + 1 < 0xFF {
+                out.push(s.len() as u8 + 1);
+            } else {
+                out.push(0xFF);
+                let size = (s.len() as u64 + 1).to_le_bytes();
+                let size = &size[..size_t];
+                if big_endian { out.extend(size.iter().rev()) } else { out.extend(size) }
+            }
+            out.extend(s);
+        };
+        match &f.source {
+            Some(s) if main => string(s.as_bytes(), out),
+            _ => out.push(0),
+        }
+        int(f.line_defined, out);
+        int(f.last_line_defined, out);
+        out.extend([f.params, f.vararg as u8, f.stack]);
+        int(0, out);
+        int(f.constants.len() as u32, out);
+        for k in &f.constants {
+            match k {
+                Constant::Nil => out.push(0),
+                Constant::Boolean(b) => out.extend([1, *b as u8]),
+                Constant::Float(x) => {
+                    out.push(3);
+                    bytes(x.to_bits().to_le_bytes(), big_endian, out);
+                }
+                Constant::Integer(x) => {
+                    out.push(19);
+                    bytes(x.to_le_bytes(), big_endian, out);
+                }
+                Constant::String(s) => {
+                    out.push(4);
+                    string(s, out);
+                }
+            }
+        }
+        int(f.upvalues.len() as u32, out);
+        f.upvalues.iter().for_each(|u| out.extend([u.in_stack as u8, u.index]));
+        int(f.functions.len() as u32, out);
+        f.functions.iter().for_each(|g| dump(g, false, big_endian, size_t, out));
+        (0..3).for_each(|_| int(0, out)); // no lines, locals or upvalues' names
+    }
+    let mut out = b"\x1bLua\x53\x00\x19\x93\r\n\x1a\n".to_vec();
+    out.extend([4, size_t as u8, 4, 8, 8]);
+    bytes(0x5678u64.to_le_bytes(), big_endian, &mut out);
+    bytes(370.5f64.to_bits().to_le_bytes(), big_endian, &mut out);
+    out.push(main.upvalues.len() as u8);
+    dump(main, true, big_endian, size_t, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

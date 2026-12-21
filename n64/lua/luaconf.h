@@ -8,6 +8,15 @@
 #ifndef luaconf_h
 #define luaconf_h
 
+/*
+@@ LUA_AOT: Lua functions compiled to C (the app's convert/lua_c.rs, laot.h),
+** the only ones run (lvm.c): no interpreter and no parser (text chunks
+** aren't loaded). Their C is compiled by itself, freestanding: no C
+** library's headers (lstate.h's signal.h: no hooks are set).
+*/
+#define LUA_AOT
+#define l_signalT	int
+
 #include <limits.h>
 #include <stddef.h>
 

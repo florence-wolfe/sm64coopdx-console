@@ -207,7 +207,9 @@ static void f_luaopen (lua_State *L, void *ud) {
   init_registry(L, g);
   luaS_init(L);
   luaT_init(L);
+#if !defined(LUA_AOT)  /* no lexer */
   luaX_init(L);
+#endif
   g->gcrunning = 1;  /* allow gc */
   g->version = lua_version(NULL);
   luai_userstateopen(L);

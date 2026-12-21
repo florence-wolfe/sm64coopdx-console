@@ -401,6 +401,11 @@ typedef struct LocVar {
 } LocVar;
 
 
+#if defined(LUA_AOT)
+/* a function's compiled code: what luaV_execute would do */
+typedef void (*lua_AotFunction) (struct lua_State *L, struct CallInfo *ci);
+#endif
+
 /*
 ** Function Prototypes
 */
@@ -426,6 +431,9 @@ typedef struct Proto {
   struct LClosure *cache;  /* last-created closure with this prototype */
   TString  *source;  /* used for debug information */
   GCObject *gclist;
+#if defined(LUA_AOT)
+  lua_AotFunction aot;  /* its compiled code */
+#endif
 } Proto;
 
 

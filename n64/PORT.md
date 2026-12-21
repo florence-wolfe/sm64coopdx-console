@@ -317,6 +317,17 @@ near a player would need coopdx's network spawning, so their ids agree between c
   what's mapped, 300 frames of calls each copying with the music on, and last a read past the code paged, the log's
   FAULT with its address (the crash screen). In Ares 0.80 ms a page (0.90 at most); on a console (SummerCart64) 0.85 ms
   (0.94; 1.51 for a pair, as it first copied), its audio never dry, late or dropped meanwhile.
+- **Mods' Lua compiled to C** (to come for Flood's scripts, run from the paged window): `n64/lua` is Lua 5.3.6's
+  runtime as lua.org releases it, changed only behind `LUA_AOT` (`luaconf.h`): no interpreter or parser, each
+  function's prototype given its compiled code (`Proto.aot`), which `luaV_execute` runs; `luaV_aotload` loads a
+  script's prototypes (its bytecode without instructions or debug information) and gives each its code; text chunks
+  aren't loaded; `ldebug.c` reads no instructions. The app's `convert/lua_c.rs` makes each of a script's functions
+  (read by `convert/luac.rs`) one C function doing what the interpreter did for each instruction (`laot.h` has its
+  macros), its operands and jumps worked out; calls are C calls (`luaD_call`), so Lua calls nest 200 deep at most
+  and a tail call keeps its caller's frame. Errors keep no line or variable names. Its test compiles our own Lua
+  programs (every instruction's every way) with the runtime for the machine it runs on and compares what they print
+  with Lua's own (mlua's 5.3.6). Flood's 48 scripts compile with the app's GCC (`-Os`, freestanding): 2.38 MB of
+  code, 154 KB of data.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
