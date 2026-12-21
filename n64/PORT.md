@@ -306,15 +306,17 @@ near a player would need coopdx's network spawning, so their ids agree between c
   nothing lasts past power-off.
 - **Code paged from the cartridge** (`n64/src/paging.c`, `n64/asm/paging.s`; for mods' compiled code to come, as
   GoldenEye's was): code linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged` segment), which the
-  CPU's TLB maps, each 8 KB of it (a TLB entry's two pages) copied from the cartridge into one of a few frames of RAM
-  when it's first run or read (a TLB miss there: libultra's refill vector replaced, any other miss its exception as
-  before), the frame filled longest ago given to the next. The copy waits for the PI's DMA going on, polls its own with
-  interrupts off, and clears the PI's interrupt only if no DMA of libultra's PI manager left one first; the caches are
-  written back and invalidated whole first, as they're indexed by the address a line was read at. Paged code calls the
-  game's long (`-mlong-calls`). `N64_AUTOPLAY_DO=paging` (BOB, its music playing): four functions in page pairs of
-  their own, each reading a table in another, through two frames; each right, frames that had others' code running
-  the new, nothing copied for what's mapped, and 300 frames of calls each copying with the music on. In Ares 1.45 ms a
-  copy (1.67 at most); on a console (SummerCart64) 1.51 ms (1.72), its audio never dry, late or dropped meanwhile.
+  CPU's TLB maps, each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run or read (a TLB
+  miss there, or its entry's other page not yet valid: libultra's refill vector and general one's first ours, anything
+  else its exception as before), a TLB entry (a pair of pages) taken from the one filled longest ago when the page's
+  pair has none. The copy waits for the PI's DMA going on, polls its own with interrupts off, and clears the PI's
+  interrupt only if no DMA of libultra's PI manager left one first; the caches are written back and invalidated whole
+  first, as they're indexed by the address a line was read at. Paged code calls the game's long (`-mlong-calls`).
+  `N64_AUTOPLAY_DO=paging` (BOB, its music playing): four functions in page pairs of their own, each reading a table
+  in another, through two entries; each right, frames that had others' code running the new, nothing copied for
+  what's mapped, 300 frames of calls each copying with the music on, and last a read past the code paged, the log's
+  FAULT with its address (the crash screen). In Ares 0.80 ms a page (0.90 at most); on a console (SummerCart64), with
+  8 KB pairs copied whole as it first was, 1.51 ms a pair (1.72), its audio never dry, late or dropped meanwhile.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until

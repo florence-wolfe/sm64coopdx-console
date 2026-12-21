@@ -1,13 +1,17 @@
-// The TLB miss's vector (copied over libultra's at 0x80000000 by n64/src/paging.c) and its handler: a miss in the
-// paged window (n64/src/paging.h's N64_PAGED_BASE, its top byte) is a page pair of code to copy in, which the C does
-// (n64_paging_refill) on a stack of its own, the registers it may change saved meanwhile; another miss, or one past
-// the code paged, is libultra's exception as before (a fault). Interrupts are off throughout (the exception's level).
+// The TLB miss's vector and the other exceptions' (copied over libultra's at 0x80000000 and 0x80000180 by
+// n64/src/paging.c) and their handlers: in the paged window (n64/src/paging.h's N64_PAGED_BASE, its top byte), a miss,
+// or a load from a page its entry has but not yet valid (TLBL, an exception of the others'), is a page of code to copy
+// in, which the C does (n64_paging_refill) on a stack of its own, the registers it may change saved meanwhile; anything
+// else, or one past the code paged, is libultra's exception as before. Interrupts are off throughout (the exception's
+// level).
 .set noat      // allow manual use of $at
 .set noreorder // don't insert nops after branches
 
 #include "macros.inc"
 
 #define C0_BADVADDR $8
+#define C0_CAUSE    $13
+#define EXC_TLBL    (2 << 2) // the Cause's code: a load's (or fetch's) TLB exception
 
 .section .text, "ax"
 
@@ -16,6 +20,19 @@ glabel n64_paging_vector
     jr    $k0
      nop
 glabel n64_paging_vector_end
+
+glabel n64_paging_exception_vector
+    la    $k0, n64_paging_exception
+    jr    $k0
+     nop
+
+// the others: a TLBL in the window a page to copy, anything else libultra's
+glabel n64_paging_exception
+    mfc0  $k0, C0_CAUSE
+    andi  $k0, $k0, 0x7C
+    li    $k1, EXC_TLBL
+    bne   $k0, $k1, .Lnot_ours
+     nop
 
 glabel n64_paging_miss
     mfc0  $k0, C0_BADVADDR

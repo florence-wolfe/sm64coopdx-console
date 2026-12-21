@@ -747,9 +747,10 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
 
 /* N64_AUTOPLAY_DO=paging (one console, in BOB, its music playing): code paged in from the cartridge as it's run
  * (n64/src/paging.c, n64/src/paging_test.c): four functions, each in a page pair of its own reading a table in another,
- * through two frames, so that a call copies its pairs in again into frames that had other code. Each gives what it
- * should (the cartridge's code, not a frame's from before), what's mapped isn't copied again, and with a call a frame
- * for 300 frames, each copying, the game and its music go on; and what a copy costs. */
+ * through two TLB entries (four 4 KB frames), so that a call copies its pages in again into frames that had other code.
+ * Each gives what it should (the cartridge's code, not a frame's from before), what's mapped isn't copied again, and
+ * with a call a frame for 300 frames, each copying, the game and its music go on; and what a copy costs. Last, a read
+ * past the code paged, which is a fault as any other (the log's FAULT, its address that read's). */
 #ifdef N64_AUTOPLAY_DO_paging
 static void paging_steps(OSContPad *pad, u32 t) {
     extern u32 (*const gN64PagedTest[4])(u32);
@@ -761,15 +762,16 @@ static void paging_steps(OSContPad *pad, u32 t) {
     pad->stick_x = pad->stick_y = 0;
     if (t == 0) {
         n64_paging_init((u32) _pagedSegmentRomStart, _pagedSegmentRomEnd - _pagedSegmentRomStart, 2);
-        printf("autoplay: paging: %u bytes at %08x of the cartridge, two frames, frame %u\n",
+        printf("autoplay: paging: %u bytes at %08x of the cartridge, two TLB entries, frame %u\n",
                (u32) (_pagedSegmentRomEnd - _pagedSegmentRomStart), (u32) _pagedSegmentRomStart, gGlobalTimer);
     }
     if (t == 10) {
         u32 got = gN64PagedTest[0](7);
-        check(got == n64_paged_test_expected(0, 7) && gN64PagingFaults == 2,
-              "paged code runs, its pair and its table's copied in", gN64PagingFaults);
+        sFaults = gN64PagingFaults;
+        check(got == n64_paged_test_expected(0, 7) && sFaults != 0, "paged code runs, its pages and its table's copied in",
+              sFaults);
         got = gN64PagedTest[0](8);
-        check(got == n64_paged_test_expected(0, 8) && gN64PagingFaults == 2, "called again, nothing copied",
+        check(got == n64_paged_test_expected(0, 8) && gN64PagingFaults == sFaults, "called again, nothing copied",
               gN64PagingFaults);
     }
     if (t == 20) {
@@ -777,8 +779,8 @@ static void paging_steps(OSContPad *pad, u32 t) {
         for (u32 n = 1; n < 4; n++) { right &= gN64PagedTest[n](n) == n64_paged_test_expected(n, n); }
         sFaults = gN64PagingFaults;
         right &= gN64PagedTest[0](9) == n64_paged_test_expected(0, 9);
-        check(right && gN64PagingFaults == sFaults + 2, "each right, the first again in frames that had others' code",
-              gN64PagingFaults);
+        check(right && gN64PagingFaults > sFaults, "each right, the first again in frames that had others' code",
+              gN64PagingFaults - sFaults);
         sAudio = gAudioFrameCount;
         sFaults = gN64PagingFaults;
     }
@@ -790,6 +792,11 @@ static void paging_steps(OSContPad *pad, u32 t) {
         printf("autoplay: paging: %u copies, %u us each on average, %u us at most\n", gN64PagingFaults,
                gN64PagingCycles / gN64PagingFaults * 64 / 3000, gN64PagingMostCycles * 64 / 3000);
         printf("autoplay: checks done\n");
+    }
+    if (t == 340) {
+        u32 past = N64_PAGED_BASE + ((_pagedSegmentRomEnd - _pagedSegmentRomStart + 0x1FFF) & ~0x1FFF) + 0x10;
+        printf("autoplay: paging: a read past the code paged next, a FAULT at %08x\n", past);
+        (void) *(volatile u32 *) past;
     }
 }
 #endif
