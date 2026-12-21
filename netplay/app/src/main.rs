@@ -34,6 +34,7 @@ mod check;
 mod console;
 mod convert;
 mod direct;
+mod download;
 #[cfg(target_os = "macos")]
 mod ftdi;
 mod gdb;

@@ -6,6 +6,7 @@
 //! on a SummerCart64 (Ares is for testing, from the command line).
 
 use crate::convert;
+use crate::download;
 use crate::library::{self, Library, Listing};
 use crate::net::Simulation;
 use crate::packs;
@@ -34,6 +35,9 @@ const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
 const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
 const NO_PACKS_FOLDER: &str = "Choose a character packs folder in Settings first: the host's character packs are downloaded into it.";
+/// A mod with no characters: what the app makes of mods so far.
+const NOTHING_TO_USE: &str = "Nothing in it the console can use yet: it has no characters, and a mod's own game (its \
+                              scripts) needs the app's compiler, which isn't here yet.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
 const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
@@ -369,11 +373,19 @@ struct App {
     update: Option<Update>,
     update_to_app: mpsc::Sender<FromUpdate>,
     from_update: mpsc::Receiver<FromUpdate>,
+    /// A mod's address, as typed, and those being downloaded into the folder (download.rs); and what the folder's
+    /// downloaded, as its index has it.
+    mod_address: String,
+    downloading: Vec<String>,
+    downloads_to_app: mpsc::Sender<(String, Result<download::Downloaded, String>)>,
+    from_downloads: mpsc::Receiver<(String, Result<download::Downloaded, String>)>,
+    downloaded: Vec<download::Downloaded>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> App {
         let (update_to_app, from_update) = mpsc::channel();
+        let (downloads_to_app, from_downloads) = mpsc::channel();
         // Only installed builds update (not ones run from cargo's target folder).
         if update::install_path().is_some() {
             let (to_app, ctx) = (update_to_app.clone(), cc.egui_ctx.clone());
@@ -397,6 +409,55 @@ impl App {
             update: None,
             update_to_app,
             from_update,
+            mod_address: String::new(),
+            downloading: vec![],
+            downloads_to_app,
+            from_downloads,
+            downloaded: vec![],
+        }
+    }
+
+    /// Mods downloaded, or not.
+    fn receive_downloads(&mut self) {
+        while let Ok((page, result)) = self.from_downloads.try_recv() {
+            self.downloading.retain(|p| *p != page);
+            match result {
+                Ok(d) => self.log(format!("Downloaded {} ({}).", d.page, d.file)),
+                Err(why) => self.problem = Some(format!("The mod couldn't be downloaded: {why}")),
+            }
+            self.downloaded = download::index(Path::new(self.settings.packs_folder.trim()));
+        }
+    }
+
+    /// The field for a mod's address and its button, and the downloads going on.
+    fn add_mod(&mut self, ui: &mut egui::Ui) {
+        caption(ui, "ADD A MOD BY ITS PAGE'S ADDRESS");
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut self.mod_address)
+                .hint_text("https://mods.sm64coopdx.com/mods/...")
+                .desired_width(ui.available_width() - 100.0)
+                .margin(FIELD_MARGIN);
+            let field = ui.add(field);
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let page = self.mod_address.trim().to_string();
+            let add = ui.add_enabled_ui(!page.is_empty(), |ui| plain(ui, "Add", Vec2::new(ui.available_width(), 0.0))).inner;
+            if !page.is_empty() && (add || entered) && !self.downloading.contains(&page) {
+                let folder = PathBuf::from(self.settings.packs_folder.trim());
+                let (to_app, ctx) = (self.downloads_to_app.clone(), ui.ctx().clone());
+                self.downloading.push(page.clone());
+                self.mod_address.clear();
+                std::thread::spawn(move || {
+                    let result = download::add(&page, &folder);
+                    let _ = to_app.send((page, result));
+                    ctx.request_repaint();
+                });
+            }
+        });
+        for page in &self.downloading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(format!("Downloading {page}...")).small().color(MUTED));
+            });
         }
     }
 
@@ -668,9 +729,16 @@ impl App {
         }
         if let Some((_, library)) = &self.library {
             self.listing = library.listing();
+            if self.downloaded.is_empty() {
+                self.downloaded = download::index(Path::new(&folder));
+            }
         }
-        let mods: Vec<&library::Mod> =
-            self.listing.mods.iter().filter(|m| !(m.state == library::State::Done && m.characters.is_empty() && m.errors.is_empty())).collect();
+        if !self.settings.packs_folder_chosen() {
+            return;
+        }
+        ui.add_space(4.0);
+        self.add_mod(ui);
+        let mods: Vec<&library::Mod> = self.listing.mods.iter().collect();
         if self.listing.packs.is_empty() && mods.is_empty() && self.listing.received.is_empty() {
             return;
         }
@@ -686,6 +754,8 @@ impl App {
             }
         };
         let mut delete: Option<String> = None; // a received pack
+        let mut remove: Option<String> = None; // a downloaded mod's file
+        let downloaded = &self.downloaded;
         let weights = &self.listing.weights;
         ui.scope(|ui| {
             // Boxes to tick (as round as the window's buttons they'd read as pick one), and for a list too
@@ -701,16 +771,45 @@ impl App {
                     let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).collect();
                     let on = packs.iter().filter(|p| ticks.contains(p)).count();
                     let mut all_on = !packs.is_empty() && on == packs.len();
-                    let header = egui::Checkbox::new(&mut all_on, RichText::new(&m.name).variation(*b"wght", SEMIBOLD)).indeterminate(on > 0 && on < packs.len());
-                    let mut header = ui.add_enabled(!packs.is_empty(), header);
-                    if !m.errors.is_empty() {
-                        header = header.on_hover_text(format!("Some of its scripts failed:\n{}", m.errors.join("\n")));
+                    // one with nothing the console can use struck out, why on hover
+                    let nothing = m.state == library::State::Done && m.characters.is_empty();
+                    let mut name = RichText::new(&m.name).variation(*b"wght", SEMIBOLD);
+                    if nothing {
+                        name = name.strikethrough();
                     }
-                    if header.changed() {
-                        for p in &packs {
-                            tick(ticks, p, all_on);
-                        }
-                    }
+                    let from = downloaded.iter().find(|d| d.file == m.file);
+                    row(
+                        ui,
+                        |ui| {
+                            if let Some(d) = from
+                                && ui.small_button("×").on_hover_text(format!("Delete it (from {})", d.page)).clicked()
+                            {
+                                remove = Some(d.file.clone());
+                            }
+                        },
+                        |ui| {
+                            let header = egui::Checkbox::new(&mut all_on, name).indeterminate(on > 0 && on < packs.len());
+                            let mut header = ui.add_enabled(!packs.is_empty(), header);
+                            let mut why = vec![];
+                            if nothing {
+                                why.push(NOTHING_TO_USE.to_string());
+                            }
+                            if !m.errors.is_empty() {
+                                why.push(format!("Some of its scripts failed:\n{}", m.errors.join("\n")));
+                            }
+                            if let Some(d) = from {
+                                why.push(format!("From {}\n{}\nSHA-256 {}", d.page, d.from, d.sha256));
+                            }
+                            if !why.is_empty() {
+                                header = header.on_hover_text(why.join("\n\n")).on_disabled_hover_text(why.join("\n\n"));
+                            }
+                            if header.changed() {
+                                for p in &packs {
+                                    tick(ticks, p, all_on);
+                                }
+                            }
+                        },
+                    );
                     match &m.state {
                         library::State::Converting { done, of } => {
                             ui.horizontal(|ui| {
@@ -721,6 +820,9 @@ impl App {
                         }
                         library::State::Failed(why) => note(ui, format!("Its packs couldn't be made: {why}"), WARN),
                         library::State::Done => {}
+                    }
+                    if m.characters.is_empty() {
+                        continue;
                     }
                     ui.indent(&m.file, |ui| {
                         for c in &m.characters {
@@ -810,6 +912,12 @@ impl App {
                 }
             });
         });
+        if let Some(file) = remove {
+            if let Err(why) = download::remove(Path::new(&folder), &file) {
+                self.problem = Some(why);
+            }
+            self.downloaded = download::index(Path::new(&folder));
+        }
         if let Some(pack) = delete
             && let Some((_, library)) = &self.library
         {
@@ -1015,6 +1123,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, window: &mut eframe::Frame) {
         self.receive();
         self.receive_update();
+        self.receive_downloads();
         let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
         let height = egui::CentralPanel::default()
             .frame(frame)

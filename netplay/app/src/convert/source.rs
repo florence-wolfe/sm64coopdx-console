@@ -159,13 +159,33 @@ impl Source {
         let main = self.read("main.lua")?.ok()?;
         let text = String::from_utf8_lossy(&main);
         let line = text.lines().find_map(|l| l.trim().strip_prefix("-- name:"))?;
-        let mut name = String::new();
-        let mut rest = line.trim();
-        while let Some(at) = rest.find("\\#") {
-            name += &rest[..at];
-            rest = rest[at + 2..].find('\\').map_or("", |end| &rest[at + 2 + end + 1..]);
-        }
-        name += rest;
-        Some(name.trim().to_string()).filter(|n| !n.is_empty())
+        Some(shown(line)).filter(|n| !n.is_empty())
+    }
+}
+
+/// A mod's name as coopdx shows it: its colors (\#rrggbb\, as headers write them \\#rrggbb\\ too) left out.
+fn shown(line: &str) -> String {
+    let line = line.trim().replace("\\\\", "\\");
+    let mut name = String::new();
+    let mut rest = line.as_str();
+    while let Some(at) = rest.find("\\#") {
+        name += &rest[..at];
+        rest = rest[at + 2..].find('\\').map_or("", |end| &rest[at + 2 + end + 1..]);
+    }
+    name += rest;
+    name.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+
+    /// A name's colors left out, written either way, and the rest as it is.
+    #[test]
+    fn a_name_without_its_colors() {
+        assert_eq!(shown(r" Flood \\#39c5ff\\Expanded"), "Flood Expanded");
+        assert_eq!(shown(r"\#ff0000\Red \#00ff00\Green"), "Red Green");
+        assert_eq!(shown(r"[CS] Kris"), "[CS] Kris");
+        assert_eq!(shown(r"Broken \#ff0000"), "Broken");
     }
 }

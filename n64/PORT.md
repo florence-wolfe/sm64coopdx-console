@@ -564,6 +564,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   The app makes packs too, without the build (`netplay/app/src/convert/`): of the Character Select mods (folders
   or zips) in its window's packs folder, a pack a character, kept in that folder's `converted/`, made again when
   a mod changes and removed when it goes (`netplay/app/src/library.rs`), or of one mod with `sm64coopdx-console-online convert MOD OUTDIR`.
+  A mod can come by its page's address too (`netplay/app/src/download.rs`): a mods.sm64coopdx.com page's mod is
+  the version its history lists first, by that version's own download address, so that it's the same file whenever
+  it's got again; it's put in the folder under a name its address gives it (`flood-expanded.23 v2212.zip`), and the
+  folder's `downloaded.json` keeps each one's addresses and SHA-256. A mod with nothing the console can use yet (no
+  characters: a gamemode's scripts need the compiler) is listed struck out, why on hover.
   It runs a mod's scripts in a Lua of their own (coopdx's 5.3, without files, programs or loading code but the
   mod's scripts as text; coopdx's functions doing nothing but those the loading needs; Character Select's calls
   recorded) to find its characters, which a manifest gave, and does what `dynos_to_c.py`, `rdp_models.py`, the
