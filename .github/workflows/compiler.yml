@@ -4,12 +4,15 @@
 # SHA-256 pinned below) for the app's systems: macOS (arm64), Windows and Linux (x64). The same version everywhere, so
 # that every player's app makes the same code of a mod. Without libraries: the app links the objects itself. A pushed tag
 # like compiler-16.2.0-1 puts each system's zip in that tag's release, with the sources it was built from (GCC's and
-# binutils' are the GPL's; the zips are what the app downloads, by their SHA-256).
+# binutils' are the GPL's; the zips are what the app downloads, by their SHA-256). A push to a branch that changes this
+# file builds and checks them too, without a release.
 name: compiler
 
 on:
   push:
-    tags: ["compiler-*"]
+    branches: ["**"]
+    tags: ["compiler-*"] # a tag's push isn't filtered by paths
+    paths: [".github/workflows/compiler.yml"]
   workflow_dispatch:
 
 permissions:
