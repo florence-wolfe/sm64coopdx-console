@@ -199,8 +199,6 @@ const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId d
     return segmented_to_virtual(dialogTableOrg[dialogId]);
 }
 void smlua_text_utils_dialog_restore(UNUSED enum DialogId dialogId) {}
-void lua_pushinteger(UNUSED lua_State *L, UNUSED lua_Integer n) {}
-int lua_rawgeti(UNUSED lua_State *L, UNUSED int idx, UNUSED lua_Integer n) { return 0; }
 
 /* ---- DynOS: no packs, no custom levels ---- */
 

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include "types.h"
 #include "course_table.h"
+#include "buffers/buffers.h"
 #include "engine/math_util.h"
 #include "game/level_update.h"
 #include "game/save_file.h"
@@ -86,11 +87,10 @@ u32 n64_stack_used(u8 *stack, u32 size) {
 }
 
 static void stack_stats(void) {
-    extern u8 gThread4Stack[], gThread5Stack[]; /* src/buffers/buffers.c */
     static u32 sGame, sSound;
-    u32 game = n64_stack_used(gThread5Stack, 0x2000), sound = n64_stack_used(gThread4Stack, 0x2000);
+    u32 game = n64_stack_used(gThread5Stack, THREAD5_STACK_SIZE), sound = n64_stack_used(gThread4Stack, 0x2000);
     if (game > sGame || sound > sSound) {
-        printf("stack: the game thread's deepest %u bytes of 8192, the sound thread's %u\n", game, sound);
+        printf("stack: the game thread's deepest %u bytes of %u, the sound thread's %u\n", game, THREAD5_STACK_SIZE, sound);
         sGame = game;
         sSound = sound;
     }

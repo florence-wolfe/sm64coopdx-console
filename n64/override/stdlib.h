@@ -14,6 +14,7 @@ double strtod(const char *s, char **end);
 double atof(const char *s);
 char *getenv(const char *name);
 void exit(int status);
+void abort(void) __attribute__((noreturn));
 typedef struct { long quot; long rem; } ldiv_t;
 typedef struct { long long quot; long long rem; } lldiv_t;
 ldiv_t ldiv(long num, long denom);

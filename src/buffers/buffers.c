@@ -15,7 +15,7 @@ ALIGNED16 u8 gAudioHeap[DOUBLE_SIZE_ON_64_BIT(AUDIO_HEAP_SIZE)] = { 0 };
 ALIGNED8 u8 gIdleThreadStack[0x800];
 ALIGNED8 u8 gThread3Stack[0x2000];
 ALIGNED8 u8 gThread4Stack[0x2000];
-ALIGNED8 u8 gThread5Stack[0x2000];
+ALIGNED8 u8 gThread5Stack[THREAD5_STACK_SIZE];
 #ifdef VERSION_SH
 ALIGNED8 u8 gThread6Stack[0x2000];
 #endif

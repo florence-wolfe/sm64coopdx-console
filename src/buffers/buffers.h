@@ -18,6 +18,11 @@ extern u8 gUnusedThread2Stack[];
 extern u8 gIdleThreadStack[];
 extern u8 gThread3Stack[];
 extern u8 gThread4Stack[];
+#ifdef TARGET_N64
+#define THREAD5_STACK_SIZE 0x8000 /* Lua's calls are C's (n64/lua) */
+#else
+#define THREAD5_STACK_SIZE 0x2000
+#endif
 extern u8 gThread5Stack[];
 #ifdef VERSION_SH
 extern u8 gThread6Stack[];

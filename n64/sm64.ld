@@ -69,6 +69,9 @@ OUTPUT_ARCH (mips)
 #define GODDARD_PAGED *libgoddard.a:anim_*.o *libgoddard.a:dynlist_mario_*.o *libgoddard.a:dynlists_*.o \
                       *libgoddard.a:dynlist_test_cube.o *libgoddard.a:dynlist_unused.o
 
+/* The Lua test's programs' code and what they only read (N64_AUTOPLAY_DO=lua, n64/Makefile). */
+#define LUA_PAGED *lua_test/aot_*.o
+
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
                  *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o GODDARD_PAGED
@@ -91,10 +94,10 @@ SECTIONS
 #ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
 #include "n64/hot_functions.ld"
 #endif
-        EXCLUDE_FILE(NOT_MAIN *libgoddard.a:*) *(.text*); /* the Mario head's code paged */
+        EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
-        EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
+        EXCLUDE_FILE(NOT_MAIN LUA_PAGED) *(.rodata*);
         /* small data (n64/Makefile's -G 8), here and the noload's .sbss right after: $gp (entry.s, each thread's
            context, osCreateThread) points into the middle of 64 KB from its start, which each reaches */
         _gp = . + 0x7FF0;
@@ -142,7 +145,7 @@ SECTIONS
 
     /* Code and data paged in from the cartridge as they're run or read (n64/src/paging.c): at its window
      * (n64/src/paging.h's N64_PAGED_BASE), which the TLB maps, read-only: the sections named for it, in their
-     * names' order, Mario's animations and the Mario head's code and data. */
+     * names' order, Mario's animations, the Mario head's code and data, and the Lua test's. */
     BEGIN_SEG(paged, 0x7F000000)
     {
         KEEP(*(SORT(.paged.*)));
@@ -153,6 +156,7 @@ SECTIONS
         *libgoddard.a:dynlists_*.o(.data* .rodata*);
         *libgoddard.a:dynlist_test_cube.o(.data* .rodata*);
         *libgoddard.a:dynlist_unused.o(.data* .rodata*);
+        LUA_PAGED(.text* .rodata*);
     }
     END_SEG(paged)
 

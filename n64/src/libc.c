@@ -326,6 +326,31 @@ char *strstr(const char *haystack, const char *needle) {
     return n == 0 ? (char *) haystack : NULL;
 }
 
+size_t strspn(const char *s, const char *set) {
+    const char *p = s;
+    while (*p && strchr(set, *p)) { p++; }
+    return p - s;
+}
+
+char *strpbrk(const char *s, const char *set) {
+    for (; *s; s++) {
+        if (strchr(set, *s)) { return (char *) s; }
+    }
+    return NULL;
+}
+
+void *memchr(const void *p, int c, size_t n) {
+    for (const u8 *s = p; n > 0; n--, s++) {
+        if (*s == (u8) c) { return (void *) s; }
+    }
+    return NULL;
+}
+
+char *strcpy(char *dst, const char *src) {
+    memcpy(dst, src, strlen(src) + 1);
+    return dst;
+}
+
 /* ---- formatting (libultra's _Printf) ----
  * snprintf keeps its limit where the output function can see it: not reentrant, which the game's
  * threads don't need (they don't format at the same time). */
@@ -498,6 +523,17 @@ void n64_fatal(const char *message, u32 a, u32 b) {
     __osDisableInt();
     while (TRUE) {}
 }
+
+void abort(void) { n64_fatal("abort, from", (u32) __builtin_return_address(0), 0); while (TRUE) {} }
+
+/* ---- doubles from 64-bit integers and to them, which the compiler calls (its own library's are for another ABI) ---- */
+
+double __floatdidf(long long n) { return (double) (s32) (n >> 32) * 4294967296.0 + (double) (u32) n; }
+unsigned long long __fixunsdfdi(double x) {
+    u32 high = x / 4294967296.0;
+    return (unsigned long long) high << 32 | (u32) (x - (double) high * 4294967296.0);
+}
+long long __fixdfdi(double x) { return x < 0 ? -__fixunsdfdi(-x) : __fixunsdfdi(x); }
 
 /* ---- files: the console has none ---- */
 

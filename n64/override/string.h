@@ -15,6 +15,10 @@ int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
 char *strncpy(char *dst, const char *src, size_t n);
 char *strstr(const char *haystack, const char *needle);
+size_t strspn(const char *str, const char *set);
+char *strpbrk(const char *str, const char *set);
+void *memchr(const void *p, int c, size_t n);
+char *strcpy(char *dst, const char *src);
 
 /* GCC's own where it knows the size (a matrix's 64 bytes, a packet's field, a structure): stores in place
  * of a call, which -fno-builtin (n64/Makefile) had each be. The rest still call n64/src/libc.c's. */

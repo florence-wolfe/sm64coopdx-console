@@ -716,7 +716,37 @@ local strs = {}
 for i = 1, 500 do strs[i] = ("x"):rep(i % 50) .. i end
 collectgarbage()
 print(#strs, strs[500], collectgarbage("isrunning"))"#,
+        // the C library's functions that are Lua's own (n64/lua/laotlib.c)
+        r#"for i = -3, 3 do
+  local x = i * 0.7 + 0.1
+  print(math.sin(x), math.cos(x), math.tan(x), math.exp(x), math.atan(x), math.atan(x, i), math.atan(-1, x))
+  print(math.asin(x / 3), math.acos(x / 3), math.sqrt(x * x), math.fmod(x, 0.3), math.floor(x), math.ceil(x), x ^ 3)
+  print(2 ^ x, 10.0 ^ i, math.log(x * x), math.log(8, 2), math.log(1000, 10), math.log(x + 5, 3), math.modf(x))
+end
+print(math.sin(1e6), math.cos(1e15), math.tan(-3e300), math.sin(math.pi), math.cos(math.huge) ~= math.cos(math.huge))
+print(7 ^ 13, 2 ^ 0.5, 2 ^ 1023, 2 ^ 1024, (-8) ^ 3, (-8) ^ (1 / 3) ~= (-8) ^ (1 / 3), 0 ^ -1, 1.5 ^ -20)
+print(0.1, 1 / 3, 100 / 3, 1e15, 1e14, 123456789012345.0, 1e100, 5e-300, 2 ^ 53, 2 ^ 63, -1e15 / 7, 1e15 / 7, 3.0)
+print(("%5.1f|%-8.3f|%+.2e|%g|%G|%#x|%08.3f|%.0f|%.0f|%.14g|%.17g"):format(2.25, 1.0005, 12345.678, 1e-5, 1e-10, 255, -3.14159, 0.5, 1.5, 0.1, 0.1))
+print(("%d|%5d|%-5d|%05d|%+d|%x|%X|%o|%c|%s|%10s|%-10s|%.2s|%i|%u"):format(3, 42, 42, 42, 42, 3735928559, 48879, 8, 65, "s", "right", "left", "cut", -7, 7))
+print(("%.3f %.20f %f"):format(2 / 3, 0.1, 1e15), ("%5.1f"):format(-0.04), ("%.99f"):format(1 / 3))
+print(tonumber("0x.8p3"), tonumber("1e-3"), tonumber(".5"), tonumber("5."), tonumber("1e400"), tonumber("123456789012345678901"), tonumber("-1.5E+2"), tonumber("1e"), tonumber("0x"), tonumber(""), tonumber("nan"), tonumber("7fff", 16))
+local within = true
+for i = 1, 200 do
+  local a, b, c = math.random(), math.random(6), math.random(-5, 5)
+  within = within and a >= 0 and a < 1 and b >= 1 and b <= 6 and c >= -5 and c <= 5
+end
+math.randomseed(42)
+local first = math.random(1000000)
+math.randomseed(42)
+print(within, first == math.random(1000000))"#,
     ];
+
+    /// Those, and a table of more than 511 SETLIST's (an EXTRAARG's), its NEWTABLE's sizes past a byte.
+    fn programs() -> Vec<String> {
+        let mut all: Vec<String> = PROGRAMS.iter().map(|s| s.to_string()).collect();
+        all.push(format!("local t = {{{}}}\nprint(#t, t[1], t[26000])", "1,".repeat(26000)));
+        all
+    }
 
     /// What Lua (the app's, mlua's 5.3) prints running `source`, and its error if it ends in one.
     fn lua(source: &str) -> String {
@@ -741,20 +771,25 @@ end"#,
         run.call(f).unwrap()
     }
 
+    /// `programs` made C for `target`, in `dir`: program i's aot_i.c, its entry aot_i.
+    fn c_files(programs: &[String], dir: &Path, target: Target) -> Vec<std::path::PathBuf> {
+        let c = |(i, source): (usize, &String)| {
+            let bytecode = mlua::Lua::new().load(source.as_str()).set_name("=test").into_function().unwrap().dump(false);
+            let file = dir.join(format!("aot_{i}.c"));
+            std::fs::write(&file, script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target)).unwrap();
+            file
+        };
+        programs.iter().enumerate().map(c).collect()
+    }
+
     /// What `programs` compiled here print, each run by the console's Lua (n64/lua) built for this machine.
     fn compiled(programs: &[String]) -> Vec<String> {
         let dir = std::env::temp_dir().join(format!("lua_c-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let native = Target { big_endian: cfg!(target_endian = "big"), size_t: std::mem::size_of::<usize>() };
         let mut main = String::from("#include <stdio.h>\n#include \"lua.h\"\n#include \"lauxlib.h\"\n#include \"lualib.h\"\n");
-        let mut files = vec![];
-        for (i, source) in programs.iter().enumerate() {
-            let lua = mlua::Lua::new();
-            let bytecode = lua.load(source.as_str()).set_name("=test").into_function().unwrap().dump(false);
-            let f = luac::read(&bytecode).unwrap();
-            let file = dir.join(format!("aot_{i}.c"));
-            std::fs::write(&file, script(&f, "=test", &format!("aot_{i}"), native)).unwrap();
-            files.push(file);
+        let files = c_files(programs, &dir, native);
+        for i in 0..programs.len() {
             main += &format!("int aot_{i} (lua_State *L);\n");
         }
         main += "static int (*const scripts[])(lua_State *L) = {";
@@ -817,6 +852,31 @@ end"#,
         s
     }
 
+    /// The console's own test of its Lua (N64_AUTOPLAY_DO=lua, n64/src/autoplay.c), into LUA_TEST_OUT: the programs made
+    /// C for it, one that never stops calling itself too (stock Lua's calls go deeper), and lua_test.c, which has
+    /// them and what each prints compiled here.
+    #[test]
+    #[ignore]
+    fn programs_for_the_console() {
+        let dir = std::path::PathBuf::from(std::env::var("LUA_TEST_OUT").expect("LUA_TEST_OUT: where to"));
+        std::fs::create_dir_all(&dir).unwrap();
+        // (its FPU's smallest number for their denormal, which is zero to it: n64/src/fpu.c)
+        let mut programs: Vec<String> = programs().iter().map(|s| s.replace("2^-1074", "2^-1022")).collect();
+        programs.push("local function f() return 1 + f() end\nprint(pcall(f))\nprint(pcall(f))".into());
+        c_files(&programs, &dir, CONSOLE);
+        let out = compiled(&programs);
+        let mut c = String::from("/* made by the app's test programs_for_the_console (netplay/app/src/convert/lua_c.rs) */\n#include \"lua_test.h\"\n");
+        for i in 0..programs.len() {
+            c += &format!("int aot_{i}(struct lua_State *L);\n");
+        }
+        c += "const struct LuaTest gN64LuaTests[] = {\n";
+        for (i, out) in out.iter().enumerate() {
+            c += &format!("    {{ aot_{i}, {} }},\n", c_string(out.as_bytes()));
+        }
+        c += &format!("}};\nconst int gN64LuaTestCount = {};\n", programs.len());
+        std::fs::write(dir.join("lua_test.c"), c).unwrap();
+    }
+
     /// Flood's scripts (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): each one's
     /// C compiled, and how big its code and data are, all and the biggest.
     #[test]
@@ -851,8 +911,7 @@ end"#,
                 _ => (code, data),
             })
         }
-        let (mut code, mut data, mut c_bytes, mut biggest) = (0, 0, 0, (0, String::new()));
-        for path in &files {
+        let compile = |i: usize, path: &Path| {
             let b = std::fs::read(path).unwrap();
             let b = if path.extension().is_some_and(|e| e == "lua") {
                 mlua::Lua::new().load(&b).set_name("=script").into_function().unwrap().dump(false)
@@ -861,7 +920,7 @@ end"#,
             };
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let c = script(&luac::read(&b).unwrap(), &format!("={name}"), "script", CONSOLE);
-            let (source, object) = (dir.join("script.c"), dir.join("script.o"));
+            let (source, object) = (dir.join(format!("{i}.c")), dir.join(format!("{i}.o")));
             std::fs::write(&source, &c).unwrap();
             let built = Command::new(&gcc)
                 .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-I"])
@@ -872,14 +931,35 @@ end"#,
                 .output()
                 .unwrap();
             assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
-            let (c_, d) = sizes(&std::fs::read(&object).unwrap());
-            println!("{name}: {c_} bytes of code, {d} of data ({} of C)", c.len());
-            (code, data, c_bytes) = (code + c_, data + d, c_bytes + c.len());
+            let (code, data) = sizes(&std::fs::read(&object).unwrap());
+            println!("{name}: {code} bytes of code, {data} of data ({} of C)", c.len());
+            (code, data, c.len(), name)
+        };
+        // four at a time
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let worker = || {
+            let mut done = vec![];
+            while let Some((i, path)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, files.get(i)?))) {
+                done.push(compile(i, path));
+            }
+            done
+        };
+        let done: Vec<_> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..4).map(|_| s.spawn(worker)).collect();
+            workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+        });
+        let (mut code, mut data, mut c_bytes, mut biggest) = (0, 0, 0, (0, String::new()));
+        for (c_, d, c, name) in done {
+            (code, data, c_bytes) = (code + c_, data + d, c_bytes + c);
             if c_ > biggest.0 {
                 biggest = (c_, name);
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        // (LUA_KEEP: the objects kept there, to measure)
+        match std::env::var("LUA_KEEP") {
+            Ok(keep) => std::fs::rename(&dir, keep).unwrap(),
+            Err(_) => std::fs::remove_dir_all(&dir).unwrap(),
+        }
         println!("{} scripts: {code} bytes of code, {data} of data ({c_bytes} of C); the biggest {} ({})", files.len(), biggest.1, biggest.0);
     }
 
@@ -946,9 +1026,7 @@ end"#,
 
     #[test]
     fn compiled_does_what_lua_does() {
-        // and a table of more than 511 SETLIST's (an EXTRAARG's), and a NEWTABLE's sizes past a byte
-        let mut programs: Vec<String> = PROGRAMS.iter().map(|s| s.to_string()).collect();
-        programs.push(format!("local t = {{{}}}\nprint(#t, t[1], t[26000])", "1,".repeat(26000)));
+        let programs = programs();
         let out = compiled(&programs);
         assert_eq!(out.len(), programs.len());
         for (i, (source, got)) in programs.iter().zip(&out).enumerate() {

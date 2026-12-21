@@ -12,10 +12,15 @@
 @@ LUA_AOT: Lua functions compiled to C (the app's convert/lua_c.rs, laot.h),
 ** the only ones run (lvm.c): no interpreter and no parser (text chunks
 ** aren't loaded). Their C is compiled by itself, freestanding: no C
-** library's headers (lstate.h's signal.h: no hooks are set).
+** library's headers (lstate.h's signal.h: no hooks are set). What Lua uses of
+** the C library that the console's hasn't, or not exactly, is Lua's own
+** (laotlib.h; at the end of this file).
 */
 #define LUA_AOT
 #define l_signalT	int
+
+/* what coopdx's Lua is built with (Lua's makefile's) */
+#define LUA_COMPAT_5_2
 
 #include <limits.h>
 #include <stddef.h>
@@ -791,9 +796,77 @@
 ** without modifying the main part of the file.
 */
 
+#if defined(LUA_AOT)
 
+#if defined(LUA_CORE) || defined(LUA_LIB) || defined(laot_h)
 
+#include "laotlib.h"
 
+/* 'l_mathop's (but fabs and sqrt, the FPU's) */
+#define floor	laot_floor
+#define ceil	laot_ceil
+#define fmod	laot_fmod
+#define frexp	laot_frexp
+#define ldexp	laot_ldexp
+#define sin	laot_sin
+#define cos	laot_cos
+#define tan	laot_tan
+#define asin	laot_asin
+#define acos	laot_acos
+#define atan2	laot_atan2
+#define exp	laot_exp
+#define log	laot_log
+#define log2	laot_log2
+#define log10	laot_log10
+#define pow	laot_pow
+#define sinh	laot_sinh
+#define cosh	laot_cosh
+#define tanh	laot_tanh
+
+/* numbers' text: hexadecimal floats are lobject.c's and lstrlib.c's */
+#undef l_sprintf
+#define l_sprintf(s,sz,f,i)	laot_sprintf(s,sz,f,i)
+#undef lua_str2number
+#define lua_str2number(s,p)	laot_strtod(s,p)
+#undef lua_strx2number
+#undef lua_number2strx
+#undef lua_getlocaledecpoint
+#define lua_getlocaledecpoint()		'.'
+#define strcoll(a,b)	strcmp(a,b)
+
+/* 'math.random's */
+#define l_rand()	laot_rand()
+#define l_srand(x)	laot_srand(x)
+#define L_RANDMAX	2147483647
+
+/* a big table's sort's pivot: no clock */
+#define l_randomizePivot()	0
 
 #endif
 
+/* on the stack, which is small */
+#undef LUAL_BUFFERSIZE
+#define LUAL_BUFFERSIZE		512
+
+#if defined(TARGET_N64)
+
+/* the bytes left of the game thread's stack: Lua's calls are C's (ldo.c) */
+extern unsigned char gThread5Stack[];
+static inline int luai_cstackleft (void) {
+  unsigned char *sp;
+  __asm__ ("move %0, $sp" : "=r"(sp));
+  return (int)(sp - gThread5Stack);
+}
+#define LUAI_CSTACKLOW		0x1800  /* an error's: too deep */
+#define LUAI_CSTACKLOWEST	0xC00  /* an error's in its handling */
+
+/* the log */
+#define lua_writestring(s,l)		printf("%.*s", (int)(l), (s))
+#define lua_writeline()			printf("\n")
+#define lua_writestringerror(s,p)	printf((s), (p))
+#endif
+
+#endif
+
+
+#endif

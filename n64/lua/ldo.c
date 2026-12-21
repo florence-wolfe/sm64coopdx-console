@@ -486,6 +486,16 @@ static void stackerror (lua_State *L) {
 }
 
 
+#if defined(LUAI_CSTACKLOW)
+/* the C stack's end near: the error, or in its own handling that error's */
+static void cstackerror (lua_State *L) {
+  if (luai_cstackleft() < LUAI_CSTACKLOWEST)
+    luaD_throw(L, LUA_ERRERR);
+  luaG_runerror(L, "C stack overflow");
+}
+#endif
+
+
 /*
 ** Call a function (C or Lua). The function to be called is at *func.
 ** The arguments are on the stack, right after the function.
@@ -495,6 +505,10 @@ static void stackerror (lua_State *L) {
 void luaD_call (lua_State *L, StkId func, int nResults) {
   if (++L->nCcalls >= LUAI_MAXCCALLS)
     stackerror(L);
+#if defined(LUAI_CSTACKLOW)
+  if (luai_cstackleft() < LUAI_CSTACKLOW)
+    cstackerror(L);
+#endif
   if (!luaD_precall(L, func, nResults))  /* is a Lua function? */
     luaV_execute(L);  /* call it */
   L->nCcalls--;

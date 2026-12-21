@@ -62,7 +62,7 @@ glabel __moddi3
     sw    $a3, 0xc($sp)
     ld    $t7, 8($sp)
     ld    $t6, ($sp)
-    ddivu $zero, $t6, $t7
+    ddiv  $zero, $t6, $t7 // (libultra's was ddivu, wrong for a negative one: Lua's %, n64/lua/lvm.c)
     bnez  $t7, .L803241E8
      nop
     break 7

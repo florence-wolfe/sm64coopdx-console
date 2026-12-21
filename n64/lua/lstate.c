@@ -41,7 +41,7 @@
 ** a macro to help the creation of a unique random seed when a state is
 ** created; the seed is used to randomize hashes.
 */
-#if !defined(luai_makeseed)
+#if !defined(luai_makeseed) && !defined(LUA_AOT)
 #include <time.h>
 #define luai_makeseed()		cast(unsigned int, time(NULL))
 #endif
@@ -78,6 +78,10 @@ typedef struct LG {
   { size_t t = cast(size_t, e); \
     memcpy(b + p, &t, sizeof(t)); p += sizeof(t); }
 
+#if defined(LUA_AOT)
+/* the same each time: a table's 'pairs' in the same order on every console */
+#define makeseed(L)	0
+#else
 static unsigned int makeseed (lua_State *L) {
   char buff[4 * sizeof(size_t)];
   unsigned int h = luai_makeseed();
@@ -89,6 +93,7 @@ static unsigned int makeseed (lua_State *L) {
   lua_assert(p == sizeof(buff));
   return luaS_hash(buff, p, h);
 }
+#endif
 
 
 /*

@@ -402,12 +402,12 @@ void thread3_main(UNUSED void *arg) {
 #ifdef TARGET_N64
     void n64_stack_mark(u8 *stack, u32 size); /* n64/src/frame.c: how deep the threads go, in the log */
     n64_stack_mark(gThread4Stack, 0x2000);
-    n64_stack_mark(gThread5Stack, 0x2000);
+    n64_stack_mark(gThread5Stack, THREAD5_STACK_SIZE);
 #endif
     create_thread(&gSoundThread, 4, thread4_sound, NULL, gThread4Stack + 0x2000, 20);
     osStartThread(&gSoundThread);
 
-    create_thread(&gGameLoopThread, 5, thread5_game_loop, NULL, gThread5Stack + 0x2000, 10);
+    create_thread(&gGameLoopThread, 5, thread5_game_loop, NULL, gThread5Stack + THREAD5_STACK_SIZE, 10);
     osStartThread(&gGameLoopThread);
 
     while (TRUE) {

@@ -338,6 +338,19 @@ near a player would need coopdx's network spawning, so their ids agree between c
   runs on and compares what they print with Lua's own (mlua's 5.3.6). Flood's 48 scripts compile with the app's GCC
   (`-Os`, freestanding): 2.40 MB of code, 134 KB of data; loaded, 229 KB of Lua's memory on a 64-bit PC (373 KB with
   each function's constants), about 150 KB on the console.
+  It has a C library of its own (`n64/lua/laotlib.c`, wherever it's compiled, so that the test below is of it too): the
+  game's maths is single precision even for doubles, and libultra's `%g` inexact and its infinities PC's not, and
+  neither can change (the game's state is exact). Its maths is msun's (within an ulp of glibc's but for tan, sinh, cosh
+  and tanh, 7 at most), its formatting exact (3.5 million random formats the same as glibc's), its reading of numbers
+  exact to 15 digits; `math.random` starts the same on every console, as `pairs`' order is (no seed of the time's).
+  `n64/src/lua_host.c` makes its states: the heap's memory, its blocks of 256 bytes or less from 4 KB ones without the
+  heap's 16 bytes each. Lua's calls nest on the game thread's stack, 32 KB now (8 KB before; the deepest Lua test takes
+  22 KB): `luaD_call` raises "C stack overflow" with 6 KB left (`LUAI_CSTACKLOW`). The compiler's conversions between
+  doubles and 64-bit integers are `n64/src/libc.c`'s, and libultra's `__moddi3` divides signed now (it was wrong for a
+  negative number; the game had none). The console's FPU takes denormals as zero, and so Lua does there.
+  `N64_AUTOPLAY_DO=lua` (BOB): the test's programs, made C by the app (`LUA_TEST_OUT=build/lua_test cargo test
+  programs_for_the_console -- --ignored`, in `netplay/app`), run paged on the console, each in a state of its own: each
+  prints what Lua does and gives the heap back. A ROM without the test has none of Lua in it (nothing refers to it yet).
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until

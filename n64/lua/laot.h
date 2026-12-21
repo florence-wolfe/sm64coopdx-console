@@ -24,13 +24,6 @@
 #include "lvm.h"
 
 
-/* the C library's that Lua's arithmetic calls (llimits.h): its
-   math.h, the console's, isn't the compiler's */
-double floor (double x);
-double fmod (double x, double y);
-double pow (double x, double y);
-
-
 /* a float constant, exactly: its bits */
 static inline lua_Number luaV_aotfloat (unsigned long long bits) {
   union { unsigned long long u; lua_Number n; } x;

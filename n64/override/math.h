@@ -7,6 +7,8 @@
 #define M_PI 3.14159265358979323846
 #define INFINITY __builtin_inff()
 #define NAN __builtin_nanf("")
+#define HUGE_VAL __builtin_huge_val()
+#define HUGE_VALF __builtin_huge_valf()
 
 float sinf(float);
 float cosf(float);

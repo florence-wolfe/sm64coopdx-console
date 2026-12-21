@@ -745,6 +745,78 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
     }
 }
 
+/* N64_AUTOPLAY_DO=lua (one console, in BOB): Lua programs made C by the app (netplay/app/src/convert/lua_c.rs's test
+ * programs_for_the_console, build/lua_test), a few frames apart, each in a state of its own (n64/src/lua_host.c), its
+ * code paged in from the cartridge: each prints what it does compiled for the computer, where that's what Lua itself
+ * prints (the first line that isn't in the log), and gives the heap back. */
+#ifdef N64_AUTOPLAY_DO_lua
+#include "lauxlib.h"
+#include "lua_host.h"
+#include "lua_test.h"
+static char sPrinted[0x2000];
+static u32 sPrintedLength;
+
+static void lua_printed(const char *s, size_t length) {
+    length = MIN(length, sizeof(sPrinted) - 1 - sPrintedLength);
+    memcpy(sPrinted + sPrintedLength, s, length);
+    sPrintedLength += length;
+    sPrinted[sPrintedLength] = '\0';
+}
+
+static int lua_print(lua_State *L) {
+    for (s32 i = 1, n = lua_gettop(L); i <= n; i++) {
+        size_t length;
+        const char *s = luaL_tolstring(L, i, &length);
+        if (i > 1) { lua_printed("\t", 1); }
+        lua_printed(s, length);
+        lua_pop(L, 1);
+    }
+    lua_printed("\n", 1);
+    return 0;
+}
+
+static void lua_steps(OSContPad *pad, u32 t) {
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    s32 n = t / 5;
+    if (t % 5 != 0 || n > gN64LuaTestCount) { return; }
+    if (n == gN64LuaTestCount) {
+        printf("autoplay: checks done\n");
+        return;
+    }
+    u32 heap = gHeapUsed, faults = gN64PagingFaults, start = osGetCount();
+    sPrintedLength = 0;
+    lua_State *L = n64_lua_open();
+    lua_pushcfunction(L, lua_print);
+    lua_setglobal(L, "print");
+    if (gN64LuaTests[n].load(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        lua_printed("error: ", 7);
+        lua_printed(luaL_tolstring(L, -1, NULL), strlen(lua_tostring(L, -1)));
+        lua_printed("\n", 1);
+    }
+    u32 most = gN64LuaHeap;
+    n64_lua_close(L);
+    printf("autoplay: lua: program %d: %u us, %u page copies, %u bytes of the heap at its end\n", n,
+           (osGetCount() - start) / 46875 * 1000, gN64PagingFaults - faults, most);
+    const char *got = sPrinted, *wanted = gN64LuaTests[n].prints;
+    char what[48];
+    snprintf(what, sizeof(what), "program %d prints what it should", (int) n);
+    check(strcmp(got, wanted) == 0, what, sPrintedLength);
+    for (s32 line = 1; *got != '\0' || *wanted != '\0'; line++) {
+        const char *gotEnd = strchr(got, '\n'), *wantedEnd = strchr(wanted, '\n');
+        s32 gotLength = gotEnd ? gotEnd - got : (s32) strlen(got), wantedLength = wantedEnd ? wantedEnd - wanted : (s32) strlen(wanted);
+        if (gotLength != wantedLength || memcmp(got, wanted, gotLength) != 0) {
+            printf("autoplay: lua: its line %d: %.200s\n", line, got);
+            printf("autoplay: lua:   and should be: %.200s\n", wanted);
+            break;
+        }
+        got = gotEnd ? gotEnd + 1 : got + gotLength;
+        wanted = wantedEnd ? wantedEnd + 1 : wanted + wantedLength;
+    }
+    check(gHeapUsed == heap && gN64LuaHeap == 0, "its heap given back", gHeapUsed - heap);
+}
+#endif
+
 /* N64_AUTOPLAY_DO=paging (one console, in BOB, its music playing): code paged in from the cartridge as it's run
  * (n64/src/paging.c, n64/src/paging_test.c): four functions, each in a page pair of its own reading a table in another,
  * through two TLB entries (four 4 KB frames), so that a call copies its pages in again into frames that had other code.
@@ -3090,6 +3162,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_paging
     if (t >= 240) { paging_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_lua
+    if (t >= 240) { lua_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_swim
     if (t >= 240) { swim_steps(pad, t); return; }
