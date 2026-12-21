@@ -1,0 +1,177 @@
+# The MIPS C compiler the app compiles mods' code with (netplay/app: a mod's scripts made C, its code paged in from the
+# cartridge on the console, n64/src/paging.c): binutils' assembler and GCC's driver and cc1, for mips-elf with the
+# console's CPU (VR4300) and ABI (o32, hard float) as their defaults, built here from GNU's releases (their signatures'
+# SHA-256 pinned below) for the app's systems: macOS (arm64), Windows and Linux (x64). The same version everywhere, so
+# that every player's app makes the same code of a mod. Without libraries: the app links the objects itself. A pushed tag
+# like compiler-16.2.0-1 puts each system's zip in that tag's release, with the sources it was built from (GCC's and
+# binutils' are the GPL's; the zips are what the app downloads, by their SHA-256).
+name: compiler
+
+on:
+  push:
+    tags: ["compiler-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GCC: gcc-16.2.0
+  GCC_SHA256: e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e
+  BINUTILS: binutils-2.45
+  BINUTILS_SHA256: c50c0e7f9cb188980e2cc97e4537626b1672441815587f1eab69d2a1bfbef5d2
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mips-gcc-macos-arm64
+          - os: ubuntu-22.04 # an older glibc, as the app's Linux build
+            name: mips-gcc-linux-x64
+          - os: ubuntu-22.04 # Windows' built on Linux with MinGW (its host), as GCC builds for Windows are
+            name: mips-gcc-windows-x64
+            host: x86_64-w64-mingw32
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tools
+        run: |
+          if [[ $RUNNER_OS == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential zip ${{ matrix.host && 'mingw-w64' || '' }}
+          fi
+      - name: Sources
+        run: |
+          mkdir -p src && cd src
+          curl -sfLO "https://ftp.gnu.org/gnu/gcc/$GCC/$GCC.tar.xz"
+          curl -sfLO "https://ftp.gnu.org/gnu/binutils/$BINUTILS.tar.xz"
+          echo "$GCC_SHA256  $GCC.tar.xz" | shasum -a 256 -c
+          echo "$BINUTILS_SHA256  $BINUTILS.tar.xz" | shasum -a 256 -c
+          tar xf "$GCC.tar.xz" && tar xf "$BINUTILS.tar.xz"
+          # GMP, MPFR, MPC and ISL, which GCC builds into itself (the program then needs none of the system's)
+          (cd "$GCC" && ./contrib/download_prerequisites)
+      - name: Build
+        run: |
+          host=${{ matrix.host }}
+          P=$PWD/prefix
+          if [[ $RUNNER_OS == macOS ]]; then
+            # the macOS the app runs on (netplay/packaging/Info.plist), and macOS's own zlib: the one binutils and
+            # GCC bundle (1.2's) doesn't build with its SDK (fdopen)
+            export MACOSX_DEPLOYMENT_TARGET=11.0
+            zlib=--with-system-zlib
+          else
+            # GCC's C++ library linked in (Linux's needs only glibc), and Windows' MinGW's too (no DLLs beside it)
+            static=--with-static-standard-libraries
+            [[ -n $host ]] && export LDFLAGS=-static
+          fi
+          mkdir -p build/binutils build/gcc
+          cd build/binutils
+          "../../src/$BINUTILS/configure" --target=mips-elf --prefix="$P" ${host:+--host=$host} --disable-nls \
+            --disable-werror --disable-gdb --disable-gdbserver --disable-sim --disable-gprofng --disable-libctf \
+            --without-zstd $zlib
+          make -j4 all-gas && make install-gas
+          cd ../gcc
+          "../../src/$GCC/configure" --target=mips-elf --prefix="$P" ${host:+--host=$host} --with-arch=vr4300 \
+            --with-abi=32 --with-float=hard --disable-multilib --enable-languages=c --without-headers --disable-nls \
+            --disable-shared --disable-threads --disable-libssp --disable-libquadmath --disable-libgomp \
+            --disable-libatomic --disable-lto --without-zstd $zlib $static
+          make -j4 all-gcc && make install-gcc
+      - name: Package
+        run: |
+          version=${GCC#gcc-}
+          P=prefix
+          exe=${{ matrix.host && '.exe' || '' }}
+          mkdir -p "pkg/bin" "pkg/libexec/gcc/mips-elf/$version" "pkg/lib/gcc/mips-elf/$version" "pkg/mips-elf/bin"
+          cp "$P/bin/mips-elf-gcc$exe" pkg/bin/
+          cp "$P/libexec/gcc/mips-elf/$version/cc1$exe" "pkg/libexec/gcc/mips-elf/$version/"
+          cp -R "$P/lib/gcc/mips-elf/$version/include" "pkg/lib/gcc/mips-elf/$version/"
+          cp "$P/mips-elf/bin/as$exe" pkg/mips-elf/bin/
+          host=${{ matrix.host }}
+          ${host:+$host-}strip pkg/bin/* "pkg/libexec/gcc/mips-elf/$version/cc1$exe" pkg/mips-elf/bin/*
+          cp "src/$GCC/COPYING3" "src/$GCC/COPYING.RUNTIME" pkg/
+          printf 'GCC %s and %s, built from GNU'"'"'s releases (SHA-256 %s and %s), whose sources are in this release.\n' \
+            "$version" "$BINUTILS" "$GCC_SHA256" "$BINUTILS_SHA256" > pkg/SOURCES.txt
+          mkdir -p dist && (cd pkg && zip -qr "../dist/${{ matrix.name }}.zip" .)
+          shasum -a 256 "dist/${{ matrix.name }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  # Each system's compiler, on its own system, compiles the same C (floats folded, a jump table, a long call): the
+  # objects must be the same bytes, or players' apps would make different packs of a mod.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mips-gcc-macos-arm64
+          - os: ubuntu-22.04
+            name: mips-gcc-linux-x64
+          - os: windows-latest
+            name: mips-gcc-windows-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+      - name: Compile
+        run: |
+          mkdir gcc && (cd gcc && unzip -q "../${{ matrix.name }}.zip")
+          printf '%s\n' \
+            'float f(float x) { return x * 0.1f + 3.0f / 7.0f; }' \
+            'double g(int n) { double s = 0; for (int i = 1; i <= n; i++) s += 1.0 / i; return s; }' \
+            'int h(int x) { switch (x) { case 0: return 5; case 1: return 9; case 2: return 2; case 3: return 7;' \
+            '  case 4: return 1; case 5: return 8; default: return 0; } }' \
+            'extern int k(int); int m(int x) { return k(x) * 3 + 1; }' > t.c
+          gcc/bin/mips-elf-gcc -c -O2 -G 0 -mno-abicalls -fno-PIC -mlong-calls -ffixed-fp -mfix4300 t.c -o t.o
+          mkdir out && cp t.o "out/${{ matrix.name }}.o"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: try-${{ matrix.name }}
+          path: out/*
+
+  same:
+    needs: try
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: try-*
+          path: out
+          merge-multiple: true
+      - run: |
+          sha256sum out/*.o
+          [[ $(sha256sum out/*.o | cut -d' ' -f1 | sort -u | wc -l) == 1 ]] || { echo "The systems' objects differ"; exit 1; }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/compiler-')
+    needs: [build, same]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sources and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sfLO "https://ftp.gnu.org/gnu/gcc/$GCC/$GCC.tar.xz"
+          curl -sfLO "https://ftp.gnu.org/gnu/binutils/$BINUTILS.tar.xz"
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "The MIPS C compiler the app downloads to compile mods' code (.github/workflows/compiler.yml). GCC and binutils are GPL-3.0; their sources, as built, are here." \
+            dist/*.zip dist/SHA256SUMS "$GCC.tar.xz" "$BINUTILS.tar.xz"
