@@ -1,0 +1,19 @@
+# coopdx's functions for Lua the console has, one name a line: the others are stand-ins, which say so in the log
+# (n64/tools/lua_globals.py, n64/src/lua_globals.c). What smlua_bind_hooks, smlua_bind_cobject and smlua_bind_sync_table bind it always has.
+allocate_mario_action
+degrees_to_sm64
+djui_hud_get_screen_height
+djui_hud_get_screen_width
+djui_hud_print_text
+djui_hud_set_resolution
+get_level_course_num
+get_level_name
+get_local_discord_id
+get_time
+get_uncolored_string
+level_register
+log_to_console
+network_is_server
+return_self
+table_copy
+table_deepcopy

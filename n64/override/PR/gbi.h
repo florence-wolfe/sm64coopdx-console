@@ -19,6 +19,17 @@ typedef struct {
     float m[4][4];
 } Mtx;
 
+/* a vertex as coopdx's Lua has it (include/PR/gbi.h), the console's */
+typedef struct {
+    short x, y, z;
+    unsigned short flag;
+    short tu, tv;
+    union { unsigned char r; signed char nx; };
+    union { unsigned char g; signed char ny; };
+    union { unsigned char b; signed char nz; };
+    unsigned char a;
+} Vtx_L;
+
 uintptr_t n64_mtx_fixed(uintptr_t mtx);
 #undef gSPMatrix
 #ifdef N64_F3DEX3 /* F3DEX3's encoding of the command (PR/gbi_f3dex3.h) */

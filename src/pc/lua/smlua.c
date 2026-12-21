@@ -14,6 +14,9 @@
 #include "pc/lua/utils/smlua_anim_utils.h"
 #include "pc/djui/djui.h"
 #include "pc/fs/fmem.h"
+#ifdef TARGET_N64
+#include "n64/src/lua_host.h"
+#endif
 
 lua_State* gLuaState = NULL;
 u8 gLuaInitializingScript = 0;
@@ -202,7 +205,9 @@ static bool smlua_check_binary_header(struct ModFile *file) {
 
 int smlua_load_script(struct Mod* mod, struct ModFile* file, u16 remoteIndex, bool isModInit) {
     int rc = LUA_OK;
+#ifndef TARGET_N64
     if (!smlua_check_binary_header(file)) { return LUA_ERRMEM; }
+#endif
 
     lua_State* L = gLuaState;
 
@@ -212,6 +217,9 @@ int smlua_load_script(struct Mod* mod, struct ModFile* file, u16 remoteIndex, bo
     gLuaInitializingScript = 1;
     LOG_INFO("Loading lua script '%s'", file->cachedPath);
 
+#ifdef TARGET_N64
+    rc = n64_lua_load_file(L, mod, file); // compiled, in its pack (n64/src/lua_host.c)
+#else
     FILE *f = f_open_r(file->cachedPath);
     if (!f) {
         LOG_LUA("Failed to load lua script '%s': File not found.", file->cachedPath);
@@ -241,15 +249,18 @@ int smlua_load_script(struct Mod* mod, struct ModFile* file, u16 remoteIndex, bo
     f_delete(f);
 
     rc = luaL_loadbuffer(L, buffer, length, file->cachedPath);
+    if (rc != LUA_OK) { free(buffer); }
+#endif
     if (rc != LUA_OK) { // only run on success
         LOG_LUA("Failed to load lua script '%s'.", file->cachedPath);
         LOG_LUA("%s", smlua_to_string(L, lua_gettop(L)));
         gLuaInitializingScript = 0;
-        free(buffer);
         lua_settop(L, prevTop);
         return rc;
     }
+#ifndef TARGET_N64
     free(buffer);
+#endif
 
     if (isModInit) {
         // check if this is the first time this mod has been loaded
@@ -315,6 +326,12 @@ int smlua_load_script(struct Mod* mod, struct ModFile* file, u16 remoteIndex, bo
 void smlua_init(void) {
     smlua_shutdown();
 
+#ifdef TARGET_N64
+    gLuaState = n64_lua_open(); // with its libraries, and coopdx's names as they're used
+    if (gLuaState == NULL) { return; }
+    lua_State* L = gLuaState;
+    n64_lua_globals(L);
+#else
     gLuaState = luaL_newstate();
     lua_State* L = gLuaState;
 
@@ -331,22 +348,31 @@ void smlua_init(void) {
     luaL_requiref(L, "table", luaopen_table, 1);
     luaL_requiref(L, "coroutine", luaopen_coroutine, 1);
     luaL_requiref(L, "utf8", luaopen_utf8, 1);
+#endif
 
     smlua_bind_hooks();
     smlua_bind_cobject();
+#ifndef TARGET_N64
     smlua_bind_functions();
     smlua_bind_functions_autogen();
+#endif
     smlua_bind_sync_table();
     smlua_init_require_system();
 
+#ifdef TARGET_N64
+    n64_lua_prelude(L);
+#else
     extern const char gSmluaConstants[];
     smlua_exec_str(gSmluaConstants);
+#endif
 
     smlua_cobject_init_globals();
     smlua_model_util_initialize();
 
     // load scripts
+#ifndef TARGET_N64
     mods_size_enforce(&gActiveMods);
+#endif
     LOG_INFO("Loading scripts:");
     for (int i = 0; i < gActiveMods.entryCount; i++) {
         struct Mod* mod = gActiveMods.entries[i];
@@ -418,18 +444,26 @@ void smlua_update(void) {
 
 void smlua_shutdown(void) {
     hardcoded_reset_default_values();
+#ifndef TARGET_N64 // what the console hasn't yet
     smlua_text_utils_reset_all();
     smlua_audio_utils_reset_all();
     smlua_audio_custom_deinit();
+#endif
     smlua_clear_hooks();
     smlua_model_util_clear();
     smlua_level_util_reset();
+#ifndef TARGET_N64
     smlua_anim_util_reset();
     mod_storage_shutdown();
     mod_fs_shutdown();
+#endif
     lua_State* L = gLuaState;
     if (L != NULL) {
+#ifdef TARGET_N64
+        n64_lua_close(L);
+#else
         lua_close(L);
+#endif
         gLuaState = NULL;
     }
     gLuaLoadingMod = NULL;

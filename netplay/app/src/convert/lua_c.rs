@@ -4,9 +4,14 @@
 //! (numbers as they are, strings the script's, made once as it's loaded); and the script's functions' prototypes
 //! (luac::prototypes) its entry loads them with, each given its code (luaV_aotload).
 
+use super::Source;
+use super::code::Paged;
 use super::luac::{self, Constant, Function, Op, Rk, rk};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a script's C is compiled for: the machine its prototypes are written for (lundump.c reads them as its own).
 #[derive(Clone, Copy)]
@@ -86,18 +91,212 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
     out
 }
 
-/// The C of a mod's list of its scripts (n64/lua/laotmod.h), each its file and its C's entry.
-pub fn list(name: &str, description: &str, scripts: &[(String, String)]) -> String {
+/// What a mod's main.lua says of it in its first lines, as coopdx reads them (src/pc/mods/mod.c's mod_extract_fields).
+#[derive(Default)]
+struct Header {
+    name: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+    incompatible: Option<String>,
+    unpausable: bool,
+    ignore_warnings: bool,
+}
+
+impl Header {
+    fn read(main: &str) -> Header {
+        let mut h = Header::default();
+        for line in main.lines().take_while(|l| l.starts_with("--")) {
+            let field = |name: &str| line.strip_prefix(name).map(|v| v.trim_start_matches([' ', '\t']).to_string());
+            for (name, to) in [
+                ("-- name:", &mut h.name),
+                ("-- description:", &mut h.description),
+                ("-- category:", &mut h.category),
+                ("-- incompatible:", &mut h.incompatible),
+            ] {
+                if to.is_none() {
+                    *to = field(name);
+                }
+            }
+            if let Some(v) = field("-- pausable:") {
+                h.unpausable = v != "true";
+            }
+            if let Some(v) = field("-- ignore-script-warnings:") {
+                h.ignore_warnings = v == "true";
+            }
+        }
+        h
+    }
+}
+
+/// The C of a mod's list of its scripts (n64/lua/laotmod.h): what its `header` says, its folder's name, the entry of
+/// coopdx's own Lua's C, and each script's file and its C's entry.
+fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)]) -> String {
     let mut out = String::from("/* made by the app of a mod's scripts (netplay/app/src/convert/lua_c.rs) */\n#include \"laotmod.h\"\n\n");
-    for (_, entry) in scripts {
+    for entry in scripts.iter().map(|(_, entry)| entry.as_str()).chain([prelude]) {
         writeln!(out, "int {entry} (struct lua_State *L);").unwrap();
     }
     let string = |s: &str| c_string(s.as_bytes());
-    write!(out, "\nconst struct laot_Mod laot_mod = {{\n  {}, {}, {}, {{\n", string(name), string(description), scripts.len()).unwrap();
+    let or_null = |s: &Option<String>| s.as_deref().map_or("0".into(), string);
+    write!(
+        out,
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude}, {}, {{\n",
+        string(header.name.as_deref().unwrap_or(folder)),
+        or_null(&header.description),
+        or_null(&header.category),
+        or_null(&header.incompatible),
+        string(folder),
+        !header.unpausable as u8,
+        header.ignore_warnings as u8,
+        scripts.len()
+    )
+    .unwrap();
     for (file, entry) in scripts {
         writeln!(out, "    {{ {}, {entry} }},", string(file)).unwrap();
     }
     out + "  }\n};\n"
+}
+
+/// coopdx's own Lua (its smlua_constants_autogen.c, which it runs before any mod's), but for its plain constants, which
+/// the console has in its cartridge (n64/tools/lua_globals.py, which leaves out the same): its functions, and what it
+/// makes with them.
+fn prelude() -> String {
+    let all = constants();
+    let (functions, rest) = all.split_once("-- Renamed functions --").unwrap();
+    let made = |l: &&str| l.split_once('=').is_some_and(|(_, v)| ["create_read_only_table", "math.", "camera_"].iter().any(|s| v.trim_start().starts_with(s)));
+    format!("{functions}\n{}\n", rest.lines().filter(made).collect::<Vec<_>>().join("\n"))
+}
+
+/// All of coopdx's own Lua: its C string's text.
+fn constants() -> String {
+    let c = include_str!("../../../../src/pc/lua/smlua_constants_autogen.c");
+    let mut out = String::new();
+    for line in c.lines().filter_map(|l| l.strip_prefix('"')?.trim_end_matches(';').strip_suffix('"')) {
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            out.push(match c {
+                '\\' => match chars.next() {
+                    Some('n') => '\n',
+                    Some('t') => '\t',
+                    c => c.unwrap_or('\\'),
+                },
+                c => c,
+            });
+        }
+    }
+    out
+}
+
+/// What compiled scripts' C includes: the console's Lua's headers.
+const HEADERS: &[(&str, &str)] = &[
+    ("laot.h", include_str!("../../../../n64/lua/laot.h")),
+    ("laotlib.h", include_str!("../../../../n64/lua/laotlib.h")),
+    ("laotmod.h", include_str!("../../../../n64/lua/laotmod.h")),
+    ("laottable.h", include_str!("../../../../n64/lua/laottable.h")),
+    ("ldebug.h", include_str!("../../../../n64/lua/ldebug.h")),
+    ("ldo.h", include_str!("../../../../n64/lua/ldo.h")),
+    ("lfunc.h", include_str!("../../../../n64/lua/lfunc.h")),
+    ("lgc.h", include_str!("../../../../n64/lua/lgc.h")),
+    ("llimits.h", include_str!("../../../../n64/lua/llimits.h")),
+    ("lmem.h", include_str!("../../../../n64/lua/lmem.h")),
+    ("lobject.h", include_str!("../../../../n64/lua/lobject.h")),
+    ("lopcodes.h", include_str!("../../../../n64/lua/lopcodes.h")),
+    ("lprefix.h", include_str!("../../../../n64/lua/lprefix.h")),
+    ("lstate.h", include_str!("../../../../n64/lua/lstate.h")),
+    ("lstring.h", include_str!("../../../../n64/lua/lstring.h")),
+    ("ltable.h", include_str!("../../../../n64/lua/ltable.h")),
+    ("ltm.h", include_str!("../../../../n64/lua/ltm.h")),
+    ("lua.h", include_str!("../../../../n64/lua/lua.h")),
+    ("luaconf.h", include_str!("../../../../n64/lua/luaconf.h")),
+    ("lvm.h", include_str!("../../../../n64/lua/lvm.h")),
+    ("lzio.h", include_str!("../../../../n64/lua/lzio.h")),
+];
+
+/// GCC's arguments for them: the console's CPU's code, small, calling the runtime by address (n64/lua/laot.h).
+const GCC_ARGS: &[&str] = &["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK"];
+
+/// A folder of ours for a while, gone with this.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The scripts of the mod in `source`, its folder named `folder`, compiled by `gcc` (mips-elf-gcc) into one block, in the
+/// order coopdx loads them (their paths'); and what was left out of it: a script Lua can't compile isn't loaded, as
+/// coopdx doesn't.
+pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Vec<String>), String> {
+    let mut issues = vec![];
+    let compile = |file: &str, text: &[u8]| {
+        mlua::Lua::new().load(text).set_name(format!("={file}")).into_function().map(|f| f.dump(false)).map_err(|e| format!("{file}: {e}"))
+    };
+    let mut sources = vec![("prelude".to_string(), script(&luac::read(&compile("coopdx", prelude().as_bytes())?)?, "=coopdx", "prelude", CONSOLE))];
+    let mut scripts = vec![];
+    let mut header = Header::default();
+    for (file, raw) in source.scripts()? {
+        if file == "main.lua" {
+            header = Header::read(&String::from_utf8_lossy(&raw));
+        }
+        if file.len() >= MAX_PATH {
+            return Err(format!("{file}: a path longer than the console's {MAX_PATH} characters"));
+        }
+        let bytecode = if file.ends_with(".luac") { Ok(raw) } else { compile(&file, &raw) };
+        match bytecode.and_then(|b| luac::read(&b).map_err(|e| format!("{file}: {e}"))) {
+            Ok(main) => {
+                let entry = format!("script_{}", scripts.len());
+                sources.push((entry.clone(), script(&main, &format!("={file}"), &entry, CONSOLE)));
+                scripts.push((file, entry));
+            }
+            Err(e) => issues.push(e),
+        }
+    }
+    if scripts.is_empty() {
+        return Err("it has no scripts".into());
+    }
+    sources.push(("list".into(), list(&header, folder, "prelude", &scripts)));
+    let objects = compiled(&sources, gcc)?;
+    Ok((super::code::paged(folder, &objects)?, issues))
+}
+
+/// The console's SYS_MAX_PATH (src/pc/platform.h), less what coopdx's require puts after a path (".luac").
+const MAX_PATH: usize = 120;
+
+/// C sources, each named, compiled by `gcc`: their objects, as many at a time as there are processors.
+fn compiled(sources: &[(String, String)], gcc: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = Scratch(std::env::temp_dir().join(format!("sm64coopdx-lua-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
+    std::fs::create_dir(&dir.0).map_err(|e| format!("{}: {e}", dir.0.display()))?;
+    let write = |name: &str, text: &str| std::fs::write(dir.0.join(name), text).map_err(|e| format!("{name}: {e}"));
+    for (name, text) in HEADERS {
+        write(name, text)?;
+    }
+    let one = |(name, c): &(String, String)| {
+        write(&format!("{name}.c"), c)?;
+        let object = dir.0.join(format!("{name}.o"));
+        let run = Command::new(gcc).args(GCC_ARGS).arg("-I").arg(&dir.0).arg(dir.0.join(format!("{name}.c"))).arg("-o").arg(&object).output();
+        let run = run.map_err(|e| format!("{}: {e}", gcc.display()))?;
+        if !run.status.success() {
+            return Err(format!("{name}: GCC says {}", String::from_utf8_lossy(&run.stderr)));
+        }
+        Ok((name.clone(), std::fs::read(&object).map_err(|e| format!("{name}: {e}"))?))
+    };
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = vec![];
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(source) = sources.get(i) else { return done };
+            done.push((i, one(source)));
+        }
+    };
+    let mut done: Vec<_> = std::thread::scope(|s| {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let workers: Vec<_> = (0..threads).map(|_| s.spawn(worker)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, object)| object).collect()
 }
 
 /// A C string literal of `s`.
@@ -315,8 +514,6 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::path::Path;
-    use std::process::Command;
 
     /// Lua programs of ours, each instruction's every way in them (constant folding kept out by locals).
     const PROGRAMS: &[&str] = &[
@@ -679,40 +876,22 @@ end"#,
         run.call(f).unwrap()
     }
 
-    /// `programs` made C for `target`, in `dir`: program i's aot_i.c, its entry aot_i.
-    fn c_files(programs: &[String], dir: &Path, target: Target) -> Vec<std::path::PathBuf> {
-        let c = |(i, source): (usize, &String)| {
-            let bytecode = mlua::Lua::new().load(source.as_str()).set_name("=test").into_function().unwrap().dump(false);
-            let file = dir.join(format!("aot_{i}.c"));
-            std::fs::write(&file, script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target)).unwrap();
-            file
-        };
-        programs.iter().enumerate().map(c).collect()
-    }
-
-    /// The C file `source` compiled for the console by `gcc` (the app's, mips-elf-gcc): its object, by it.
-    fn object_of(gcc: &str, source: &Path) -> Vec<u8> {
-        let object = source.with_extension("o");
-        let built = Command::new(gcc)
-            .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK", "-I"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua"))
-            .arg(source)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{}: {}", source.display(), String::from_utf8_lossy(&built.stderr));
-        std::fs::read(&object).unwrap()
+    /// Program `i`, `source`, made C for `target`, its entry aot_i.
+    fn c_of(source: &str, i: usize, target: Target) -> String {
+        let bytecode = mlua::Lua::new().load(source).set_name("=test").into_function().unwrap().dump(false);
+        script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target)
     }
 
     /// What `programs` compiled here print, each run by the console's Lua (n64/lua) built for this machine.
-    fn compiled(programs: &[String]) -> Vec<String> {
+    fn printed(programs: &[String]) -> Vec<String> {
         let dir = std::env::temp_dir().join(format!("lua_c-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let native = Target { big_endian: cfg!(target_endian = "big"), size_t: std::mem::size_of::<usize>() };
         let mut main = String::from("#include <stdio.h>\n#include \"lua.h\"\n#include \"lauxlib.h\"\n#include \"lualib.h\"\n");
-        let files = c_files(programs, &dir, native);
-        for i in 0..programs.len() {
+        let mut files = vec![];
+        for (i, p) in programs.iter().enumerate() {
+            files.push(dir.join(format!("aot_{i}.c")));
+            std::fs::write(&files[i], c_of(p, i, native)).unwrap();
             main += &format!("int aot_{i} (lua_State *L);\n");
         }
         main += "static int (*const scripts[])(lua_State *L) = {";
@@ -787,108 +966,85 @@ end"#,
         // (its FPU's smallest number for their denormal, which is zero to it: n64/src/fpu.c)
         let mut programs: Vec<String> = programs().iter().map(|s| s.replace("2^-1074", "2^-1022")).collect();
         programs.push("local function f() return 1 + f() end\nprint(pcall(f))\nprint(pcall(f))".into());
-        let mut files = c_files(&programs, &dir, CONSOLE);
+        let mut sources: Vec<(String, String)> = programs.iter().enumerate().map(|(i, p)| (format!("aot_{i}"), c_of(p, i, CONSOLE))).collect();
+        sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
         let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
-        files.push(dir.join("list.c"));
-        std::fs::write(files.last().unwrap(), list("Lua test", "", &scripts)).unwrap();
-        let objects: Vec<_> = files.iter().map(|f| (f.display().to_string(), object_of(&gcc, f))).collect();
-        let block = super::super::code::paged("lua_test", &objects).unwrap();
+        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts)));
+        let block = super::super::code::paged("lua_test", &super::compiled(&sources, Path::new(&gcc)).unwrap()).unwrap();
         println!("{} bytes, {} addresses", block.data.len(), block.fixes.len() - block.data.len().div_ceil(0x1000) - 1);
         let pack = super::super::pack::pack(&[], &[], &[], &[block]).unwrap();
         crate::check::pack(&pack).unwrap();
         std::fs::write(dir.join("lua_test.pack"), pack).unwrap();
         let mut c = String::from("/* made by the app's test programs_for_the_console (netplay/app/src/convert/lua_c.rs) */\n#include \"n64/src/lua_test.h\"\n\nconst char *const gN64LuaTests[] = {\n");
-        for out in compiled(&programs) {
+        for out in printed(&programs) {
             writeln!(c, "    {},", c_string(out.as_bytes())).unwrap();
         }
         write!(c, "}};\nconst int gN64LuaTestCount = {};\n", programs.len()).unwrap();
         std::fs::write(dir.join("lua_test.c"), c).unwrap();
     }
 
-    /// Flood's scripts (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): each one's
-    /// C compiled, and how big its code and data are, all and the biggest; and all linked, one block.
+    /// Flood (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): one block, and how big.
     #[test]
     #[ignore]
-    fn floods_scripts_compiled() {
+    fn flood_compiled() {
         let folder = std::env::var("FLOOD").expect("FLOOD: Flood Expanded's folder");
         let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
-        let dir = std::env::temp_dir().join(format!("lua_c-flood-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        fn walk(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap() {
-                let p = e.unwrap().path();
-                if p.is_dir() {
-                    walk(&p, files);
-                } else if p.extension().is_some_and(|e| e == "lua" || e == "luac") {
-                    files.push(p);
-                }
-            }
-        }
-        let mut files = vec![];
-        walk(Path::new(&folder), &mut files);
-        files.sort();
-        // an object's allocated sections' sizes: code, then data (its ELF32's section headers)
-        fn sizes(elf: &[u8]) -> (usize, usize) {
-            let be32 = |at: usize| u32::from_be_bytes(elf[at..at + 4].try_into().unwrap()) as usize;
-            let be16 = |at: usize| u16::from_be_bytes(elf[at..at + 2].try_into().unwrap()) as usize;
-            let (at, size, n) = (be32(0x20), be16(0x2E), be16(0x30));
-            (0..n).map(|i| at + i * size).fold((0, 0), |(code, data), h| match be32(h + 8) {
-                f if f & 6 == 6 => (code + be32(h + 0x14), data),
-                f if f & 2 != 0 => (code, data + be32(h + 0x14)),
-                _ => (code, data),
-            })
-        }
-        let compile = |i: usize, path: &Path| {
-            let b = std::fs::read(path).unwrap();
-            let b = if path.extension().is_some_and(|e| e == "lua") {
-                mlua::Lua::new().load(&b).set_name("=script").into_function().unwrap().dump(false)
-            } else {
-                b
+        let (block, issues) = mod_block("flood", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc)).unwrap();
+        println!("{} bytes, {} of addresses, {issues:?}", block.data.len(), block.fixes.len() * 2);
+        assert!(issues.is_empty());
+    }
+
+    /// Every constant coopdx gives Lua is what it is on PC, from the console's table (BUILD its build's directory:
+    /// n64gen/lua_globals.s) or coopdx's own Lua as the app compiles it: but for the console's own (its headers').
+    #[test]
+    #[ignore]
+    fn the_console_has_coopdx_s_constants() {
+        use std::collections::BTreeMap;
+        type Values = BTreeMap<String, String>;
+        let build = std::env::var("BUILD").expect("BUILD: the console's build's directory");
+        let table = std::fs::read_to_string(format!("{build}/n64gen/lua_globals.s")).unwrap();
+        // (what they call of coopdx's C is nothing here)
+        let values = |text: &str| -> Values {
+            let lua = mlua::Lua::new();
+            lua.load("setmetatable(_G, {__index = function() return function() return 0 end end})").exec().unwrap();
+            let globals = lua.globals();
+            let before: Vec<String> = globals.pairs::<String, mlua::Value>().map(|p| p.unwrap().0).collect();
+            lua.load(text).exec().unwrap();
+            let all = globals.pairs::<String, mlua::Value>().map(|p| p.unwrap());
+            let shown = |v: mlua::Value| match v {
+                mlua::Value::Integer(i) => format!("{i}"),
+                mlua::Value::Number(n) => format!("{n:?}"),
+                mlua::Value::String(s) => format!("{:?}", s.to_str().unwrap()),
+                other => other.type_name().to_string(),
             };
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let c = script(&luac::read(&b).unwrap(), &format!("={name}"), &format!("script_{i}"), CONSOLE);
-            let source = dir.join(format!("{i}.c"));
-            std::fs::write(&source, &c).unwrap();
-            let object = object_of(&gcc, &source);
-            let (code, data) = sizes(&object);
-            println!("{name}: {code} bytes of code, {data} of data ({} of C)", c.len());
-            (code, data, c.len(), name, (format!("script_{i}"), object))
+            all.filter(|(k, _)| !before.contains(k)).map(|(k, v)| (k, shown(v))).collect()
         };
-        // four at a time
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let worker = || {
-            let mut done = vec![];
-            while let Some((i, path)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, files.get(i)?))) {
-                done.push(compile(i, path));
-            }
-            done
-        };
-        let done: Vec<_> = std::thread::scope(|s| {
-            let workers: Vec<_> = (0..4).map(|_| s.spawn(worker)).collect();
-            workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
-        });
-        let (mut code, mut data, mut c_bytes, mut biggest) = (0, 0, 0, (0, String::new()));
-        let mut objects = vec![];
-        for (c_, d, c, name, object) in done {
-            (code, data, c_bytes) = (code + c_, data + d, c_bytes + c);
-            objects.push(object);
-            if c_ > biggest.0 {
-                biggest = (c_, name);
-            }
+        let mut console = values(&prelude());
+        let strings: BTreeMap<&str, &str> = table.lines().filter(|l| l.starts_with(".Ls")).map(|l| l.split_once(": .asciz ").unwrap()).collect();
+        let lines: Vec<&str> = table.lines().collect();
+        let mut own = vec![];
+        for w in lines.windows(3) {
+            let (Some(value), Some(kind), Some(name)) = (w[0].strip_prefix(".word "), w[1].strip_prefix(".byte "), w[2].strip_prefix(".asciz ")) else { continue };
+            let name = name.trim_matches('"').to_string();
+            let value = match kind {
+                "0" | "1" => value.to_string(),
+                "2" => format!("{:?}", f32::from_bits(u32::from_str_radix(&value[2..], 16).unwrap()) as f64),
+                "3" => strings[value].to_string(),
+                "5" => {
+                    own.push(name);
+                    continue;
+                }
+                _ => continue, // a function
+            };
+            assert!(console.insert(name.clone(), value).is_none(), "{name} twice");
         }
-        // all of them one block, as its pack has them
-        let source = dir.join("list.c");
-        let scripts: Vec<_> = objects.iter().map(|(entry, _)| (entry.clone(), entry.clone())).collect();
-        std::fs::write(&source, list("Flood Expanded", "", &scripts)).unwrap();
-        objects.push(("list".into(), object_of(&gcc, &source)));
-        let block = super::super::code::paged("flood", &objects).unwrap();
-        println!("its block: {} bytes, {} of addresses", block.data.len(), block.fixes.len() * 2);
-        // (LUA_KEEP: the objects kept there, to measure)
-        match std::env::var("LUA_KEEP") {
-            Ok(keep) => std::fs::rename(&dir, keep).unwrap(),
-            Err(_) => std::fs::remove_dir_all(&dir).unwrap(),
+        let mut pc = values(&constants());
+        for name in &own {
+            pc.remove(name).unwrap();
         }
-        println!("{} scripts: {code} bytes of code, {data} of data ({c_bytes} of C); the biggest {} ({})", files.len(), biggest.1, biggest.0);
+        let differ: Vec<_> = pc.iter().filter(|(k, v)| console.get(*k) != Some(v)).map(|(k, v)| (k, v, console.get(k))).collect();
+        assert!(differ.is_empty() && console.len() == pc.len(), "{} of {} differ (the console's {}): {:?}", differ.len(), pc.len(), console.len(), &differ[..differ.len().min(10)]);
+        println!("{} the same, and the console's own {own:?}", pc.len());
     }
 
     /// How much of Lua's memory Flood's scripts (FLOOD its folder) take once loaded, their prototypes only (none of
@@ -955,7 +1111,7 @@ end"#,
     #[test]
     fn compiled_does_what_lua_does() {
         let programs = programs();
-        let out = compiled(&programs);
+        let out = printed(&programs);
         assert_eq!(out.len(), programs.len());
         for (i, (source, got)) in programs.iter().zip(&out).enumerate() {
             let expected = lua(source);

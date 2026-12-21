@@ -108,7 +108,11 @@ static const char* LuaActionHookTypeArgName[] = {
 
 #define ACTION_HOOK_CONTINUE_EXECUTION -1
 
+#ifdef TARGET_N64
+#define MAX_HOOKED_MOD_MENU_ELEMENTS 32
+#else
 #define MAX_HOOKED_MOD_MENU_ELEMENTS 256
+#endif
 
 enum LuaModMenuElementType {
     MOD_MENU_ELEMENT_TEXT,

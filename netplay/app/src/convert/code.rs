@@ -102,7 +102,6 @@ pub fn convert(name: &str, elf: &[u8]) -> Result<Code, String> {
 
 /// A mod's scripts compiled, its objects made one block, named `name`: all they name must be in one of them (the
 /// runtime's functions they call by address, n64/lua/laot.h), and none of it written.
-#[allow(dead_code)] // (Flood's to come)
 pub fn paged(name: &str, objects: &[(String, Vec<u8>)]) -> Result<Paged, String> {
     let (mut data, mut parts, mut globals) = (vec![], vec![], HashMap::new());
     for (file, elf) in objects {

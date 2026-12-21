@@ -106,9 +106,6 @@ static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
 static struct { u32 checksum, row; } sModsAdded[MAX_MODS];
 static u32 sModsAddedCount;
 static u32 sModsHeap; /* the heap their code takes */
-#define MAX_LUA_MODS 4
-static const struct laot_Mod *sLuaMods[MAX_LUA_MODS];
-static u32 sLuaModCount;
 static u8 sLevelCount;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
@@ -210,13 +207,13 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 fi
 
 /* A pack's compiled Lua mod: paged, where its pages have addresses read into the heap. Not a delivered pack's yet: what's
  * in the cartridge's memory there changes with the packs delivered, and its code stays there. */
-static bool add_lua_mod(const struct N64ModAsset *row, u32 rom) {
+static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum) {
     if (rom >= N64_PACKS_DELIVERED) {
         printf("mods: %s is Lua, which only the ROM's packs can have\n", row->name);
         return false;
     }
     u32 size = ALIGN16(row->relocs * sizeof(u16));
-    u16 *fixes = sLuaModCount < MAX_LUA_MODS ? malloc(size) : NULL;
+    u16 *fixes = malloc(size);
     if (fixes == NULL) {
         printf("mods: no room for %s's Lua\n", row->name);
         return false;
@@ -228,23 +225,34 @@ static bool add_lua_mod(const struct N64ModAsset *row, u32 rom) {
         free(fixes);
         return false;
     }
-    const struct laot_Mod *mod = sLuaMods[sLuaModCount++] = (const struct laot_Mod *) (at + row->mod);
+    const struct laot_Mod *mod = (const struct laot_Mod *) (at + row->mod);
+    if (!n64_lua_mod_add(mod, checksum)) {
+        printf("mods: the list is full, without %s\n", row->name); /* (its area kept, unused) */
+        return false;
+    }
     printf("mods: %s (%s) paged at %08x: %u scripts, %u bytes, %u of the heap\n", mod->name, row->name, at, mod->count,
            row->size, size);
     return true;
-}
-
-const struct laot_Mod *n64_lua_mod(u32 i) {
-    return i < sLuaModCount ? sLuaMods[i] : NULL;
 }
 
 u32 n64_mods_heap(void) {
     return sModsHeap;
 }
 
+/* the level Lua registered as this number (level_register), if it did, else the packs' in their order */
 const struct N64LevelAsset *n64_level_asset(s16 levelNum) {
+    struct CustomLevelInfo *info = smlua_level_util_get_info(levelNum);
+    if (info != NULL) { return (const struct N64LevelAsset *) info->script; }
     s32 i = levelNum - CUSTOM_LEVEL_NUM_START;
     return i >= 0 && i < sLevelCount ? &sLevels[i] : NULL;
+}
+
+/* what level_register looks for a level's script with: here its pack's row, which has its script */
+LevelScript *dynos_get_level_script(const char *scriptEntryName) {
+    for (u32 i = 0; i < sLevelCount; i++) {
+        if (strcmp(sLevels[i].name, scriptEntryName) == 0) { return (LevelScript *) &sLevels[i]; }
+    }
+    return NULL;
 }
 
 /* A pack's characters, from its head (its header, rows, names and icons, read from rom): the game's functions its
@@ -329,7 +337,7 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
             added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
         }
         if (!added && sModsAddedCount < MAX_MODS
-            && (mods[i].paged ? add_lua_mod(&mods[i], rom) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
+            && (mods[i].paged ? add_lua_mod(&mods[i], rom, h->checksum) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
             sModsAdded[sModsAddedCount].checksum = h->checksum;
             sModsAdded[sModsAddedCount++].row = i;
         }

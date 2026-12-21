@@ -2,7 +2,9 @@
  * Mario head's code and data, n64/sm64.ld): linked at a window of addresses no RAM has (N64_PAGED_BASE), which the
  * CPU's TLB maps, read-only, each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run
  * or read (n64/asm/paging.s: a TLB miss there, or its entry's other page not yet valid), a TLB entry
- * (two pages, each its frame) taken from the one filled longest ago when it has none. The copy waits for the PI's DMA
+ * (two pages, each its frame) taken from any when it has none (by the CPU's counter: from the one filled longest ago,
+ * what's drawn each frame being a pair bigger than they hold had every page of it copied again each frame, 840 a second
+ * on the title screen, where any has a few). The copy waits for the PI's DMA
  * going on (the audio's, the link's: libultra's PI manager's), then is done by polling, interrupts off, and its
  * interrupt is cleared but for a DMA of the manager's that came first, left for it. The caches are written back and
  * invalidated whole first: they're indexed by the address a line was read at, so a frame's lines of the code it had
@@ -30,7 +32,7 @@ extern u8 n64_paging_vector[], n64_paging_vector_end[], n64_paging_exception_vec
 /* Each entry's: its two pages' frames (a pair of RAM, entry i's), the pair it maps (0: none) and its EntryLos */
 static u8 *sFrames[MAX_ENTRIES];
 static u32 sPairs[MAX_ENTRIES], sLos[MAX_ENTRIES][2];
-static u32 sEntries, sNext;
+static u32 sEntries;
 /* What's paged: its offset in the window and size, its place in the cartridge, its addresses to make right (NULL: none) */
 #define MAX_AREAS 8
 static struct { u32 at, size, rom; const u16 *fixes; } sAreas[MAX_AREAS];
@@ -64,7 +66,6 @@ void n64_paging_init(u32 rom, u32 size, u32 entries) {
         tlb_write(i, K0BASE + i * PAIR, 0, 0);
         sPairs[i] = 0;
     }
-    sNext = 0;
     /* the TLB miss's vector, and the other exceptions' (an entry's page not yet valid is one), first ours */
     u32 vector = n64_paging_vector_end - n64_paging_vector;
     bcopy(n64_paging_vector, (void *) UT_VEC, vector);
@@ -94,9 +95,10 @@ s32 n64_paging_refill(u32 address) {
     if (sEntries == 0 || area == sAreaCount) { return FALSE; }
     u32 in = offset - sAreas[area].at, index = 0;
     while (index < sEntries && sPairs[index] != N64_PAGED_BASE + pair) { index++; }
-    if (index == sEntries) { /* a miss: the entry filled longest ago, both its pages gone */
-        index = sNext;
-        sNext = (sNext + 1) % sEntries;
+    if (index == sEntries) { /* a miss: any entry, both its pages gone */
+        index = 0;
+        while (index < sEntries && sPairs[index] != 0) { index++; }
+        if (index == sEntries) { index = (start >> 4) % sEntries; }
         sPairs[index] = N64_PAGED_BASE + pair;
         sLos[index][0] = sLos[index][1] = LO_NONE;
     }

@@ -1,7 +1,10 @@
+#ifndef TARGET_N64 // (the console: only its paths, for coopdx's require)
 #include <unistd.h>
 #include <sys/stat.h>
+#endif
 #include "mods.h"
 #include "mods_utils.h"
+#ifndef TARGET_N64
 #include "pc/debuglog.h"
 
 #if defined(_WIN32)
@@ -160,6 +163,8 @@ bool mod_file_create_directories(struct Mod* mod, struct ModFile* modFile) {
 
 //////////////////////////////////////////////////////////////////////////////////////////
 
+#endif
+
 bool str_starts_with(const char *string, const char *prefix) {
     if (string == NULL || prefix == NULL) { return false; }
 
@@ -301,6 +306,7 @@ bool path_is_relative_to(const char* fullPath, const char* baseDir) {
     return strncmp(fullPath, baseDir, strlen(baseDir)) == 0;
 }
 
+#ifndef TARGET_N64
 bool directory_sanity_check(struct dirent* dir, char* dirPath, char* outPath) {
     // skip non-portable filenames
     if (!fs_sys_filename_is_portable(dir->d_name)) { return false; }
@@ -327,3 +333,4 @@ bool directory_sanity_check(struct dirent* dir, char* dirPath, char* outPath) {
 
     return true;
 }
+#endif

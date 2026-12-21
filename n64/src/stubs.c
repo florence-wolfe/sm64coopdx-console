@@ -52,6 +52,7 @@
  * moves the far plane so far the projection's normalization (gSPPerspNormalize) underflows on the
  * console. */
 unsigned int configDrawDistance = 1;
+bool configDisablePopups = false;
 unsigned int configStickDeadzone = 16; /* DJUI's menus' (src/game/game_init.c): a stick within it centred */
 bool configFadeoutDistantSounds = false;
 unsigned int configSoundOutput = 0;
@@ -128,7 +129,6 @@ bool gDjuiPanelJoinMessageVisible = false;
 bool gDjuiPanelMainCreated = false;
 bool gDjuiShuttingDown = false;
 bool gDjuiChangingTheme = false;
-bool djui_is_popup_disabled(void) { return false; } /* only mods disable them */
 /* Nametags' health meters (gNametagsSettings.showHealth, off): not yet. */
 void hud_render_power_meter_interpolated(UNUSED s32 health, UNUSED f32 prevX, UNUSED f32 prevY, UNUSED f32 prevWidth,
                                          UNUSED f32 prevHeight, UNUSED f32 x, UNUSED f32 y, UNUSED f32 width, UNUSED f32 height) {}
@@ -157,41 +157,24 @@ void le_set_light_pos(UNUSED s16 id, UNUSED f32 x, UNUSED f32 y, UNUSED f32 z) {
 void le_set_ambient_color(UNUSED u8 r, UNUSED u8 g, UNUSED u8 b) {}
 void le_clear(void) {}
 
-/* ---- Lua mods: none loaded ---- */
+/* ---- Lua mods': what the console hasn't yet (the rest: n64/src/lua_calls.c) ---- */
 
-lua_State *gLuaState = NULL;
-struct Mod *gLuaLoadingMod = NULL;
-u8 gSmLuaConvertSuccess = false;
-u8 gSmLuaSuppressErrors = false;
-struct GrowingArray *gHookedBehaviors = NULL;
-struct Mods gActiveMods = { 0 };
-/* coopdx's hooks call the built-in mods' instead (n64/src/mods.h) */
-
-int smlua_call_hook(UNUSED lua_State *L, UNUSED int nargs, UNUSED int nresults, UNUSED int errfunc,
-                    UNUSED struct Mod *activeMod, UNUSED struct ModFile *activeModFile) { return 0; }
-void smlua_call_behavior_hook(UNUSED struct Object *object) {}
-bool smlua_call_action_hook(UNUSED enum LuaActionHookType hookType, UNUSED struct MarioState *m, UNUSED s32 *cancel) {
-    return false;
+bool gGameInited = true; /* what coopdx's hooks wait for */
+struct PcDebug gPcDebug = { 0 };
+void lua_profiler_start_counter(UNUSED struct Mod *mod) {}
+void lua_profiler_stop_counter(UNUSED struct Mod *mod) {}
+u32 gN64LuaErrors; /* and warnings */
+void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
+    static char sLast[64];
+    gN64LuaErrors++;
+    if (strncmp(sLast, text, sizeof(sLast) - 1) == 0) { return; }
+    snprintf(sLast, sizeof(sLast), "%s", text);
+    djui_popup_create(text, 1);
 }
-u32 smlua_get_action_interaction_type(UNUSED struct MarioState *m) { return 0; }
-const BehaviorScript *smlua_override_behavior(const BehaviorScript *behavior) { return behavior; }
-const BehaviorScript *smlua_get_original_behavior_from_id(UNUSED enum BehaviorId id) { return NULL; }
-const BehaviorScript *smlua_get_behavior_command(const BehaviorScript *behavior) { return behavior; }
-const char *smlua_get_behavior_name_from_id(UNUSED enum BehaviorId id) { return NULL; }
-void smlua_mod_error(void) {}
-void smlua_free(void *ptr, UNUSED u16 lot) { free(ptr); } /* no Lua object to invalidate, but freed */
-void smlua_cobject_invalidate(UNUSED void *ptr, UNUSED u16 lot) {}
-CObject *smlua_push_object(UNUSED lua_State *L, UNUSED u16 lot, UNUSED void *p, UNUSED void *extraInfo) { return NULL; }
-s64 smlua_get_integer_mod_variable(UNUSED u16 modIndex, UNUSED const char *variable) { return 0; }
-s64 smlua_get_any_integer_mod_variable(UNUSED const char *variable) { return 0; }
-LuaFunction smlua_get_function_mod_variable(UNUSED u16 modIndex, UNUSED const char *variable) { return 0; }
+void network_send_lua_sync_table(UNUSED u8 toLocalIndex, UNUSED u64 seq, UNUSED u16 modRemoteIndex, UNUSED u16 lntKeyCount,
+                                 UNUSED struct LSTNetworkType *lntKeys, UNUSED struct LSTNetworkType *lntValue) {}
 bool smlua_audio_utils_override(UNUSED u8 sequenceId, UNUSED s32 *bankId, UNUSED void **seqData) { return false; }
-struct CustomLevelInfo *smlua_level_util_get_info(UNUSED s16 levelNum) { return NULL; }
 bool mods_get_all_pausable(void) { return true; }
-void smlua_logline(void) {}
-bool smlua_mod_warning(UNUSED bool once) { return false; }
-int smlua_pcall(UNUSED lua_State *L, UNUSED int nargs, UNUSED int nresults, UNUSED int errfunc) { return 0; }
-f32 *smlua_get_vec3f_for_play_sound(f32 *pos) { return pos; }
 /* The vanilla dialog, which the dialog table (src/pc/dialog_table.c) starts from: smlua_text_utils.c's. */
 const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId dialogId) {
     if (!IS_VALID_VANILLA_DIALOG(dialogId)) { return NULL; }
@@ -230,10 +213,8 @@ struct MovtexQuadCollection *dynos_movtexqc_get_from_index(UNUSED s32 index) { r
 struct Mods gLocalMods = { 0 };
 struct Mods gRemoteMods = { 0 };
 void mods_activate(UNUSED struct Mods *mods) {}
-void smlua_init(void) {}
 void dynos_behavior_hook_all_custom_behaviors(void) {}
 void network_send_lua_sync_table_request(void) {}
-const char *get_local_discord_id(void) { return "0"; }
 bool ban_list_contains(UNUSED char *address) { return false; }
 bool moderator_list_contains(UNUSED char *address) { return false; }
 void network_send_moderator(UNUSED u8 toLocalIndex) {}

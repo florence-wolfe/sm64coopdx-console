@@ -351,6 +351,41 @@ char *strcpy(char *dst, const char *src) {
     return dst;
 }
 
+char *strdup(const char *s) {
+    size_t size = strlen(s) + 1;
+    char *copy = malloc(size);
+    return copy != NULL ? memcpy(copy, s, size) : NULL;
+}
+
+char *strcat(char *dst, const char *src) {
+    strcpy(dst + strlen(dst), src);
+    return dst;
+}
+
+char *strncat(char *dst, const char *src, size_t n) {
+    char *end = dst + strlen(dst);
+    for (; n > 0 && *src != '\0'; n--) { *end++ = *src++; }
+    *end = '\0';
+    return dst;
+}
+
+char *strtok(char *s, const char *separators) {
+    static char *sNext;
+    if (s == NULL) { s = sNext; }
+    s += strspn(s, separators);
+    if (*s == '\0') {
+        sNext = s;
+        return NULL;
+    }
+    sNext = strpbrk(s, separators);
+    if (sNext == NULL) {
+        sNext = s + strlen(s);
+    } else {
+        *sNext++ = '\0';
+    }
+    return s;
+}
+
 /* ---- formatting (libultra's _Printf) ----
  * snprintf keeps its limit where the output function can see it: not reentrant, which the game's
  * threads don't need (they don't format at the same time). */

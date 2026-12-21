@@ -821,6 +821,47 @@ static void lua_steps(OSContPad *pad, u32 t) {
 }
 #endif
 
+/* N64_AUTOPLAY_DO=luamod (one console, in BOB): the ROM's packs' first Lua mod (the app's convert-lua) switched on: Lua
+ * starts with it, each of its scripts loaded and run once, the game going on; then off, its memory given back; and on and
+ * off again, which keeps no more than the first time did. */
+#ifdef N64_AUTOPLAY_DO_luamod
+#include "lauxlib.h"
+#include "laotmod.h"
+#include "characters.h"
+#include "lua_host.h"
+#include "pc/mods/mods.h"
+static void luamod_steps(OSContPad *pad, u32 t) {
+    static u32 sHeap, sBefore, sOff;
+    static u8 sIndex;
+    const struct laot_Mod *mod = n64_lua_mod(0);
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) {
+        check(mod != NULL, "a Lua mod in the ROM's packs", mod ? mod->count : 0);
+        if (mod == NULL) { return; }
+        sHeap = gHeapUsed;
+        sBefore = gBuiltinModsEnabled;
+        while (strcmp(gBuiltinMods[sIndex]->name, mod->name) != 0) { sIndex++; }
+    }
+    if (t == 0 || t == 130) { gBuiltinModsEnabled |= 1u << sIndex; }
+    if (t == 5) {
+        extern u32 gN64LuaErrors; /* n64/src/stubs.c */
+        check(gLuaState != NULL && gActiveMods.entryCount == 1, "Lua started with it", gN64LuaHeap);
+        check(gN64LuaErrors == 0, "its scripts ran, no errors", gN64LuaErrors);
+        printf("autoplay: luamod: %u bytes of the heap, %u used in all\n", gHeapUsed - sHeap, gHeapUsed);
+    }
+    if (t == 120 || t == 250) { gBuiltinModsEnabled = sBefore; }
+    if (t == 125) {
+        sOff = gHeapUsed;
+        check(gLuaState == NULL && gN64LuaHeap == 0, "off, Lua's memory given back", sOff - sHeap);
+    }
+    if (t == 255) {
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff, "on and off again, no more kept", gHeapUsed - sOff);
+        printf("autoplay: checks done\n");
+    }
+}
+#endif
+
 /* N64_AUTOPLAY_DO=paging (one console, in BOB, its music playing): code paged in from the cartridge as it's run
  * (n64/src/paging.c, n64/src/paging_test.c): four functions, each in a page pair of its own reading a table in another,
  * through two TLB entries (four 4 KB frames), so that a call copies its pages in again into frames that had other code.
@@ -3170,6 +3211,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_lua
     if (t >= 240) { lua_steps(pad, t - 240); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_luamod
+    if (t >= 240) { luamod_steps(pad, t - 240); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_swim
     if (t >= 240) { swim_steps(pad, t); return; }
 #endif
@@ -3357,6 +3401,24 @@ static void test_save(void) {
     }
 }
 
+/* The title screen, each frame: the Mario head up a while (its code and data paged, n64/src/paging.c; the timer starts
+ * again with it), what draws it stays in memory, not copied again each frame: 840 copies a second once were 37 ms of each
+ * frame, and Ares, which translates each page's code again, went at 1-2 frames a second. */
+static void check_title_pages(void) {
+    static u32 sCopies;
+    static bool sFrom, sDone;
+    if (gGlobalTimer < 80) { sFrom = FALSE; } /* (from the boot's, before the head's) */
+    if (!sFrom && gGlobalTimer >= 80) {
+        sFrom = TRUE;
+        sCopies = gN64PagingFaults;
+    }
+    if (sFrom && !sDone && gGlobalTimer >= 120) {
+        sDone = TRUE;
+        check(gN64PagingFaults - sCopies < 40, "the title's pages stay in memory (copied in 40 frames)",
+              gN64PagingFaults - sCopies);
+    }
+}
+
 /* N64_AUTOPLAY_DO=lobby: the console's title screen and file select (levels/entry.c), alone (checks.py):
  * Start once the Mario head has been up a while, Start again in the file select, on the file its cursor
  * starts on (A), then the castle, on that file. */
@@ -3398,6 +3460,7 @@ static void lobby_steps(OSContPad *pad) {
         return;
     }
     sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL; /* the object lists are set up with a level's area */
+    if (!sFileSelect) { check_title_pages(); }
     /* the timer starts again with the head (level_script.c's LOAD_MARIO_HEAD) */
     if (gGlobalTimer > 150 && gGlobalTimer % 40 < 3) { pad->button = START_BUTTON; }
 }
@@ -3451,6 +3514,7 @@ static bool lobby_phase(OSContPad *pad) {
             sLastChange = sFrames;
         }
         sFileSelect |= gCurrentArea != NULL && nearest_object(bhvMenuButtonManager, sOrigin) != NULL;
+        if (!sFileSelect) { check_title_pages(); }
         if (sFileSelect && !sHandChecked) { /* the title's done: its hand where it was left */
             check_same("Mario head's hand x when the title ended", gGdCtrl.csrX);
             check_same("Mario head's hand y when the title ended", gGdCtrl.csrY);

@@ -10,9 +10,10 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// The stop for a floating point exception (SIGFPE). The console's FPU leaves NaNs and denormals to
-/// software (n64/src/fpu.c, which the game does itself); Ares tells the debugger of each.
-const STOP_FPU: &str = "S08";
+/// The stops for exceptions the game handles itself, each of which Ares halts for and tells the debugger of: a floating
+/// point one (SIGFPE), as the console's FPU leaves NaNs and denormals to software (n64/src/fpu.c); and a TLB miss
+/// (SIGSEGV), a page of code or data to copy in from the cartridge (n64/src/paging.c).
+const STOPS_HANDLED: [&str; 2] = ["S08", "S0b"];
 
 #[derive(Debug)]
 pub enum GdbError {
@@ -130,14 +131,19 @@ impl Gdb {
 
     /// The reply to a request. A stop reply ('S' and a signal number, which no read, write or
     /// qSupported reply starts with) is Ares's answer to our earlier 'c', sent when the emulation
-    /// halts; the requests still get their own replies after it.
+    /// halts; the requests still get their own replies after it. One for an exception the game handles is
+    /// resumed at once ('c', which gets no answer until the next stop).
     fn reply(&mut self) -> Result<String> {
         loop {
             let reply = self.packet_in()?;
             if !reply.starts_with('S') {
                 return Ok(reply);
             }
-            self.stop = Some(reply);
+            if STOPS_HANDLED.contains(&reply.as_str()) {
+                self.writer.write_all(&packet("c"))?;
+            } else {
+                self.stop = Some(reply);
+            }
         }
     }
 
@@ -150,13 +156,10 @@ impl Gdb {
         self.last_round_trip = sent.elapsed();
         self.round_trips += 1;
         self.round_trip_total += self.last_round_trip;
-        if let Some(stop) = self.stop.take() {
-            if stop != STOP_FPU {
-                return Err(GdbError::Stopped(stop));
-            }
-            self.resume()?;
+        match self.stop.take() {
+            Some(stop) => Err(GdbError::Stopped(stop)),
+            None => Ok(replies),
         }
-        Ok(replies)
     }
 
     /// Ares halts the emulation when a client connects. 'c' resumes it and gets no reply (none until
@@ -215,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn a_floating_point_stop_is_resumed() {
+    fn a_stop_for_an_exception_the_game_handles_is_resumed() {
         // Ares halts for each exception the game's FPU emulation handles: the stop arrives among the
         // replies, and the game goes on after a 'c'. Any other stop is a reset.
         let (port, ares) = fake_ares(vec!["+$OK#9a", "$S08#b3$00ff#00"]);
@@ -223,7 +226,17 @@ mod tests {
         let replies = gdb.batch(&[read_request(0xA0270000, 2)]).unwrap();
         assert_eq!(replies, ["00ff"]);
         drop(gdb);
-        assert!(String::from_utf8(ares.join().unwrap()).unwrap().ends_with("$c#63"));
+        assert_eq!(String::from_utf8(ares.join().unwrap()).unwrap().matches("$c#63").count(), 1);
+        // so do the console's pages, copied in from the cartridge as they're first run or read, each a TLB miss
+        // (n64/src/paging.c): hundreds in a second at times, so resumed at once, with no wait for an answer
+        let (port, ares) = fake_ares(vec!["+$OK#9a", "$S0b#dd$00ff#00$S0b#dd$01#00"]);
+        let mut gdb = Gdb::connect(port).unwrap();
+        let sent = Instant::now();
+        let replies = gdb.batch(&[read_request(0xA0270000, 2), read_request(0xA0270004, 1)]).unwrap();
+        assert_eq!(replies, ["00ff", "01"]);
+        assert!(sent.elapsed() < Duration::from_millis(200), "{:?}", sent.elapsed());
+        drop(gdb);
+        assert_eq!(String::from_utf8(ares.join().unwrap()).unwrap().matches("$c#63").count(), 2);
         let (port, _ares) = fake_ares(vec!["+$OK#9a", "$S10#b8$00ff#00"]);
         let mut gdb = Gdb::connect(port).unwrap();
         assert!(matches!(gdb.batch(&[read_request(0xA0270000, 2)]), Err(GdbError::Stopped(s)) if s == "S10"));

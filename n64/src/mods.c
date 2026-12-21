@@ -148,6 +148,8 @@ void n64_mods_update(void) {
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         if (gBuiltinMods[i]->keep != NULL) { gBuiltinMods[i]->keep(); }
     }
+    void n64_lua_mods_update(void); /* n64/src/lua_calls.c */
+    n64_lua_mods_update();
     smlua_call_event_hooks(HOOK_UPDATE);
     if (gNetworkType != NT_CLIENT) { sSharedTaken = 0; } /* a game joined next numbers its own */
     if (gNetworkType != NT_SERVER) { return; }

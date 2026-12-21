@@ -267,6 +267,7 @@ void hud_render_power_meter(s32 health, f32 x, f32 y, f32 width, f32 height) {
     }
 }
 
+#ifndef TARGET_N64 // (not yet: n64/src/stubs.c)
 void hud_render_power_meter_interpolated(s32 health, f32 prevX, f32 prevY, f32 prevWidth, f32 prevHeight, f32 x, f32 y, f32 width, f32 height) {
     djui_hud_render_texture_interpolated(&sPowerMeterTexturesInfo[0],
         prevX, prevY, prevWidth / 64, prevHeight / 64,
@@ -283,6 +284,7 @@ void hud_render_power_meter_interpolated(s32 health, f32 prevX, f32 prevY, f32 p
             x     + (width - 4)     / 4, y     + height     / 4, width     / 64, height     / 64);
     }
 }
+#endif
 
 s8 hud_get_flash(void) {
     return gHudFlash;

@@ -311,6 +311,28 @@ fn convert_mod(mut args: impl Iterator<Item = String>) -> ! {
     std::process::exit(0)
 }
 
+/// A mod's Lua (a folder or zip) compiled into a pack, for trying it on the console: by MIPS_GCC, the app's GCC
+/// (mips-elf-gcc), until the app has it in it.
+fn convert_lua(mut args: impl Iterator<Item = String>) -> ! {
+    let (Some(out), Some(source), None) = (args.next(), args.next(), args.next()) else { usage("convert-lua OUT.pack MOD?") };
+    let Ok(gcc) = std::env::var("MIPS_GCC") else { usage("convert-lua needs MIPS_GCC, mips-elf-gcc's path") };
+    let folder = Path::new(&source).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let made = convert::Source::open(Path::new(&source)).and_then(|s| convert::lua_pack(&folder, &s, Path::new(&gcc)));
+    let (pack, issues) = made.unwrap_or_else(|why| {
+        eprintln!("{source}: {why}");
+        std::process::exit(1)
+    });
+    if let Err(e) = std::fs::write(&out, &pack) {
+        eprintln!("{out}: {e}");
+        std::process::exit(1);
+    }
+    println!("{out}: {} KB", pack.len().div_ceil(1024));
+    for issue in &issues {
+        println!("  {issue}");
+    }
+    std::process::exit(0)
+}
+
 /// The convert command: a mod's characters made packs, each with what it leaves out.
 fn convert(mut args: impl Iterator<Item = String>) -> ! {
     let (Some(source), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert MOD OUTDIR?") };
@@ -356,7 +378,8 @@ fn main() {
         Some("convert") => convert(args),
         Some("convert-level") => convert_level(args),
         Some("convert-mod") => convert_mod(args),
-        _ => usage("host, join, convert, convert-level or convert-mod?"),
+        Some("convert-lua") => convert_lua(args),
+        _ => usage("host, join, convert, convert-level, convert-mod or convert-lua?"),
     };
     let setup = parse_args(args, host);
     let mut terminal = Terminal::default();

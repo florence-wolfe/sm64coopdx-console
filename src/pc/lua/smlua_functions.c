@@ -965,6 +965,7 @@ int smlua_func_get_uncolored_string(lua_State* L) {
  // display list //
 //////////////////
 
+#ifndef TARGET_N64 // (a register the console keeps for its display list, and commands not the console's)
 static int get_gfx_command_specifiers_count(const char *command) {
     int count = 0;
     for (; *command; count += (*command == '%'), command++);
@@ -1008,6 +1009,7 @@ int smlua_func_gfx_set_command(lua_State* L) {
 
     return 1;
 }
+#endif
 
   /////////
  // hud //
@@ -1084,6 +1086,7 @@ int smlua_func_return_self(lua_State* L) {
  // bind //
 //////////
 
+#ifndef TARGET_N64 // (looked for as they're used: n64/tools/lua_globals.py)
 void smlua_bind_functions(void) {
     lua_State* L = gLuaState;
 
@@ -1115,3 +1118,4 @@ void smlua_bind_functions(void) {
     smlua_bind_function(L, "djui_hud_print_text_interpolated", smlua_func_djui_hud_print_text_interpolated);
     smlua_bind_function(L, "return_self", smlua_func_return_self); // compatibility band-aid
 }
+#endif

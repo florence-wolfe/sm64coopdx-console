@@ -189,8 +189,8 @@ s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
 }
 
 /* TLB entries for what's paged in from the cartridge as it's read (n64/src/paging.c): each two 4 KB frames of the
- * heap's */
-#define PAGING_ENTRIES 16
+ * heap's. What the title screen's frames draw takes 15 or 16 (with 14, each has pages of it copied in again). */
+#define PAGING_ENTRIES 20
 
 void n64_game_init(void) {
     extern u8 _pagedSegmentRomStart[], _pagedSegmentRomEnd[];

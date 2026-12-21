@@ -30,7 +30,11 @@
 extern void smlua_new_vec3f(Vec3f src);
 extern void smlua_get_vec3f(Vec3f dest, int index);
 
+#ifdef TARGET_N64
+#define MAX_HOOKED_REFERENCES 24
+#else
 #define MAX_HOOKED_REFERENCES 64
+#endif
 
 u64* gBehaviorOffset = &gPcDebug.bhvOffset;
 
@@ -533,7 +537,11 @@ struct LuaHookedMarioAction {
     struct ModFile* modFile;
 };
 
+#ifdef TARGET_N64
+#define MAX_HOOKED_ACTIONS 64
+#else
 #define MAX_HOOKED_ACTIONS (ACT_NUM_GROUPS * ACT_NUM_ACTIONS_PER_GROUP)
+#endif
 
 static struct LuaHookedMarioAction sHookedMarioActions[MAX_HOOKED_ACTIONS] = { 0 };
 static int sHookedMarioActionsCount = 0;
@@ -1094,7 +1102,11 @@ struct LuaHookedChatCommand {
     struct ModFile* modFile;
 };
 
+#ifdef TARGET_N64
+#define MAX_HOOKED_CHAT_COMMANDS 32
+#else
 #define MAX_HOOKED_CHAT_COMMANDS 512
+#endif
 
 static struct LuaHookedChatCommand sHookedChatCommands[MAX_HOOKED_CHAT_COMMANDS] = { 0 };
 static int sHookedChatCommandsCount = 0;

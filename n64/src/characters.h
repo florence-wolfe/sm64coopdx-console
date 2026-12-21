@@ -106,9 +106,11 @@ struct N64ModAsset {
  * names (the game's), plus the addend. */
 enum { N64_RELOC_32, N64_RELOC_26, N64_RELOC_HI16, N64_RELOC_LO16 };
 #define N64_RELOC_SELF 0xFFFFFFFF
-/* The packs' compiled Lua mods, in the order found (NULL: no more), each in the paged window. */
+/* The packs' compiled Lua mods, in the order found (NULL: no more), each in the paged window; one more, its pack's
+ * checksum (FALSE: no room) (n64/src/lua_calls.c). */
 struct laot_Mod;
 const struct laot_Mod *n64_lua_mod(u32 i);
+bool n64_lua_mod_add(const struct laot_Mod *mod, u32 checksum);
 struct N64CodeReloc {
     u32 place;        /* the offset in the block, its kind in the top two bits */
     u32 symbol;       /* N64_RELOC_SELF, or which of its pack's names */

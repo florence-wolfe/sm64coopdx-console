@@ -15,7 +15,11 @@
 #define PATH_SEPARATOR_ALT  "\\"
 #endif
 
+#ifdef TARGET_N64
+#define SYS_MAX_PATH 128 // a mod's files' names, in its pack (they're on the stack too)
+#else
 #define SYS_MAX_PATH 4096
+#endif
 
 // crossplatform impls of misc stuff
 char *sys_strdup(const char *src);

@@ -43,6 +43,9 @@ LINK_PROTOCOL = 3
 LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM = 1, 2, 3, 4, 5, 6
 ROOM_CODE = b"K7QX-2M4P"
 CHUNK = 0x800  # bytes a debugger request reads or writes
+# the stops for exceptions the game handles itself, resumed at once (netplay/app/src/gdb.rs's STOPS_HANDLED): the FPU's,
+# and a page to copy in from the cartridge, of which there can be hundreds in a second
+HANDLED = ("S08", "S0b")
 
 
 class Gdb:
@@ -104,7 +107,10 @@ class Gdb:
             reply = self.reply()
             if reply[:1] not in ("S", "T"):
                 return reply
-            self.stopped = True  # the console halted: the answer to 'c', resumed after this request
+            if reply in HANDLED:
+                self.sock.sendall(self.packet("c"))
+            else:
+                self.stopped = True  # the console halted: the answer to 'c', resumed after this request
 
     @staticmethod
     def pieces(addr, n):

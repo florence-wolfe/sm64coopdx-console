@@ -8,10 +8,7 @@ mod gbi;
 mod code;
 mod level;
 mod lua;
-// what's to come of mods' scripts compiled (Flood's) reads them, and makes them C
-#[allow(dead_code)]
 mod luac;
-#[allow(dead_code)]
 mod lua_c;
 mod model;
 mod pack;
@@ -202,6 +199,13 @@ pub fn mod_pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
         mods.push(code::convert(stem, raw)?);
     }
     pack::pack(&[], &[], &mods, &[])
+}
+
+/// A mod's Lua (the mod in `source`, its folder named `folder`), compiled by `gcc` (mips-elf-gcc), in a pack; and what
+/// was left out of it.
+pub fn lua_pack(folder: &str, source: &Source, gcc: &std::path::Path) -> Result<(Vec<u8>, Vec<String>), String> {
+    let (block, issues) = lua_c::mod_block(folder, source, gcc)?;
+    Ok((pack::pack(&[], &[], &[], &[block])?, issues))
 }
 
 /// One of the console's memory regions' address (n64/regions.h).
