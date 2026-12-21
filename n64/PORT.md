@@ -138,7 +138,7 @@ in its save (written to the EEPROM when saved, it stopped the host's game for 0.
 each console checks the coins gone, the star in its save and its count, the host gone and the others still
 there, and logs its coin count, which `n64/tools/checks.py OUTDIR` compares (and fails on a failed check,
 or a console that didn't finish); then the others leave, and each checks its own save: the host's has the
-star, and so has its EEPROM (read from the chip, the file whole), the others' haven't (a guest saves into
+star, and so has its save (read from the chip, the file whole), the others' haven't (a guest saves into
 the host's, in memory).
 `N64_AUTOPLAY_DO=leave` (likewise, `checks.py`) has players leave as coopdx's do (`network_shutdown`): the
 third once it sees all three, the host when it sees the third gone, which ends the second's game too; each
@@ -181,7 +181,7 @@ players join; player 1 gets BOB's third star (put on Mario), which stalls no con
 and no player list has a count; then the host switches the mod on, and every console's player list counts
 the star as player 1's and no one else's (the owners are kept while the mod is off); then everyone goes back
 into BOB through the act selector, which shows player 1's head over star 3 (its screenshots are to see), and
-the host's EEPROM has the star and the mod's storage (read from the chip).
+the host's save has the star and the mod's storage (read from the chip).
 `N64_AUTOPLAY_DO=menus` (in BOB, consoles linked) checks Return to Menu: a player's own does nothing; the
 host's, from its pause panel, takes everyone back to the menus, where R opens everyone's pause panel and
 Resume closes it; then the host starts its file again, and everyone is back in a game on it. The Mario head
@@ -235,7 +235,7 @@ hider is put to a side of BOB's start; the seeker, held in the air while they sp
 doesn't move, and as the round begins its stick takes it away; then it's put on the first hider until that one
 seeks (a touch, judged on the hider's console), then on the second: every console has both tags, the seeker's,
 in the host's events, and "Seekers Win!", and ten seconds later is back in the waiting room, everyone hiding;
-the host's own save is untouched on its EEPROM (file A never written).
+the host's own save is untouched in its save (file A never written).
 The linked consoles' tests start as a room does (`n64/src/autoplay.c`'s `lobby_phase`): each boots into the
 menus; the host waits on the title until no one has joined for 5 seconds, then Start, and Start on file A; the
 guests press Start and A and push the stick all along, which must do nothing (their file and cursor are
@@ -250,7 +250,7 @@ and RSP times are a console's and its RDP takes none, so a console can only be s
 `N64_AUTOPLAY=1 N64_AUTOPLAY_LEVELS="9 24 5 22 23 36 17"` tours BOB, WF, CCM, LLL, DDD, TTM and BitDW, 600
 frames each, the same input each time. `n64/bench/vanilla.patch` gives the decomp (`build/decomp-check`, built
 with IDO as vanilla was: `make VERSION=us COMPARE=0`) the same log and tour, from the boot through the file
-select. On a console, `sc64deployer upload --save-type eeprom16k ROM` (vanilla's: `eeprom4k`), reset, and `sc64deployer debug --isv
+select. On a console, `sc64deployer upload --save-type sram ROM` (vanilla's: `eeprom4k`), reset, and `sc64deployer debug --isv
 0x03FF0000 > LOG`; `python3 n64/tools/bench.py LOG` averages each course: fps, the CPU's logic and drawing, the
 RSP's time and the RSP and RDP's, and the RDP's counters (pipeline, TMEM loading, command buffer, on a console
 only). Ares's CPU times are close to a console's, its RDP takes no time. Its input counts from each course's start, so both builds
@@ -292,17 +292,18 @@ near a player would need coopdx's network spawning, so their ids agree between c
 
 ## How the console build works
 
-- **Save**: a 16 kbit EEPROM, which the ROM's header asks for (the homebrew header's game ID `ED`, save type
-  2 in its version byte); libultra's EEPROM functions take one (SM64's knew 4 kbit only). Vanilla's save is
-  its blocks 0-63, as on a 4 kbit one; from 64, the console's own settings (`n64/src/settings.c`): the
-  player's character and colors, read at boot and written when the player's panels close. On a 4 kbit
-  EEPROM they last until power-off. The game's saves and the mods' storage go to an image of the chip, and
-  from there to the chip a changed block a frame, while the frame is drawn (`n64/src/eeprom.c`): libultra's
-  write waits 12 ms a block, and a save is 22, so written when saved a star stopped the host's game for
-  0.4 s (a player's star for 0.27 s), and with it all the host passes on to its players; and the racing
-  penguin, whose race follows the clock, made up the time in the frame after. A save is on the chip a few
-  frames after it's made (a blank chip's first, 14; a mod's storage after it, Personal Star Count's 115 blocks
-  the first time).
+- **Save**: the cartridge's 32 KB of SRAM, which the ROM's header asks for (the homebrew header's game ID `ED`,
+  save type 3 in its version byte; a SummerCart64's menu and Ares take it from there), in the 8-byte blocks of
+  the 16 kbit EEPROM it was until the release after v0.0.9 (a breaking change: no save of before is read).
+  Vanilla's save is its blocks 0-63; from 64, the console's own settings (`n64/src/settings.c`): the player's
+  character and colors, read at boot and written when the player's panels close; from 72, the mods' storage
+  (`n64/src/mods.c`), to the SRAM's end. This libultra has no DMA for SRAM (its PI manager's reaches the ROM
+  only), so the save is read and written a word at a time through the PI (`n64/src/save.c`), holding the PI's
+  access as the manager's DMAs do, domain 2 at commercial games' timings: a write takes microseconds (the
+  EEPROM's 12 ms a block, 22 a save, had a star stop the host's game for 0.4 s, until a block a frame went to
+  the chip), and a SummerCart64 saves the SRAM to its SD card a second after the last. The game checks as it
+  starts that the cartridge keeps what's written; on one that doesn't (a flashcart told another save type),
+  nothing lasts past power-off.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
@@ -344,7 +345,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   network_send and mod_storage, a built-in mod can have values the host shares (its players' copies are the
   host's, sent when they change and to anyone joining, `PACKET_N64_MOD`, numbered: reliable packets aren't
   ordered, and an older one sent again after a loss is dropped), messages to the host's copy, and
-  storage on the EEPROM (from block 72, after the console's settings: a block of header each, then its data;
+  storage in the save (from block 72, after the console's settings: a block of header each, then its data;
   written by the 8-byte block, only those that changed, and all of them the first time). A mod's `keep` is
   called each frame whether the mod is on or off, and the host takes its messages then too, for what a mod
   only shows (Personal Star Count's owners). The player list shows coopdx's description column
@@ -352,7 +353,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
 - **Personal Star Count** (`n64/src/mods/personal_star_count.c`): sm64-splitscreen-online's whose stars for
   up to four: each save file remembers, by its players' names (up to 8), who first got each star. A console
   collecting a star tells the host, which gives it to that player's name if no one has it; the owners go
-  with the save, so they're the host's, on its EEPROM, shared with its players for the file played. The L
+  with the save, so they're the host's, in its save, shared with its players for the file played. The L
   player list shows each player's "Stars: N" (as grubshine's Lite Personal Starcount does) and the act
   selector the owner's head over each collected star's number. A file's stars from before the host first
   played it are the host's; starting a file that doesn't exist (new, or erased) forgets its owners; a copied
@@ -365,7 +366,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   showing it as it goes, a box for each letter of the word (MARIO unless the host picks another, up to 8
   letters A to Z), the timer stop (when a run's time stops, below; GrabX unless the host picks another) and
   Start (focused, so A starts straight away; it opens once the click's button is up, or that would; B goes
-  back to the file select); the word and the timer stop are kept on its EEPROM (the stop its storage's ninth
+  back to the file select); the word and the timer stop are kept in its save (the stop its storage's ninth
   byte: a word saved before it is kept) and shared. Its Start starts a game for the
   room on a save of HORSE's own in file A's place, in memory only (120 stars, every cap switch pressed, every
   key and door: no course intros, nor most dialogs). The host makes it just before its start, which sends it
@@ -450,7 +451,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (splashes, "X tagged Y!" lines, a respawn) goes out as a few numbered events among them, in order, a player's
   console showing those it hasn't (a joiner none from before). A player's console reports what happened to its own
   player (tagged, by whom: judged on the tagged player's console, as the Lua's; dead; stalling; sitting out or back
-  in), which the host checks against the round, its number and the roles. The host's settings are on its EEPROM
+  in), which the host checks against the round, its number and the roles. The host's settings are in its save
   (the mod's storage) and its panels: Start Game, Game Settings (its twelve in two panels, the second through More
   Settings: the console's 480 lines don't fit them), Seeker Settings, Presets (the Lua's three), Sit Out in the
   waiting room; in a round, Exit Course and Exit to Castle (by the Lua's rules), Join Back In, and the host's Force
@@ -706,7 +707,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   its hooks (Personal Star Count, HORSE and Hide & Seek are called by name, so they stay the game's).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
-  a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1
+  a console's own, which its save keeps with the player's (`n64/src/settings.c`, version 2; a version 1
   record still gives the character and colors) and which it sends its players when it hosts. A player gets
   the host's with the join (coopdx's join packet, the mods added) and each change after it
   (`PACKET_N64_HOST_SETTINGS`); its panels show them but can't change them, and leaving the game gives it its
@@ -807,8 +808,8 @@ Checked in Ares (the Expansion Pak's 8 MB): it boots into the castle grounds wit
 intro (Peach's letter, Lakitu's flight and dialog), and Mario runs and jumps, with sound. 30 fps (two vblanks a
 frame) in the grounds and inside the castle, dialog text included; a castle frame is 2-14 ms of game
 logic and 6-9 ms of drawing, and the RSP and RDP take 11-14 ms with it. The pause menu pauses, resumes
-and exits a course; a saved star is in the EEPROM at the next start (the test build saves one: delete
-the `.eeprom` Ares keeps next to its ROM for a fresh save). Ares's timing is only close to a console's.
+and exits a course; a saved star is in the save at the next start (the test build saves one: delete
+the `.ram` Ares keeps next to its ROM for a fresh save). Ares's timing is only close to a console's.
 
 On a console (December 2026): the courses slow where they do in Ares, so Ares is a fair measure of the frame
 rate. The sound crackled more than in Ares (the sample DMAs, fixed since); the iris after a star stayed

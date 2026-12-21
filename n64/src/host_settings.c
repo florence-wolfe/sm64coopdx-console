@@ -1,5 +1,5 @@
 /* The game's settings, the host's choice (n64/src/host_settings.h): a console's own while it plays alone or
- * hosts, which its pause menu's Settings and Mods panels change (n64/src/djui_panels.c) and its EEPROM keeps
+ * hosts, which its pause menu's Settings and Mods panels change (n64/src/djui_panels.c) and its save keeps
  * (n64/src/settings.c); a guest's are its host's, from the join (coopdx's server settings, and the mods on,
  * src/pc/network/packets/packet_join.c) and each change after it (PACKET_N64_HOST_SETTINGS), until it
  * leaves the game and has its own again. */
@@ -13,7 +13,7 @@
 #include "mods.h"
 #include "mods/hide_and_seek.h"
 
-STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole EEPROM blocks");
+STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
 static struct HostSettings sOwn;
 

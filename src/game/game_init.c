@@ -340,9 +340,6 @@ void display_and_vsync(void) {
     // sent there: waited for, when that frame was late and this one is short
     while (gNumVblanks == sSwapVblank) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
     send_display_list(&gGfxPool->spTask);
-    // while it's drawn: a block of a save to the EEPROM, if one's left to write (n64/src/eeprom.c)
-    void n64_eeprom_update(void);
-    n64_eeprom_update();
 #else
     //send_display_list(&gGfxPool->spTask);
 #endif
@@ -643,7 +640,12 @@ void init_controllers(void) {
 
     // strangely enough, the EEPROM probe for save data is done in this function.
     // save pak detection?
+#ifdef TARGET_N64 // the save's the cartridge's SRAM, with a 16 kbit EEPROM's blocks and more (n64/src/save.c)
+    bool n64_save_probe(void);
+    gEepromProbe = n64_save_probe() ? EEPROM_TYPE_16K : 0;
+#else
     gEepromProbe = osEepromProbe(&gSIEventMesgQueue);
+#endif
 
     // loop over the 4 ports and link the controller structs to the appropriate
     // status and pad. Interestingly, although there are pointers to 3 controllers,

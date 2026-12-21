@@ -2,7 +2,7 @@
  * by its players' names, who first got each of its stars. The L player list shows each player's count in
  * coopdx's description column (as grubshine's Lite Personal Starcount does), and the act selector the
  * owner's head over each collected star's number. The owners go with the save, so they're the host's: kept
- * on its EEPROM (the mod's storage), shared with its players for the file it plays. A console collecting a
+ * in its save (the mod's storage), shared with its players for the file it plays. A console collecting a
  * star tells the host, which gives it to that player's name if no one has it yet. A file's stars from before
  * the host first played it are the host's; starting a file that doesn't exist (new, or erased) forgets its
  * owners. The host's owners are its own saves': on another (HORSE's, n64/src/mods/horse.c) it keeps none.

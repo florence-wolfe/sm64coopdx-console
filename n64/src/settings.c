@@ -1,9 +1,9 @@
-/* The console's own settings, on its EEPROM after vanilla's save: a 16 kbit EEPROM's blocks from 64 (the
- * ROM's header asks for one, n64/asm/rom_header.s; vanilla's save is blocks 0-63, all of a 4 kbit one's).
+/* The console's own settings, in its save after vanilla's: the SRAM's blocks from 64 (n64/src/save.c; vanilla's save
+ * is blocks 0-63, all of a 4 kbit EEPROM's).
  * The player's own, which stay with them in any game: their character and colors (coopdx's config file on
  * PC); and the game's settings and mods it picks when it hosts (n64/src/host_settings.c). Read at boot
  * (n64_game_init), written when the pause menu's panels close (n64/src/djui_panels.c) if they changed. With
- * a 4 kbit EEPROM (a flashcart whose save type is set by hand) they last until power-off. */
+ * no SRAM (a flashcart whose save type is set by hand to another) they last until power-off. */
 #include <ultra64.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -31,10 +31,12 @@ struct ConsoleSettings {
     struct HostSettings host; /* from version 2: version 1's end here */
 };
 #define SETTINGS_V1_SIZE offsetof(struct ConsoleSettings, host)
-STATIC_ASSERT(sizeof(struct ConsoleSettings) % 8 == 0, "the settings fill whole EEPROM blocks");
+STATIC_ASSERT(sizeof(struct ConsoleSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
-extern s8 gEepromProbe; /* src/game/game_init.c */
-static struct ConsoleSettings sSaved; /* what the EEPROM has */
+extern s8 gEepromProbe; /* src/game/game_init.c: 16 kbit, the SRAM there */
+s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
+void n64_save_write(u16 block, const void *buffer, u32 bytes);
+static struct ConsoleSettings sSaved; /* what the save has */
 
 static u8 settings_sum(struct ConsoleSettings *s, u32 size) {
     u8 sum = 0;
@@ -54,14 +56,11 @@ static void settings_current(struct ConsoleSettings *s) {
 
 void n64_settings_load(void) {
     if (gEepromProbe != EEPROM_TYPE_16K) {
-        printf("settings: not kept (EEPROM type %d, not 16 kbit)\n", gEepromProbe);
+        printf("settings: not kept (no SRAM)\n");
         return;
     }
     struct ConsoleSettings s;
-    if (osEepromLongRead(&gSIEventMesgQueue, SETTINGS_BLOCK, (u8 *) &s, sizeof(s)) != 0) {
-        printf("settings: the EEPROM didn't answer\n");
-        return;
-    }
+    n64_save_read(SETTINGS_BLOCK, &s, sizeof(s));
     bool v1 = s.magic == SETTINGS_MAGIC && s.version == 1 && s.sum == settings_sum(&s, SETTINGS_V1_SIZE);
     if (!v1 && (s.magic != SETTINGS_MAGIC || s.version != SETTINGS_VERSION || s.sum != settings_sum(&s, sizeof(s)))) {
         printf("settings: none saved\n");
@@ -81,10 +80,8 @@ void n64_settings_save(void) {
     struct ConsoleSettings s;
     settings_current(&s);
     if (memcmp(&s, &sSaved, sizeof(s)) == 0) { return; }
-    block_until_rumble_pak_free(); /* the frame's controller read, if it's going on (src/game/game_init.c) */
-    if (osEepromLongWrite(&gSIEventMesgQueue, SETTINGS_BLOCK, (u8 *) &s, sizeof(s)) == 0) {
-        sSaved = s;
-        printf("settings: saved: character %u, shirt %02x%02x%02x\n", s.playerModel, s.palette.parts[SHIRT][0],
-               s.palette.parts[SHIRT][1], s.palette.parts[SHIRT][2]);
-    }
+    n64_save_write(SETTINGS_BLOCK, &s, sizeof(s));
+    sSaved = s;
+    printf("settings: saved: character %u, shirt %02x%02x%02x\n", s.playerModel, s.palette.parts[SHIRT][0],
+           s.palette.parts[SHIRT][1], s.palette.parts[SHIRT][2]);
 }

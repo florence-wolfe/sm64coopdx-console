@@ -60,7 +60,7 @@ enum Message { MSG_CHOICE, MSG_PICK, MSG_RESULT, MSG_DONE, MSG_TIME, MSG_READY, 
 #define TIME_FRAMES 15 /* how often a runner sends its time, for the others' timers */
 #define RETRIES_MAX 9
 
-/* the host's setup, on its EEPROM: its word, and when a run's time stops (enum HorseTimerStop) */
+/* the host's setup, in its save: its word, and when a run's time stops (enum HorseTimerStop) */
 static struct {
     char word[WORD_MAX];
     u8 timerStop;

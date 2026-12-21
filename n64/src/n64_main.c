@@ -221,7 +221,7 @@ void n64_game_init(void) {
     n64_autoplay_timers();
 #endif
     link_init();
-    n64_host_settings_keep(); /* the defaults, unless the EEPROM has the console's own */
+    n64_host_settings_keep(); /* the defaults, unless the save has the console's own */
     n64_settings_load();
     void n64_mods_init(void); /* n64/src/mods.c: their storage */
     n64_mods_init();

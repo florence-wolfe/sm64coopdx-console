@@ -1,5 +1,5 @@
 /* The built-in mods (n64/src/mods.h): which there are and each one's id, which are on as the host sends them, what
- * the host shares with its players, the players' messages to the host, and their storage on the EEPROM; and the
+ * the host shares with its players, the players' messages to the host, and their storage in the save; and the
  * hooks coopdx dispatches by hand
  * (src/pc/lua/smlua_hooks.c): the HUD's, and the others (nametags, collision), which no built-in mod uses
  * yet, so they call none. */
@@ -215,15 +215,15 @@ void network_receive_n64_mod(struct Packet *p) {
     }
 }
 
-/* ---- storage: a 16 kbit EEPROM's blocks after the console's settings (n64/src/settings.c's 64-69), each mod's
+/* ---- storage: the save's blocks after the console's settings (n64/src/settings.c's 64-69), each mod's
  * that has some a block of header (its magic, its place, size and the data's sum) and its data: the game's mods' from
  * block 72, each in turn; then the packs' mods', one after another as each first came, each one's place in its header
  * its name's hash, found wherever it is (a console's packs differ from one start to the next, and come as it plays),
- * and kept there while it fits (else moved past the others, its old place given up). With a 4 kbit EEPROM, none.
- * Read and written through the image of the chip (n64/src/eeprom.c), which gets a block a frame. ---- */
+ * and kept there while it fits (else moved past the others, its old place given up). With no SRAM, none. The save is
+ * the cartridge's SRAM, in the EEPROM's 8-byte blocks before it (n64/src/save.c). ---- */
 
 #define STORAGE_BLOCK 72
-#define STORAGE_END 256 /* a 16 kbit EEPROM's blocks */
+#define STORAGE_END 4096 /* the SRAM's 32 KB */
 #define STORAGE_MAGIC 0x4D53 /* "MS" */
 struct StorageHeader {
     u16 magic;
@@ -235,9 +235,9 @@ struct StorageHeader {
 STATIC_ASSERT(sizeof(struct StorageHeader) == 8, "a block");
 
 extern s8 gEepromProbe; /* src/game/game_init.c */
-s32 n64_eeprom_read(u16 block, void *buffer, u32 bytes); /* n64/src/eeprom.c */
-void n64_eeprom_write(u16 block, const void *buffer, u32 bytes);
-static u8 *sSavedStorage[MAX_MODS]; /* what the EEPROM has: header and data, whole blocks */
+s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
+void n64_save_write(u16 block, const void *buffer, u32 bytes);
+static u8 *sSavedStorage[MAX_MODS]; /* what the save has: header and data, whole blocks */
 static u16 sStorageAt[MAX_MODS];    /* their first block */
 
 static u16 storage_blocks(u16 size) {
@@ -280,12 +280,12 @@ static u8 storage_sum(const u8 *data, u16 size) {
  * of it, the rest as the mod has it. */
 static void storage_take(u16 block, const struct StorageHeader *key, const struct BuiltinMod *mod) {
     struct StorageHeader h;
-    if (n64_eeprom_read(block, &h, sizeof(h)) != 0 || h.magic != key->magic || h.mod != key->mod
+    if (n64_save_read(block, &h, sizeof(h)) != 0 || h.magic != key->magic || h.mod != key->mod
         || h.name != key->name || h.size > mod->storageSize) {
         return;
     }
     u8 *data = malloc((h.size + 7) / 8 * 8);
-    if (data != NULL && n64_eeprom_read(block + 1, data, (h.size + 7) / 8 * 8) == 0
+    if (data != NULL && n64_save_read(block + 1, data, (h.size + 7) / 8 * 8) == 0
         && h.sum == storage_sum(data, h.size)) {
         memcpy(mod->storage, data, h.size);
     }
@@ -305,7 +305,7 @@ static void storage_read(u8 i) {
     } else {
         u16 wasBlocks = 0;
         for (at = game_storage(ARRAY_COUNT(sGameMods));
-             at < STORAGE_END && n64_eeprom_read(at, &h, sizeof(h)) == 0 && h.magic == STORAGE_MAGIC;
+             at < STORAGE_END && n64_save_read(at, &h, sizeof(h)) == 0 && h.magic == STORAGE_MAGIC;
              at += storage_blocks(h.size)) {
             if (was == 0 && h.mod == key.mod && h.name == key.name) {
                 was = at;
@@ -320,16 +320,16 @@ static void storage_read(u8 i) {
     }
     if (was != 0) { storage_take(was, &key, mod); }
     if ((sSavedStorage[i] = calloc(blocks * 8, 1)) == NULL) { return; }
-    if (n64_eeprom_read(at, sSavedStorage[i], blocks * 8) != 0) {
+    if (n64_save_read(at, sSavedStorage[i], blocks * 8) != 0) {
         free(sSavedStorage[i]);
         sSavedStorage[i] = NULL;
         return;
     }
     sStorageAt[i] = at;
     if (i < sGameModCount) { return; }
-    if (was != 0 && was != at && n64_eeprom_read(was, &h, sizeof(h)) == 0) { /* its old place given up */
+    if (was != 0 && was != at && n64_save_read(was, &h, sizeof(h)) == 0) { /* its old place given up */
         h.mod = h.name = 0;
-        n64_eeprom_write(was, &h, sizeof(h));
+        n64_save_write(was, &h, sizeof(h));
     }
     n64_mod_storage_save(mod);
 }
@@ -356,7 +356,7 @@ void n64_mod_storage_save(const struct BuiltinMod *mod) {
     u16 written = 0;
     for (u16 b = 0; b < bytes / 8; b++) {
         if (memcmp(now + b * 8, sSavedStorage[i] + b * 8, 8) == 0) { continue; }
-        n64_eeprom_write(sStorageAt[i] + b, now + b * 8, 8);
+        n64_save_write(sStorageAt[i] + b, now + b * 8, 8);
         memcpy(sSavedStorage[i] + b * 8, now + b * 8, 8);
         written++;
     }

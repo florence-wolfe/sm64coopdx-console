@@ -2,7 +2,7 @@
 # A real console on a SummerCart64 hosting, and an Ares instance joining, through their apps and the room
 # server run locally (as online_test.sh: its Ares-only version). Build ROM (LINK=ares, the guest's) and the
 # console's (LINK=sc64) with the same options, upload the console's (`sc64deployer upload --save-type
-# eeprom16k`) and reset it, then run this: the console's log (--isv-log) is OUTDIR/host/ares.log (join1's
+# sram`) and reset it, then run this: the console's log (--isv-log) is OUTDIR/host/ares.log (join1's
 # when it joins), the Ares instance's the other, so n64/tools/checks.py OUTDIR checks both. Stops when every
 # log says "autoplay: checks done" (a tour's too, once back in the castle), or after SECONDS. GUESTS=2 has two Ares
 # instances join the console (join1 and join2; the ROMs built with N64_AUTOPLAY_PLAYERS=3: they start 8 seconds

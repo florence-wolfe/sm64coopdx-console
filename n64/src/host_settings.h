@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include "types.h"
 
-/* as the EEPROM keeps them (n64/src/settings.c) and the host sends them */
+/* as the save keeps them (n64/src/settings.c) and the host sends them */
 struct HostSettings {
     u32 mods;
     u8 playerInteractions;

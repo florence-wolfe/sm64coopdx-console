@@ -51,6 +51,7 @@
 #include "data/dynos.c.h"
 #include "characters.h"
 #include "behavior_table.h"
+s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 #include "goddard/gd_main.h"
@@ -683,7 +684,7 @@ static void check_star_stall(u32 collected) {
     if (++sSince > 30) { check(sLongest < 46875 * 100, "no frame stalled at the star (its longest, ms)", sLongest / 46875); }
 }
 
-/* N64_AUTOPLAY_DO=modstorage (one console, in BOB: N64_AUTOPLAY_LEVELS=9, its EEPROM blank): packs' mods' storage
+/* N64_AUTOPLAY_DO=modstorage (one console, in BOB: N64_AUTOPLAY_LEVELS=9, its save blank): packs' mods' storage
  * (n64/src/mods.c), mods coming as packs' do once the game's going: each saved in a place of its own past the game's
  * mods', found by its name when a mod of that name comes again (its pack delivered again, its next version); one that
  * has grown kept where it was with nothing after it, moved past the others with them after it (its old place given
@@ -730,8 +731,7 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
     }
     if (t == 150) { /* a block written a frame: all of them by now */
         struct { u16 magic; u8 mod, sum; u16 size, name; } chip[10]; /* a block each: headers, and A's data's first */
-        block_until_rumble_pak_free();
-        s32 status = osEepromLongRead(&gSIEventMesgQueue, first, (u8 *) chip, sizeof(chip));
+        s32 status = n64_save_read(first, chip, sizeof(chip));
         u16 sizes[] = { chip[0].size, chip[2].size, chip[5].size, chip[7].size };
         printf("autoplay: modstorage: from block %u: sizes %u %u %u %u, the first place's %u %u\n", first, sizes[0],
                sizes[1], sizes[2], sizes[3], chip[0].mod, chip[0].name);
@@ -744,16 +744,15 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
     }
 }
 
-/* The host's star is in its EEPROM, read from the chip itself (a save reaches it a block a frame, n64/src/
- * eeprom.c): the file's first copy whole, by its signature's sum as a start checks it, with the star. */
+/* The host's star is in its save, read from the SRAM itself (n64/src/save.c): the file's first copy whole, by its
+ * signature's sum as a start checks it, with the star. */
 static void check_star_in_eeprom(u8 star) {
     struct SaveFile chip;
     u16 sum = 0;
-    block_until_rumble_pak_free();
-    s32 status = osEepromLongRead(&gSIEventMesgQueue, (gCurrSaveFileNum - 1) * 14, (u8 *) &chip, sizeof(chip));
+    s32 status = n64_save_read((gCurrSaveFileNum - 1) * 14, &chip, sizeof(chip));
     for (u32 i = 0; i < sizeof(chip) - 2; i++) { sum += ((u8 *) &chip)[i]; }
     check(status == 0 && chip.signature.magic == 0x4441 && chip.signature.chksum == sum
-          && (chip.courseStars[COURSE_BOB - 1] & star), "the star is in the EEPROM, its file whole",
+          && (chip.courseStars[COURSE_BOB - 1] & star), "the star is in the save, its file whole",
           chip.courseStars[COURSE_BOB - 1]);
 }
 
@@ -762,10 +761,9 @@ static void check_star_in_eeprom(u8 star) {
 static void check_storage_in_eeprom(const struct BuiltinMod *mod) {
     u32 bytes = 8 + (mod->storageSize + 7) / 8 * 8;
     u8 *chip = malloc(bytes);
-    block_until_rumble_pak_free();
-    s32 status = osEepromLongRead(&gSIEventMesgQueue, 72, chip, bytes);
+    s32 status = n64_save_read(72, chip, bytes);
     check(status == 0 && chip[0] == 'M' && chip[1] == 'S' && memcmp(chip + 8, mod->storage, mod->storageSize) == 0,
-          "the mod's storage is in the EEPROM", status);
+          "the mod's storage is in the save", status);
     free(chip);
 }
 
@@ -1488,7 +1486,7 @@ static s32 horse_word_part(u8 part) {
  * Return to Menu, then its title and the file select's HORSE button, whose setup everyone sees; the host's
  * makes its timer stop Grab and MARIO's first letter an N, which everyone gets, and its Start puts everyone in
  * a game on HORSE's save, file A's (every cap switch pressed, 120 stars); then Return to Menu again, and
- * everyone back on the save from before (the host's, its EEPROM's: a new one, no cap switch pressed), which
+ * everyone back on the save from before (the host's own: a new one, no cap switch pressed), which
  * none of it reached. */
 static void horse_steps(OSContPad *pad, u32 t) {
     extern f32 sCursorPos[2]; /* src/menu/file_select.c */
@@ -2522,7 +2520,7 @@ static void horselate_steps(OSContPad *pad) {
  * second, the last: "Seekers Win!", and ten seconds later everyone's back in the waiting room, hiding again.
  * Every console checks the tags in the host's events (the seeker's of the first hider, then of the second) and
  * the mod's save and settings (120 stars, no nametags or bubbles; the host's own nametags kept, and its own
- * save untouched on its EEPROM). */
+ * save untouched in its SRAM). */
 static void hideseek_steps(OSContPad *pad) {
     bool djui_panel_is_active(void);
     /* a frame a press: DJUI repeats a direction held past a quarter second */
@@ -2695,10 +2693,9 @@ static void hideseek_steps(OSContPad *pad) {
             if (!seeker && (i == DONE_HELD || i == DONE_RELEASED)) { continue; } /* the seeker's own */
             check(sDone[i], sDoneWhat[i], i);
         }
-        if (host) { /* its own save on its EEPROM, as it was: file A never saved (the lobby's new file) */
+        if (host) { /* its own save, as it was: file A never saved (the lobby's new file) */
             struct SaveFile chip;
-            block_until_rumble_pak_free();
-            s32 status = osEepromLongRead(&gSIEventMesgQueue, 0, (u8 *) &chip, sizeof(chip));
+            s32 status = n64_save_read(0, &chip, sizeof(chip));
             check(status == 0 && chip.signature.magic != 0x4441, "the host's own save untouched: file A not saved",
                   chip.signature.magic);
         }
@@ -3162,7 +3159,7 @@ static void tour_courses(OSContPad *pad) {
  * n64_main.c): pairs of them, the second due 0 to 2047 counts after the first, each of which must come. One
  * due a few counts after another's interrupt had the CPU's compare register set behind its count, and every
  * timer then stood still until the count came round to it, 91 seconds later: the SummerCart64 link's thread
- * in a nap (n64/src/link_sc64.c), and the EEPROM's writes with it. The check is logged later (timers_check):
+ * in a nap (n64/src/link_sc64.c), and the EEPROM's writes (before the save was the SRAM's) with it. The check is logged later (timers_check):
  * a console's computer isn't reading yet. */
 #define TIMER_PAIRS 2048
 static u32 sTimersMissed, sTimersFirstMissed;
@@ -3207,11 +3204,11 @@ static void timers_check(void) {
 }
 
 /* Saving: the save's stars when the game starts, and after the intro, BOB's first star marked and the
- * file saved to the EEPROM, so the next start (of the same ROM, whose EEPROM the emulator keeps) has it. */
+ * file saved to the SRAM, so the next start (of the same ROM, whose SRAM the emulator keeps) has it. */
 static void test_save(void) {
     s32 file = gCurrSaveFileNum - 1;
     if (gGlobalTimer == 10) {
-        printf("autoplay: started with %d stars saved (EEPROM probe %d)\n",
+        printf("autoplay: started with %d stars saved (the save's probe %d)\n",
                save_file_get_total_star_count(file, COURSE_MIN - 1, COURSE_MAX - 1), gEepromProbe);
     }
     if (gGlobalTimer == 3200) {

@@ -10,7 +10,7 @@ enum HideSeekState { STATE_INACTIVE, STATE_PREPARING, STATE_DISPERSE, STATE_ACTI
 enum HideSeekRole { ROLE_HIDER, ROLE_SEEKER, ROLE_WING_SEEKER /* a seeker with a wing cap */, ROLE_DEAD /* out:
                     elimination */, ROLE_IDLE /* sitting out */ };
 
-/* the host's settings, each a choice's place in its list (hide_and_seek.c's panels), kept on its EEPROM */
+/* the host's settings, each a choice's place in its list (hide_and_seek.c's panels), kept in its save */
 enum HideSeekAutohost { AUTOHOST_OFF, AUTOHOST_FULL_GAME, AUTOHOST_REGIONS, AUTOHOST_SINGLE_LEVEL, AUTOHOST_RANDOM };
 enum HideSeekRoundTime { TIME_LESS, TIME_NORMAL, TIME_MORE, TIME_UNLIMITED };
 enum HideSeekExits { EXITS_NONE, EXITS_1, EXITS_2, EXITS_3, EXITS_30_S, EXITS_60_S, EXITS_120_S };

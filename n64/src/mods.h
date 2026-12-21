@@ -6,7 +6,7 @@
  * coopdx calls Lua's (build/n64gen/mod_hooks.c, from n64/tools/mod_hooks.py).
  * As a Lua mod has gGlobalSyncTable, network_send and mod_storage, a mod can have: values the host shares
  * (`shared`: each player's copy is the host's, sent when it changes and when someone joins), messages to the
- * host's copy of the mod (n64_mod_send_to_host, `on_message`), and storage on the console's EEPROM
+ * host's copy of the mod (n64_mod_send_to_host, `on_message`), and storage in the console's save
  * (`storage`, read at boot, written by n64_mod_storage_save). */
 #pragma once
 #include <stdbool.h>

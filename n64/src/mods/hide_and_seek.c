@@ -79,7 +79,7 @@
 
 enum Message { MSG_TAGGED, MSG_DIED, MSG_STALL, MSG_SIT };
 
-/* the host's settings, on its EEPROM (the Lua's mod storage), as data.lua's defaults */
+/* the host's settings, in its save (the Lua's mod storage), as data.lua's defaults */
 static struct HideSeekSettings sStorage = {
     .autohost = AUTOHOST_OFF, .splitUpTime = 30 / 5, .roundTime = TIME_NORMAL, .exits = EXITS_1,
     .afkDetection = TRUE, .tagType = TAG_HYBRID, .seekerCaps = CAPS_NONE, .courseList = TRUE,

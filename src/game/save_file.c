@@ -166,9 +166,9 @@ static s32 read_eeprom_data(void *buffer, s32 size) {
             block_until_rumble_pak_free();
             triesLeft--;
 #ifdef TARGET_N64
-            // the console's own: from its image of the chip (n64/src/eeprom.c)
-            s32 n64_eeprom_read(u16 block, void *buffer, u32 bytes);
-            status = n64_eeprom_read(offset, buffer, size);
+            // the console's own: from its SRAM, in the EEPROM's blocks (n64/src/save.c)
+            s32 n64_save_read(u16 block, void *buffer, u32 bytes);
+            status = n64_save_read(offset, buffer, size);
 #else
             status = osEepromLongRead(&gSIEventMesgQueue, offset, buffer, size);
 #endif
@@ -204,10 +204,10 @@ static s32 write_eeprom_data(void *buffer, s32 size, const uintptr_t baseofs) {
             block_until_rumble_pak_free();
             triesLeft--;
 #ifdef TARGET_N64
-            // the console's own: to its image of the chip, which gets a block of it a frame (n64/src/eeprom.c);
-            // written here, a star's save stopped the host's game for 0.4 s
-            void n64_eeprom_write(u16 block, const void *buffer, u32 bytes);
-            n64_eeprom_write(offset, buffer, size);
+            // the console's own: to its SRAM, in the EEPROM's blocks (n64/src/save.c), in microseconds (the
+            // EEPROM's 12 ms a block, written here, stopped the host's game for 0.4 s at a star)
+            void n64_save_write(u16 block, const void *buffer, u32 bytes);
+            n64_save_write(offset, buffer, size);
             status = 0;
 #else
             status = osEepromLongWrite(&gSIEventMesgQueue, offset, buffer, size);

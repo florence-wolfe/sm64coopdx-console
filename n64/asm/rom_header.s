@@ -54,7 +54,7 @@
 #ifdef VERSION_SH
     .byte  0x03                 /* Version (Shindou) */
 #elif defined(VERSION_US)
-    .byte  0x20                 /* the save type: 2, a 16 kbit EEPROM (the homebrew header's) */
+    .byte  0x30                 /* the save type: 3, a 256 kbit SRAM (the homebrew header's) */
 #else
     .byte  0x00                 /* Version */
 #endif
