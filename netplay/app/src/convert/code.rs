@@ -39,6 +39,18 @@ pub struct Code {
     pub module: u32,
 }
 
+/// A mod's scripts compiled (lua_c.rs), one block, which the console runs from the cartridge, each 4 KB page of it copied
+/// in as it's first run or read (n64/src/paging.c), wherever it puts it, at a multiple of 64 KB: linked at 0, what
+/// depends on where it is is then each address's high half, and `fixes` says where those are: for each page its first
+/// place's index among the places after these (and last their count), then each place in its page.
+pub struct Paged {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub fixes: Vec<u16>,
+    /// its struct laot_Mod (n64/lua/laotmod.h), an offset in its data
+    pub module: u32,
+}
+
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
 const SHT_NOBITS: u32 = 8;
@@ -78,8 +90,85 @@ fn c_string(b: &[u8], at: usize) -> String {
     String::from_utf8_lossy(&s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())]).into_owned()
 }
 
-/// A MIPS relocatable object (big-endian ELF32) made a block of code, named `name`.
+/// A MIPS relocatable object (one of the built-in mods) made a block of code, named `name`.
 pub fn convert(name: &str, elf: &[u8]) -> Result<Code, String> {
+    let (code, names, _) = object(name, elf)?;
+    let module = names.iter().filter(|(n, _, object)| *object && n.starts_with("gMod")).collect::<Vec<_>>();
+    let [(_, module, _)] = module[..] else {
+        return Err(format!("{name}: {} gMod structs (struct BuiltinMod), not one", module.len()));
+    };
+    Ok(Code { module: *module, ..code })
+}
+
+/// A mod's scripts compiled, its objects made one block, named `name`: all they name must be in one of them (the
+/// runtime's functions they call by address, n64/lua/laot.h), and none of it written.
+#[allow(dead_code)] // (Flood's to come)
+pub fn paged(name: &str, objects: &[(String, Vec<u8>)]) -> Result<Paged, String> {
+    let (mut data, mut parts, mut globals) = (vec![], vec![], HashMap::new());
+    for (file, elf) in objects {
+        let (code, names, writes) = object(file, elf)?;
+        if writes {
+            return Err(format!("{file}: it has data to write, which the cartridge can't have"));
+        }
+        let at = data.len() as u32;
+        data.extend(code.data);
+        parts.push((file, at, code.relocs));
+        for (n, value, _) in names {
+            if globals.insert(n.clone(), at + value).is_some() {
+                return Err(format!("{file}: another {n}"));
+            }
+        }
+    }
+    let mut places = vec![];
+    for (file, at, relocs) in parts {
+        for r in relocs {
+            let to = match &r.symbol {
+                None => at,
+                Some(symbol) => *globals.get(symbol).ok_or_else(|| format!("{file}: it uses {symbol}, which isn't its mod's"))?,
+            };
+            let place = at + r.offset;
+            put(&mut data, place as usize, r.kind, to.wrapping_add(r.addend as u32));
+            match r.kind {
+                Kind::Word => places.push(place),
+                Kind::High => places.push(place + 2),
+                Kind::Low => {}
+                Kind::Jump => return Err(format!("{file}: a jump within 256 MB at {place:#x}: compiled without -mlong-calls")),
+            }
+        }
+    }
+    places.sort_unstable();
+    let pages = data.len().div_ceil(PAGE) as u32;
+    let mut fixes = vec![];
+    for page in 0..=pages {
+        let before = places.partition_point(|&p| p < page * PAGE as u32);
+        fixes.push(u16::try_from(before).map_err(|_| format!("{name}: more than 65535 addresses to fix"))?);
+    }
+    fixes.extend(places.iter().map(|p| (p % PAGE as u32) as u16));
+    let module = *globals.get("laot_mod").ok_or_else(|| format!("{name}: no laot_mod"))?;
+    Ok(Paged { name: name.to_string(), data, fixes, module })
+}
+
+/// The console's pages (n64/src/paging.c).
+const PAGE: usize = 0x1000;
+
+/// `value` put where a relocation has it.
+fn put(data: &mut [u8], at: usize, kind: Kind, value: u32) {
+    let word = u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+    let word = match kind {
+        Kind::Word => value,
+        Kind::Jump => (word & 0xFC00_0000) | ((value >> 2) & 0x03FF_FFFF),
+        Kind::High => (word & 0xFFFF_0000) | ((value.wrapping_add(0x8000) >> 16) & 0xFFFF),
+        Kind::Low => (word & 0xFFFF_0000) | (value & 0xFFFF),
+    };
+    data[at..at + 4].copy_from_slice(&word.to_be_bytes());
+}
+
+/// A name an object gives the others, its place in its data, and whether it's a variable.
+type Name = (String, u32, bool);
+
+/// A MIPS relocatable object (big-endian ELF32) made a block of code, named `name` (but its `module`); the names it
+/// gives; and whether it has data that's written.
+fn object(name: &str, elf: &[u8]) -> Result<(Code, Vec<Name>, bool), String> {
     let err = |why: String| format!("{name}: {why}");
     if elf.get(..6) != Some(&[0x7F, b'E', b'L', b'F', 1, 2]) || be16(elf, 16).map_err(err)? != 1 || be16(elf, 18).map_err(err)? != 8 {
         return Err(err("not a big-endian 32-bit MIPS relocatable object".into()));
@@ -167,12 +256,9 @@ pub fn convert(name: &str, elf: &[u8]) -> Result<Code, String> {
             relocs.push(Reloc { offset: place as u32, kind, symbol: to, addend: addend.wrapping_add(start as i32) });
         }
     }
-    let module = symbols.iter().filter(|s| s.global && s.object && s.section != 0 && s.name.starts_with("gMod")).collect::<Vec<_>>();
-    let [module] = module[..] else {
-        return Err(err(format!("{} gMod structs (struct BuiltinMod), not one", module.len())));
-    };
-    let module = base[&module.section] + module.value;
-    Ok(Code { name: name.to_string(), data, bss: bss as u32, relocs, module })
+    let names = symbols.into_iter().filter(|s| s.global).filter_map(|s| Some((s.name, base.get(&s.section)? + s.value, s.object))).collect();
+    let writes = sections.iter().any(|s| placed(s) && s.flags & SHF_WRITE != 0);
+    Ok((Code { name: name.to_string(), data, bss: bss as u32, relocs, module: 0 }, names, writes))
 }
 
 /// Its block linked at `at`, as the console links it (n64/src/characters.c's add_mod), the game's names at `address`.
@@ -181,15 +267,7 @@ pub fn link(code: &Code, at: u32, address: impl Fn(&str) -> u32) -> Vec<u8> {
     let mut out = code.data.clone();
     for r in &code.relocs {
         let value = r.symbol.as_deref().map_or(at, &address).wrapping_add(r.addend as u32);
-        let p = r.offset as usize;
-        let word = u32::from_be_bytes(out[p..p + 4].try_into().unwrap());
-        let word = match r.kind {
-            Kind::Word => value,
-            Kind::Jump => (word & 0xFC00_0000) | ((value >> 2) & 0x03FF_FFFF),
-            Kind::High => (word & 0xFFFF_0000) | ((value.wrapping_add(0x8000) >> 16) & 0xFFFF),
-            Kind::Low => (word & 0xFFFF_0000) | (value & 0xFFFF),
-        };
-        out[p..p + 4].copy_from_slice(&word.to_be_bytes());
+        put(&mut out, r.offset as usize, r.kind, value);
     }
     out
 }

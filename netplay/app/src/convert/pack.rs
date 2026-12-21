@@ -130,7 +130,7 @@ pub fn abi() -> u32 {
     crate::packs::crc32(&[text.as_bytes()])
 }
 
-pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[super::code::Code]) -> Result<Vec<u8>, String> {
+pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[super::code::Code], paged: &[super::code::Paged]) -> Result<Vec<u8>, String> {
     let exports = tool_list("EXPORTS");
     let mut blob = vec![];
     let mut rows: Vec<Vec<u8>> = vec![];
@@ -291,7 +291,30 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
         row.extend(m.bss.to_be_bytes());
         row.extend((m.relocs.len() as u32).to_be_bytes());
         row.extend(m.module.to_be_bytes());
-        row.extend([0; 4]);
+        row.extend([0; 4]); // read into the heap
+        debug_assert_eq!(row.len(), MOD_ROW);
+        mod_rows.push(row);
+    }
+    // each compiled Lua mod's block, its code then where its pages have addresses (code.rs's Paged), and its row
+    for m in paged {
+        let name = m.name.as_bytes();
+        if name.len() > 31 {
+            return Err(format!("{}: a name longer than a row's 31 bytes", m.name));
+        }
+        let offset = blob.len();
+        blob.extend(&m.data);
+        for f in &m.fixes {
+            blob.extend(f.to_be_bytes());
+        }
+        blob.resize(blob.len().next_multiple_of(16), 0);
+        let mut row = vec![0; 32];
+        row[..name.len()].copy_from_slice(name);
+        row.extend((offset as u32).to_be_bytes()); // its place, past the head (below)
+        row.extend((m.data.len() as u32).to_be_bytes());
+        row.extend([0; 4]); // no zeroed bytes
+        row.extend((m.fixes.len() as u32).to_be_bytes());
+        row.extend(m.module.to_be_bytes());
+        row.extend(1u32.to_be_bytes()); // paged
         debug_assert_eq!(row.len(), MOD_ROW);
         mod_rows.push(row);
     }

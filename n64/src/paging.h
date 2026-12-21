@@ -10,5 +10,11 @@
  * entries (at most 32, the TLB's), each two pages' frames of 4 KB of the heap's. */
 void n64_paging_init(u32 rom, u32 size, u32 entries);
 
+/* `size` bytes of a mod's code from `rom` paged too, after what is already, at a multiple of 64 KB, its address given
+ * (0: no room). Linked at 0, its addresses' high halves are made right as each page is copied in: `fixes` (the heap's,
+ * kept) says where they are, for each page its first place's index among the places after these, and last their count,
+ * then each place in its page (the app's netplay/app/src/convert/code.rs makes them). */
+u32 n64_paging_add(u32 rom, u32 size, const u16 *fixes);
+
 /* What paging has cost: its copies, and their CPU cycles (osGetCount's, half the CPU's), in all and the most. */
 extern u32 gN64PagingFaults, gN64PagingCycles, gN64PagingMostCycles;

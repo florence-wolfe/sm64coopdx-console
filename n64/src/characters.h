@@ -89,21 +89,26 @@ struct N64LevelAsset {
 };
 /* A mod's row in its pack (the app's netplay/app/src/convert/code.rs makes it): its code (a built-in mod's, n64/src/
  * mods.h), which the game reads into the heap and links there as it reads the pack. Its block is its code and data,
- * linked at 0, then its relocations (struct N64CodeReloc); after its data, its zeroed bytes. */
+ * linked at 0, then its relocations (struct N64CodeReloc); after its data, its zeroed bytes. Or (paged) a mod's Lua,
+ * compiled (n64/lua), which stays in the cartridge, copied in by the page as it's run (n64/src/paging.c): its block is
+ * its code and data, linked at 0, then its pages' addresses to make right (n64_paging_add's fixes). */
 struct N64ModAsset {
     char name[32];    /* its file's */
     u32 rom;          /* its block's place in the ROM (in a pack: in the pack) */
     u32 size;         /* its code's and data's bytes, a multiple of 16 */
     u32 bss;          /* its zeroed bytes */
-    u32 relocs;
-    u32 mod;          /* its struct BuiltinMod, an offset in its data */
-    u32 unused;
+    u32 relocs;       /* (paged: its fixes, halfwords) */
+    u32 mod;          /* its struct BuiltinMod (paged: its struct laot_Mod, n64/lua/laotmod.h), an offset in its data */
+    u32 paged;        /* 0 or 1 (0 in a pack made before mods were) */
 };
 /* A place in a block of code made what it points to where the block is: an instruction's field of the address, or a
  * word. Its kind is MIPS's relocation's (N64_RELOC_*); what it points to, the block's start or one of its pack's
  * names (the game's), plus the addend. */
 enum { N64_RELOC_32, N64_RELOC_26, N64_RELOC_HI16, N64_RELOC_LO16 };
 #define N64_RELOC_SELF 0xFFFFFFFF
+/* The packs' compiled Lua mods, in the order found (NULL: no more), each in the paged window. */
+struct laot_Mod;
+const struct laot_Mod *n64_lua_mod(u32 i);
 struct N64CodeReloc {
     u32 place;        /* the offset in the block, its kind in the top two bits */
     u32 symbol;       /* N64_RELOC_SELF, or which of its pack's names */

@@ -37,7 +37,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; modstorage: packs' mods' storage in the save, mods coming as they do from packs, one console, in BOB (9), its save blank; paging: code paged in from the cartridge through the TLB as it's run, one console, in BOB (9); lua: Lua programs made C by the app (its test programs_for_the_console, LUA_TEST_OUT=build/lua_test), run by the console's Lua, one console, in BOB (9); lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; modstorage: packs' mods' storage in the save, mods coming as they do from packs, one console, in BOB (9), its save blank; paging: code paged in from the cartridge through the TLB as it's run, one console, in BOB (9); lua: Lua programs compiled by the app, a pack's (its test programs_for_the_console, LUA_TEST_OUT=build/lua_test; the pack put after the ROM by n64/tools/characters.py append), run by the console's Lua, one console, in BOB (9); lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
@@ -206,13 +206,12 @@ MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
 $(MAIN_O_FILES): GAME_CFLAGS += -ffunction-sections -fdata-sections
 # Lua's (n64/lua): its square roots the FPU's alone, with no C library's errno for a negative one's.
 $(filter $(BUILD_DIR)/$(N64)/lua/%,$(MAIN_O_FILES)): GAME_CFLAGS += -fno-math-errno
-# The Lua test's programs (N64_AUTOPLAY_DO=lua), their code paged (n64/sm64.ld), as a pack's mod's is.
+# What the Lua test's programs print (N64_AUTOPLAY_DO=lua); they're a pack's, put after the ROM (characters.py append).
 ifeq ($(N64_AUTOPLAY)$(N64_AUTOPLAY_DO),1lua)
-  LUA_TEST_O_FILES := $(patsubst build/lua_test/%.c,$(BUILD_DIR)/lua_test/%.o,$(wildcard build/lua_test/*.c))
-  ifeq ($(LUA_TEST_O_FILES),)
+  ifeq ($(wildcard build/lua_test/lua_test.c),)
     $(error N64_AUTOPLAY_DO=lua needs its programs: LUA_TEST_OUT=build/lua_test, the app's test programs_for_the_console)
   endif
-  MAIN_O_FILES += $(LUA_TEST_O_FILES)
+  MAIN_O_FILES += $(BUILD_DIR)/lua_test/lua_test.o
 endif
 # A built-in mod made a pack's instead (N64_PACK_MODS, above) is left out of the game.
 MAIN_O_FILES  := $(filter-out $(N64_PACK_MODS:%=$(BUILD_DIR)/$(N64)/src/mods/%.o),$(MAIN_O_FILES))
@@ -625,10 +624,8 @@ $(BUILD_DIR)/%.o: %.c
 $(BUILD_DIR)/%.o: $(BUILD_DIR)/%.c
 	$(compile_game)
 
-# (as the app compiles a mod's Lua: small, and calling the game's long)
-$(LUA_TEST_O_FILES): $(BUILD_DIR)/lua_test/%.o: build/lua_test/%.c $(CFLAGS_STAMP)
-	$(call print,Compiling:,$<,$@)
-	$(V)$(CC) -c $(TARGET_CFLAGS) $(ARCH_CFLAGS) -Os -G 0 -mlong-calls -std=gnu11 -DLAOT_PACK $(GAME_INC) -I$(N64)/src -MMD -MP -MT $@ -MF $(@:.o=.d) -o $@ $<
+$(BUILD_DIR)/lua_test/%.o: build/lua_test/%.c $(CFLAGS_STAMP)
+	$(compile_game)
 
 $(GU_C_FILES:%.c=$(BUILD_DIR)/%.o): $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

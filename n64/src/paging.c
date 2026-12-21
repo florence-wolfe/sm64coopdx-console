@@ -7,6 +7,8 @@
  * interrupt is cleared but for a DMA of the manager's that came first, left for it. The caches are written back and
  * invalidated whole first: they're indexed by the address a line was read at, so a frame's lines of the code it had
  * (read at its mapped address) aren't where its own address would find them.
+ * What's paged is in areas: the game's own, then each compiled Lua mod's (n64/src/characters.c), whose pages' addresses
+ * are made right in their frames, written past the data cache, as what reads them reads them at another address.
  * Code paged calls the game's with long calls (-mlong-calls): the game's 256 MB of addresses isn't its. */
 #include <ultra64.h>
 #include <stdbool.h>
@@ -28,7 +30,11 @@ extern u8 n64_paging_vector[], n64_paging_vector_end[], n64_paging_exception_vec
 /* Each entry's: its two pages' frames (a pair of RAM, entry i's), the pair it maps (0: none) and its EntryLos */
 static u8 *sFrames[MAX_ENTRIES];
 static u32 sPairs[MAX_ENTRIES], sLos[MAX_ENTRIES][2];
-static u32 sEntries, sNext, sRom, sSize;
+static u32 sEntries, sNext;
+/* What's paged: its offset in the window and size, its place in the cartridge, its addresses to make right (NULL: none) */
+#define MAX_AREAS 8
+static struct { u32 at, size, rom; const u16 *fixes; } sAreas[MAX_AREAS];
+static u32 sAreaCount;
 u32 gN64PagingFaults, gN64PagingCycles, gN64PagingMostCycles;
 
 /* TLB entry `index`: `hi` (its pair's virtual address and ASID 0) to `lo0` and `lo1` (4 KB pages: PageMask 0) */
@@ -45,8 +51,11 @@ static u32 entry_lo(u32 physical) {
 }
 
 void n64_paging_init(u32 rom, u32 size, u32 entries) {
-    sRom = rom;
-    sSize = MIN(size, N64_PAGED_SIZE);
+    sAreas[0].at = 0;
+    sAreas[0].size = MIN(size, N64_PAGED_SIZE);
+    sAreas[0].rom = rom;
+    sAreas[0].fixes = NULL;
+    sAreaCount = 1;
     sEntries = MIN(entries, MAX_ENTRIES);
     u8 *pool = malloc((sEntries + 1) * PAIR);
     for (u32 i = 0; i < sEntries; i++) { sFrames[i] = (u8 *) (((u32) pool + PAIR - 1) & ~(PAIR - 1)) + i * PAIR; }
@@ -64,12 +73,26 @@ void n64_paging_init(u32 rom, u32 size, u32 entries) {
     osInvalICache((void *) UT_VEC, E_VEC + vector - UT_VEC);
 }
 
+u32 n64_paging_add(u32 rom, u32 size, const u16 *fixes) {
+    if (sAreaCount == 0 || sAreaCount == MAX_AREAS) { return 0; }
+    u32 at = (sAreas[sAreaCount - 1].at + sAreas[sAreaCount - 1].size + 0xFFFF) & ~0xFFFF;
+    if (at >= N64_PAGED_SIZE || size > N64_PAGED_SIZE - at) { return 0; }
+    sAreas[sAreaCount].at = at;
+    sAreas[sAreaCount].size = size;
+    sAreas[sAreaCount].rom = rom;
+    sAreas[sAreaCount].fixes = fixes;
+    sAreaCount++; /* (nothing's run or read there before this gives where) */
+    return N64_PAGED_BASE + at;
+}
+
 /* n64/asm/paging.s's: the page with `address` copied in and mapped, into its pair's entry (one taken if it has none:
  * a miss); FALSE if it's past the code paged */
 s32 n64_paging_refill(u32 address) {
     u32 start = osGetCount(), offset = (address - N64_PAGED_BASE) & ~(PAGE - 1), pair = offset & ~(PAIR - 1);
-    if (sEntries == 0 || offset >= sSize) { return FALSE; }
-    u32 index = 0;
+    u32 area = 0;
+    while (area < sAreaCount && offset - sAreas[area].at >= sAreas[area].size) { area++; } /* (before it: past it too) */
+    if (sEntries == 0 || area == sAreaCount) { return FALSE; }
+    u32 in = offset - sAreas[area].at, index = 0;
     while (index < sEntries && sPairs[index] != N64_PAGED_BASE + pair) { index++; }
     if (index == sEntries) { /* a miss: the entry filled longest ago, both its pages gone */
         index = sNext;
@@ -78,15 +101,22 @@ s32 n64_paging_refill(u32 address) {
         sLos[index][0] = sLos[index][1] = LO_NONE;
     }
     u32 half = (offset - pair) / PAGE, frame = K0_TO_PHYS(sFrames[index]) + half * PAGE;
-    u32 length = MIN(PAGE, sSize - offset);
+    u32 length = MIN(PAGE, sAreas[area].size - in);
     osWritebackDCacheAll();
     while (IO_READ(PI_STATUS_REG) & (PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY)) {}
     bool theirs = IO_READ(MI_INTR_REG) & MI_INTR_PI;
     IO_WRITE(PI_DRAM_ADDR_REG, frame);
-    IO_WRITE(PI_CART_ADDR_REG, 0x10000000 + sRom + offset);
+    IO_WRITE(PI_CART_ADDR_REG, 0x10000000 + sAreas[area].rom + in);
     IO_WRITE(PI_WR_LEN_REG, ((length + 1) & ~1) - 1);
     while (IO_READ(PI_STATUS_REG) & PI_STATUS_DMA_BUSY) {}
     if (!theirs) { IO_WRITE(PI_STATUS_REG, PI_STATUS_CLR_INTR); }
+    const u16 *fixes = sAreas[area].fixes;
+    if (fixes != NULL) {
+        const u16 *places = fixes + (sAreas[area].size + PAGE - 1) / PAGE + 1;
+        for (u32 i = fixes[in / PAGE]; i < fixes[in / PAGE + 1]; i++) {
+            *(vu16 *) (PHYS_TO_K1(frame) + places[i]) += (N64_PAGED_BASE + sAreas[area].at) >> 16;
+        }
+    }
     osInvalICache((void *) K0BASE, ICACHE_SIZE);
     sLos[index][half] = entry_lo(frame);
     tlb_write(index, N64_PAGED_BASE + pair, sLos[index][0], sLos[index][1]);

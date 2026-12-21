@@ -745,12 +745,14 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
     }
 }
 
-/* N64_AUTOPLAY_DO=lua (one console, in BOB): Lua programs made C by the app (netplay/app/src/convert/lua_c.rs's test
- * programs_for_the_console, build/lua_test), a few frames apart, each in a state of its own (n64/src/lua_host.c), its
- * code paged in from the cartridge: each prints what it does compiled for the computer, where that's what Lua itself
+/* N64_AUTOPLAY_DO=lua (one console, in BOB): Lua programs compiled by the app, a pack's mod's scripts (netplay/app/src/
+ * convert/lua_c.rs's test programs_for_the_console, build/lua_test), a few frames apart, each in a state of its own
+ * (n64/src/lua_host.c), its code paged in from the cartridge: each prints what it does compiled for the computer, where that's what Lua itself
  * prints (the first line that isn't in the log), and gives the heap back. */
 #ifdef N64_AUTOPLAY_DO_lua
 #include "lauxlib.h"
+#include "laotmod.h"
+#include "characters.h"
 #include "lua_host.h"
 #include "lua_test.h"
 static char sPrinted[0x2000];
@@ -779,7 +781,9 @@ static void lua_steps(OSContPad *pad, u32 t) {
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     s32 n = t / 5;
-    if (t % 5 != 0 || n > gN64LuaTestCount) { return; }
+    const struct laot_Mod *mod = n64_lua_mod(0);
+    if (t == 0) { check(mod != NULL && mod->count == gN64LuaTestCount, "the pack's programs", mod ? mod->count : 0); }
+    if (t % 5 != 0 || n > gN64LuaTestCount || mod == NULL) { return; }
     if (n == gN64LuaTestCount) {
         printf("autoplay: checks done\n");
         return;
@@ -789,7 +793,7 @@ static void lua_steps(OSContPad *pad, u32 t) {
     lua_State *L = n64_lua_open();
     lua_pushcfunction(L, lua_print);
     lua_setglobal(L, "print");
-    if (gN64LuaTests[n].load(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+    if (mod->scripts[n].load(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         lua_printed("error: ", 7);
         lua_printed(luaL_tolstring(L, -1, NULL), strlen(lua_tostring(L, -1)));
         lua_printed("\n", 1);
@@ -798,7 +802,7 @@ static void lua_steps(OSContPad *pad, u32 t) {
     n64_lua_close(L);
     printf("autoplay: lua: program %d: %u us, %u page copies, %u bytes of the heap at its end\n", n,
            (osGetCount() - start) / 46875 * 1000, gN64PagingFaults - faults, most);
-    const char *got = sPrinted, *wanted = gN64LuaTests[n].prints;
+    const char *got = sPrinted, *wanted = gN64LuaTests[n];
     char what[48];
     snprintf(what, sizeof(what), "program %d prints what it should", (int) n);
     check(strcmp(got, wanted) == 0, what, sPrintedLength);

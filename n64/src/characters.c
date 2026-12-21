@@ -36,6 +36,8 @@
 #include "n64/regions.h"
 #include "n64/src/characters.h"
 #include "n64/src/mods.h"
+#include "n64/src/paging.h"
+#include "laotmod.h"
 #include "engine/graph_node.h"
 #include "engine/geo_layout.h"
 #include "game/characters.h"
@@ -104,6 +106,9 @@ static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
 static struct { u32 checksum, row; } sModsAdded[MAX_MODS];
 static u32 sModsAddedCount;
 static u32 sModsHeap; /* the heap their code takes */
+#define MAX_LUA_MODS 4
+static const struct laot_Mod *sLuaMods[MAX_LUA_MODS];
+static u32 sLuaModCount;
 static u8 sLevelCount;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
@@ -203,6 +208,36 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 fi
     return true;
 }
 
+/* A pack's compiled Lua mod: paged, where its pages have addresses read into the heap. Not a delivered pack's yet: what's
+ * in the cartridge's memory there changes with the packs delivered, and its code stays there. */
+static bool add_lua_mod(const struct N64ModAsset *row, u32 rom) {
+    if (rom >= N64_PACKS_DELIVERED) {
+        printf("mods: %s is Lua, which only the ROM's packs can have\n", row->name);
+        return false;
+    }
+    u32 size = ALIGN16(row->relocs * sizeof(u16));
+    u16 *fixes = sLuaModCount < MAX_LUA_MODS ? malloc(size) : NULL;
+    if (fixes == NULL) {
+        printf("mods: no room for %s's Lua\n", row->name);
+        return false;
+    }
+    rom_read((u8 *) fixes, rom + row->rom + row->size, size);
+    u32 at = n64_paging_add(rom + row->rom, row->size, fixes);
+    if (at == 0) {
+        printf("mods: no room to page %s's Lua (%u bytes)\n", row->name, row->size);
+        free(fixes);
+        return false;
+    }
+    const struct laot_Mod *mod = sLuaMods[sLuaModCount++] = (const struct laot_Mod *) (at + row->mod);
+    printf("mods: %s (%s) paged at %08x: %u scripts, %u bytes, %u of the heap\n", mod->name, row->name, at, mod->count,
+           row->size, size);
+    return true;
+}
+
+const struct laot_Mod *n64_lua_mod(u32 i) {
+    return i < sLuaModCount ? sLuaMods[i] : NULL;
+}
+
 u32 n64_mods_heap(void) {
     return sModsHeap;
 }
@@ -293,7 +328,8 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
         for (u32 k = 0; k < sModsAddedCount; k++) {
             added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
         }
-        if (!added && sModsAddedCount < MAX_MODS && add_mod(&mods[i], rom, h->checksum, firstImport, names)) {
+        if (!added && sModsAddedCount < MAX_MODS
+            && (mods[i].paged ? add_lua_mod(&mods[i], rom) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
             sModsAdded[sModsAddedCount].checksum = h->checksum;
             sModsAdded[sModsAddedCount++].row = i;
         }

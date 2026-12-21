@@ -86,6 +86,20 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
     out
 }
 
+/// The C of a mod's list of its scripts (n64/lua/laotmod.h), each its file and its C's entry.
+pub fn list(name: &str, description: &str, scripts: &[(String, String)]) -> String {
+    let mut out = String::from("/* made by the app of a mod's scripts (netplay/app/src/convert/lua_c.rs) */\n#include \"laotmod.h\"\n\n");
+    for (_, entry) in scripts {
+        writeln!(out, "int {entry} (struct lua_State *L);").unwrap();
+    }
+    let string = |s: &str| c_string(s.as_bytes());
+    write!(out, "\nconst struct laot_Mod laot_mod = {{\n  {}, {}, {}, {{\n", string(name), string(description), scripts.len()).unwrap();
+    for (file, entry) in scripts {
+        writeln!(out, "    {{ {}, {entry} }},", string(file)).unwrap();
+    }
+    out + "  }\n};\n"
+}
+
 /// A C string literal of `s`.
 fn c_string(s: &[u8]) -> String {
     let mut out = String::from("\"");
@@ -676,6 +690,21 @@ end"#,
         programs.iter().enumerate().map(c).collect()
     }
 
+    /// The C file `source` compiled for the console by `gcc` (the app's, mips-elf-gcc): its object, by it.
+    fn object_of(gcc: &str, source: &Path) -> Vec<u8> {
+        let object = source.with_extension("o");
+        let built = Command::new(gcc)
+            .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK", "-I"])
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua"))
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}: {}", source.display(), String::from_utf8_lossy(&built.stderr));
+        std::fs::read(&object).unwrap()
+    }
+
     /// What `programs` compiled here print, each run by the console's Lua (n64/lua) built for this machine.
     fn compiled(programs: &[String]) -> Vec<String> {
         let dir = std::env::temp_dir().join(format!("lua_c-{}", std::process::id()));
@@ -746,33 +775,38 @@ end"#,
         s
     }
 
-    /// The console's own test of its Lua (N64_AUTOPLAY_DO=lua, n64/src/autoplay.c), into LUA_TEST_OUT: the programs made
-    /// C for it, one that never stops calling itself too (stock Lua's calls go deeper), and lua_test.c, which has
-    /// them and what each prints compiled here.
+    /// The console's own test of its Lua (N64_AUTOPLAY_DO=lua, n64/src/autoplay.c), into LUA_TEST_OUT: a pack of a mod
+    /// whose scripts are the programs, compiled for it (MIPS_GCC the app's GCC, mips-elf-gcc), one that never stops
+    /// calling itself too (stock Lua's calls go deeper), lua_test.pack; and lua_test.c, what each prints compiled here.
     #[test]
     #[ignore]
     fn programs_for_the_console() {
         let dir = std::path::PathBuf::from(std::env::var("LUA_TEST_OUT").expect("LUA_TEST_OUT: where to"));
+        let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
         std::fs::create_dir_all(&dir).unwrap();
         // (its FPU's smallest number for their denormal, which is zero to it: n64/src/fpu.c)
         let mut programs: Vec<String> = programs().iter().map(|s| s.replace("2^-1074", "2^-1022")).collect();
         programs.push("local function f() return 1 + f() end\nprint(pcall(f))\nprint(pcall(f))".into());
-        c_files(&programs, &dir, CONSOLE);
-        let out = compiled(&programs);
-        let mut c = String::from("/* made by the app's test programs_for_the_console (netplay/app/src/convert/lua_c.rs) */\n#include \"lua_test.h\"\n");
-        for i in 0..programs.len() {
-            c += &format!("int aot_{i}(struct lua_State *L);\n");
+        let mut files = c_files(&programs, &dir, CONSOLE);
+        let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
+        files.push(dir.join("list.c"));
+        std::fs::write(files.last().unwrap(), list("Lua test", "", &scripts)).unwrap();
+        let objects: Vec<_> = files.iter().map(|f| (f.display().to_string(), object_of(&gcc, f))).collect();
+        let block = super::super::code::paged("lua_test", &objects).unwrap();
+        println!("{} bytes, {} addresses", block.data.len(), block.fixes.len() - block.data.len().div_ceil(0x1000) - 1);
+        let pack = super::super::pack::pack(&[], &[], &[], &[block]).unwrap();
+        crate::check::pack(&pack).unwrap();
+        std::fs::write(dir.join("lua_test.pack"), pack).unwrap();
+        let mut c = String::from("/* made by the app's test programs_for_the_console (netplay/app/src/convert/lua_c.rs) */\n#include \"n64/src/lua_test.h\"\n\nconst char *const gN64LuaTests[] = {\n");
+        for out in compiled(&programs) {
+            writeln!(c, "    {},", c_string(out.as_bytes())).unwrap();
         }
-        c += "const struct LuaTest gN64LuaTests[] = {\n";
-        for (i, out) in out.iter().enumerate() {
-            c += &format!("    {{ aot_{i}, {} }},\n", c_string(out.as_bytes()));
-        }
-        c += &format!("}};\nconst int gN64LuaTestCount = {};\n", programs.len());
+        write!(c, "}};\nconst int gN64LuaTestCount = {};\n", programs.len()).unwrap();
         std::fs::write(dir.join("lua_test.c"), c).unwrap();
     }
 
     /// Flood's scripts (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): each one's
-    /// C compiled, and how big its code and data are, all and the biggest.
+    /// C compiled, and how big its code and data are, all and the biggest; and all linked, one block.
     #[test]
     #[ignore]
     fn floods_scripts_compiled() {
@@ -780,7 +814,6 @@ end"#,
         let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
         let dir = std::env::temp_dir().join(format!("lua_c-flood-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua");
         fn walk(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
             for e in std::fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
@@ -813,21 +846,13 @@ end"#,
                 b
             };
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let c = script(&luac::read(&b).unwrap(), &format!("={name}"), "script", CONSOLE);
-            let (source, object) = (dir.join(format!("{i}.c")), dir.join(format!("{i}.o")));
+            let c = script(&luac::read(&b).unwrap(), &format!("={name}"), &format!("script_{i}"), CONSOLE);
+            let source = dir.join(format!("{i}.c"));
             std::fs::write(&source, &c).unwrap();
-            let built = Command::new(&gcc)
-                .args(["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK", "-I"])
-                .arg(&runtime)
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap();
-            assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
-            let (code, data) = sizes(&std::fs::read(&object).unwrap());
+            let object = object_of(&gcc, &source);
+            let (code, data) = sizes(&object);
             println!("{name}: {code} bytes of code, {data} of data ({} of C)", c.len());
-            (code, data, c.len(), name)
+            (code, data, c.len(), name, (format!("script_{i}"), object))
         };
         // four at a time
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -843,12 +868,21 @@ end"#,
             workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
         });
         let (mut code, mut data, mut c_bytes, mut biggest) = (0, 0, 0, (0, String::new()));
-        for (c_, d, c, name) in done {
+        let mut objects = vec![];
+        for (c_, d, c, name, object) in done {
             (code, data, c_bytes) = (code + c_, data + d, c_bytes + c);
+            objects.push(object);
             if c_ > biggest.0 {
                 biggest = (c_, name);
             }
         }
+        // all of them one block, as its pack has them
+        let source = dir.join("list.c");
+        let scripts: Vec<_> = objects.iter().map(|(entry, _)| (entry.clone(), entry.clone())).collect();
+        std::fs::write(&source, list("Flood Expanded", "", &scripts)).unwrap();
+        objects.push(("list".into(), object_of(&gcc, &source)));
+        let block = super::super::code::paged("flood", &objects).unwrap();
+        println!("its block: {} bytes, {} of addresses", block.data.len(), block.fixes.len() * 2);
         // (LUA_KEEP: the objects kept there, to measure)
         match std::env::var("LUA_KEEP") {
             Ok(keep) => std::fs::rename(&dir, keep).unwrap(),

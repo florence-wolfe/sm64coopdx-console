@@ -306,7 +306,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   nothing lasts past power-off.
 - **Code and data paged from the cartridge** (`n64/src/paging.c`, `n64/asm/paging.s`; as GoldenEye's were, from
   boot: Mario's animations, 569 KB, and the title screen's Mario head's code and the data it only reads, 290 KB, which
-  the heap has now; mods' compiled code to come): linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged`
+  the heap has now; and mods' compiled Lua, below): linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged`
   segment), which the CPU's TLB maps, read-only, through 16 entries (`n64/src/n64_main.c`, 128 KB of the heap's),
   each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run or read (a TLB
   miss there, or its entry's other page not yet valid: libultra's refill vector and general one's first ours, anything
@@ -345,7 +345,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the runtime through a table of jumps at an address that never moves (`laottable.h`, 0x80000500; `laot.h`'s
   `LAOT_FUNCTIONS`, only ever added to), and finds its script's strings through its prototype (`Proto.k`, which has no
   constants), in Lua's memory. So a pack's block is only read, all its relocations its own, which the app can work out
-  as it lays the pack out: a page is run as it's copied in, nothing in it to fix.
+  as it makes the pack.
+  A mod's scripts are one block of a pack's (`convert/code.rs`'s `paged`, a mod's row with `paged` set;
+  `n64/lua/laotmod.h`'s list of them in it), which stays in the cartridge: the game gives it an area of the paged window
+  after its own, at a multiple of 64 KB (`n64_paging_add`), and as each page comes in adds the area's place to its
+  addresses' high halves (the low ones are the same wherever it is), four a page on average in Flood's, their places
+  all the heap it takes (736 bytes for the Lua test's 406 KB). Only the ROM's packs' for now: a pack delivered over USB
+  can be another's by the time its code is wanted.
   It has a C library of its own (`n64/lua/laotlib.c`, wherever it's compiled, so that the test below is of it too): the
   game's maths is single precision even for doubles, and libultra's `%g` inexact and its infinities PC's not, and
   neither can change (the game's state is exact). Its maths is msun's (within an ulp of glibc's but for tan, sinh, cosh
@@ -356,9 +362,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   22 KB): `luaD_call` raises "C stack overflow" with 6 KB left (`LUAI_CSTACKLOW`). The compiler's conversions between
   doubles and 64-bit integers are `n64/src/libc.c`'s, and libultra's `__moddi3` divides signed now (it was wrong for a
   negative number; the game had none). The console's FPU takes denormals as zero, and so Lua does there.
-  `N64_AUTOPLAY_DO=lua` (BOB): the test's programs, made C by the app (`LUA_TEST_OUT=build/lua_test cargo test
-  programs_for_the_console -- --ignored`, in `netplay/app`), run paged on the console, each in a state of its own: each
-  prints what Lua does and gives the heap back. A ROM without the test has none of Lua in it (nothing refers to it yet).
+  `N64_AUTOPLAY_DO=lua` (BOB): the test's programs, compiled by the app into a pack (`LUA_TEST_OUT=build/lua_test
+  MIPS_GCC=.../mips-elf-gcc cargo test programs_for_the_console -- --ignored`, in `netplay/app`; then the ROM built, and
+  `n64/tools/characters.py append ROM build/lua_test/lua_test.pack OUT`), run paged on the console, each in a state of
+  its own: each prints what Lua does and gives the heap back. A ROM without the test has none of Lua's runtime in it
+  (nothing refers to it yet).
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
