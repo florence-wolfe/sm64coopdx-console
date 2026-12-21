@@ -63,9 +63,15 @@ OUTPUT_ARCH (mips)
     END_SEG(name##_mio0) \
     RAM_SEG(name##_geo)
 
-/* What isn't the code segment's: the boot code, the buffers and the ROM-only data. */
+/* The Mario head's (the title screen's, libgoddard's) data that's only read, by its code (its animations and the
+ * lists it's made of): paged, as its code is (calling the game's long, n64/Makefile, and called long from it,
+ * src/goddard/renderer.h). */
+#define GODDARD_PAGED *libgoddard.a:anim_*.o *libgoddard.a:dynlist_mario_*.o *libgoddard.a:dynlists_*.o \
+                      *libgoddard.a:dynlist_test_cube.o *libgoddard.a:dynlist_unused.o
+
+/* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
-                 *sound_data.o *.mio0.o *characters.bin.o
+                 *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o GODDARD_PAGED
 
 SECTIONS
 {
@@ -85,7 +91,7 @@ SECTIONS
 #ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
 #include "n64/hot_functions.ld"
 #endif
-        EXCLUDE_FILE(NOT_MAIN) *(.text*);
+        EXCLUDE_FILE(NOT_MAIN *libgoddard.a:*) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN) *(.data*);
         EXCLUDE_FILE(NOT_MAIN) *(.rodata*);
@@ -134,11 +140,19 @@ SECTIONS
     }
     END_NOLOAD(framebuffers)
 
-    /* Code paged in from the cartridge as it's run (n64/src/paging.c): at its window (n64/src/paging.h's
-     * N64_PAGED_BASE), which the TLB maps, in its sections' names' order. */
+    /* Code and data paged in from the cartridge as they're run or read (n64/src/paging.c): at its window
+     * (n64/src/paging.h's N64_PAGED_BASE), which the TLB maps, read-only: the sections named for it, in their
+     * names' order, Mario's animations and the Mario head's code and data. */
     BEGIN_SEG(paged, 0x7F000000)
     {
         KEEP(*(SORT(.paged.*)));
+        KEEP(BUILD_DIR/assets/mario_anim_data.o(.data* .rodata*));
+        *libgoddard.a:*(.text*);
+        *libgoddard.a:anim_*.o(.data* .rodata*);
+        *libgoddard.a:dynlist_mario_*.o(.data* .rodata*);
+        *libgoddard.a:dynlists_*.o(.data* .rodata*);
+        *libgoddard.a:dynlist_test_cube.o(.data* .rodata*);
+        *libgoddard.a:dynlist_unused.o(.data* .rodata*);
     }
     END_SEG(paged)
 

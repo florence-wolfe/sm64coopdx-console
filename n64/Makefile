@@ -334,9 +334,11 @@ $(BUILD_DIR)/n64gen/custom_font_%.i4.inc.c: textures/custom_font/custom_font_%.r
 $(BUILD_DIR)/bin/custom_font.o: $(BUILD_DIR)/n64gen/custom_font_normal.i4.inc.c $(BUILD_DIR)/n64gen/custom_font_special.i4.inc.c
 
 # Mario's animations and the demos' inputs: coopdx's converters, their ROM data filled in. coopdx reads
-# both from RAM (gMarioAnims, gDemoInputs), so they're in the code segment rather than ROM-only.
+# both from memory (gMarioAnims, gDemoInputs): the demos' are in the code segment, the animations paged in from
+# the cartridge as they're read (n64/sm64.ld's paged segment), so their pointers are made by the build (--absolute),
+# not in place.
 $(BUILD_DIR)/assets/mario_anim_data.c: $(wildcard assets/anims/*.inc.c) tools/mario_anims_converter.py $(BASEROM)
-	$(V)$(PYTHON) tools/mario_anims_converter.py > $@.raw
+	$(V)$(PYTHON) tools/mario_anims_converter.py --absolute > $@.raw
 	$(V)$(PYTHON) $(TOOLS_DIR)/fill_struct_assets.py $(BASEROM) $@.raw $@
 $(BUILD_DIR)/assets/demo_data.c: assets/demo_data.json tools/demo_data_converter.py $(BASEROM)
 	$(V)$(PYTHON) tools/demo_data_converter.py assets/demo_data.json $(GAME_INC) > $@.raw
@@ -605,7 +607,8 @@ $(BUILD_DIR)/src/pc/network/version.o: GAME_CFLAGS += -DN64_RELEASE=$(N64_RELEAS
 $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 
 # Code paged in from the cartridge (n64/src/paging.c) calls the game's long: its addresses aren't the game's 256 MB.
-$(BUILD_DIR)/$(N64)/src/paging_test.o: GAME_CFLAGS += -mlong-calls
+# The Mario head's (n64/sm64.ld).
+$(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES): GAME_CFLAGS += -mlong-calls
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

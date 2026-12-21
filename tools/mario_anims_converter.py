@@ -10,6 +10,10 @@ len_mapping = {}
 order_mapping = {}
 line_number_mapping = {}
 asset_loads = []
+# --absolute: each animation's values and indices pointers into gMarioAnims, not offsets from the animation that
+# load_patchable_table makes pointers in place (the console's: its animations are paged in from the cartridge,
+# read-only, n64/src/paging.c)
+absolute = "--absolute" in sys.argv[1:]
 
 def raise_error(filename, lineindex, msg):
     raise SyntaxError("Error in " + filename + ":" + str(line_number_mapping[lineindex] + 1) + ": " + msg)
@@ -154,8 +158,8 @@ try:
                 str(v4),
                 str(v5),
                 str(indices_len),
-                "(u16 *)(offsetof(struct MarioAnimsObj, " + values + ") - " + offset_to_struct + ")",
-                "(u16 *)(offsetof(struct MarioAnimsObj, " + indices + ") - " + offset_to_struct + ")",
+                "(void *)gMarioAnims." + values if absolute else "(u16 *)(offsetof(struct MarioAnimsObj, " + values + ") - " + offset_to_struct + ")",
+                "(void *)gMarioAnims." + indices if absolute else "(u16 *)(offsetof(struct MarioAnimsObj, " + indices + ") - " + offset_to_struct + ")",
                 offset_to_end + " - " + offset_to_struct,
                 str(len_mapping[values]),
                 str(len_mapping[indices]),

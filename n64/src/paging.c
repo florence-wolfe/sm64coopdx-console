@@ -1,6 +1,7 @@
-/* Code paged in from the cartridge as it's run, as GoldenEye's was: linked at a window of addresses no RAM has
- * (N64_PAGED_BASE), which the CPU's TLB maps, each 4 KB page of it copied from the cartridge into a frame of RAM when
- * it's first run or read (n64/asm/paging.s: a TLB miss there, or its entry's other page not yet valid), a TLB entry
+/* Code and data paged in from the cartridge as they're run or read, as GoldenEye's were (Mario's animations, the
+ * Mario head's code and data, n64/sm64.ld): linked at a window of addresses no RAM has (N64_PAGED_BASE), which the
+ * CPU's TLB maps, read-only, each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run
+ * or read (n64/asm/paging.s: a TLB miss there, or its entry's other page not yet valid), a TLB entry
  * (two pages, each its frame) taken from the one filled longest ago when it has none. The copy waits for the PI's DMA
  * going on (the audio's, the link's: libultra's PI manager's), then is done by polling, interrupts off, and its
  * interrupt is cleared but for a DMA of the manager's that came first, left for it. The caches are written back and
@@ -49,8 +50,12 @@ void n64_paging_init(u32 rom, u32 size, u32 entries) {
     sEntries = MIN(entries, MAX_ENTRIES);
     u8 *pool = malloc((sEntries + 1) * PAIR);
     for (u32 i = 0; i < sEntries; i++) { sFrames[i] = (u8 *) (((u32) pool + PAIR - 1) & ~(PAIR - 1)) + i * PAIR; }
-    /* every entry unmatched: kseg0's addresses, which the TLB never translates */
-    for (u32 i = 0; i < MAX_ENTRIES; i++) { tlb_write(i, K0BASE + i * PAIR, 0, 0); }
+    /* every entry unmatched (kseg0's addresses, which the TLB never translates), mapping nothing */
+    for (u32 i = 0; i < MAX_ENTRIES; i++) {
+        tlb_write(i, K0BASE + i * PAIR, 0, 0);
+        sPairs[i] = 0;
+    }
+    sNext = 0;
     /* the TLB miss's vector, and the other exceptions' (an entry's page not yet valid is one), first ours */
     u32 vector = n64_paging_vector_end - n64_paging_vector;
     bcopy(n64_paging_vector, (void *) UT_VEC, vector);

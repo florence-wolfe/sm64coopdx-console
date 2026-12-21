@@ -3478,13 +3478,21 @@ static u32 sum_words(u32 sum, const void *p, u32 size) {
     return sum;
 }
 
+/* Whether an object's word reads as an address: the console's memory's, or what's paged's (n64/src/paging.h: its
+ * segment's, as Mario's object's animation's; the Marios' states, bodies and Lakitu's have none of those, and a word
+ * of two s16s may read as one) */
+static bool is_address(u32 word) {
+    extern u8 _pagedSegmentRomStart[], _pagedSegmentRomEnd[];
+    return word - 0x80000000 < 0x800000 || word - N64_PAGED_BASE < (u32) (_pagedSegmentRomEnd - _pagedSegmentRomStart);
+}
+
 /* p's words summed whatever their order: an object's, whose members a build may order its own way
  * (include/types.h). */
 static u32 sum_words_any_order(const void *p, u32 size) {
     const u32 *words = p;
     u32 sum = 0;
     for (u32 i = 0; i < size / 4; i++) {
-        u32 word = words[i] - 0x80000000 < 0x800000 ? 1 : words[i];
+        u32 word = is_address(words[i]) ? 1 : words[i];
         word ^= word >> 15;
         word *= 0x2C1B3C6D;
         sum += word ^ word >> 12;

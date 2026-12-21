@@ -51,14 +51,21 @@ void *gd_malloc(u32 size, u8 perm);
 void *gd_malloc_perm(u32 size);
 void *gd_malloc_temp(u32 size);
 void draw_indexed_dl(s32 dlNum, s32 gfxIdx);
-void gd_add_to_heap(void *addr, u32 size);
-void gdm_init(void *blockpool, u32 size);
-void gdm_setup(void);
-void gdm_maketestdl(s32 id);
+// The console's: the head's code is paged in from the cartridge (n64/sm64.ld), out of reach of a jal from the
+// game's, which calls these (level_script.c, mario_misc.c)
+#ifdef TARGET_N64
+#define GD_CALLED __attribute__((long_call))
+#else
+#define GD_CALLED
+#endif
+GD_CALLED void gd_add_to_heap(void *addr, u32 size);
+GD_CALLED void gdm_init(void *blockpool, u32 size);
+GD_CALLED void gdm_setup(void);
+GD_CALLED void gdm_maketestdl(s32 id);
 void gd_vblank(void);
-void gd_copy_p1_contpad(OSContPad *p1cont);
-s32 gd_sfx_to_play(void);
-Gfx *gdm_gettestdl(s32 id);
+GD_CALLED void gd_copy_p1_contpad(OSContPad *p1cont);
+GD_CALLED s32 gd_sfx_to_play(void);
+GD_CALLED Gfx *gdm_gettestdl(s32 id);
 void gd_draw_rect(f32 ulx, f32 uly, f32 lrx, f32 lry);
 void gd_draw_border_rect(f32 ulx, f32 uly, f32 lrx, f32 lry);
 void gd_dl_set_fill(struct GdColour *colour);

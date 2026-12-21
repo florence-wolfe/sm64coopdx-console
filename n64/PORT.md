@@ -304,14 +304,21 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the chip), and a SummerCart64 saves the SRAM to its SD card a second after the last. The game checks as it
   starts that the cartridge keeps what's written; on one that doesn't (a flashcart told another save type),
   nothing lasts past power-off.
-- **Code paged from the cartridge** (`n64/src/paging.c`, `n64/asm/paging.s`; for mods' compiled code to come, as
-  GoldenEye's was): code linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged` segment), which the
-  CPU's TLB maps, each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run or read (a TLB
+- **Code and data paged from the cartridge** (`n64/src/paging.c`, `n64/asm/paging.s`; as GoldenEye's were, from
+  boot: Mario's animations, 569 KB, and the title screen's Mario head's code and the data it only reads, 290 KB, which
+  the heap has now; mods' compiled code to come): linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged`
+  segment), which the CPU's TLB maps, read-only, through 16 entries (`n64/src/n64_main.c`, 128 KB of the heap's),
+  each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run or read (a TLB
   miss there, or its entry's other page not yet valid: libultra's refill vector and general one's first ours, anything
   else its exception as before), a TLB entry (a pair of pages) taken from the one filled longest ago when the page's
   pair has none. The copy waits for the PI's DMA going on, polls its own with interrupts off, and clears the PI's
   interrupt only if no DMA of libultra's PI manager left one first; the caches are written back and invalidated whole
-  first, as they're indexed by the address a line was read at. Paged code calls the game's long (`-mlong-calls`).
+  first, as they're indexed by the address a line was read at. Paged code calls the game's long (`-mlong-calls`), and
+  the game calls the head's long (`src/goddard/renderer.h`'s `long_call`s). Mario's animations have their pointers
+  made by the build (`tools/mario_anims_converter.py --absolute`), not in place by `load_patchable_table`. The tour
+  copies 114 pages in all, at most 5 a second (0.93 ms each); the head 187 as it comes up (`N64_AUTOPLAY_DO=lobby`),
+  then a few a second; the test builds log them each second (`paging:`), and the tour's state sums take the paged
+  segment's addresses for addresses too.
   `N64_AUTOPLAY_DO=paging` (BOB, its music playing): four functions in page pairs of their own, each reading a table
   in another, through two entries; each right, frames that had others' code running the new, nothing copied for
   what's mapped, 300 frames of calls each copying with the music on, and last a read past the code paged, the log's
@@ -761,9 +768,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   vanilla reads it whole into memory first, a buffer (229 KB for the castle) that the heap, split by
   what lives across levels (coopdx's surface and display list pools grow to the biggest level's), can't
   always find. The code and what coopdx keeps in RAM (behaviors, level scripts, geo
-  layouts, Mario's animations) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s`
-  the rest. Between them and the regions, a 1.1 MB heap (`n64/src/libc.c`). From the bottom: code and
-  data 2.4 MB, bss 0.7 MB, buffers 0.7 MB, heap, regions 2.5 MB, frame buffers.
+  layouts) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s` the rest; Mario's animations and
+  the Mario head are paged in from the cartridge as they're read (above). Between them and the regions, a 1.85 MB
+  heap (`n64/src/libc.c`). From the bottom: code and data 1.6 MB, bss 0.7 MB, buffers 0.9 MB, heap, regions 2.5 MB,
+  frame buffers.
 - **Rendering**. The console's `gbi.h` is the decomp's, for Fast3D: coopdx's is its PC renderer's.
   Matrices stay floats for the game's math; `gSPMatrix` hands the RSP a fixed-point copy
   (`n64/src/gu.c`). coopdx draws each frame as the frame before and patches it toward this one for every

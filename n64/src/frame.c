@@ -13,6 +13,7 @@
 #include "pc/utils/misc.h"
 #include "pc/debug_context.h"
 #include "game/game_init.h"
+#include "paging.h"
 #include "stages.h"
 
 u8 gRenderingInterpolated = 0;
@@ -121,6 +122,12 @@ static void frame_stats(void) {
                gMtxFixedConverted / 60, gN64GfxTaskCycles / 60 / 47,
                gN64GfxRspCycles / 60 / 47, gN64AudioTaskCycles / 60 / 47, gFpuEmulated, gHeapUsed, sGfxPeak,
                gCurrLevelNum, gCurrAreaIndex);
+        static u32 sPagingFaults, sPagingCycles;
+        u32 faults = gN64PagingFaults - sPagingFaults, cycles = gN64PagingCycles - sPagingCycles;
+        printf("paging: %u copies, %u us each, the longest yet %u us\n", faults,
+               faults != 0 ? cycles / faults * 64 / 3000 : 0, gN64PagingMostCycles * 64 / 3000);
+        sPagingFaults = gN64PagingFaults;
+        sPagingCycles = gN64PagingCycles;
         printf("rcp: us/frame: rdp clock %u, pipe %u, tmem %u, buffer %u; audio dry %u, late %u, full %u, "
                "dma late %u, dropped %u\n",
                gN64RdpClock / 60 * 2 / 125, gN64RdpPipe / 60 * 2 / 125, gN64RdpTmem / 60 * 2 / 125,

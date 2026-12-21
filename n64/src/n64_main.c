@@ -11,6 +11,7 @@
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/sync_object.h"
+#include "paging.h"
 
 /* libultra's Rumble Pak functions fill a whole OSPfs (src/game/main.h declares it as an s32). */
 OSPfs gRumblePakPfs;
@@ -187,7 +188,13 @@ s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
     return menus;
 }
 
+/* TLB entries for what's paged in from the cartridge as it's read (n64/src/paging.c): each two 4 KB frames of the
+ * heap's */
+#define PAGING_ENTRIES 16
+
 void n64_game_init(void) {
+    extern u8 _pagedSegmentRomStart[], _pagedSegmentRomEnd[];
+    n64_paging_init((u32) _pagedSegmentRomStart, _pagedSegmentRomEnd - _pagedSegmentRomStart, PAGING_ENTRIES);
     void n64_mods_list(void); /* n64/src/mods.c: the game's mods, before its packs' */
     n64_mods_list();
     void n64_characters_init(void); /* n64/src/characters.c */
