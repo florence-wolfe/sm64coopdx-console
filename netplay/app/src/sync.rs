@@ -180,6 +180,37 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
     Ok(list.iter().map(|p| packs::received(folder, p)).collect())
 }
 
+/// The packs to put in a guest's console, the host's (`paths`, as they came), but for each with mods' code in it,
+/// which the console would run, the player's own pack of its checksum (one in their folder, a mod's made there or
+/// another): the app puts no code a host sends in a console. Why not, if the player has none of one.
+pub fn own_code(folder: &Path, host: &str, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut out = vec![];
+    for path in paths {
+        let file = std::fs::read(&path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+        match packs::code(&file) {
+            Some((checksum, mods)) if mods != 0 => out.push(own_pack(folder, checksum).ok_or_else(|| {
+                format!(
+                    "{host}'s game has mods' code in one of its packs ({checksum:08x}), and the app puts code in your \
+                     console only from packs of your own: make that pack from your own copy of its mods to join."
+                )
+            })?),
+            _ => out.push(path),
+        }
+    }
+    Ok(out)
+}
+
+/// The player's own pack of a checksum, if they have one: in their folder, or made of a mod there (converted/'s),
+/// not one a host sent (received/'s).
+fn own_pack(folder: &Path, checksum: u32) -> Option<PathBuf> {
+    let files = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let made = files(folder.join(crate::library::CONVERTED)).filter(|p| p.is_dir()).flat_map(files);
+    files(folder.to_path_buf())
+        .chain(made)
+        .filter(|p| p.extension().is_some_and(|e| e == "pack"))
+        .find(|p| packs::summary(p).is_some_and(|(c, _)| c == checksum))
+}
+
 /// Where a guest is with the host's packs, as the host's player list says it.
 pub fn fetch_text(fetch: Fetch) -> String {
     match fetch {
@@ -280,6 +311,35 @@ mod tests {
         assert_eq!(guest.list(), Some(vec![]));
         // and pieces of packs it hasn't, none
         assert_eq!(answer(&packs, &Peer::ChunkWant { pack: 0, chunk: 0 }), None);
+    }
+
+    /// `file` (a pack and its end mark) said to have a mod's code, its checksum made again.
+    fn with_code(mut file: Vec<u8>) -> Vec<u8> {
+        let size = file.len() - 32;
+        file[30..32].copy_from_slice(&1u16.to_be_bytes());
+        file[24..28].fill(0);
+        let checksum = packs::crc32(&[&file[..size]]);
+        file[24..28].copy_from_slice(&checksum.to_be_bytes());
+        file
+    }
+
+    /// A host's pack with mods' code in it never goes in the guest's console: the player's own of its checksum does (a
+    /// mod's made in their folder), and without one they don't join; the host's others go as they came.
+    #[test]
+    fn a_host_s_code_is_never_put_in_a_guest_s_console() {
+        let files = [packs::named_pack(7, &["Toadette"], 300), with_code(packs::named_pack(7, &["Flood"], 3000))];
+        let packs = host("code", &files);
+        let (list, got, _) = run(&packs, 0);
+        let folder = dir("code-guest");
+        let paths = keep(&folder, &list, got.files()).unwrap();
+        let why = own_code(&folder, "Host", paths.clone()).unwrap_err();
+        assert!(why.contains("Host's game") && why.contains(&format!("{:08x}", list[1].checksum)), "{why}");
+        // the same pack, the player's own
+        let own = folder.join(crate::library::CONVERTED).join("Flood Expanded").join("Flood.pack");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, &files[1]).unwrap();
+        assert_eq!(own_code(&folder, "Host", paths.clone()).unwrap(), [paths[0].clone(), own]);
+        assert!(packs::load(&own_code(&folder, "Host", paths).unwrap()).is_ok());
     }
 
     #[test]

@@ -37,20 +37,25 @@ struct BuiltinMod {
     void (*keep)(void);
 };
 
-/* Every console's, in the same order (n64/src/mods.c): the game's, then its packs' (n64/src/characters.c); which are
- * on is the host's choice. */
+/* A console's (n64/src/mods.c): the game's, then its packs' (n64/src/characters.c), as it got them; consoles in a
+ * game can have different ones, in different orders, and know each by its id (its name's and pack's). Which are on is
+ * the host's choice, sent by their ids. */
 #define MAX_MODS 32
 extern const struct BuiltinMod *gBuiltinMods[MAX_MODS];
 extern u8 gBuiltinModCount;
 extern u32 gBuiltinModsEnabled; /* bit i: gBuiltinMods[i] */
 
 void n64_mods_list(void); /* the game's own, as it starts: before its packs' */
-bool n64_mod_add(const struct BuiltinMod *mod); /* a pack's, after them; FALSE: no room */
+bool n64_mod_add(const struct BuiltinMod *mod, u32 checksum); /* a pack's (its checksum), after them; FALSE: no room */
 const struct BuiltinMod *n64_mod_named(const char *name); /* NULL: none */
 bool n64_mod_enabled(const struct BuiltinMod *mod);
 /* to the host's copy of the mod (this console's own, delivered now, when it's the host) */
 void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 length);
 void n64_mod_storage_save(const struct BuiltinMod *mod);
+/* the mods on, in a packet of the host's (the join, each change), and as one of the host's has them */
+struct Packet;
+void n64_mods_write_enabled(struct Packet *p);
+void n64_mods_read_enabled(struct Packet *p);
 
 /* weak: one made a pack's instead (N64_PACK_MODS, n64/Makefile) isn't the game's, and its address is NULL */
 extern const struct BuiltinMod gModFasterSwimming __attribute__((weak));

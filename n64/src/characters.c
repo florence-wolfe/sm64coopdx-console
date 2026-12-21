@@ -150,8 +150,9 @@ void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firs
 /* A pack's mod (n64/src/mods.h): its block of code read into the heap and linked there (struct N64CodeReloc), its
  * zeroed bytes zeroed, and the caches told (the instructions are fetched from memory, where the data cache hasn't
  * written them yet, and the instruction cache may have lines of what the heap had there before); then it's one of the
- * game's mods. Not one that uses a name the game hasn't (names: its pack's). */
-static bool add_mod(const struct N64ModAsset *row, u32 rom, u16 firstImport, const char *names) {
+ * game's mods, known by its name and its pack's checksum. Not one that uses a name the game hasn't (names: its
+ * pack's). */
+static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 firstImport, const char *names) {
     extern u32 gHeapUsed; /* n64/src/libc.c */
     u32 heap = gHeapUsed, read = ALIGN16(row->size + row->relocs * sizeof(struct N64CodeReloc));
     u8 *at = malloc(MAX(read, row->size + row->bss));
@@ -186,7 +187,7 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u16 firstImport, con
     osWritebackDCache(at, row->size + row->bss);
     osInvalICache(at, row->size);
     const struct BuiltinMod *mod = (const struct BuiltinMod *) (at + row->mod);
-    if (!n64_mod_add(mod)) {
+    if (!n64_mod_add(mod, checksum)) {
         printf("mods: the list is full, without %s\n", row->name);
         free(at);
         return false;
@@ -282,7 +283,7 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
         for (u32 k = 0; k < sModsAddedCount; k++) {
             added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
         }
-        if (!added && sModsAddedCount < MAX_MODS && add_mod(&mods[i], rom, firstImport, names)) {
+        if (!added && sModsAddedCount < MAX_MODS && add_mod(&mods[i], rom, h->checksum, firstImport, names)) {
             sModsAdded[sModsAddedCount].checksum = h->checksum;
             sModsAdded[sModsAddedCount++].row = i;
         }

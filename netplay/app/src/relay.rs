@@ -436,7 +436,9 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     // told twice: the console's answer can take seconds, and a packet can be lost
                     send(net, vec![Peer::Fetching(Fetch::Loading); 2]);
                     let folder = folder.as_ref().unwrap();
-                    let kept = sync::keep(folder, &list, download.files()).and_then(|paths| packs::load(&paths));
+                    let kept = sync::keep(folder, &list, download.files())
+                        .and_then(|paths| sync::own_code(folder, &host_name, paths))
+                        .and_then(|paths| packs::load(&paths));
                     let delivered = kept.and_then(|packs| packs::deliver(console, &packs, ui));
                     match delivered {
                         Ok(true) => {}

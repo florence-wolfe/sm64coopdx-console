@@ -19,6 +19,7 @@ const SIZE: usize = 8;
 const ABI: usize = 12;
 const CHARACTERS: usize = 20;
 const CHECKSUM: usize = 24;
+const MODS: usize = 30;
 /// A row (struct N64CharacterAsset): its name first, 32 bytes; its block's place and size, its relocations'
 /// count, and its body's geo layout.
 const ROW: usize = 136;
@@ -120,6 +121,12 @@ fn names(file: &[u8]) -> Vec<String> {
         .filter_map(|i| file.get(HEADER + ROW * i..HEADER + ROW * i + ROW_NAME))
         .map(|row| String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
         .collect()
+}
+
+/// A pack file's checksum, and how many mods' code its header says it has: code its console links and runs.
+pub fn code(file: &[u8]) -> Option<(u32, u16)> {
+    let checksum = u32::from_be_bytes(file.get(CHECKSUM..CHECKSUM + 4)?.try_into().unwrap());
+    Some((checksum, u16::from_be_bytes(file.get(MODS..MODS + 2)?.try_into().unwrap())))
 }
 
 /// A pack file's checksum and characters' names, read from its header and rows only (the rest not read, nor

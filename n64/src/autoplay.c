@@ -683,6 +683,67 @@ static void check_star_stall(u32 collected) {
     if (++sSince > 30) { check(sLongest < 46875 * 100, "no frame stalled at the star (its longest, ms)", sLongest / 46875); }
 }
 
+/* N64_AUTOPLAY_DO=modstorage (one console, in BOB: N64_AUTOPLAY_LEVELS=9, its EEPROM blank): packs' mods' storage
+ * (n64/src/mods.c), mods coming as packs' do once the game's going: each saved in a place of its own past the game's
+ * mods', found by its name when a mod of that name comes again (its pack delivered again, its next version); one that
+ * has grown kept where it was with nothing after it, moved past the others with them after it (its old place given
+ * up, so the next of its name has its newer). Then the chip itself has them. */
+static u32 sStored[7][4];
+static const struct BuiltinMod sStoring[7] = {
+    { .name = "Storage A", .storage = sStored[0], .storageSize = 4 },
+    { .name = "Storage B", .storage = sStored[1], .storageSize = 4 },
+    { .name = "Storage A", .storage = sStored[2], .storageSize = 4 },  /* A again */
+    { .name = "Storage B", .storage = sStored[3], .storageSize = 16 }, /* B grown, last */
+    { .name = "Storage C", .storage = sStored[4], .storageSize = 4 },
+    { .name = "Storage A", .storage = sStored[5], .storageSize = 16 }, /* A grown, B and C after it */
+    { .name = "Storage A", .storage = sStored[6], .storageSize = 16 }, /* A again */
+};
+
+static void modstorage_steps(OSContPad *pad, u32 t) {
+    const struct BuiltinMod *game[] = { &gModPersonalStarCount, &gModHorse, &gModHideAndSeek };
+    u16 first = 72; /* past the game's mods' */
+    for (u32 i = 0; i < ARRAY_COUNT(game); i++) { first += 1 + (game[i]->storageSize + 7) / 8; }
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t % 10 == 0 && t / 10 < ARRAY_COUNT(sStoring)) {
+        u32 k = t / 10;
+        if (k == 0) { sStored[0][0] = 0xAAAA0001; }
+        if (k == 1) { sStored[1][0] = 0xBBBB0001; }
+        n64_mod_add(&sStoring[k], 0x5700 + k);
+        printf("autoplay: modstorage: %s (%u bytes) added: %08x %08x, frame %u\n", sStoring[k].name,
+               sStoring[k].storageSize, sStored[k][0], sStored[k][1], gGlobalTimer);
+        if (k == 0) {
+            sStored[0][0] = 0xAAAA0002;
+            n64_mod_storage_save(&sStoring[0]);
+        }
+        if (k == 2) { check(sStored[2][0] == 0xAAAA0002, "a mod of a name had again has what it saved", sStored[2][0]); }
+        if (k == 3) {
+            check(sStored[3][0] == 0xBBBB0001 && sStored[3][1] == 0, "a mod grown has what it saved, the rest its own",
+                  sStored[3][0]);
+        }
+        if (k == 5) {
+            check(sStored[5][0] == 0xAAAA0002, "a mod grown and moved has what it saved", sStored[5][0]);
+            sStored[5][0] = 0xAAAA0003;
+            n64_mod_storage_save(&sStoring[5]);
+        }
+        if (k == 6) { check(sStored[6][0] == 0xAAAA0003, "the next of its name has its newer", sStored[6][0]); }
+    }
+    if (t == 150) { /* a block written a frame: all of them by now */
+        struct { u16 magic; u8 mod, sum; u16 size, name; } chip[10]; /* a block each: headers, and A's data's first */
+        block_until_rumble_pak_free();
+        s32 status = osEepromLongRead(&gSIEventMesgQueue, first, (u8 *) chip, sizeof(chip));
+        u16 sizes[] = { chip[0].size, chip[2].size, chip[5].size, chip[7].size };
+        printf("autoplay: modstorage: from block %u: sizes %u %u %u %u, the first place's %u %u\n", first, sizes[0],
+               sizes[1], sizes[2], sizes[3], chip[0].mod, chip[0].name);
+        check(status == 0 && chip[0].magic == 0x4D53 && chip[0].mod == 0 && chip[0].name == 0 && chip[0].size == 4,
+              "the chip has A's first place given up", status);
+        u32 newer = *(u32 *) &chip[8];
+        check(chip[2].size == 16 && chip[5].size == 4 && chip[7].size == 16 && newer == 0xAAAA0003,
+              "the chip has B grown in place, C, and A moved with its newer", newer);
+        printf("autoplay: checks done\n");
+    }
+}
+
 /* The host's star is in its EEPROM, read from the chip itself (a save reaches it a block a frame, n64/src/
  * eeprom.c): the file's first copy whole, by its signature's sum as a start checks it, with the star. */
 static void check_star_in_eeprom(u8 star) {
@@ -1112,7 +1173,17 @@ static void level_steps(OSContPad *pad, u32 t) {
  * own (host_before_joins); the players check they have them, from the join. Each player opens its Mods
  * panel and presses A on Faster Swimming, which must change nothing. The host then switches Faster Swimming
  * off in its Mods panel and nametags on in its Settings panel, through the pause menu; everyone checks the
- * mods are off and nametags on. */
+ * mods are off and nametags on. A guest can have mods the host hasn't, before the host's (a pack's Faster
+ * Swimming as well as the host's pack's, n64/tools/link_test.sh's JOIN_ROM): the mod on is the host's, its last. */
+/* the place of the last of the mods named so in the list */
+static u8 last_mod_named(const char *name) {
+    u8 last = 0;
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        if (strcmp(gBuiltinMods[i]->name, name) == 0) { last = i; }
+    }
+    return last;
+}
+
 /* the host's own choices, once the computer has made it the host, before anyone joins */
 static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
     static bool sDone;
@@ -1158,16 +1229,18 @@ static void hostmods_steps(OSContPad *pad, u32 t) {
         { 960, 963, B_BUTTON, TRUE, "back to the pause panel" },
         { 990, 993, START_BUTTON, TRUE, "panels closed and unpaused" },
     };
-    u8 mod = 0;
-    while (gBuiltinMods[mod] != n64_mod_named("Faster Swimming")) { mod++; }
+    u8 mod = last_mod_named("Faster Swimming");
     bool host = gNetworkType == NT_SERVER;
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
+    u32 down = 15 * mod; /* the host's steps from its Mods panel's on, after it's gone down to the mod's row */
     for (u32 i = 0; i < ARRAY_COUNT(sSteps); i++) {
-        if (t < sSteps[i].from || t >= sSteps[i].to || sSteps[i].host != host) { continue; }
+        u32 from = sSteps[i].from + (sSteps[i].host && sSteps[i].from >= 690 ? down : 0);
+        if (t < from || t >= from + sSteps[i].to - sSteps[i].from || sSteps[i].host != host) { continue; }
         pad->button = sSteps[i].button;
-        if (t == sSteps[i].from) { printf("autoplay: hostmods: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
+        if (t == from) { printf("autoplay: hostmods: %s, frame %u (t %u)\n", sSteps[i].what, gGlobalTimer, t); }
     }
+    if (host && t >= 690 && t < 690 + down && (t - 690) % 15 < 3) { pad->button = D_JPAD; }
     if (t == 250 && !host) {
         check(gBuiltinModsEnabled == 1u << mod && !gServerSettings.nametags, "joined with the host's mods and settings",
               gBuiltinModsEnabled);
@@ -2958,6 +3031,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_goomba
     if (t >= 240) { squish_goomba(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_modstorage
+    if (t >= 240) { modstorage_steps(pad, t - 240); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_swim
     if (t >= 240) { swim_steps(pad, t); return; }
 #endif
@@ -3412,7 +3488,7 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
 #ifdef N64_AUTOPLAY_DO_hostmods
-    host_before_joins(n64_mod_named("Faster Swimming"), FALSE);
+    host_before_joins(gBuiltinMods[last_mod_named("Faster Swimming")], FALSE);
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     host_before_joins(NULL, TRUE); /* its mod, switched on later (stars_steps) */

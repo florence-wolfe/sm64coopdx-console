@@ -1,5 +1,6 @@
-/* The built-in mods (n64/src/mods.h): which there are, what the host shares with its players, the players'
- * messages to the host, and their storage on the EEPROM; and the hooks coopdx dispatches by hand
+/* The built-in mods (n64/src/mods.h): which there are and each one's id, which are on as the host sends them, what
+ * the host shares with its players, the players' messages to the host, and their storage on the EEPROM; and the
+ * hooks coopdx dispatches by hand
  * (src/pc/lua/smlua_hooks.c): the HUD's, and the others (nametags, collision), which no built-in mod uses
  * yet, so they call none. */
 #include <ultra64.h>
@@ -22,16 +23,35 @@ const struct BuiltinMod *gBuiltinMods[MAX_MODS];
 u8 gBuiltinModCount = 0;
 u32 gBuiltinModsEnabled = 0;
 STATIC_ASSERT(MAX_MODS <= 32, "a bit each in gBuiltinModsEnabled");
+/* Each one's id, which every console that has it gives it: its name's hash, then its pack's checksum's (the game's
+ * own, 0), as a console can have a mod of one name from two packs (two versions of it, one delivered before). */
+static u32 sIds[MAX_MODS];
+static u8 sGameModCount; /* the game's own, first */
+static bool sStorageRead; /* n64_mods_init's done: a mod added after reads its own */
+static void storage_read(u8 i);
+
+/* FNV-1a, on from h */
+static u32 hash(u32 h, const void *bytes, u32 length) {
+    for (u32 i = 0; i < length; i++) { h = (h ^ ((const u8 *) bytes)[i]) * 0x01000193; }
+    return h;
+}
+
+static void add(const struct BuiltinMod *mod, u32 checksum) {
+    sIds[gBuiltinModCount] = hash(hash(0x811C9DC5, mod->name, strlen(mod->name)), &checksum, sizeof(checksum));
+    gBuiltinMods[gBuiltinModCount++] = mod;
+}
 
 void n64_mods_list(void) {
     for (u32 i = 0; i < ARRAY_COUNT(sGameMods); i++) {
-        if (sGameMods[i] != NULL) { gBuiltinMods[gBuiltinModCount++] = sGameMods[i]; }
+        if (sGameMods[i] != NULL) { add(sGameMods[i], 0); }
     }
+    sGameModCount = gBuiltinModCount;
 }
 
-bool n64_mod_add(const struct BuiltinMod *mod) {
+bool n64_mod_add(const struct BuiltinMod *mod, u32 checksum) {
     if (gBuiltinModCount == MAX_MODS) { return false; }
-    gBuiltinMods[gBuiltinModCount++] = mod;
+    add(mod, checksum);
+    if (sStorageRead) { storage_read(gBuiltinModCount - 1); }
     return true;
 }
 
@@ -54,8 +74,43 @@ static u8 mod_index(const struct BuiltinMod *mod) {
     return i;
 }
 
+/* the mod of an id, by its index: gBuiltinModCount if this console hasn't it */
+static u8 id_index(u32 id) {
+    u8 i = 0;
+    while (i < gBuiltinModCount && sIds[i] != id) { i++; }
+    return i;
+}
+
 bool n64_mod_enabled(const struct BuiltinMod *mod) {
     return (gBuiltinModsEnabled >> mod_index(mod)) & 1;
+}
+
+/* ---- which are on: the host's, by their ids ---- */
+
+void n64_mods_write_enabled(struct Packet *p) {
+    u8 count = 0;
+    for (u8 i = 0; i < gBuiltinModCount; i++) { count += (gBuiltinModsEnabled >> i) & 1; }
+    packet_write(p, &count, sizeof(u8));
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        if ((gBuiltinModsEnabled >> i) & 1) { packet_write(p, &sIds[i], sizeof(u32)); }
+    }
+}
+
+/* those this console has (a guest's own others off) */
+void n64_mods_read_enabled(struct Packet *p) {
+    u8 count = 0;
+    packet_read(p, &count, sizeof(u8));
+    gBuiltinModsEnabled = 0;
+    for (u8 k = 0; k < count && k < MAX_MODS; k++) {
+        u32 id = 0;
+        packet_read(p, &id, sizeof(u32));
+        u8 i = id_index(id);
+        if (i < gBuiltinModCount) {
+            gBuiltinModsEnabled |= 1u << i;
+        } else {
+            printf("mods: the host's mod %08x isn't one this console has\n", id);
+        }
+    }
 }
 
 /* ---- shared values: the host's, sent when they change and when someone joins ---- */
@@ -75,7 +130,7 @@ static void send_shared(u8 i) {
     u16 number = ++sSharedNumber[i];
     packet_init(&p, PACKET_N64_MOD, true, PLMT_NONE);
     packet_write(&p, &kind, sizeof(u8));
-    packet_write(&p, &i, sizeof(u8));
+    packet_write(&p, &sIds[i], sizeof(u32));
     packet_write(&p, &number, sizeof(u16));
     packet_write(&p, (u16 *) &mod->sharedSize, sizeof(u16));
     packet_write(&p, mod->shared, mod->sharedSize);
@@ -127,10 +182,10 @@ void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 le
     }
     if (gNetworkPlayerServer == NULL || length > MOD_MESSAGE_MAX) { return; }
     struct Packet p = { 0 };
-    u8 kind = MOD_TO_HOST, i = mod_index(mod);
+    u8 kind = MOD_TO_HOST;
     packet_init(&p, PACKET_N64_MOD, true, PLMT_NONE);
     packet_write(&p, &kind, sizeof(u8));
-    packet_write(&p, &i, sizeof(u8));
+    packet_write(&p, &sIds[mod_index(mod)], sizeof(u32));
     packet_write(&p, &length, sizeof(u16));
     packet_write(&p, (void *) data, length);
     network_send_to(gNetworkPlayerServer->localIndex, &p);
@@ -138,12 +193,14 @@ void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 le
 
 void network_receive_n64_mod(struct Packet *p) {
     static u8 sData[MOD_MESSAGE_MAX];
-    u8 kind, i;
+    u8 kind;
+    u32 id;
     u16 length, number = 0;
     packet_read(p, &kind, sizeof(u8));
-    packet_read(p, &i, sizeof(u8));
+    packet_read(p, &id, sizeof(u32));
     if (kind == MOD_SHARED) { packet_read(p, &number, sizeof(u16)); }
     packet_read(p, &length, sizeof(u16));
+    u8 i = id_index(id);
     if (i >= gBuiltinModCount || length > MOD_MESSAGE_MAX) { return; }
     const struct BuiltinMod *mod = gBuiltinMods[i];
     packet_read(p, sData, length);
@@ -158,37 +215,57 @@ void network_receive_n64_mod(struct Packet *p) {
     }
 }
 
-/* ---- storage: a 16 kbit EEPROM's blocks after the console's settings (n64/src/settings.c's 64-69), each
- * mod's that has some in turn, a block of header (its magic, index, size and the data's sum) and its data;
- * with a 4 kbit EEPROM, none. Read and written through the image of the chip (n64/src/eeprom.c), which gets
- * a block a frame. ---- */
+/* ---- storage: a 16 kbit EEPROM's blocks after the console's settings (n64/src/settings.c's 64-69), each mod's
+ * that has some a block of header (its magic, its place, size and the data's sum) and its data: the game's mods' from
+ * block 72, each in turn; then the packs' mods', one after another as each first came, each one's place in its header
+ * its name's hash, found wherever it is (a console's packs differ from one start to the next, and come as it plays),
+ * and kept there while it fits (else moved past the others, its old place given up). With a 4 kbit EEPROM, none.
+ * Read and written through the image of the chip (n64/src/eeprom.c), which gets a block a frame. ---- */
 
 #define STORAGE_BLOCK 72
+#define STORAGE_END 256 /* a 16 kbit EEPROM's blocks */
 #define STORAGE_MAGIC 0x4D53 /* "MS" */
 struct StorageHeader {
     u16 magic;
-    u8 mod;
+    u8 mod; /* a game's mod's place in sGameMods; a pack's mod's name's hash's top byte (0, name 0: given up) */
     u8 sum;
     u16 size;
-    u16 unused;
+    u16 name; /* the rest of a pack's mod's hash; 0 for a game's mod's (unused before packs had mods) */
 };
 STATIC_ASSERT(sizeof(struct StorageHeader) == 8, "a block");
 
 extern s8 gEepromProbe; /* src/game/game_init.c */
 s32 n64_eeprom_read(u16 block, void *buffer, u32 bytes); /* n64/src/eeprom.c */
 void n64_eeprom_write(u16 block, const void *buffer, u32 bytes);
-static u8 *sSavedStorage[32]; /* what the EEPROM has: header and data, whole blocks */
+static u8 *sSavedStorage[MAX_MODS]; /* what the EEPROM has: header and data, whole blocks */
+static u16 sStorageAt[MAX_MODS];    /* their first block */
 
-static u16 storage_blocks(const struct BuiltinMod *mod) {
-    return 1 + (mod->storageSize + 7) / 8;
+static u16 storage_blocks(u16 size) {
+    return 1 + (size + 7) / 8;
 }
 
-static u16 storage_block(u8 index) {
+/* the game's mods' blocks before its k-th's */
+static u16 game_storage(u32 k) {
     u16 block = STORAGE_BLOCK;
-    for (u8 i = 0; i < index; i++) {
-        if (gBuiltinMods[i]->storageSize != 0) { block += storage_blocks(gBuiltinMods[i]); }
+    for (u32 j = 0; j < k; j++) {
+        if (sGameMods[j] != NULL && sGameMods[j]->storageSize != 0) { block += storage_blocks(sGameMods[j]->storageSize); }
     }
     return block;
+}
+
+/* its header but its size and sum */
+static void storage_header(u8 i, struct StorageHeader *h) {
+    bzero(h, sizeof(*h));
+    h->magic = STORAGE_MAGIC;
+    if (i < sGameModCount) {
+        while (sGameMods[h->mod] != gBuiltinMods[i]) { h->mod++; }
+        return;
+    }
+    const char *name = gBuiltinMods[i]->name;
+    u32 key = hash(0x811C9DC5, name, strlen(name)) & 0xFFFFFF;
+    if (key == 0) { key = 1; } /* never a place given up's */
+    h->mod = key >> 16;
+    h->name = key;
 }
 
 static u8 storage_sum(const u8 *data, u16 size) {
@@ -197,45 +274,89 @@ static u8 storage_sum(const u8 *data, u16 size) {
     return sum;
 }
 
+/* What's saved at block under the mod's header, into its storage, if whole. (None saved: the first save writes
+ * every block that isn't the chip's already. Taken for zeros, the blocks a mod left zero stayed a blank chip's 0xFF:
+ * the sum never held, and each start had none saved again.) A mod's storage that has grown since keeps what was saved
+ * of it, the rest as the mod has it. */
+static void storage_take(u16 block, const struct StorageHeader *key, const struct BuiltinMod *mod) {
+    struct StorageHeader h;
+    if (n64_eeprom_read(block, &h, sizeof(h)) != 0 || h.magic != key->magic || h.mod != key->mod
+        || h.name != key->name || h.size > mod->storageSize) {
+        return;
+    }
+    u8 *data = malloc((h.size + 7) / 8 * 8);
+    if (data != NULL && n64_eeprom_read(block + 1, data, (h.size + 7) / 8 * 8) == 0
+        && h.sum == storage_sum(data, h.size)) {
+        memcpy(mod->storage, data, h.size);
+    }
+    free(data);
+}
+
+/* A mod's storage, where it's saved: a game's mod's at its place; a pack's mod's in the packs' list, where it was,
+ * else past the list's end, its header written now for the list to go on past it to those after. */
+static void storage_read(u8 i) {
+    const struct BuiltinMod *mod = gBuiltinMods[i];
+    if (mod->storageSize == 0) { return; }
+    struct StorageHeader key, h;
+    storage_header(i, &key);
+    u16 blocks = storage_blocks(mod->storageSize), at, was = 0;
+    if (i < sGameModCount) {
+        at = was = game_storage(key.mod);
+    } else {
+        u16 wasBlocks = 0;
+        for (at = game_storage(ARRAY_COUNT(sGameMods));
+             at < STORAGE_END && n64_eeprom_read(at, &h, sizeof(h)) == 0 && h.magic == STORAGE_MAGIC;
+             at += storage_blocks(h.size)) {
+            if (was == 0 && h.mod == key.mod && h.name == key.name) {
+                was = at;
+                wasBlocks = storage_blocks(h.size);
+            }
+        }
+        if (was != 0 && (wasBlocks >= blocks || was + wasBlocks == at)) { at = was; } /* it fits, or none's after it */
+    }
+    if (at + blocks > STORAGE_END) {
+        printf("mods: %s: no room for its storage\n", mod->name);
+        return;
+    }
+    if (was != 0) { storage_take(was, &key, mod); }
+    if ((sSavedStorage[i] = calloc(blocks * 8, 1)) == NULL) { return; }
+    if (n64_eeprom_read(at, sSavedStorage[i], blocks * 8) != 0) {
+        free(sSavedStorage[i]);
+        sSavedStorage[i] = NULL;
+        return;
+    }
+    sStorageAt[i] = at;
+    if (i < sGameModCount) { return; }
+    if (was != 0 && was != at && n64_eeprom_read(was, &h, sizeof(h)) == 0) { /* its old place given up */
+        h.mod = h.name = 0;
+        n64_eeprom_write(was, &h, sizeof(h));
+    }
+    n64_mod_storage_save(mod);
+}
+
 /* at boot, after the console's settings */
 void n64_mods_init(void) {
     if (gEepromProbe != EEPROM_TYPE_16K) { return; }
-    for (u8 i = 0; i < gBuiltinModCount; i++) {
-        const struct BuiltinMod *mod = gBuiltinMods[i];
-        if (mod->storageSize == 0) { continue; }
-        u16 bytes = storage_blocks(mod) * 8;
-        if (storage_block(i) + storage_blocks(mod) > 256 || (sSavedStorage[i] = calloc(bytes, 1)) == NULL) { continue; }
-        if (n64_eeprom_read(storage_block(i), sSavedStorage[i], bytes) != 0) { continue; }
-        struct StorageHeader *h = (struct StorageHeader *) sSavedStorage[i];
-        u8 *data = sSavedStorage[i] + 8;
-        /* None saved: the first save writes every block that isn't the chip's already. (Taken for zeros,
-         * the blocks a mod left zero stayed a blank chip's 0xFF: the sum never held, and each start had none
-         * saved again.) A mod's storage that has grown since keeps what was saved of it, the rest as the mod
-         * has it. */
-        if (h->magic == STORAGE_MAGIC && h->mod == i && h->size <= mod->storageSize
-            && h->sum == storage_sum(data, h->size)) {
-            memcpy(mod->storage, data, h->size);
-        }
-    }
+    sStorageRead = TRUE;
+    for (u8 i = 0; i < gBuiltinModCount; i++) { storage_read(i); }
 }
 
 /* the blocks that changed */
 void n64_mod_storage_save(const struct BuiltinMod *mod) {
     u8 i = mod_index(mod);
     if (sSavedStorage[i] == NULL) { return; }
-    u16 bytes = storage_blocks(mod) * 8;
+    u16 bytes = storage_blocks(mod->storageSize) * 8;
     u8 *now = calloc(bytes, 1);
     if (now == NULL) { return; }
     struct StorageHeader *h = (struct StorageHeader *) now;
-    h->magic = STORAGE_MAGIC;
-    h->mod = i;
+    storage_header(i, h);
     h->size = mod->storageSize;
     h->sum = storage_sum(mod->storage, mod->storageSize);
     memcpy(now + 8, mod->storage, mod->storageSize);
     u16 written = 0;
     for (u16 b = 0; b < bytes / 8; b++) {
         if (memcmp(now + b * 8, sSavedStorage[i] + b * 8, 8) == 0) { continue; }
-        n64_eeprom_write(storage_block(i) + b, now + b * 8, 8);
+        n64_eeprom_write(sStorageAt[i] + b, now + b * 8, 8);
         memcpy(sSavedStorage[i] + b * 8, now + b * 8, 8);
         written++;
     }

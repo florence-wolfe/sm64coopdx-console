@@ -4,7 +4,8 @@
 # speed, each in a corner of the main display in turn. Logs go to OUTDIR/host, OUTDIR/join1 and on (ares.log,
 # screenshots at the SHOT seconds) and OUTDIR/relay.log. Uses sm64-splitscreen-online's Ares launcher (ARES_RUN,
 # tools/run_ares.sh).
-# usage: [CONSOLES=3] [LINK_PORT=9301] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
+# usage: [CONSOLES=3] [LINK_PORT=9301] [JOIN_ROM=ROM2] n64/tools/link_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]
+# JOIN_ROM: the guests' ROM, if not ROM: the same build's (SYMS), other packs appended.
 # LINK_PORT: the first console's debug server port, the others' the next ones (runs at once need their own).
 # LINK_ARES_SETTINGS: more Ares settings for every instance ("--setting General/ForceInterpreter=true" for a
 # profile build: Ares's recompiler takes interrupts only between blocks, so the profiler's samples land after
@@ -29,7 +30,9 @@ for ((k = 0; k < consoles; k++)); do
     name=host
     ((k > 0)) && name=join$k
     mkdir -p "$out/$name"
-    cp "$rom" "$out/$name/rom.z64"
+    from=$rom
+    ((k > 0)) && from=${JOIN_ROM:-$rom}
+    cp "$from" "$out/$name/rom.z64"
     ports+=($((port + k)))
     ARES_SETTINGS="$debug --setting DebugServer/Port=$((port + k)) ${LINK_ARES_SETTINGS:-}" ARES_WINDOW_SLOT=$k \
         "$run" "$out/$name/rom.z64" "$seconds" "$out/$name" "$@" > /dev/null 2>&1 &

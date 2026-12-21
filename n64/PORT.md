@@ -676,10 +676,18 @@ near a player would need coopdx's network spawning, so their ids agree between c
   pack: the swim test passes with Faster Swimming from one (718 units to 359). The app's linking is checked
   against the linker's (`make pack-mod-tests`, the app's ignored test): all four built-in mods, Hide & Seek's 1,881
   relocations among them, byte for byte (the reference with the merging of equal strings off, as the app places
-  sections whole). Not yet: mods told apart across consoles (the mods on are bits of each console's list, in the
-  order it found them; and a delivered mod's EEPROM storage isn't read), a compiler in the app, and the game calling a
-  mod but through its hooks (Personal Star Count, HORSE and Hide & Seek are called by name, so they stay the
-  game's).
+  sections whole). Consoles in a game can have different mods in different orders (a guest's delivered before
+  it joined, the host's after), so each has an id, its name's hash and then its pack's checksum's (the game's own,
+  0): the host sends the mods on by their ids (the join, each change), a guest turning on those it has (a line in
+  its log for one it hasn't), and the mods' shared values and messages to the host go by id too (the hostmods test
+  with the guest's own pack's Faster Swimming before the host's). A mod's storage: the game's mods' where they were
+  (from block 72, each in turn, as releases saved them), then packs' mods' one after another, each under a header
+  with its name's hash, found wherever it is when a mod of that name comes (as its pack's delivered, or its next
+  version), kept there while it fits, else moved past the others (the modstorage test). A guest's app never puts a
+  host's mod code in its console: for a pack of the host's with mods in it, it puts the player's own pack of that
+  checksum (one in their folder, made there of their own copy of the mod), and without one they don't join
+  (`netplay/app/src/sync.rs`'s `own_code`). Not yet: a compiler in the app, and the game calling a mod but through
+  its hooks (Personal Star Count, HORSE and Hide & Seek are called by name, so they stay the game's).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
   a console's own, which its EEPROM keeps with the player's (`n64/src/settings.c`, version 2; a version 1

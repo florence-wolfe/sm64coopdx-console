@@ -143,8 +143,8 @@ void network_send_join(struct Packet* joinRequestPacket) {
     packet_write(&p, &gServerSettings.pauseAnywhere, sizeof(u8));
     packet_write(&p, &pvpType, sizeof(u8));
 #ifdef TARGET_N64
-    extern u32 gBuiltinModsEnabled; // the built-in mods on (n64/src/mods.h), with the settings
-    packet_write(&p, &gBuiltinModsEnabled, sizeof(u32));
+    void n64_mods_write_enabled(struct Packet *p); // the built-in mods on (n64/src/mods.h), with the settings
+    n64_mods_write_enabled(&p);
 #endif
     packet_write(&p, eeprom, sizeof(u8) * 512);
 
@@ -205,8 +205,8 @@ void network_receive_join(struct Packet* p) {
     gServerSettings.stayInLevelAfterStar = stayInLevelAfterStar;
     gServerSettings.pvpType = pvpType;
 #ifdef TARGET_N64
-    extern u32 gBuiltinModsEnabled;
-    packet_read(p, &gBuiltinModsEnabled, sizeof(u32));
+    void n64_mods_read_enabled(struct Packet *p);
+    n64_mods_read_enabled(p);
 #endif
     packet_read(p, eeprom, sizeof(u8) * 512);
 

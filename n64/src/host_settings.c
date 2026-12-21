@@ -58,6 +58,7 @@ void n64_host_settings_keep(void) {
     struct Packet p = { 0 };
     packet_init(&p, PACKET_N64_HOST_SETTINGS, true, PLMT_NONE);
     packet_write(&p, &sOwn, sizeof(sOwn));
+    n64_mods_write_enabled(&p); /* its mods by their ids, for the players' own lists (sOwn's by its) */
     network_send(&p);
 }
 
@@ -83,4 +84,5 @@ void network_receive_n64_host_settings(struct Packet *p) {
     struct HostSettings s;
     packet_read(p, &s, sizeof(s));
     apply(&s);
+    n64_mods_read_enabled(p);
 }
