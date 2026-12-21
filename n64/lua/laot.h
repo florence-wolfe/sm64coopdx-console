@@ -31,6 +31,14 @@ double fmod (double x, double y);
 double pow (double x, double y);
 
 
+/* a float constant, exactly: its bits */
+static inline lua_Number luaV_aotfloat (unsigned long long bits) {
+  union { unsigned long long u; lua_Number n; } x;
+  x.u = bits;
+  return x.n;
+}
+
+
 #define Protect(x)	{ {x;}; base = ci->u.l.base; }
 
 #define checkGC(L,c)  \
@@ -50,5 +58,25 @@ double pow (double x, double y);
 #define settableProtected(L,t,k,v) { const TValue *slot; \
   if (!luaV_fastset(L,t,k,slot,luaH_get,v)) \
     Protect(luaV_finishset(L,t,k,v,slot)); }
+
+/*
+** the same, a key a constant: a short string ('s', a TString *) or an
+** integer ('i'), looked for as 'luaH_get' would look for it
+*/
+#define getshrstrProtected(L,t,s,v)  { const TValue *slot; \
+  if (luaV_fastget(L,t,s,slot,luaH_getshortstr)) { setobj2s(L, v, slot); } \
+  else Protect(luaV_finishgetstr(L,t,s,v,slot)); }
+
+#define getintProtected(L,t,i,v)  { const TValue *slot; \
+  if (luaV_fastget(L,t,i,slot,luaH_getint)) { setobj2s(L, v, slot); } \
+  else Protect(luaV_finishgetint(L,t,i,v,slot)); }
+
+#define setshrstrProtected(L,t,s,v) { const TValue *slot; \
+  if (!luaV_fastset(L,t,s,slot,luaH_getshortstr,v)) \
+    Protect(luaV_finishsetstr(L,t,s,v,slot)); }
+
+#define setintProtected(L,t,i,v) { const TValue *slot; \
+  if (!luaV_fastset(L,t,i,slot,luaH_getint,v)) \
+    Protect(luaV_finishsetint(L,t,i,v,slot)); }
 
 #endif

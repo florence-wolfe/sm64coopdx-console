@@ -116,8 +116,20 @@ LUAI_FUNC void luaV_closure (lua_State *L, LClosure *cl, int bx, StkId base,
 LUAI_FUNC void luaV_vararg (lua_State *L, CallInfo *ci, int a, int b);
 LUAI_FUNC void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n,
                              int c);
+LUAI_FUNC void luaV_finishgetstr (lua_State *L, const TValue *t, TString *s,
+                                  StkId val, const TValue *slot);
+LUAI_FUNC void luaV_finishgetint (lua_State *L, const TValue *t,
+                                  lua_Integer i, StkId val,
+                                  const TValue *slot);
+LUAI_FUNC void luaV_finishsetstr (lua_State *L, const TValue *t, TString *s,
+                                  StkId val, const TValue *slot);
+LUAI_FUNC void luaV_finishsetint (lua_State *L, const TValue *t,
+                                  lua_Integer i, StkId val,
+                                  const TValue *slot);
 LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
                             const lua_AotFunction *functions, int count,
+                            TString **strings, const char *texts,
+                            const unsigned int *lengths, int nstrings,
                             const char *name);
 #endif
 

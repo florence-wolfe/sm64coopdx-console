@@ -247,6 +247,13 @@ static void close_state (lua_State *L) {
   luaC_freeallobjects(L);  /* collect all objects */
   if (g->version)  /* closing a fully built state? */
     luai_userstateclose(L);
+#if defined(LUA_AOT)
+  while (g->aotstrings != NULL) {
+    AotStrings *a = g->aotstrings;
+    g->aotstrings = a->next;
+    luaM_free(L, a);
+  }
+#endif
   luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);
   freestack(L);
   lua_assert(gettotalbytes(g) == sizeof(LG));
@@ -325,6 +332,9 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->gray = g->grayagain = NULL;
   g->weak = g->ephemeron = g->allweak = NULL;
   g->twups = NULL;
+#if defined(LUA_AOT)
+  g->aotstrings = NULL;
+#endif
   g->totalbytes = sizeof(LG);
   g->GCdebt = 0;
   g->gcfinnum = 0;

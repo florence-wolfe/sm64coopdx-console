@@ -131,6 +131,16 @@ typedef struct CallInfo {
 #define getoah(st)	((st) & CIST_OAH)
 
 
+#if defined(LUA_AOT)
+/* a compiled script's strings (luaV_aotload), roots of the collector's */
+typedef struct AotStrings {
+  struct AotStrings *next;
+  TString **s;
+  int n;
+} AotStrings;
+#endif
+
+
 /*
 ** 'global state', shared by all threads of this state
 */
@@ -169,6 +179,9 @@ typedef struct global_State {
   TString *tmname[TM_N];  /* array with tag-method names */
   struct Table *mt[LUA_NUMTAGS];  /* metatables for basic types */
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
+#if defined(LUA_AOT)
+  AotStrings *aotstrings;  /* compiled scripts' strings */
+#endif
 } global_State;
 
 

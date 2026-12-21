@@ -817,6 +817,36 @@ void luaV_setlist (lua_State *L, CallInfo *ci, StkId ra, int n, int c) {
 }
 
 
+/* luaV_finishget and luaV_finishset, the key a string or an integer */
+void luaV_finishgetstr (lua_State *L, const TValue *t, TString *s, StkId val,
+                        const TValue *slot) {
+  TValue key;
+  setsvalue(L, &key, s);
+  luaV_finishget(L, t, &key, val, slot);
+}
+
+void luaV_finishgetint (lua_State *L, const TValue *t, lua_Integer i,
+                        StkId val, const TValue *slot) {
+  TValue key;
+  setivalue(&key, i);
+  luaV_finishget(L, t, &key, val, slot);
+}
+
+void luaV_finishsetstr (lua_State *L, const TValue *t, TString *s, StkId val,
+                        const TValue *slot) {
+  TValue key;
+  setsvalue(L, &key, s);
+  luaV_finishset(L, t, &key, val, slot);
+}
+
+void luaV_finishsetint (lua_State *L, const TValue *t, lua_Integer i,
+                        StkId val, const TValue *slot) {
+  TValue key;
+  setivalue(&key, i);
+  luaV_finishset(L, t, &key, val, slot);
+}
+
+
 typedef struct AotBuffer {
   const char *s;
   size_t size;
@@ -842,17 +872,55 @@ static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
   return n;
 }
 
+typedef struct AotStringsMade {
+  TString **strings;
+  const char *texts;
+  const unsigned int *lengths;
+  int n;
+} AotStringsMade;
+
+/* a script's strings made, kept by the collector from the first */
+static int aotstrings (lua_State *L) {
+  AotStringsMade *m = (AotStringsMade *)lua_touserdata(L, 1);
+  global_State *g = G(L);
+  AotStrings *a = luaM_new(L, AotStrings);
+  const char *text = m->texts;
+  a->s = m->strings;
+  a->n = 0;
+  a->next = g->aotstrings;
+  g->aotstrings = a;
+  for (; a->n < m->n; a->n++) {
+    m->strings[a->n] = luaS_newlstr(L, text, m->lengths[a->n]);
+    text += m->lengths[a->n];
+  }
+  return 0;
+}
+
 /*
-** A compiled script: its functions' prototypes (its bytecode without
-** its instructions or debug information) loaded as lua_load does, each
-** given its code (all its functions', in their order, depth first);
-** pushes its main function (else the error).
+** A compiled script: its strings made (its code's 'strings', from
+** 'texts', each 'lengths' long: its constants, which its prototypes
+** don't keep), then its functions' prototypes (its bytecode without
+** its instructions, constants or debug information) loaded as lua_load
+** does, each given its code (all its functions', in their order, depth
+** first); pushes its main function (else the error).
 */
 int luaV_aotload (lua_State *L, const char *protos, size_t size,
                   const lua_AotFunction *functions, int count,
+                  TString **strings, const char *texts,
+                  const unsigned int *lengths, int nstrings,
                   const char *name) {
   AotBuffer b;
+  AotStringsMade m;
   int status;
+  m.strings = strings;
+  m.texts = texts;
+  m.lengths = lengths;
+  m.n = nstrings;
+  lua_pushcfunction(L, aotstrings);
+  lua_pushlightuserdata(L, &m);
+  status = lua_pcall(L, 1, 0, 0);
+  if (status != LUA_OK)
+    return status;
   b.s = protos;
   b.size = size;
   status = lua_load(L, aotreader, &b, name, "b");

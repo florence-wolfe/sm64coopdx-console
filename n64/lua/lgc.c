@@ -334,12 +334,27 @@ static void remarkupvals (global_State *g) {
 /*
 ** mark root set and reset all gray lists, to start a new collection
 */
+#if defined(LUA_AOT)
+/* compiled scripts' strings (luaV_aotload): kept while the state is */
+static void markaot (global_State *g) {
+  AotStrings *a;
+  int i;
+  for (a = g->aotstrings; a != NULL; a = a->next)
+    for (i = 0; i < a->n; i++)
+      markobjectN(g, a->s[i]);
+}
+#endif
+
+
 static void restartcollection (global_State *g) {
   g->gray = g->grayagain = NULL;
   g->weak = g->allweak = g->ephemeron = NULL;
   markobject(g, g->mainthread);
   markvalue(g, &g->l_registry);
   markmt(g);
+#if defined(LUA_AOT)
+  markaot(g);
+#endif
   markbeingfnz(g);  /* mark any finalizing object left from previous cycle */
 }
 
@@ -992,6 +1007,9 @@ static l_mem atomic (lua_State *L) {
   /* registry and global metatables may be changed by API */
   markvalue(g, &g->l_registry);
   markmt(g);  /* mark global metatables */
+#if defined(LUA_AOT)
+  markaot(g);  /* (strings made during this cycle) */
+#endif
   /* remark occasional upvalues of (maybe) dead threads */
   remarkupvals(g);
   propagateall(g);  /* propagate changes */

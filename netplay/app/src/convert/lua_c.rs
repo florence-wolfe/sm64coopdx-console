@@ -1,10 +1,11 @@
 //! A mod's scripts made C, for the console's Lua (n64/lua: Lua 5.3's runtime without its interpreter, LUA_AOT): each
 //! of a script's Lua functions (luac.rs) one C function doing for each of its instructions what Lua's interpreter did
-//! (lvm.c's luaV_execute, whose macros laot.h has), its operands and jumps worked out here; and the script's
-//! functions' prototypes (luac::prototypes) its entry loads them with, each given its code (luaV_aotload).
+//! (lvm.c's luaV_execute, whose macros laot.h has), its operands and jumps worked out here, its constants in its code
+//! (numbers as they are, strings the script's, made once as it's loaded); and the script's functions' prototypes
+//! (luac::prototypes) its entry loads them with, each given its code (luaV_aotload).
 
-use super::luac::{self, Function, Op, Rk, rk};
-use std::collections::BTreeSet;
+use super::luac::{self, Constant, Function, Op, Rk, rk};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 
 /// What a script's C is compiled for: the machine its prototypes are written for (lundump.c reads them as its own).
@@ -17,16 +18,58 @@ pub struct Target {
 /// The console's: MIPS, big-endian, 32-bit.
 pub const CONSOLE: Target = Target { big_endian: true, size_t: 4 };
 
+/// Lua's LUAI_MAXSHORTLEN: strings this long at most are short (interned, looked for by luaH_getshortstr).
+const MAX_SHORT: usize = 40;
+
+/// A script's strings: each one once, in the order its functions (depth first) first have them.
+#[derive(Default)]
+struct Strings {
+    all: Vec<Vec<u8>>,
+    index: HashMap<Vec<u8>, usize>,
+}
+
+impl Strings {
+    fn of(&mut self, f: &Function) {
+        for k in &f.constants {
+            if let Constant::String(s) = k {
+                if !self.index.contains_key(s) {
+                    self.index.insert(s.clone(), self.all.len());
+                    self.all.push(s.clone());
+                }
+            }
+        }
+        f.functions.iter().for_each(|g| self.of(g));
+    }
+}
+
 /// The C of a script, `main` (read by luac.rs): its functions, then `int entry(lua_State *L)`, which loads the
 /// script (named `name` in its errors) as lua_load does and pushes its main function, or its error.
 pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> String {
+    let mut strings = Strings::default();
+    strings.of(main);
     let mut out = String::from("/* made by the app of a script's Lua (netplay/app/src/convert/lua_c.rs) */\n#include \"laot.h\"\n");
+    write!(out, "\n/* its strings (luaV_aotload makes them) */\nstatic TString *strs[{}];\n", strings.all.len().max(1)).unwrap();
     let mut n = 0;
-    function(main, &mut n, &mut out);
+    function(main, &strings, &mut n, &mut out);
     out += "\nstatic const lua_AotFunction functions[] = {";
     for i in 0..n {
         out += if i % 8 == 0 { "\n  " } else { " " };
         write!(out, "f{i},").unwrap();
+    }
+    out += "\n};\n\nstatic const char texts[] =";
+    for s in &strings.all {
+        write!(out, "\n  {}", c_string(s)).unwrap();
+    }
+    if strings.all.is_empty() {
+        out += " \"\"";
+    }
+    out += ";\n\nstatic const unsigned int lengths[] = {";
+    for (i, s) in strings.all.iter().enumerate() {
+        out += if i % 16 == 0 { "\n  " } else { " " };
+        write!(out, "{},", s.len()).unwrap();
+    }
+    if strings.all.is_empty() {
+        out += "0";
     }
     out += "\n};\n\nstatic const unsigned char protos[] = {";
     for (i, b) in luac::prototypes(main, target.big_endian, target.size_t).iter().enumerate() {
@@ -35,7 +78,9 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
     }
     write!(
         out,
-        "\n}};\n\nint {entry} (lua_State *L) {{\n  return luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n}, {});\n}}\n",
+        "\n}};\n\nint {entry} (lua_State *L) {{\n  return luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      \
+         strs, texts, lengths, {}, {});\n}}\n",
+        strings.all.len(),
         c_string(name.as_bytes())
     )
     .unwrap();
@@ -47,12 +92,18 @@ fn c_string(s: &[u8]) -> String {
     let mut out = String::from("\"");
     for &b in s {
         match b {
-            b'"' | b'\\' => write!(out, "\\{}", b as char).unwrap(),
+            // ('?' too: no trigraphs)
+            b'"' | b'\\' | b'?' => write!(out, "\\{}", b as char).unwrap(),
             0x20..=0x7E => out.push(b as char),
             _ => write!(out, "\\{b:03o}").unwrap(),
         }
     }
     out + "\""
+}
+
+/// An integer constant in C (a lua_Integer: long long).
+fn c_integer(x: i64) -> String {
+    if x == i64::MIN { "(-9223372036854775807LL - 1)".into() } else { format!("{x}LL") }
 }
 
 /// Lua's luaO_fb2int: a table's size as NEWTABLE has it ("floating point byte": eeeeexxx).
@@ -61,7 +112,7 @@ fn fb2int(x: u32) -> u32 {
 }
 
 /// `f`'s C, as function `*n` (then the functions it makes, depth first, as luaV_aotload gives them their code).
-fn function(f: &Function, n: &mut usize, out: &mut String) {
+fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     let me = *n;
     *n += 1;
     let code = &f.code;
@@ -81,11 +132,54 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
             _ => {}
         }
     }
-    let r = |x: u32| format!("base+{x}");
-    let rk = |x: u32| match rk(x) {
-        Rk::Register(x) => format!("base+{x}"),
-        Rk::Constant(x) => format!("k+{x}"),
+    // constant k set into the TValue at `to`
+    let set = |to: &str, k: usize| match &f.constants[k] {
+        Constant::Nil => format!("setnilvalue({to});"),
+        Constant::Boolean(b) => format!("setbvalue({to}, {});", *b as u8),
+        Constant::Integer(x) => format!("setivalue({to}, {});", c_integer(*x)),
+        Constant::Float(x) => format!("setfltvalue({to}, luaV_aotfloat({:#018x}ULL));", x.to_bits()),
+        Constant::String(s) => format!("setsvalue2s(L, {to}, strs[{}]);", strings.index[s]),
     };
+    // an operand B or C: what to declare first (a constant's TValue, `name`), and the TValue's address
+    let operand = |x: u32, name: &str| match rk(x) {
+        Rk::Register(r) => (String::new(), format!("base+{r}")),
+        Rk::Constant(k) => (format!("TValue {name}; {} ", set(&format!("&{name}"), k as usize)), format!("&{name}")),
+    };
+    // a table's key that's a constant short string or integer: its own lookup
+    enum Key {
+        Short(usize),
+        Integer(i64),
+        Other,
+    }
+    let key = |x: u32| match rk(x) {
+        Rk::Constant(k) => match &f.constants[k as usize] {
+            Constant::String(s) if s.len() <= MAX_SHORT => Key::Short(strings.index[s]),
+            Constant::Integer(i) => Key::Integer(*i),
+            _ => Key::Other,
+        },
+        Rk::Register(_) => Key::Other,
+    };
+    // t[key] into `to`, and t[key] = value
+    let get = |t: &str, x: u32, to: &str| match key(x) {
+        Key::Short(s) => format!("getshrstrProtected(L, {t}, strs[{s}], {to});"),
+        Key::Integer(i) => format!("getintProtected(L, {t}, {}, {to});", c_integer(i)),
+        Key::Other => {
+            let (declare, k) = operand(x, "kc");
+            format!("{{ {declare}gettableProtected(L, {t}, {k}, {to}); }}")
+        }
+    };
+    let put = |t: &str, x: u32, value: u32| {
+        let (declare, v) = operand(value, "kv");
+        match key(x) {
+            Key::Short(s) => format!("{{ {declare}setshrstrProtected(L, {t}, strs[{s}], {v}); }}"),
+            Key::Integer(i) => format!("{{ {declare}setintProtected(L, {t}, {}, {v}); }}", c_integer(i)),
+            Key::Other => {
+                let (declare_k, k) = operand(x, "kk");
+                format!("{{ {declare}{declare_k}settableProtected(L, {t}, {k}, {v}); }}")
+            }
+        }
+    };
+    let r = |x: u32| format!("base+{x}");
     let mut c = String::new();
     for (pc, &i) in code.iter().enumerate() {
         if targets.contains(&pc) {
@@ -96,70 +190,97 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
         let skip = pc + 2;
         // the next instruction's Ax (an EXTRAARG: luac.rs checked it's there)
         let extra = || code[pc + 1].ax();
+        // B and C as operands (RK: in the instructions that have them)
+        let rk_bc = || (operand(b, "kb"), operand(cc, "kc"));
         writeln!(c, "  /* {pc}: {i:?} */").unwrap();
         let s = match i.op() {
             Op::Move => format!("setobjs2s(L, {}, {});", r(a), r(b)),
-            Op::LoadK => format!("setobj2s(L, {}, k+{});", r(a), i.bx()),
-            Op::LoadKx => format!("setobj2s(L, {}, k+{});", r(a), extra()),
+            Op::LoadK => set(&r(a), i.bx() as usize),
+            Op::LoadKx => set(&r(a), extra() as usize),
             Op::LoadBool if cc != 0 => format!("setbvalue({}, {b});\n  goto L{skip};", r(a)),
             Op::LoadBool => format!("setbvalue({}, {b});", r(a)),
             Op::LoadNil if b < 4 => (a..=a + b).map(|x| format!("setnilvalue({});", r(x))).collect::<Vec<_>>().join(" "),
             Op::LoadNil => format!("{{ int j; for (j = 0; j <= {b}; j++) setnilvalue(base+{a}+j); }}"),
             Op::GetUpval => format!("setobj2s(L, {}, cl->upvals[{b}]->v);", r(a)),
-            Op::GetTabUp => format!("gettableProtected(L, cl->upvals[{b}]->v, {}, {});", rk(cc), r(a)),
-            Op::GetTable => format!("gettableProtected(L, {}, {}, {});", r(b), rk(cc), r(a)),
-            Op::SetTabUp => format!("settableProtected(L, cl->upvals[{a}]->v, {}, {});", rk(b), rk(cc)),
+            Op::GetTabUp => get(&format!("cl->upvals[{b}]->v"), cc, &r(a)),
+            Op::GetTable => get(&r(b), cc, &r(a)),
+            Op::SetTabUp => put(&format!("cl->upvals[{a}]->v"), b, cc),
             Op::SetUpval => format!("{{ UpVal *uv = cl->upvals[{b}]; setobj(L, uv->v, {}); luaC_upvalbarrier(L, uv); }}", r(a)),
-            Op::SetTable => format!("settableProtected(L, {}, {}, {});", r(a), rk(b), rk(cc)),
+            Op::SetTable => put(&r(a), b, cc),
             Op::NewTable => {
                 let resize = if b != 0 || cc != 0 { format!(" luaH_resize(L, t, {}, {});", fb2int(b), fb2int(cc)) } else { String::new() };
                 format!("{{ Table *t = luaH_new(L); sethvalue(L, {}, t);{resize} checkGC(L, base+{}); }}", r(a), a + 1)
             }
-            Op::SelfOp => format!(
-                "{{ const TValue *aux; StkId ra = {}; StkId rb = {}; TValue *rc = {}; TString *key = tsvalue(rc);\n  \
-                 setobjs2s(L, ra + 1, rb);\n  \
-                 if (luaV_fastget(L, rb, key, aux, luaH_getstr)) {{ setobj2s(L, ra, aux); }}\n  \
-                 else Protect(luaV_finishget(L, rb, rc, ra, aux)); }}",
-                r(a), r(b), rk(cc)
-            ),
+            Op::SelfOp => {
+                let (_, (dc, rc)) = rk_bc();
+                // its key a string: a constant's looked for as luaH_getstr would
+                let (find, key, declare) = match rk(cc) {
+                    Rk::Constant(k) => match &f.constants[k as usize] {
+                        Constant::String(s) => {
+                            let n = strings.index[s];
+                            let find = if s.len() <= MAX_SHORT { "luaH_getshortstr" } else { "luaH_getstr" };
+                            (find, format!("strs[{n}]"), format!("TValue kc; setsvalue2s(L, &kc, strs[{n}]); "))
+                        }
+                        _ => ("luaH_getstr", "tsvalue(&kc)".to_string(), dc.clone()),
+                    },
+                    Rk::Register(x) => ("luaH_getstr", format!("tsvalue(base+{x})"), String::new()),
+                };
+                format!(
+                    "{{ const TValue *aux; StkId ra = {}; StkId rb = {};\n  \
+                     setobjs2s(L, ra + 1, rb);\n  \
+                     if (luaV_fastget(L, rb, {key}, aux, {find})) {{ setobj2s(L, ra, aux); }}\n  \
+                     else {{ {declare}Protect(luaV_finishget(L, rb, {rc}, ra, aux)); }} }}",
+                    r(a),
+                    r(b)
+                )
+            }
             Op::Add | Op::Sub | Op::Mul => {
+                let ((db, rb), (dc, rc)) = rk_bc();
                 let (op, num, tm) = match i.op() {
                     Op::Add => ("+", "luai_numadd", "TM_ADD"),
                     Op::Sub => ("-", "luai_numsub", "TM_SUB"),
                     _ => ("*", "luai_nummul", "TM_MUL"),
                 };
                 format!(
-                    "{{ StkId ra = {}; TValue *rb = {}; TValue *rc = {}; lua_Number nb; lua_Number nc;\n  \
+                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
                      if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, intop({op}, ivalue(rb), ivalue(rc))); }}\n  \
                      else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, {num}(L, nb, nc)); }}\n  \
                      else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a), rk(b), rk(cc)
+                    r(a)
                 )
             }
             Op::Div | Op::Pow => {
+                let ((db, rb), (dc, rc)) = rk_bc();
                 let (num, tm) = if i.op() == Op::Div { ("luai_numdiv", "TM_DIV") } else { ("luai_numpow", "TM_POW") };
                 format!(
-                    "{{ StkId ra = {}; TValue *rb = {}; TValue *rc = {}; lua_Number nb; lua_Number nc;\n  \
+                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
                      if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, {num}(L, nb, nc)); }}\n  \
                      else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a), rk(b), rk(cc)
+                    r(a)
                 )
             }
-            Op::Mod => format!(
-                "{{ StkId ra = {}; TValue *rb = {}; TValue *rc = {}; lua_Number nb; lua_Number nc;\n  \
+            Op::Mod => {
+                let ((db, rb), (dc, rc)) = rk_bc();
+                format!(
+                "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
                  if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, luaV_mod(L, ivalue(rb), ivalue(rc))); }}\n  \
                  else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ lua_Number m; luai_nummod(L, nb, nc, m); setfltvalue(ra, m); }}\n  \
                  else {{ Protect(luaT_trybinTM(L, rb, rc, ra, TM_MOD)); }} }}",
-                r(a), rk(b), rk(cc)
-            ),
-            Op::IDiv => format!(
-                "{{ StkId ra = {}; TValue *rb = {}; TValue *rc = {}; lua_Number nb; lua_Number nc;\n  \
+                    r(a)
+                )
+            }
+            Op::IDiv => {
+                let ((db, rb), (dc, rc)) = rk_bc();
+                format!(
+                "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Number nb; lua_Number nc;\n  \
                  if (ttisinteger(rb) && ttisinteger(rc)) {{ setivalue(ra, luaV_div(L, ivalue(rb), ivalue(rc))); }}\n  \
                  else if (tonumber(rb, &nb) && tonumber(rc, &nc)) {{ setfltvalue(ra, luai_numidiv(L, nb, nc)); }}\n  \
                  else {{ Protect(luaT_trybinTM(L, rb, rc, ra, TM_IDIV)); }} }}",
-                r(a), rk(b), rk(cc)
-            ),
+                    r(a)
+                )
+            }
             Op::BAnd | Op::BOr | Op::BXor | Op::Shl | Op::Shr => {
+                let ((db, rb), (dc, rc)) = rk_bc();
                 let (value, tm) = match i.op() {
                     Op::BAnd => ("intop(&, ib, ic)", "TM_BAND"),
                     Op::BOr => ("intop(|, ib, ic)", "TM_BOR"),
@@ -168,10 +289,10 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
                     _ => ("luaV_shiftl(ib, -ic)", "TM_SHR"),
                 };
                 format!(
-                    "{{ StkId ra = {}; TValue *rb = {}; TValue *rc = {}; lua_Integer ib; lua_Integer ic;\n  \
+                    "{{ {db}{dc}StkId ra = {}; TValue *rb = {rb}; TValue *rc = {rc}; lua_Integer ib; lua_Integer ic;\n  \
                      if (tointeger(rb, &ib) && tointeger(rc, &ic)) {{ setivalue(ra, {value}); }}\n  \
                      else {{ Protect(luaT_trybinTM(L, rb, rc, ra, {tm})); }} }}",
-                    r(a), rk(b), rk(cc)
+                    r(a)
                 )
             }
             Op::Unm => format!(
@@ -179,13 +300,15 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
                  if (ttisinteger(rb)) {{ setivalue(ra, intop(-, 0, ivalue(rb))); }}\n  \
                  else if (tonumber(rb, &nb)) {{ setfltvalue(ra, luai_numunm(L, nb)); }}\n  \
                  else {{ Protect(luaT_trybinTM(L, rb, rb, ra, TM_UNM)); }} }}",
-                r(a), r(b)
+                r(a),
+                r(b)
             ),
             Op::BNot => format!(
                 "{{ StkId ra = {}; TValue *rb = {}; lua_Integer ib;\n  \
                  if (tointeger(rb, &ib)) {{ setivalue(ra, intop(^, ~l_castS2U(0), ib)); }}\n  \
                  else {{ Protect(luaT_trybinTM(L, rb, rb, ra, TM_BNOT)); }} }}",
-                r(a), r(b)
+                r(a),
+                r(b)
             ),
             Op::Not => format!("{{ int res = l_isfalse({}); setbvalue({}, res); }}", r(b), r(a)),
             Op::Len => format!("Protect(luaV_objlen(L, {}, {}));", r(a), r(b)),
@@ -205,12 +328,13 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
             Op::Jmp if a != 0 => format!("luaF_close(L, ci->u.l.base + {});\n  goto L{};", a - 1, jump(pc)),
             Op::Jmp => format!("goto L{};", jump(pc)),
             Op::Eq | Op::Lt | Op::Le => {
+                let ((db, rb), (dc, rc)) = rk_bc();
                 let compare = match i.op() {
                     Op::Eq => "luaV_equalobj",
                     Op::Lt => "luaV_lessthan",
                     _ => "luaV_lessequal",
                 };
-                format!("{{ int res; Protect(res = {compare}(L, {}, {})); if (res != {a}) goto L{skip}; }}", rk(b), rk(cc))
+                format!("{{ {db}{dc}int res; Protect(res = {compare}(L, {rb}, {rc})); if (res != {a}) goto L{skip}; }}")
             }
             Op::Test => format!("if ({}l_isfalse({})) goto L{skip};", if cc != 0 { "" } else { "!" }, r(a)),
             Op::TestSet => format!(
@@ -270,13 +394,13 @@ fn function(f: &Function, n: &mut usize, out: &mut String) {
     writeln!(
         out,
         "\n/* lines {}-{} */\nstatic void f{me} (lua_State *L, CallInfo *ci) {{\n  \
-         LClosure *cl = clLvalue(ci->func);\n  TValue *k = cl->p->k;\n  StkId base = ci->u.l.base;\n  (void)cl; (void)k;\n{c}}}",
+         LClosure *cl = clLvalue(ci->func);\n  StkId base = ci->u.l.base;\n  (void)cl;\n{c}}}",
         f.line_defined,
         f.last_line_defined
     )
     .unwrap();
     for g in &f.functions {
-        function(g, n, out);
+        function(g, strings, n, out);
     }
 }
 
@@ -554,6 +678,25 @@ print(pcall(function() local f = 5 f() end))
 print(pcall(function() undefinedfunction() end))
 print(pcall(next, {}, "nokey"))
 error("at the end")"#,
+        // constants of each kind: in operands, as keys, long and short, odd bytes
+        r#"local t = {}
+t[true] = "yes" t[false] = "no" t[1.5] = "f" t[-0.0] = "z" t[2^53] = "b"
+t[0x7fffffffffffffff] = "max" t[0x8000000000000000] = "min"
+local long = "a key that is longer than forty characters, so a long string"
+t[long] = "long"
+local obj = {}
+function obj:this_is_a_method_name_longer_than_forty_characters(x) return x * 2 end
+print(t[true], t[false], t[1.5], t[0], t[2^53], t[0x7fffffffffffffff], t[math.mininteger], t[long],
+  t["a key that is longer than forty characters, so a long string"], obj:this_is_a_method_name_longer_than_forty_characters(3))
+local x
+print(x == nil, x ~= nil, nil == x, x == false, x == 1.5, x ~= "s", 0x8000000000000000, -0.0, 1e308 * 10, 2^-1074)
+print(t.missing == nil, t[3] == nil, t[1.5] == "f", t[1.5] < "g", 2 < t[2^53 + 0.0] and 1)
+t.flag = true t.off = false t.n = 1.25 t[7] = nil t[8] = 8 t[-1] = "neg"
+print(t.flag, t.off, t.n, t[7], t[8], t[-1], #t)
+local s = "constant ?? trigraph ??= and \0 nul and \"quotes\" and \\ back"
+print(#s, s:byte(20, 31))
+local f = 0.1
+print(f + 0.2, 1 / (f * 30), 100 // (f * 70), f * 30 == 3, 3 == f * 30)"#,
         // the collector
         r#"local keep = {}
 for i = 1, 2000 do
