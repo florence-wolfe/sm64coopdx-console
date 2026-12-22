@@ -520,6 +520,7 @@ void luaD_call (lua_State *L, StkId func, int nResults) {
     ci->func = func;
     ci->top = L->top + LUA_MINSTACK;
     ci->callstatus = 0;
+    n64_pages_called(fvalue(func));
     n = (*fvalue(func))(L);
     func = ci->func;  /* (the stack may have moved) */
     L->ci = ci->previous;

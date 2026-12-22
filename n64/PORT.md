@@ -418,8 +418,17 @@ near a player would need coopdx's network spawning, so their ids agree between c
   The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48
   scripts all load and run with no error, in 1.36 s, 568 KB of the heap once what loading left is collected (469 KB its
-  live values), some 390 KB left in BOB; off, all of it back. Hooks are registered but not yet called (but for
-  `HOOK_ON_MODS_LOADED`), and nothing's sent to other consoles. The runtime and the hooks' tables take 176 KB of every
+  live values), some 390 KB left in BOB; off, all of it back. Nothing's sent to other consoles yet.
+  Hooks: the game's dispatchers (`n64/tools/mod_hooks.py`'s, and those written by hand in `n64/src/mods.c`) call the
+  built-in mods', then coopdx's own for Lua's, if a mod has hooked the event (`gN64LuaHooked`'s bit, all one costs
+  otherwise). `n64/tools/lua_tests/hooks` has each that Flood uses but `HOOK_ON_PACKET_RECEIVE`, a behavior and an action of
+  its own and a function on one of the game's: most as BOB and a warp to PSS call them, the rest called by the test, with
+  what they give back. An error or warning is in the log once, not each frame (`n64/src/lua_log.h`), which took 42 KB of
+  coopdx's 109 KB of bindings too.
+  Flood's hooks run each frame (its HUD's fail for want of its textures), but a frame takes 145-280 ms: some 100 pages of
+  4 KB used in each, 160 KB kept, so nearly all are copied again each frame. The functions run in one are 51 of Flood's,
+  90 KB on 53 pages, and 25 of coopdx's, 11 KB on 17 (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each
+  frame uses). The runtime and the hooks' tables take 176 KB of every
   ROM's RAM now, to be loaded only for a Lua mod.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario

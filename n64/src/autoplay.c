@@ -280,6 +280,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_luamod)
+#define COURSE_FRAMES (240 + LUAMOD_FRAMES) /* its steps */
 #else
 #define COURSE_FRAMES 600
 #endif
@@ -831,6 +833,41 @@ static void lua_steps(OSContPad *pad, u32 t) {
 #include "characters.h"
 #include "lua_host.h"
 #include "pc/mods/mods.h"
+/* its frames: on, off, what it leaves looked at once its popups are gone (they last 6 seconds), and all that again; over
+ * before the test's own last checks (timers_check, frame 900) */
+enum { LUAMOD_OFF = 110, LUAMOD_LOOK = 212, LUAMOD_AGAIN = 215, LUAMOD_FRAMES = 2 * LUAMOD_AGAIN + 5 };
+static bool sLuamodDone;
+
+/* for n64/tools/lua_tests/hooks (whose frames these are): the hooks not seen in BOB's hundred frames, called as the game
+ * does, what Lua gives taken; then to PSS (no act select), its warp, level and sync hooks the game's own, and back */
+static void hook_steps(OSContPad *pad, u32 t) {
+    struct MarioState *m = &gMarioStates[0];
+    if (t == 10) {
+        bool allow = true;
+        smlua_call_event_hooks(HOOK_ON_DEATH, m, &allow);
+        check(!allow, "a death a hook doesn't allow", allow);
+        allow = true;
+        smlua_call_event_hooks(HOOK_ON_PAUSE_EXIT, true, &allow);
+        check(!allow, "an exit one doesn't", allow);
+        allow = true;
+        smlua_call_event_hooks(HOOK_ALLOW_HAZARD_SURFACE, m, HAZARD_TYPE_LAVA_FLOOR, &allow);
+        check(!allow, "lava one doesn't", allow);
+        allow = true;
+        smlua_call_event_hooks(HOOK_ALLOW_HAZARD_SURFACE, m, HAZARD_TYPE_QUICKSAND, &allow);
+        check(allow, "quicksand it does", allow);
+        const char *text = NULL;
+        smlua_call_event_hooks(HOOK_ON_DIALOG, 7, &allow, &text);
+        check(!allow && text == NULL, "a dialog one doesn't", allow);
+        smlua_call_event_hooks(HOOK_ON_DIALOG, 8, &allow, &text);
+        check(allow && text != NULL && strcmp(text, "from Lua") == 0, "another its text of", allow);
+        smlua_call_event_hooks(HOOK_ON_PLAYER_CONNECTED, &gMarioStates[1]);
+        smlua_call_event_hooks(HOOK_ON_EXIT);
+    }
+    if (t == 45) { warp_to(LEVEL_PSS, 1, 0x0A); }
+    if (t == LUAMOD_OFF + 2) { warp_to(LEVEL_BOB, 1, 0x0A); } /* (Lua off) */
+    if (t > LUAMOD_OFF + 2 && t % 20 < 3) { pad->button = A_BUTTON; } /* its act select */
+}
+
 static void luamod_steps(OSContPad *pad, u32 t) {
     static u32 sHeap, sBefore, sOff;
     static u8 sIndex;
@@ -842,7 +879,9 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     pad->stick_x = pad->stick_y = 0;
     if (t == 0) {
         check(mod != NULL, "a Lua mod in the ROM's packs", mod ? mod->count : 0);
-        if (mod == NULL) { return; }
+    }
+    if (mod == NULL) { return; }
+    if (t == 0) {
         sHeap = gHeapUsed;
         sBefore = gBuiltinModsEnabled;
         save_file_set_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1, 1); /* a file with something in it */
@@ -851,14 +890,16 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         sMemory = gSaveBuffer;
         while (strcmp(gBuiltinMods[sIndex]->name, mod->name) != 0) { sIndex++; }
     }
-    if (t == 0 || t == 240) { gBuiltinModsEnabled |= 1u << sIndex; }
+    if (t == 0 || t == LUAMOD_AGAIN) { gBuiltinModsEnabled |= 1u << sIndex; }
     if (t == 5) {
-        extern u32 gN64LuaErrors; /* n64/src/stubs.c */
+        extern u32 gN64LuaLoadErrors; /* n64/src/lua_calls.c */
         check(gLuaState != NULL && gActiveMods.entryCount == 1, "Lua started with it", gN64LuaHeap);
-        check(gN64LuaErrors == 0, "its scripts ran, no errors", gN64LuaErrors);
+        check(gN64LuaLoadErrors == 0, "its scripts ran, no errors", gN64LuaLoadErrors);
         printf("autoplay: luamod: %u bytes of the heap, %u used in all\n", gHeapUsed - sHeap, gHeapUsed);
     }
-    if (t >= 60 && t < 110) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
+    bool hooks = strcmp(mod->name, "Hook Test") == 0; /* (its levels' loads leave some 32 bytes more, a mod's with no hooks too) */
+    if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
+    if (!hooks && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
         bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
         static u32 sWrong, sDirect;
         static bool sDone;
@@ -868,13 +909,19 @@ static void luamod_steps(OSContPad *pad, u32 t) {
             printf("autoplay: luamod: %u reads and writes compared\n", sDirect);
         }
     }
-    if (t == 120 || t == 360) { gBuiltinModsEnabled = sBefore; }
-    if (t == 230) { /* (its popups gone: they last 6 seconds) */
+    if (t == LUAMOD_OFF || t == LUAMOD_AGAIN + LUAMOD_OFF) { gBuiltinModsEnabled = sBefore; }
+    if (t == LUAMOD_OFF - 1) {
+        extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
+        printf("autoplay: luamod: %u errors in all\n", gN64LuaErrors);
+        if (strstr(mod->name, " Test") != NULL) { check(gN64LuaErrors == 0, "its hooks ran, no errors", gN64LuaErrors); }
+    }
+    if (t == LUAMOD_LOOK) {
         sOff = gHeapUsed;
         check(gLuaState == NULL && gN64LuaHeap == 0, "off, Lua's memory given back", sOff - sHeap);
     }
-    if (t == 480) {
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff, "on and off again, no more kept", gHeapUsed - sOff);
+    if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
+        sLuamodDone = true;
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks ? 64 : 0), "on and off again, no more kept", gHeapUsed - sOff);
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;
@@ -3178,6 +3225,9 @@ static void tour_courses(OSContPad *pad) {
                    gHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
                    gN64ObjectsNotSpawned);
             log_marios("leaving");
+#ifdef N64_AUTOPLAY_DO_luamod
+            check(sLuamodDone, "every step of the test came", sLuamodDone);
+#endif
 #ifdef N64_AUTOPLAY_DO_fps
             fps_log(sCourses[sCourse]);
 #endif

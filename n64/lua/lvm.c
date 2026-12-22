@@ -733,6 +733,7 @@ void luaV_execute (lua_State *L) {
   ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
   if (p->aot == NULL)
     luaG_runerror(L, "attempt to call a function not compiled");
+  n64_pages_called(p->aot);
   p->aot(L, ci);
 }
 

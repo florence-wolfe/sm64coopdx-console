@@ -19,6 +19,11 @@
 #include "PR/rcp.h"
 #include "macros.h"
 #include "paging.h"
+#ifdef N64_PAGES
+#include <stdio.h>
+u32 __osDisableInt(void); /* n64/lib/src */
+void __osRestoreInt(u32);
+#endif
 
 #define PAGE 0x1000
 #define PAIR (2 * PAGE)
@@ -86,6 +91,42 @@ u32 n64_paging_add(u32 rom, u32 size, const u16 *fixes) {
     return N64_PAGED_BASE + at;
 }
 
+#ifdef N64_PAGES /* (n64/Makefile) */
+/* The pages used since the frame began, in the order they were: every page is unmapped then, so that each one's first use
+ * is a miss (with its copy: such a build is slow) */
+static u32 sUsed[N64_PAGED_SIZE / PAGE / 32];
+static u16 sOrder[1024];
+static u32 sUsedCount;
+/* and the functions Lua called: mods' compiled ones and C's (n64/lua's luaV_execute and luaD_call), each once */
+static const void *sCalled[1024];
+static u32 sCalledCount;
+
+void n64_pages_called(const void *function) {
+    for (u32 i = 0; i < sCalledCount; i++) {
+        if (sCalled[i] == function) { return; }
+    }
+    if (sCalledCount < ARRAY_COUNT(sCalled)) { sCalled[sCalledCount++] = function; }
+}
+
+void n64_pages_frame(void) {
+    if (sCalledCount != 0) { printf("calls: %u:", sCalledCount); }
+    for (u32 i = 0; i < sCalledCount; i++) { printf(" %x", (u32) sCalled[i]); }
+    if (sCalledCount != 0) { printf("\n"); }
+    sCalledCount = 0;
+    if (sUsedCount != 0) { printf("pages: %u:", sUsedCount); }
+    for (u32 i = 0; i < sUsedCount; i++) { printf(" %x", sOrder[i]); }
+    if (sUsedCount != 0) { printf("\n"); }
+    u32 mask = __osDisableInt();
+    sUsedCount = 0;
+    bzero(sUsed, sizeof(sUsed));
+    for (u32 i = 0; i < sEntries; i++) {
+        tlb_write(i, K0BASE + i * PAIR, 0, 0);
+        sPairs[i] = 0;
+    }
+    __osRestoreInt(mask);
+}
+#endif
+
 /* n64/asm/paging.s's: the page with `address` copied in and mapped, into its pair's entry (one taken if it has none:
  * a miss); FALSE if it's past the code paged */
 s32 n64_paging_refill(u32 address) {
@@ -94,6 +135,13 @@ s32 n64_paging_refill(u32 address) {
     while (area < sAreaCount && offset - sAreas[area].at >= sAreas[area].size) { area++; } /* (before it: past it too) */
     if (sEntries == 0 || area == sAreaCount) { return FALSE; }
     u32 in = offset - sAreas[area].at, index = 0;
+#ifdef N64_PAGES
+    u32 page = offset / PAGE;
+    if (!((sUsed[page / 32] >> page % 32) & 1) && sUsedCount < ARRAY_COUNT(sOrder)) {
+        sUsed[page / 32] |= 1u << page % 32;
+        sOrder[sUsedCount++] = page;
+    }
+#endif
     while (index < sEntries && sPairs[index] != N64_PAGED_BASE + pair) { index++; }
     if (index == sEntries) { /* a miss: any entry, both its pages gone */
         index = 0;

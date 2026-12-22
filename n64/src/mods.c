@@ -2,7 +2,7 @@
  * the host shares with its players, the players' messages to the host, and their storage in the save; and the
  * hooks coopdx dispatches by hand
  * (src/pc/lua/smlua_hooks.c): the HUD's, and the others (nametags, collision), which no built-in mod uses
- * yet, so they call none. */
+ * yet, so they call only Lua's. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +12,7 @@
 #include "pc/network/network_player.h"
 #include "pc/network/packets/packet.h"
 #include "mods.h"
+#include "lua_calls.h"
 
 static const struct BuiltinMod *const sGameMods[] = {
     &gModFasterSwimming,
@@ -368,6 +369,13 @@ void n64_mod_storage_save(const struct BuiltinMod *mod) {
 
 /* ---- the hooks coopdx dispatches by hand ---- */
 
+/* `hook`'s, with no built-in mod's: Lua's, if one hooked it */
+#define LUA_ONLY(hook, params, args)                                               \
+    bool n64smlua_call_event_hooks_##hook params __attribute__((long_call));       \
+    bool smlua_call_event_hooks_##hook params { return LUA_HOOKED(hook) && n64smlua_call_event_hooks_##hook args; }
+bool n64smlua_call_event_hooks_HOOK_ON_HUD_RENDER(void (*resetFunc)(void)) __attribute__((long_call));
+bool n64smlua_call_event_hooks_HOOK_ON_HUD_RENDER_BEHIND(void (*resetFunc)(void)) __attribute__((long_call));
+
 /* the mods' HUD, each from the HUD's defaults (resetFunc), as coopdx's */
 static bool hud_render(bool behind, void (*resetFunc)(void)) {
     bool called = false;
@@ -380,27 +388,22 @@ static bool hud_render(bool behind, void (*resetFunc)(void)) {
         called = true;
     }
     if (called && resetFunc != NULL) { resetFunc(); }
+    /* Lua's: those behind the HUD can be its other hook's too (hud_set_render_behind_hud) */
+    if (behind && (LUA_HOOKED(HOOK_ON_HUD_RENDER_BEHIND) || LUA_HOOKED(HOOK_ON_HUD_RENDER))) {
+        called |= n64smlua_call_event_hooks_HOOK_ON_HUD_RENDER_BEHIND(resetFunc);
+    } else if (!behind && LUA_HOOKED(HOOK_ON_HUD_RENDER)) {
+        called |= n64smlua_call_event_hooks_HOOK_ON_HUD_RENDER(resetFunc);
+    }
     return called;
 }
 
 bool smlua_call_event_hooks_HOOK_ON_HUD_RENDER(void (*resetFunc)(void)) { return hud_render(false, resetFunc); }
 bool smlua_call_event_hooks_HOOK_ON_HUD_RENDER_BEHIND(void (*resetFunc)(void)) { return hud_render(true, resetFunc); }
-bool smlua_call_event_hooks_HOOK_ON_NAMETAGS_RENDER(UNUSED s32 playerIndex, UNUSED Vec3f pos,
-                                                    UNUSED const char **playerNameOverride) { return false; }
-bool smlua_call_event_hooks_HOOK_ON_FIND_WALL_COLLISION(UNUSED f32 posX, UNUSED f32 posY, UNUSED f32 posZ,
-                                                        UNUSED struct WallCollisionData *colData,
-                                                        UNUSED s32 *numCollisions) { return false; }
-bool smlua_call_event_hooks_HOOK_ON_FIND_CEIL(UNUSED f32 posX, UNUSED f32 posY, UNUSED f32 posZ,
-                                              UNUSED struct Surface **pceil, UNUSED f32 *height) { return false; }
-bool smlua_call_event_hooks_HOOK_ON_FIND_FLOOR(UNUSED f32 posX, UNUSED f32 posY, UNUSED f32 posZ,
-                                               UNUSED struct Surface **pfloor, UNUSED f32 *height) { return false; }
-bool smlua_call_event_hooks_HOOK_ON_FIND_WATER_LEVEL(UNUSED f32 x, UNUSED f32 z, UNUSED f32 *waterLevel) {
-    return false;
-}
-bool smlua_call_event_hooks_HOOK_ON_FIND_POISON_GAS_LEVEL(UNUSED f32 x, UNUSED f32 z, UNUSED f32 *gasLevel) {
-    return false;
-}
-bool smlua_call_event_hooks_HOOK_ON_FIND_SURFACE_ON_RAY(UNUSED Vec3f orig, UNUSED Vec3f dir,
-                                                        UNUSED struct Surface **hit_surface, UNUSED Vec3f hit_pos) {
-    return false;
-}
+LUA_ONLY(HOOK_ON_NAMETAGS_RENDER, (s32 playerIndex, Vec3f pos, const char **playerNameOverride), (playerIndex, pos, playerNameOverride))
+LUA_ONLY(HOOK_ON_FIND_WALL_COLLISION, (f32 posX, f32 posY, f32 posZ, struct WallCollisionData *colData, s32 *numCollisions),
+         (posX, posY, posZ, colData, numCollisions))
+LUA_ONLY(HOOK_ON_FIND_CEIL, (f32 posX, f32 posY, f32 posZ, struct Surface **pceil, f32 *height), (posX, posY, posZ, pceil, height))
+LUA_ONLY(HOOK_ON_FIND_FLOOR, (f32 posX, f32 posY, f32 posZ, struct Surface **pfloor, f32 *height), (posX, posY, posZ, pfloor, height))
+LUA_ONLY(HOOK_ON_FIND_WATER_LEVEL, (f32 x, f32 z, f32 *waterLevel), (x, z, waterLevel))
+LUA_ONLY(HOOK_ON_FIND_POISON_GAS_LEVEL, (f32 x, f32 z, f32 *gasLevel), (x, z, gasLevel))
+LUA_ONLY(HOOK_ON_FIND_SURFACE_ON_RAY, (Vec3f orig, Vec3f dir, struct Surface **hit_surface, Vec3f hit_pos), (orig, dir, hit_surface, hit_pos))

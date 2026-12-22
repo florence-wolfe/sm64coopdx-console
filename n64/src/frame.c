@@ -165,6 +165,10 @@ void n64_frame_begin(void) {
     void n64_characters_update(void); /* n64/src/characters.c */
     n64_characters_update();
     frame_stats();
+#ifdef N64_PAGES
+    void n64_pages_frame(void); /* n64/src/paging.c */
+    n64_pages_frame();
+#endif
     patch_mtx_before();
     patch_screen_transition_before();
     patch_title_screen_before();

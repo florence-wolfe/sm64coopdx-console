@@ -54,7 +54,12 @@ bool smlua_mod_warning(bool once) {
 
 int smlua_error_handler(lua_State* L) {
     if (lua_type(L, -1) == LUA_TSTRING) {
+#ifdef TARGET_N64
+        if (!n64_lua_log("", "%s", lua_tostring(L, -1))) { return 0; } // (said before)
+        smlua_mod_error();
+#else
         LOG_LUA("%s", lua_tostring(L, -1));
+#endif
     }
     smlua_logline();
     smlua_dump_stack();

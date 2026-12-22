@@ -27,9 +27,12 @@
 #include "characters.h"
 #include "mods.h"
 #include "lua_host.h"
+#include "lua_calls.h"
 
 struct Mods gActiveMods = { 0 };
 static bool sOn; /* Lua has its mods (or is getting them) */
+u32 gN64LuaHooked[(HOOK_MAX + 31) / 32];
+u32 gN64LuaLoadErrors; /* those of its mods' scripts as they loaded, for the tests */
 
 #define PAGED(type, name, ...) extern type n64##name(__VA_ARGS__) __attribute__((long_call))
 /* coopdx's `name`, when Lua's on; else `none` */
@@ -166,7 +169,7 @@ void smlua_init(void) {
     smlua_shutdown();
     sLoadedCount = mods_on(sLoaded);
     if (sLoadedCount == 0) { return; }
-    u32 start = osGetCount();
+    u32 start = osGetCount(), errors = gN64LuaErrors;
     if (!n64_lua_activate(sLoaded, sLoadedCount)) {
         printf("lua: no room for its mods' files\n");
         return;
@@ -179,6 +182,7 @@ void smlua_init(void) {
         return;
     }
     u32 heap = gN64LuaHeap, loaded = osGetCount();
+    gN64LuaLoadErrors = gN64LuaErrors - errors;
     n64_lua_collect(); /* what loading left */
     printf("lua: %u mods loaded in %u ms, %u bytes of the heap, %u once collected (%u ms)\n", sLoadedCount,
            (loaded - start) / 46875, heap, gN64LuaHeap, (osGetCount() - loaded) / 46875);

@@ -64,6 +64,10 @@ endif
 ifeq ($(N64_PROFILE),1)
   DEFINES += N64_PROFILE=1
 endif
+# N64_PAGES=1: the pages paged in that each frame uses, in the log (n64/src/paging.c, n64/tools/pages.py).
+ifeq ($(N64_PAGES),1)
+  DEFINES += N64_PAGES=1
+endif
 # N64_DLCOUNT=1: what each frame's display list gives the RSP, in the log (n64/src/dlcount.c).
 ifeq ($(N64_DLCOUNT),1)
   DEFINES += N64_DLCOUNT=1
@@ -127,7 +131,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)$(if $(filter 0,$(N64_HOT)),-nohot)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)$(if $(filter 0,$(N64_HOT)),-nohot)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf

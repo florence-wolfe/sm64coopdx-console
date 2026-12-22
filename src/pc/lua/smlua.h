@@ -19,6 +19,23 @@
 #include "pc/debuglog.h"
 #include "pc/djui/djui_console.h"
 
+#ifdef TARGET_N64
+// the console's: its log only, and each thing said once, not each frame (n64/src/lua_host.c); whether it was
+#include "n64/src/lua_log.h"
+#define LOG_LUA(...) { \
+    if (!gSmLuaSuppressErrors && n64_lua_log("", __VA_ARGS__)) { smlua_mod_error(); } \
+}
+#define LOG_LUA_LINE(...) { \
+    if (!gSmLuaSuppressErrors && n64_lua_log("", __VA_ARGS__)) { smlua_mod_error(); smlua_logline(); } \
+}
+#define LOG_LUA_WARNING(...) { \
+    if (!gSmLuaSuppressErrors && n64_lua_log("Warning: ", __VA_ARGS__)) { smlua_mod_warning(false); } \
+}
+#define LOG_LUA_LINE_WARNING(...) { \
+    if (!gSmLuaSuppressErrors && n64_lua_log("Warning: ", __VA_ARGS__)) { smlua_mod_warning(false); smlua_logline(); } \
+}
+#define LOG_LUA_WARNING_ONCE(...) LOG_LUA_WARNING(__VA_ARGS__)
+#else
 #define LOG_LUA(...) { \
     if (!gSmLuaSuppressErrors) { \
         printf("[LUA] "); \
@@ -67,6 +84,8 @@
         djui_console_message_create(gDjuiConsoleTmpBuffer, CONSOLE_MESSAGE_WARNING); \
     } \
 }
+
+#endif
 
 #ifdef DEVELOPMENT
 #define LUA_STACK_CHECK_BEGIN_NUM(state, n) int __LUA_STACK_TOP = lua_gettop(state) + (n)

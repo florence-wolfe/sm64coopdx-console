@@ -895,7 +895,11 @@ void smlua_logline(void) {
             snprintf(info.short_src, sizeof(info.short_src), "gSmluaConstants");
         }
 
+#ifdef TARGET_N64
+        printf("[LUA]     [%d] '%s':%d -- %s [%s]\n", // (an error's said once: this with it)
+#else
         LOG_LUA("    [%d] '%s':%d -- %s [%s]",
+#endif
             level, (folderStart ? folderStart : info.short_src), info.currentline,
             (info.name ? info.name : "<unknown>"), info.what);
         ++level;

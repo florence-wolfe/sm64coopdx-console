@@ -4,11 +4,13 @@
  * free ones for room. Lua says each block's size as it gives it back, so these have none, and those given back wait in a
  * list of their size's. */
 #include <ultra64.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "macros.h"
 #include "lua_host.h"
+#include "lua_log.h"
 #include "lauxlib.h"
 #include "lualib.h"
 #include "laottable.h"
@@ -77,6 +79,28 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
     return block;
 }
 
+static u32 sSaid[64], sSaidCount; /* what n64_lua_log has said, by its hash; none again as Lua starts */
+u32 gN64LuaErrors;
+
+bool n64_lua_log(const char *kind, const char *format, ...) {
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    gN64LuaErrors++;
+    u32 h = 0x811C9DC5;
+    for (const char *c = text; *c != '\0'; c++) { h = (h ^ (u8) *c) * 0x01000193; }
+    for (u32 i = 0; i < sSaidCount; i++) {
+        if (sSaid[i] == h) { return false; }
+    }
+    if (sSaidCount == ARRAY_COUNT(sSaid)) { return false; }
+    sSaid[sSaidCount++] = h;
+    printf("[LUA] %s%s\n", kind, text);
+    if (sSaidCount == ARRAY_COUNT(sSaid)) { printf("[LUA] no more is said\n"); }
+    return true;
+}
+
 /* An error no pcall is there for. */
 static int lua_panic(lua_State *L) {
     const char *message = lua_tostring(L, -1);
@@ -85,6 +109,7 @@ static int lua_panic(lua_State *L) {
 }
 
 lua_State *n64_lua_open(void) {
+    sSaidCount = 0;
     extern u8 laot_table[]; /* n64/lua/laottable.c: where the link should have it */
     if ((u32) laot_table != LAOT_TABLE) { n64_fatal("Lua's functions misplaced", (u32) laot_table, LAOT_TABLE); }
     static const luaL_Reg sLibraries[] = {

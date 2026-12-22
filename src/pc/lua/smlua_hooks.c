@@ -26,6 +26,9 @@
 #include "../mods/mods.h"
 #include "game/print.h"
 #include "gfx_dimensions.h"
+#ifdef TARGET_N64
+#include "n64/src/lua_calls.h"
+#endif
 
 extern void smlua_new_vec3f(Vec3f src);
 extern void smlua_get_vec3f(Vec3f dest, int index);
@@ -109,6 +112,9 @@ int smlua_hook_event(lua_State* L) {
     hook->mod[hook->count] = gLuaActiveMod;
     hook->modFile[hook->count] = gLuaActiveModFile;
     hook->count++;
+#ifdef TARGET_N64
+    gN64LuaHooked[hookType / 32] |= 1u << (hookType % 32);
+#endif
 
     return 1;
 }
@@ -1902,6 +1908,9 @@ void smlua_hook_replace_function_references(lua_State* L, int oldReference, int 
 }
 
 void smlua_clear_hooks(void) {
+#ifdef TARGET_N64
+    memset(gN64LuaHooked, 0, sizeof(gN64LuaHooked));
+#endif
     for (int i = 0; i < HOOK_MAX; i++) {
         struct LuaHookedEvent* hooked = &sHookedEvents[i];
         for (int j = 0; j < hooked->count; j++) {

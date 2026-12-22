@@ -173,10 +173,8 @@ void audio_custom_update_volume(void) { /* coopdx's (src/pc/pc_main.c), with no 
 }
 void djui_chat_message_create(UNUSED const char *message) {} /* no chat */
 void network_send_global_popup(UNUSED const char *message, UNUSED int lines) {} /* only here, yet */
-u32 gN64LuaErrors; /* and warnings */
 void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
     static char sLast[64];
-    gN64LuaErrors++;
     if (strncmp(sLast, text, sizeof(sLast) - 1) == 0) { return; }
     snprintf(sLast, sizeof(sLast), "%s", text);
     djui_popup_create(text, 1);
