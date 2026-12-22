@@ -99,3 +99,18 @@ lists = ((material, "mat_test_sign"), (sign, "test_sign_tri"), (revert, "sign_re
     + node(3, "sign_vtx", struct.pack("<I", 8) + panels)
     + b"".join(node(4, name, struct.pack("<I", len(dl) // 2) + words(dl)) for dl, name in lists)
     + node(5, "test_sign_geo", struct.pack("<I", len(geo)) + words(geo)))
+
+# a flag, two panels of a color each, the second hung on the first's end: the parts of the animation main.lua gives it
+flag = b"".join(struct.pack("<hhhhhhBBBB", x, y, 0, 0, 0, 0, *color, 255)
+                for color in ((255, 0, 0), (255, 255, 0)) for x, y in ((0, 0), (150, 0), (150, 150), (0, 150)))
+halves = []
+for first in (0, 4):
+    dl = [0xE7000000, 0, *G_SHADE_ONLY, 0xD9000000 | (0xFFFFFF & ~(G_LIGHTING | 0x600)), 0, 0x01000000 | 8 << 12 | 8 << 1, "flag_vtx"]
+    for a, b, c in ((first, first + 1, first + 2), (first, first + 2, first + 3)):
+        dl += [0x05000000 | 2 * a << 16 | 2 * b << 8 | 2 * c, 0]
+    halves.append(dl + [0xE7000000, 0, 0xD9FFFFFF, G_LIGHTING | 0x400, 0xDF000000, 0])
+geo = [0x20 | 600 << 16, 0x04, 0x13 | 1 << 8, 0, "flag_near", 0x04, 0x13 | 1 << 8 | 150 << 16, 0, "flag_far", 0x05, 0x05, 0x01]
+(actors / "test_flag_geo.bin").write_bytes(
+    node(3, "flag_vtx", struct.pack("<I", 8) + flag)
+    + b"".join(node(4, name, struct.pack("<I", len(dl) // 2) + words(dl)) for dl, name in zip(halves, ("flag_near", "flag_far")))
+    + node(5, "test_flag_geo", struct.pack("<I", len(geo)) + words(geo)))

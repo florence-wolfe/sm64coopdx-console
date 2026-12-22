@@ -457,8 +457,8 @@ void smlua_shutdown(void) {
     smlua_clear_hooks();
     smlua_model_util_clear();
     smlua_level_util_reset();
-#ifndef TARGET_N64
     smlua_anim_util_reset();
+#ifndef TARGET_N64
     mod_storage_shutdown();
     mod_fs_shutdown();
 #endif

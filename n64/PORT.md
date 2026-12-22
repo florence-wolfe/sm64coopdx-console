@@ -390,7 +390,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (179: what Flood uses but for sound files and animations of its own,
+  (181: what Flood uses but for sound files,
   lighting and shaders, and a mod's files), each coopdx's own by its generated binding, paged, so they take
   9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
   once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
@@ -493,6 +493,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   The UV scroll library many mods have (`lib/uv-scroll.lua`) is the console's own instead
   (`netplay/app/src/convert/uv_scroll.lua`): its tables for a flood's 537 vertices took 270 KB, and some 1,000 steps a frame;
   in C it's 9 KB, and a callback that gives two of the vertices what it did last is asked for no more.
+  A mod's own animations (`smlua_anim_util_register_animation`: Flood's flag's and its spectators', 5 KB of the heap) are
+  coopdx's (`src/pc/lua/utils/smlua_anim_utils.c`, paged). As a mod can be turned off in a level here, what has one of its
+  animations then has none, and Mario his own again before he's next drawn. A frame of one who watches is 40-43 ms in BOB,
+  its functions placed with the others of each frame (48-59 with them where their files have them).
   Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
   want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
   of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the

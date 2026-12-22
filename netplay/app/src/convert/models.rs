@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn a_mod_s_models_and_collisions_have_their_files_names() {
         let (models, collisions, issues) = models(&test_mod(), &HashSet::new());
-        assert_eq!(models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["test_platform_geo", "test_sign_geo"]);
+        assert_eq!(models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["test_flag_geo", "test_platform_geo", "test_sign_geo"]);
         assert!(models.iter().all(|m| m.lists.is_empty()));
         // (in its file the collision has another name)
         assert_eq!((collisions.len(), collisions[0].name.as_str()), (1, "test_platform_collision"));
@@ -133,7 +133,7 @@ mod tests {
     fn a_list_its_scripts_name_has_coopdx_s_commands_in_their_places() {
         let names = HashSet::from(["mat_test_sign".to_string()]);
         let (models, ..) = models(&test_mod(), &names);
-        let (sign, ops) = (&models[1], |at: u32, n: u32| (0..n).map(|i| word(&models[1].block.data, at + 8 * i) >> 24).collect::<Vec<_>>());
+        let (sign, ops) = (&models[2], |at: u32, n: u32| (0..n).map(|i| word(&models[2].block.data, at + 8 * i) >> 24).collect::<Vec<_>>());
         let (name, at, length) = &sign.lists[0];
         assert_eq!((name.as_str(), *length), ("mat_test_sign", 11));
         // the switch to two cycles and the block's load are more than one here: a call each; its image is the sixth

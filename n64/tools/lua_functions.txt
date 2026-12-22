@@ -164,6 +164,8 @@ set_water_level
 sins
 skip_camera_interpolation
 sm64_to_radians
+smlua_anim_util_register_animation
+smlua_anim_util_set_animation
 smlua_collision_util_get
 smlua_level_util_get_info_from_short_name
 smlua_model_util_get_id

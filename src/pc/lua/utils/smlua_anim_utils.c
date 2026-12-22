@@ -3,6 +3,7 @@
 #include "pc/lua/smlua.h"
 #include "smlua_anim_utils.h"
 #include "pc/debuglog.h"
+#include "game/object_list_processor.h"
 
 // models
 #include "actors/common0.h"
@@ -126,6 +127,17 @@ static struct CustomAnimation *get_custom_animation_node(const char *name) {
 }
 
 void smlua_anim_util_reset(void) {
+#ifdef TARGET_N64 // (mods can be turned off in a level: what has one of theirs has none, and Mario his next anew)
+    for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct AnimInfo *info = &gObjectPool[i].header.gfx.animInfo;
+        for (struct CustomAnimation *node = sCustomAnimationHead; node; node = node->next) {
+            if (info->curAnim == node->anim) {
+                info->curAnim = NULL;
+                info->animID = -1;
+            }
+        }
+    }
+#endif
     for (struct CustomAnimation *node = sCustomAnimationHead; node;) {
         struct CustomAnimation *next = node->next;
         if (node->name) {

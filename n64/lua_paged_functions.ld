@@ -218,6 +218,17 @@
         *(.text.n64network_send_lua_sync_table_fields);
         *(.text.smlua_set_sync_table_field_from_network);
         *(.text.packet_read_lnt);
+        /* and with its flag in the course, and as one watches */
+        *(.text.smlua_func_bhv_pole_base_loop);
+        *(.text.smlua_func_mario_drop_held_object);
+        *(.text.smlua_push_number_field);
+        *(.text.smlua_push_vec3f);
+        *(.text.smlua_func_smlua_anim_util_set_animation);
+        *(.text.smlua_anim_util_set_animation);
+        *(.text.get_custom_animation_node);
+        *(.text.smlua_func_camera_freeze);
+        *(.text.smlua_func_camera_config_is_free_cam_enabled);
+        *(.text.smlua_func_set_override_near);
         /* and the strings and tables of theirs (those of coopdx's generated bindings are their errors') */
         *src/pc/lua/smlua_cobject.o(.rodata*);
         *src/pc/lua/smlua_utils.o(.rodata*);

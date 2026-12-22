@@ -976,6 +976,10 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         }
         check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack, a hook that failed's either", lua_gettop(gLuaState));
     }
+    if (t == LUAMOD_OFF + 2) { /* (as he's drawn next; his are paged) */
+        struct Animation *anim = gMarioStates[0].marioObj->header.gfx.animInfo.curAnim;
+        check((u32) anim >> 24 == 0x7F, "Mario's animation his own, whatever the mod gave him", (u32) anim);
+    }
     if (t == LUAMOD_LOOK) {
         sOff = gHeapUsed;
         check(gLuaState == NULL && gN64LuaHeap == 0, "off, Lua's memory given back", sOff - sHeap);

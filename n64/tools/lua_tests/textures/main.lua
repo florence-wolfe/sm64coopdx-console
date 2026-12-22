@@ -1,7 +1,8 @@
 -- name: Texture Test
 -- description: a mod's own textures on the console (N64_AUTOPLAY_DO=luamod): found by their names, with the size their mod
 -- has them in, and drawn whole, a part, turned, big ones and masks, in the picture that fb.py takes of it; and a model and
--- collision of its own, a platform that Mario stands on; and a sign, whose material and triangles its Lua changes.
+-- collision of its own, a platform that Mario stands on; and a sign, whose material and triangles its Lua changes; and
+-- animations of its own, a flag's and Mario's, which he has as the mod is turned off (luamod_steps looks what he has then).
 
 local function check(what, ok, got)
     print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (0)")
@@ -9,7 +10,7 @@ local function check(what, ok, got)
 end
 local function is(what, got, wanted) check(what, got == wanted, got) end
 
-testErrors = 1 -- the name there isn't (n64/src/autoplay.c's luamod_steps)
+testErrors = 3 -- the texture's name there isn't, the animation's, and one's that's taken (n64/src/autoplay.c's luamod_steps)
 
 local corners, big, circle = get_texture_info("test_corners"), get_texture_info("test_big"), get_texture_info("test_circle")
 is("a texture's name", corners and corners.name, "test_corners")
@@ -136,5 +137,52 @@ hook_event(HOOK_UPDATE, function()
     if updates == 40 then
         check("its Lua called as it's drawn", signs > 10, signs)
         is("the images it set", images, 1)
+    end
+end)
+
+-- a flag that waves, 8 frames: its first half turns one way and its other the other
+local E_MODEL_FLAG = smlua_model_util_get_id("test_flag_geo")
+local wave = { 0 }
+for part = 1, 2 do
+    for frame = 0, 7 do wave[#wave + 1] = math.floor(math.sin(frame * math.pi / 4) * 0x2000) * (part == 1 and 1 or -2) end
+end
+smlua_anim_util_register_animation("test_wave", 0, 0, 0, 0, 8, wave,
+    { 1, 0, 1, 0, 1, 0, --[[the first half's]] 1, 0, 8, 1, 1, 0, --[[the other's]] 1, 0, 8, 9, 1, 0 })
+-- Mario's, 4 frames: as high as he stands, his arms and legs as they're made, his body turning
+local spin = { 0, 189, 0, 0x4000, 0x8000, 0xC000 }
+local parts = { 1, 0, 1, 1, 1, 0, 1, 0, 4, 2, 1, 0 }
+for _ = 1, 19 * 3 do parts[#parts + 1] = 1; parts[#parts + 1] = 0 end
+smlua_anim_util_register_animation("test_spin", 0, 189, 0, 0, 4, spin, parts)
+
+local flag, seen, others = nil, {}, 0
+hook_event(HOOK_UPDATE, function()
+    local m = gMarioStates[0]
+    if m.marioObj == nil then return end
+    if updates == 10 then
+        flag = spawn_non_sync_object(id_bhvStaticObject, E_MODEL_FLAG, m.pos.x + 550, platform.oPosY + 130, m.pos.z, nil)
+        is("no animation yet", flag.header.gfx.animInfo.curAnim, nil)
+        smlua_anim_util_set_animation(flag, "test_wave")
+        local anim = flag.header.gfx.animInfo.curAnim
+        check("an animation of the mod's own", anim ~= nil, anim)
+        is("its frames", anim and anim.loopEnd, 8)
+        is("its values", anim and anim.valuesLength, 17)
+        is("its parts'", anim and anim.indexLength, 18)
+        smlua_anim_util_set_animation(flag, "no_such_animation")
+        is("one there isn't changes nothing", flag.header.gfx.animInfo.curAnim, anim)
+    end
+    if updates > 10 and updates <= 40 then
+        local frame = flag.header.gfx.animInfo.animFrame
+        if frame >= 0 and frame < 8 then seen[frame] = true else others = others + 1 end
+    end
+    if updates == 40 then
+        is("each of its frames drawn", #seen, 7) -- (and 0)
+        is("none past its end", others, 0)
+    end
+    if updates == 50 then smlua_anim_util_register_animation("test_spin", 0, 0, 0, 0, 99, { 0 }, { 1, 0 }) end
+    if updates > 52 then smlua_anim_util_set_animation(m.marioObj, "test_spin") end
+    if updates == 60 then
+        local anim = m.marioObj.header.gfx.animInfo.curAnim
+        is("Mario's, one of the mod's", anim and anim.loopEnd, 4)
+        is("the first of its name", anim and anim.valuesLength, 6)
     end
 end)
