@@ -70,7 +70,7 @@ mod tests {
         let mut assets = vec![0; 16];
         let (found, issues) = sounds(&folder("n64/tools/lua_tests/sounds"), &mut assets);
         let names: Vec<&str> = found.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(names, ["sound/tone-1000.ogg", "sound/tone-1500.ogg", "sound/tone-2000.ogg", "sound/tone-2500.ogg", "sound/tone-3000.aiff", "sound/unread.mp3"]);
+        assert_eq!(names, ["sound/tone-1000.ogg", "sound/tone-1500.ogg", "sound/tone-2000.mp3", "sound/tone-2500.ogg", "sound/tone-3000.aiff", "sound/unread.mp3"]);
         for (s, (hz, rate, loud)) in found.iter().zip([(1000.0, 32000.0, 0.5), (1500.0, 32000.0, 0.2), (2000.0, 32000.0, 0.2), (2500.0, 32000.0, 0.2), (3000.0, 16000.0, 0.2)]) {
             let e = s.encoded.as_ref().unwrap();
             assert_eq!((e.rate, s.at % 16, &assets[s.at..s.at + e.data.len()] == &e.data[..]), (rate, 0, true), "{}", s.path);
@@ -80,7 +80,7 @@ mod tests {
             assert!((tone(middle, rate, hz) - loud).abs() < 0.02 * loud, "{}: {}", s.path, tone(middle, rate, hz));
         }
         assert_eq!((found[5].samples, found[5].encoded.is_none()), (0, true));
-        assert_eq!(issues, ["sound/unread.mp3: a kind of sound file this doesn't read (it reads Ogg Vorbis and AIFF): silent"]);
+        assert_eq!(issues, ["sound/unread.mp3: not an MP3 clip: silent"]);
     }
 
     /// What each of a mod's sounds takes, and how near its file what's played is (SOUNDS_MOD: the mod's folder); each as

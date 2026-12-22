@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """make.py: the sound test's sound/*: tones, each a whole number of periods in the 512 samples that the console's test looks
-at (n64/src/autoplay.c's sound_steps), as Ogg Vorbis (ffmpeg's own encoder, two channels); one as an AIFF; and one that
-can't be read."""
+at (n64/src/autoplay.c's sound_steps), as Ogg Vorbis (ffmpeg's own encoder, two channels); one as an MP3 (LAME's); one as
+an AIFF; and one that can't be read."""
 import math
 import pathlib
 import struct
@@ -16,15 +16,15 @@ def samples(hz, rate, seconds, loud):
     return [round(32767 * loud * math.sin(2 * math.pi * hz * i / rate)) for i in range(int(rate * seconds))]
 
 
-def ogg(name, hz, rate, seconds, loud):
+def encoded(name, codec, hz, rate, seconds, loud):
     with tempfile.TemporaryDirectory() as d:
         with wave.open(f"{d}/a.wav", "wb") as w:
             w.setnchannels(2)
             w.setsampwidth(2)
             w.setframerate(rate)
             w.writeframes(b"".join(struct.pack("<h", s) * 2 for s in samples(hz, rate, seconds, loud)))
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{d}/a.wav", "-c:a", "vorbis", "-strict", "experimental",
-                        "-b:a", "96k", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", here / f"{name}.ogg"], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{d}/a.wav", "-c:a", codec, "-strict", "experimental",
+                        "-b:a", "96k", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", here / name], check=True)
 
 
 def aiff(name, hz, rate, seconds, loud):
@@ -37,9 +37,9 @@ def aiff(name, hz, rate, seconds, loud):
 
 
 here.mkdir(exist_ok=True)
-ogg("tone-1000", 1000, 32000, 1.5, 0.5)
-ogg("tone-1500", 1500, 48000, 1.5, 0.2)
-ogg("tone-2000", 2000, 44100, 1.5, 0.2)
-ogg("tone-2500", 2500, 32000, 1.5, 0.2)
+encoded("tone-1000.ogg", "vorbis", 1000, 32000, 1.5, 0.5)
+encoded("tone-1500.ogg", "vorbis", 1500, 48000, 1.5, 0.2)
+encoded("tone-2000.mp3", "libmp3lame", 2000, 44100, 1.5, 0.2 / 0.95)  # (LAME makes it .95 as loud)
+encoded("tone-2500.ogg", "vorbis", 2500, 32000, 1.5, 0.2)
 aiff("tone-3000", 3000, 16000, 0.5, 0.2)
 (here / "unread.mp3").write_bytes(b"not an MP3")

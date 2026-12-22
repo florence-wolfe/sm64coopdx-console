@@ -18,6 +18,8 @@ meshopt = "0.6.2"
 miniz_oxide = "0.8.9"
 # Their scripts, which add their characters to Character Select (convert/lua.rs): Lua 5.3, coopdx's, built in.
 mlua = { version = "0.12.3", features = ["lua53", "vendored"] }
+# MP3s among a mod's sounds (convert/voice.rs); without its SIMD, which would take another crate.
+nanomp3 = { version = "0.2.0", default-features = false, features = ["std"] }
 # The system's folder chooser, for where the player keeps their character packs (gui.rs).
 rfd = "0.18"
 serialport = "4.10.1"

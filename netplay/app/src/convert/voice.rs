@@ -100,9 +100,26 @@ pub fn read_ogg(bytes: &[u8], most: f64) -> Result<Clip, String> {
     if let Some(end) = r.get_last_absgp() {
         mixed.truncate(usize::try_from(end).unwrap_or(usize::MAX));
     }
+    Ok(mono(rate, mixed, most))
+}
+
+/// An MP3 clip, as read_ogg's is.
+pub fn read_mp3(bytes: &[u8], most: f64) -> Result<Clip, String> {
+    let decoded = nanomp3::decode_all::<f32>(bytes);
+    let channels = match decoded.channels {
+        Some(channels) if !decoded.format_changed => channels as usize,
+        None if decoded.sample_rate == 0 => return Err("not an MP3 clip".into()),
+        _ => return Err("an MP3 clip whose rate or channels change".into()),
+    };
+    let mixed = decoded.samples.chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32).collect();
+    Ok(mono(f64::from(decoded.sample_rate), mixed, most))
+}
+
+/// Samples from -1 to 1 as a clip, resampled if their rate's above `most`.
+fn mono(rate: f64, mixed: Vec<f32>, most: f64) -> Clip {
     let (rate, mixed) = if rate > most { (most, resample(&mixed, rate as u64, most as u64)) } else { (rate, mixed) };
     let samples = mixed.iter().map(|x| (x * 32768.0).round_ties_even().clamp(-32768.0, 32767.0) as i16).collect();
-    Ok(Clip { rate, samples })
+    Clip { rate, samples }
 }
 
 /// The modified Bessel function of order 0 (a Kaiser window's).

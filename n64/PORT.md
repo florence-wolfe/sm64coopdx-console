@@ -498,14 +498,14 @@ near a player would need coopdx's network spawning, so their ids agree between c
   coopdx's (`src/pc/lua/utils/smlua_anim_utils.c`, paged). As a mod can be turned off in a level here, what has one of its
   animations then has none, and Mario his own again before he's next drawn. A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
-  A mod's own sounds (its `sound/` files, Ogg Vorbis and AIFF; an MP3 or one of more than 20 seconds is silent, and the
+  A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF; one of more than 20 seconds is silent, and the
   app says so): the app makes each ADPCM as a character's voices are, at up to 32 kHz, one channel
   (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. They play as the voices do, by the same script, on
   three of the sound player's channels that vanilla's leaves unused (`n64/src/mod_sounds.c`): three at once, another
   taking the channel of the one started first, each with a bank of its one instrument. They're as loud as on PC, where a
   sound's samples play as they are and the game's own sounds at .7 of theirs at most. A stream (Flood's menus' sounds)
   plays as a sample, but once at a time and in no place; it doesn't loop (`n64/src/mod_audio.c`, paged: coopdx's functions).
-  Flood's 20 are 518 KB, and with them loaded 13 KB more of the heap are taken; its frames are as long as before them, and
+  Flood's 23 are 639 KB, and with them loaded 13 KB more of the heap are taken; its frames are as long as before them, and
   51-55 ms on the host of three linked consoles. `n64/tools/lua_tests/sounds` plays tones,
   and the console's side of the test measures each in the buffers that the sound chip is sent.
   Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for

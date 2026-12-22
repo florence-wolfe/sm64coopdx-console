@@ -13,7 +13,7 @@ testErrors = 3 -- in frame 20's (n64/src/autoplay.c's luamod_steps)
 
 local tone = audio_sample_load("tone-1000.ogg")
 local short = audio_sample_load("tone-3000.aiff")
-local others = { audio_sample_load("tone-1500.ogg"), audio_sample_load("tone-2000.ogg") }
+local others = { audio_sample_load("tone-1500.ogg"), audio_sample_load("tone-2000.mp3") }
 local stream = audio_stream_load("tone-2500.ogg")
 local unread = audio_sample_load("unread.mp3")
 check("a sample by its file's name", tone ~= nil and tone.loaded, tone)

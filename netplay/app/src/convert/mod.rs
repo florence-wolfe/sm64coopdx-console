@@ -94,8 +94,10 @@ fn clip(source: &Source, file: &str, most: f64) -> Option<Result<voice::Clip, St
         voice::read_ogg(&data, most)
     } else if lower.ends_with(".aiff") || lower.ends_with(".aif") {
         voice::read_aiff(&data)
+    } else if lower.ends_with(".mp3") {
+        voice::read_mp3(&data, most)
     } else {
-        Err("a kind of sound file this doesn't read (it reads Ogg Vorbis and AIFF)".into())
+        Err("a kind of sound file this doesn't read (it reads Ogg Vorbis, MP3 and AIFF)".into())
     };
     Some(clip.map_err(|e| format!("sound/{file}: {e}")))
 }

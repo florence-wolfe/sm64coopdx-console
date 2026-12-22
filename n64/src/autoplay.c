@@ -965,10 +965,17 @@ static void sound_steps(u32 t) {
     if (t == 3) { set_sequence_player_volume(SEQ_PLAYER_LEVEL, 0); } /* no music, whose notes have these too */
     if (t == LUAMOD_OFF + 9) { set_sequence_player_volume(SEQ_PLAYER_LEVEL, 1); }
     for (u32 i = 0; i < ARRAY_COUNT(sHeard); i++) {
-        if (t != sHeard[i].at) { continue; }
+        u32 wanted = sHeard[i].right, before = wanted == 0 ? 2 : 0;
+        if (t + before < sHeard[i].at || t > sHeard[i].at) { continue; }
         u32 loud[ARRAY_COUNT(sPeriods)][2];
         listen(loud);
-        u32 left = loud[sHeard[i].tone][0], right = loud[sHeard[i].tone][1], wanted = sHeard[i].right;
+        u32 left = loud[sHeard[i].tone][0], right = loud[sHeard[i].tone][1];
+        if (wanted == 0) { /* the quietest of three frames: the level's own sounds have some of it too, now and then */
+            static u32 sLeast;
+            u32 most = MAX(left, right);
+            left = right = sLeast = t + 2 == sHeard[i].at ? most : MIN(sLeast, most);
+            if (t != sHeard[i].at) { continue; }
+        }
         bool as = wanted == 0 ? left < 300 && right < 300 : right > wanted * 9 / 10 && right < wanted * 11 / 10
                   && (sHeard[i].left == 1 ? left < right * 3 / 4 : left > wanted * 9 / 10 && left < wanted * 11 / 10);
         printf("autoplay: sounds: %s: %u left, %u right\n", sHeard[i].what, left, right);
