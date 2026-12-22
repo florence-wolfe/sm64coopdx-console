@@ -72,7 +72,7 @@ OUTPUT_ARCH (mips)
 
 /* coopdx's Lua (src/pc/lua, but its utils), its names' table's lookup, and what it only reads (its objects' fields are
  * a table C lets it write): paged too. What it writes is the game's. */
-#define LUA_PAGED *src/pc/lua/smlua*.o *lua_globals.o *mods_utils.o
+#define LUA_PAGED *src/pc/lua/smlua*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
@@ -99,6 +99,7 @@ SECTIONS
 #ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
 #include "n64/hot_functions.ld"
 #endif
+#include "n64/lua_hot_functions.ld"
         EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN *smlua_cobject_autogen.o) *(.data*);

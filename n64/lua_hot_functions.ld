@@ -1,0 +1,57 @@
+/* What a mod's compiled Lua calls most of Lua's runtime (n64/lua, n64/src/lua_fields.c), side by side: n64/sm64.ld places
+ * these after the game's hot functions (n64/hot_functions.ld). They're 14 KB, which the instruction cache holds whole
+ * (16 KB, each 32 bytes of code in the one place it shares with the code 16 KB before and after): where the linker had
+ * them, one replaced another in most calls. A name that isn't there places nothing. */
+        *(.text.luaV_aotgetstr);
+        *(.text.luaV_aotgetint);
+        *(.text.luaV_aotget);
+        *(.text.luaV_finishget);
+        *(.text.n64_lua_field_get);
+        *(.text.luaH_getshortstr);
+        *(.text.luaH_getint);
+        *(.text.luaH_get);
+        *(.text.luaH_getstr);
+        *(.text.luaV_aotsetstr);
+        *(.text.luaV_aotsetint);
+        *(.text.luaV_aotset);
+        *(.text.luaV_finishset);
+        *(.text.n64_lua_field_set);
+        *(.text.luaT_gettmbyobj);
+        *(.text.luaT_gettm);
+        *(.text.luaT_callTM);
+        *(.text.luaD_call);
+        *(.text.luaD_precall);
+        *(.text.luaD_poscall);
+        *(.text.luaV_execute);
+        *(.text.luaV_aotforloop);
+        *(.text.luaV_aottforcall);
+        *(.text.luaV_aotself);
+        *(.text.luaV_aotadd);
+        *(.text.luaV_aotsub);
+        *(.text.luaV_aotmul);
+        *(.text.luaV_aotdiv);
+        *(.text.luaV_equalobj);
+        *(.text.luaV_lessthan);
+        *(.text.luaV_lessequal);
+        *(.text.luaV_tonumber_);
+        *(.text.luaV_tointeger);
+        *(.text.index2addr);
+        *(.text.smlua_to_number);
+        *(.text.smlua_to_integer);
+        *(.text.smlua_to_cobject);
+        *(.text.smlua_to_boolean);
+        *(.text.lua_gettop);
+        *(.text.lua_settop);
+        *(.text.lua_type);
+        *(.text.lua_tonumberx);
+        *(.text.lua_tointegerx);
+        *(.text.lua_toboolean);
+        *(.text.lua_touserdata);
+        *(.text.lua_tolstring);
+        *(.text.lua_pushnumber);
+        *(.text.lua_pushinteger);
+        *(.text.lua_pushboolean);
+        *(.text.lua_pushnil);
+        *(.text.luaV_concat);
+        *(.text.luaF_findupval);
+        *(.text.luaF_close);

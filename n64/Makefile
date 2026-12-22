@@ -177,7 +177,7 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
                      $(wildcard src/pc/network/packets/*.c))
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \
-                     _cobject_autogen.c _sync_table.c _hooks.c)
+                     _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c \
@@ -343,6 +343,9 @@ $(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJ
 # coopdx's hooks' dispatchers, calling the built-in mods' (n64/tools/mod_hooks.py, n64/src/mods.h).
 $(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/mod_hooks.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/mod_hooks.py $< $@ $(BUILD_DIR)/n64gen/lua_event_names.h
+# coopdx's objects' fields for Lua, as the console's structures have them, each checked.
+$(BUILD_DIR)/n64gen/smlua_cobject_autogen.c: src/pc/lua/smlua_cobject_autogen.c $(TOOLS_DIR)/lua_fields.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/lua_fields.py $< $@
 # coopdx's names for Lua, looked for as they're used (n64/src/lua_globals.c).
 LUA_BIND_FILES := $(addprefix src/pc/lua/smlua_,functions_autogen.c functions.c hooks.c cobject.c)
 $(BUILD_DIR)/n64gen/lua_globals.s: src/pc/lua/smlua_constants_autogen.c $(TOOLS_DIR)/lua_functions.txt $(LUA_BIND_FILES) $(TOOLS_DIR)/lua_globals.py
@@ -628,9 +631,10 @@ $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 # The Mario head's (n64/sm64.ld).
 $(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES): GAME_CFLAGS += -mlong-calls
 # coopdx's Lua's, and the functions it has that the game calls named for it (n64/src/lua_calls.c).
-LUA_PAGED_O_FILES := $(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/src/pc/mods/mods_utils.o
+LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/src/pc/mods/mods_utils.o
 $(LUA_PAGED_O_FILES): GAME_CFLAGS += -mlong-calls -include $(N64)/src/lua_names.h
 $(LUA_PAGED_O_FILES): $(BUILD_DIR)/n64gen/mod_hooks.c
+$(BUILD_DIR)/n64gen/smlua_cobject_autogen.o: GAME_CFLAGS += -Isrc/pc/lua
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

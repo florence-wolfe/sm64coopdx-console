@@ -93,6 +93,19 @@
 
 
 
+/* the game's objects' fields, read and written with no call where they can
+   be (n64/src/lua_fields.c): 0 if not */
+#if defined(LUA_AOT) && defined(TARGET_N64)
+int n64_lua_field_get (const TValue *t, const TString *key, TValue *val);
+int n64_lua_field_set (const TValue *t, const TString *key, const TValue *v);
+void n64_lua_fields_clear (void);
+#define luai_objectfield(f,t,key,v) \
+  (ttisfulluserdata(t) && ttisshrstring(key) && f(t, tsvalue(key), v))
+#else
+#define luai_objectfield(f,t,key,v)	0
+#define n64_lua_fields_clear()	((void)0)
+#endif
+
 LUAI_FUNC int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2);
 LUAI_FUNC int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r);
 LUAI_FUNC int luaV_lessequal (lua_State *L, const TValue *l, const TValue *r);

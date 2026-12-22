@@ -15,6 +15,9 @@
 #include "pc/lua/utils/smlua_collision_utils.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 #include "pc/mods/mods.h"
+#ifdef TARGET_N64
+#include "n64/src/lua_host.h"
+#endif
 
 extern struct LuaObjectTable sLuaObjectTable[LOT_MAX];
 
@@ -103,6 +106,9 @@ static const char *sLuaLvtNames[] = {
     [LVT_POINTER] = "pointer",
     [LVT_FUNCTION] = "function",
     [LVT_PROPERTY] = "property",
+#ifdef TARGET_N64
+    [LVT_F32_S16] = "f32",
+#endif
     [LVT_MAX] = "unknown",
 };
 
@@ -381,6 +387,9 @@ static bool smlua_push_field(lua_State* L, u8* p, struct LuaObjectField *data) {
         case LVT_S32:       lua_pushinteger(L, *(s32*)p);                    break;
         case LVT_F32:       lua_pushnumber( L, *(f32*)p);                    break;
         case LVT_U64:       lua_pushinteger(L, *(u64*)p);                    break;
+#ifdef TARGET_N64
+        case LVT_F32_S16:   lua_pushnumber( L, *(s16*)p);                    break;
+#endif
         case LVT_COBJECT:   smlua_push_object(L, data->lot, p, NULL);        break;
         case LVT_COBJECT_P: smlua_push_object(L, data->lot, *(u8**)p, NULL); break;
         case LVT_STRING:    lua_pushstring(L, (char*)p);                     break;
@@ -423,6 +432,9 @@ static bool smlua_set_field(lua_State* L, u8* p, struct LuaObjectField *data) {
         case LVT_S32: *(s32*)p = smlua_to_integer(L, 3); break;
         case LVT_F32: *(f32*)p = smlua_to_number(L, 3);  break;
         case LVT_U64: *(s64*)p = smlua_to_integer(L, 3); break;
+#ifdef TARGET_N64
+        case LVT_F32_S16: *(s16*)p = smlua_to_integer(L, 3); break;
+#endif
 
         case LVT_COBJECT_P:
             if (lua_isnil(L, 3)) {
@@ -551,6 +563,9 @@ static int smlua__get_field(lua_State* L) {
         LOG_LUA_LINE("_get_field on invalid key '%s', lot '%s'", key, smlua_get_lot_name(lot));
         return 0;
     }
+#ifdef TARGET_N64
+    n64_lua_field_keep(L, lot, data); // Lua's own from now on (n64/src/lua_fields.c)
+#endif
 
     // CObject function members
     if (data->valueType == LVT_FUNCTION) {
@@ -642,6 +657,9 @@ static int smlua__set_field(lua_State* L) {
         LOG_LUA_LINE("_set_field on invalid key '%s'", key);
         return 0;
     }
+#ifdef TARGET_N64
+    n64_lua_field_keep(L, lot, data);
+#endif
 
     // CObject property
     if (data->valueType == LVT_PROPERTY) {
@@ -763,6 +781,20 @@ void smlua_cobject_init_globals(void) {
     gSmLuaCObjects = luaL_ref(L, LUA_REGISTRYINDEX);
     lua_newtable(L);
     gSmLuaCPointers = luaL_ref(L, LUA_REGISTRYINDEX);
+#ifdef TARGET_N64
+    // those no script has are freed: each of the game's objects and what's in it that a script ever saw would be too much
+    lua_newtable(L);
+    lua_pushstring(L, "v");
+    lua_setfield(L, -2, "__mode");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCObjects);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCPointers);
+    lua_pushvalue(L, -3);
+    lua_setmetatable(L, -2);
+    lua_pop(L, 1);
+    lua_pushvalue(L, -2);
+    lua_setmetatable(L, -2);
+    lua_pop(L, 2);
+#endif
 
     // Create metatables
     luaL_newmetatable(L, "CObject");
@@ -776,6 +808,9 @@ void smlua_cobject_init_globals(void) {
         { NULL, NULL }
     };
     luaL_setfuncs(L, cObjectMethods, 0);
+#ifdef TARGET_N64
+    n64_lua_fields_start(L);
+#endif
     gSmLuaCObjectMetatable = luaL_ref(L, LUA_REGISTRYINDEX);
     luaL_newmetatable(L, "CPointer");
     luaL_Reg cPointerMethods[] = {

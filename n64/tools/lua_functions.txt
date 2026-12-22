@@ -14,6 +14,7 @@ camera_config_is_mouse_look_enabled
 camera_freeze
 camera_romhack_set_collisions
 camera_unfreeze
+clock_elapsed_f64
 collision_find_surface_on_ray
 coss
 cur_obj_init_animation

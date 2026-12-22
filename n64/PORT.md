@@ -397,6 +397,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `n64/tools/lua_tests/functions` is a mod that calls them and checks what each gives, for `N64_AUTOPLAY_DO=luamod`
   (which checks the player's save too, in memory and in the cartridge); what draws, acts on the current object or sends
   waits for the hooks and messages.
+  The game's objects (`gMarioStates[0].pos.y`): coopdx's tables of their fields are made again for the console by
+  `n64/tools/lua_fields.py`, as its generator writes each type as a PC's: seven of 2,122 had another size here
+  (`Object.bhvStack`, `Mod.size` and a display list's words 4 bytes, a vertex's x, y and z `s16`s), and each is checked
+  against the compiler's as it's built. coopdx's way, a call for each read or write that looks the name up and finds the
+  Lua object of what it gives, was 25 to 33 us; so Lua's runtime does them itself (`n64/src/lua_fields.c`): where each
+  field is and its type, by the name's string and the object's type, and the Lua objects lately pushed, are kept as
+  coopdx's functions find them (5 KB of heap while Lua's on), and what isn't kept or isn't a number, a boolean or an
+  object goes coopdx's way. The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
+  and writes, the same. An object no script has is freed (coopdx keeps each it ever gave a script).
+  In Ares (`n64/tools/lua_tests/speed`): a table's field 1 us, `m.action` 3 (27 before), an object's field 3 (33),
+  `gMarioStates[0].pos.x` 11 (73), a Lua function's call 5-6, a C function's 7-9 (`sins(1)`; 9 and more before:
+  `luaD_call` calls a plain one itself, and coopdx's functions' arguments are read with one call, not four to six),
+  a function's or global's name 7 more unless it's a local, a string field or a pointer (`o.behavior`) 35-48,
+  `gGlobalSyncTable.x` 32. Most of each is the caches' misses, so what's called most of Lua's runtime is side by side, 14
+  KB of the instruction cache's 16 (`n64/lua_hot_functions.ld`).
+  `n64/tools/lua_tests/objects` checks what a mod sees of them: the same object each time, a table's key too, its own
+  fields (`define_custom_obj_fields`), and C functions' odd arguments and results.
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
   The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48

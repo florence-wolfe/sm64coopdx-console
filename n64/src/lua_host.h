@@ -3,6 +3,7 @@
 #include <ultra64.h>
 #include <stdbool.h>
 #include "lua.h"
+#include "pc/lua/smlua_cobject.h"
 
 lua_State *n64_lua_open(void); /* a state with coopdx's Lua's libraries (those the console has) */
 void n64_lua_close(lua_State *L); /* and its memory given back */
@@ -10,6 +11,14 @@ void n64_lua_collect(void); /* gLuaState's garbage */
 void n64_lua_globals(lua_State *L); /* coopdx's names, as they're used (n64/src/lua_globals.c) */
 
 extern u32 gN64LuaHeap; /* what it has of the heap */
+
+/* The game's objects' fields read and written with no call (n64/src/lua_fields.c) */
+struct LuaObjectField;
+void n64_lua_fields_start(lua_State *L);
+void n64_lua_field_keep(lua_State *L, u16 lot, const struct LuaObjectField *found);
+CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p);
+void n64_lua_object_keep(lua_State *L);
+void n64_lua_object_forget(const void *p, u16 lot);
 
 /* What coopdx's Lua (src/pc/lua/smlua.c) does otherwise here: a mod's script pushed (or its error), and its own Lua run */
 struct Mod;

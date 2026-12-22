@@ -37,6 +37,9 @@ enum LuaValueType {
     LVT_POINTER,
     LVT_FUNCTION,
     LVT_PROPERTY,
+#ifdef TARGET_N64
+    LVT_F32_S16, // a number the PC has as a float and the console as an s16 (a vertex's place)
+#endif
     LVT_MAX,
 };
 

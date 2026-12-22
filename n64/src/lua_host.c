@@ -164,6 +164,7 @@ void n64_lua_prelude(lua_State *L) {
 }
 
 void n64_lua_close(lua_State *L) {
+    n64_lua_fields_start(NULL);
     lua_close(L);
     while (sChunks != NULL) {
         struct Chunk *next = sChunks->next;

@@ -851,19 +851,29 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         sMemory = gSaveBuffer;
         while (strcmp(gBuiltinMods[sIndex]->name, mod->name) != 0) { sIndex++; }
     }
-    if (t == 0 || t == 130) { gBuiltinModsEnabled |= 1u << sIndex; }
+    if (t == 0 || t == 240) { gBuiltinModsEnabled |= 1u << sIndex; }
     if (t == 5) {
         extern u32 gN64LuaErrors; /* n64/src/stubs.c */
         check(gLuaState != NULL && gActiveMods.entryCount == 1, "Lua started with it", gN64LuaHeap);
         check(gN64LuaErrors == 0, "its scripts ran, no errors", gN64LuaErrors);
         printf("autoplay: luamod: %u bytes of the heap, %u used in all\n", gHeapUsed - sHeap, gHeapUsed);
     }
-    if (t == 120 || t == 250) { gBuiltinModsEnabled = sBefore; }
-    if (t == 125) {
+    if (t >= 60 && t < 110) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
+        bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
+        static u32 sWrong, sDirect;
+        static bool sDone;
+        if (!sDone && !n64_lua_fields_test(t - 60, &sWrong, &sDirect)) {
+            sDone = true;
+            check(sWrong == 0 && sDirect > 0, "its objects' fields read and written as coopdx does", sWrong);
+            printf("autoplay: luamod: %u reads and writes compared\n", sDirect);
+        }
+    }
+    if (t == 120 || t == 360) { gBuiltinModsEnabled = sBefore; }
+    if (t == 230) { /* (its popups gone: they last 6 seconds) */
         sOff = gHeapUsed;
         check(gLuaState == NULL && gN64LuaHeap == 0, "off, Lua's memory given back", sOff - sHeap);
     }
-    if (t == 255) {
+    if (t == 480) {
         check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff, "on and off again, no more kept", gHeapUsed - sOff);
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));

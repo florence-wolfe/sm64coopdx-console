@@ -509,6 +509,29 @@ void luaD_call (lua_State *L, StkId func, int nResults) {
   if (luai_cstackleft() < LUAI_CSTACKLOW)
     cstackerror(L);
 #endif
+#if defined(LUA_AOT)
+  /* a plain C function, no hook, with room: what luaD_precall and
+     luaD_poscall do of it, for no result or one */
+  if (ttislcf(func) && cast(unsigned int, nResults) <= 1 && L->hookmask == 0 &&
+      L->stack_last - L->top > LUA_MINSTACK && L->ci->next != NULL) {
+    CallInfo *ci = L->ci = L->ci->next;
+    int n;
+    ci->nresults = nResults;
+    ci->func = func;
+    ci->top = L->top + LUA_MINSTACK;
+    ci->callstatus = 0;
+    n = (*fvalue(func))(L);
+    func = ci->func;  /* (the stack may have moved) */
+    L->ci = ci->previous;
+    if (nResults != 0) {
+      if (n != 0) { setobjs2s(L, func, L->top - n); }
+      else setnilvalue(func);
+    }
+    L->top = func + nResults;
+    L->nCcalls--;
+    return;
+  }
+#endif
   if (!luaD_precall(L, func, nResults))  /* is a Lua function? */
     luaV_execute(L);  /* call it */
   L->nCcalls--;

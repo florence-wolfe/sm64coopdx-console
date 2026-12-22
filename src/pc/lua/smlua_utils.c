@@ -1,6 +1,17 @@
 #include "smlua.h"
 #include "pc/mods/mods.h"
 #include "audio/external.h"
+#ifdef TARGET_N64
+#include "n64/src/lua_host.h"
+#endif
+
+#ifdef TARGET_N64
+// n64/src/lua_fields.c has these, for what's plainly a number, a boolean or an object, and calls coopdx's for the rest
+#define smlua_to_boolean n64smlua_to_boolean
+#define smlua_to_integer n64smlua_to_integer
+#define smlua_to_number n64smlua_to_number
+#define smlua_to_cobject n64smlua_to_cobject
+#endif
 
 u8 gSmLuaConvertSuccess = false;
 
@@ -407,9 +418,18 @@ bool packet_read_lnt(struct Packet* p, struct LSTNetworkType* lnt) {
 
 ///////////////////////////////////////////////////////////////////////////////////////////
 
-inline static uintptr_t smlua_get_pointer_key(void *ptr, u16 lt) {
+#ifdef TARGET_N64
+// one for each: in 32 bits, what's 8 bytes or less apart (an angle and the next) had the same, each undoing the other's
+typedef lua_Integer PointerKey;
+inline static PointerKey smlua_get_pointer_key(void *ptr, u16 lt) {
+    return ((lua_Integer) lt << 32) | ((uintptr_t) ptr ^ ((uintptr_t) ptr >> 9));
+}
+#else
+typedef uintptr_t PointerKey;
+inline static PointerKey smlua_get_pointer_key(void *ptr, u16 lt) {
     return (lt * 0x9E3779B97F4A7C15) ^ ((uintptr_t) ptr >> 3);
 }
+#endif
 
 CObject *smlua_push_object(lua_State* L, u16 lot, void* p, void *extraInfo) {
     if (p == NULL) {
@@ -418,7 +438,11 @@ CObject *smlua_push_object(lua_State* L, u16 lot, void* p, void *extraInfo) {
     }
     LUA_STACK_CHECK_BEGIN_NUM(L, 1);
 
-    uintptr_t key = smlua_get_pointer_key(p, lot);
+#ifdef TARGET_N64
+    CObject *kept = n64_lua_object_push(L, lot, p); // lately pushed (n64/src/lua_fields.c)
+    if (kept) { return kept; }
+#endif
+    PointerKey key = smlua_get_pointer_key(p, lot);
     lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCObjects);
     lua_pushinteger(L, key);
     lua_gettable(L, -2);
@@ -426,6 +450,9 @@ CObject *smlua_push_object(lua_State* L, u16 lot, void* p, void *extraInfo) {
         CObject *cobj = lua_touserdata(L, -1);
         if (cobj && cobj->lot == lot && cobj->pointer == p) {
             lua_remove(L, -2); // Remove gSmLuaCObjects table
+#ifdef TARGET_N64
+            n64_lua_object_keep(L);
+#endif
             return cobj;
         }
     }
@@ -442,6 +469,9 @@ CObject *smlua_push_object(lua_State* L, u16 lot, void* p, void *extraInfo) {
     lua_pushvalue(L, -2); // Duplicate userdata
     lua_settable(L, -4);
     lua_remove(L, -2); // Remove gSmLuaCObjects table
+#ifdef TARGET_N64
+    n64_lua_object_keep(L);
+#endif
 
     LUA_STACK_CHECK_END(L);
 
@@ -455,12 +485,12 @@ CPointer *smlua_push_pointer(lua_State* L, u16 lvt, void* p, void *extraInfo) {
     }
     LUA_STACK_CHECK_BEGIN_NUM(L, 1);
 
-    uintptr_t key = smlua_get_pointer_key(p, lvt);
+    PointerKey key = smlua_get_pointer_key(p, lvt);
     lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCPointers);
     lua_pushinteger(L, key);
     lua_gettable(L, -2);
     if (lua_isuserdata(L, -1)) {
-        CPointer *cptr = lua_touserdata(L, 1);
+        CPointer *cptr = lua_touserdata(L, -1);
         if (cptr && cptr->lvt == lvt && cptr->pointer == p) {
             lua_remove(L, -2); // Remove gSmLuaCPointers table
             return cptr;
@@ -876,7 +906,10 @@ static void smlua_cobject_invalidate_internal(void *ptr, u16 lot) {
     if (ptr && gLuaState) {
         lua_State *L = gLuaState;
         LUA_STACK_CHECK_BEGIN(L);
-        uintptr_t key = smlua_get_pointer_key(ptr, lot);
+#ifdef TARGET_N64
+        n64_lua_object_forget(ptr, lot);
+#endif
+        PointerKey key = smlua_get_pointer_key(ptr, lot);
         lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCObjects);
         lua_pushinteger(L, key);
         lua_gettable(L, -2);

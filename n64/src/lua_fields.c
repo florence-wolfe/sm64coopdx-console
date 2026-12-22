@@ -1,0 +1,386 @@
+/* coopdx's objects (src/pc/lua/smlua_cobject.c: a player, an object, a camera...), their fields read and written by
+ * Lua's runtime itself (luaV_finishget and luaV_finishset, n64/lua/lvm.c). coopdx's way is a call of its function for
+ * each, which looks the field's name up in its object's table and makes or finds the Lua object of what it gives: 25 us
+ * here, most of it the caches' misses. So what that found is kept: each field's place and type, by its name's string and
+ * its object's type, and the Lua object of each of the game's lately pushed. What isn't kept, or isn't as plain as a
+ * number or an object, goes coopdx's way (these return 0), which keeps it for the next time; so nothing here makes
+ * anything in Lua's memory, nor fails. */
+#include <ultra64.h>
+#include <stdlib.h>
+#include <string.h>
+#include "types.h"
+#include "macros.h"
+#include "lprefix.h"
+#include "lua.h"
+#include "lgc.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "lvm.h"
+#include "pc/lua/smlua.h"
+#include "pc/mods/mod.h"
+#include "lua_host.h"
+
+/* A field, a data cache line's 16 bytes. `mod`: 0, or a mod's own field (define_custom_obj_fields), its index and 1 */
+struct Field {
+    const TString *key; /* NULL: none */
+    u16 lot;
+    u16 offset;
+    u8 type; /* enum LuaValueType */
+    u8 immutable;
+    u16 of; /* an object's type (its lot), what the field holds or points to */
+    u32 mod;
+};
+#define FIELDS 256 /* each in its place or the one beside it */
+#define OBJECTS 256
+struct Kept {
+    struct Field fields[FIELDS];
+    Udata *objects[OBJECTS];
+};
+static struct Kept *sKept;
+static void *sBlock; /* (sKept in it, at a cache line's start) */
+static const Table *sObjects; /* coopdx's objects' metatable: NULL while Lua's off, so nothing's an object */
+
+#define OBJECT(u) ((CObject *) getudatamem(u))
+
+static struct Field *field_place(const TString *key, u32 lot) {
+    return &sKept->fields[(((u32) key >> 3) ^ ((u32) key >> 11) ^ lot * 29) % FIELDS];
+}
+static struct Field *beside(struct Field *f) {
+    return &sKept->fields[(f - sKept->fields) ^ 1];
+}
+static Udata **object_place(const void *p, u32 lot) {
+    return &sKept->objects[(((u32) p >> 2) ^ ((u32) p >> 10) ^ lot * 29) % OBJECTS];
+}
+
+/* `t`'s object and its field `key`'s, if it's one of coopdx's and it's kept; else NULL */
+static inline struct Field *find(const TValue *t, const TString *key, const CObject **object) {
+    Udata *u = uvalue(t);
+    if (u->metatable != sObjects) { return NULL; }
+    const CObject *o = *object = OBJECT(u);
+    struct Field *f = field_place(key, o->lot);
+    if (f->key != key || f->lot != o->lot) {
+        f = beside(f);
+        if (f->key != key || f->lot != o->lot) { return NULL; }
+    }
+    if (o->freed || (f->mod != 0 && (gLuaActiveMod == NULL || f->mod != gLuaActiveMod->index + 1u))) { return NULL; }
+    return f;
+}
+
+/* t.key to val (a full userdata's, a short string's): 1; or 0, coopdx's way */
+int n64_lua_field_get(const TValue *t, const TString *key, TValue *val) {
+    const CObject *o;
+    const struct Field *f = find(t, key, &o);
+    if (f == NULL) { return 0; }
+    const u8 *p = (const u8 *) o->pointer + f->offset;
+    const void *to = p;
+    switch (f->type) {
+        case LVT_F32: setfltvalue(val, *(const f32 *) p); return 1;
+        case LVT_S16: setivalue(val, *(const s16 *) p); return 1;
+        case LVT_S32: setivalue(val, *(const s32 *) p); return 1;
+        case LVT_U32: setivalue(val, *(const u32 *) p); return 1;
+        case LVT_U16: setivalue(val, *(const u16 *) p); return 1;
+        case LVT_U8: setivalue(val, *p); return 1;
+        case LVT_S8: setivalue(val, *(const s8 *) p); return 1;
+        case LVT_BOOL: setbvalue(val, *p != 0); return 1;
+        case LVT_F32_S16: setfltvalue(val, *(const s16 *) p); return 1;
+        case LVT_COBJECT_P:
+            to = *(void *const *) p;
+            if (to == NULL) {
+                setnilvalue(val);
+                return 1;
+            }
+            /* fall through */
+        case LVT_COBJECT: {
+            Udata *u = *object_place(to, f->of);
+            if (u == NULL || OBJECT(u)->pointer != to || OBJECT(u)->lot != f->of) { return 0; }
+            setuvalue(NULL, val, u);
+            return 1;
+        }
+        default: return 0;
+    }
+}
+
+/* `v` as coopdx's functions take a number for an integer field (smlua_to_integer): its fraction left out */
+static inline bool integer(const TValue *v, s32 *i) {
+    if (ttisinteger(v)) {
+        *i = (s32) ivalue(v); /* (what a field of 32 bits or less has of it) */
+        return true;
+    }
+    if (ttisfloat(v) && fltvalue(v) > -2147483648.0 && fltvalue(v) < 2147483648.0) {
+        *i = (s32) fltvalue(v);
+        return true;
+    }
+    return false;
+}
+
+/* t.key = v: 1; or 0, coopdx's way */
+int n64_lua_field_set(const TValue *t, const TString *key, const TValue *v) {
+    const CObject *o;
+    const struct Field *f = find(t, key, &o);
+    if (f == NULL || f->immutable) { return 0; }
+    u8 *p = (u8 *) o->pointer + f->offset;
+    s32 i;
+    switch (f->type) {
+        case LVT_F32:
+            if (ttisfloat(v)) {
+                *(f32 *) p = fltvalue(v);
+            } else if (ttisinteger(v) && ivalue(v) == (s32) ivalue(v)) {
+                *(f32 *) p = (s32) ivalue(v);
+            } else {
+                return 0;
+            }
+            return 1;
+        case LVT_S16:
+        case LVT_U16:
+        case LVT_F32_S16:
+            if (!integer(v, &i)) { return 0; }
+            *(u16 *) p = i;
+            return 1;
+        case LVT_S32:
+        case LVT_U32:
+            if (!integer(v, &i)) { return 0; }
+            *(u32 *) p = i;
+            return 1;
+        case LVT_U8:
+        case LVT_S8:
+            if (!integer(v, &i)) { return 0; }
+            *p = i;
+            return 1;
+        case LVT_BOOL:
+            if (!ttisboolean(v)) { return 0; }
+            *p = bvalue(v);
+            return 1;
+        default: return 0;
+    }
+}
+
+/* From coopdx's functions for a read or write (smlua__get_field, smlua__set_field: the name their second argument):
+ * the field it found */
+void n64_lua_field_keep(lua_State *L, u16 lot, const struct LuaObjectField *found) {
+    const TValue *key = L->ci->func + 2;
+    if (sObjects == NULL || !ttisshrstring(key) || found->valueOffset > 0xFFFF) { return; }
+    struct Field f = { .key = tsvalue(key), .lot = lot, .offset = found->valueOffset, .type = found->valueType,
+                       .immutable = found->immutable, .of = found->lot };
+    if (found->count > 1 || found->valueType == LVT_FUNCTION || found->valueType == LVT_PROPERTY) { return; }
+    if (found->key == NULL) { f.mod = gLuaActiveMod->index + 1; } /* (only a mod's own hasn't its name) */
+    struct Field *place = field_place(f.key, lot), *other = beside(place);
+    if (place->key == f.key && place->lot == lot) {
+        *place = f; /* (another mod's of the name) */
+    } else if (other->key == f.key && other->lot == lot) {
+        *other = f;
+    } else {
+        *other = *place;
+        *place = f;
+    }
+}
+
+/* From smlua_push_object: the object of the game's `p` pushed, if it's kept; and the one on the stack's top, to keep */
+CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p) {
+    if (sObjects == NULL) { return NULL; }
+    Udata *u = *object_place(p, lot);
+    if (u == NULL || OBJECT(u)->pointer != p || OBJECT(u)->lot != lot) { return NULL; }
+    setuvalue(L, L->top, u);
+    L->top++;
+    return OBJECT(u);
+}
+void n64_lua_object_keep(lua_State *L) {
+    if (sObjects == NULL) { return; }
+    Udata *u = uvalue(L->top - 1);
+    *object_place(OBJECT(u)->pointer, OBJECT(u)->lot) = u;
+}
+/* one that's freed (smlua_cobject_invalidate): a new object of the game's there has another */
+void n64_lua_object_forget(const void *p, u16 lot) {
+    if (sObjects == NULL) { return; }
+    Udata **u = object_place(p, lot);
+    if (*u != NULL && OBJECT(*u)->pointer == p && OBJECT(*u)->lot == lot) { *u = NULL; }
+}
+
+/* A C function's arguments as coopdx's functions take them (src/pc/lua/smlua_utils.c, whose own do the rest: another
+ * type's, its errors), each of which was four to six calls. */
+#define PAGED(type, name, ...) extern type n64##name(__VA_ARGS__) __attribute__((long_call))
+PAGED(bool, smlua_to_boolean, lua_State *L, int index);
+PAGED(lua_Integer, smlua_to_integer, lua_State *L, int index);
+PAGED(lua_Number, smlua_to_number, lua_State *L, int index);
+PAGED(void *, smlua_to_cobject, lua_State *L, int index, u16 lot);
+
+static inline const TValue *argument(lua_State *L, int index) {
+    const TValue *v = index > 0 ? L->ci->func + index : L->top + index;
+    return v < L->top && index > LUA_REGISTRYINDEX ? v : luaO_nilobject;
+}
+
+bool smlua_to_boolean(lua_State *L, int index) {
+    const TValue *v = argument(L, index);
+    if (!ttisboolean(v)) { return n64smlua_to_boolean(L, index); }
+    gSmLuaConvertSuccess = true;
+    return bvalue(v);
+}
+lua_Integer smlua_to_integer(lua_State *L, int index) {
+    const TValue *v = argument(L, index);
+    if (!ttisinteger(v)) { return n64smlua_to_integer(L, index); }
+    gSmLuaConvertSuccess = true;
+    return ivalue(v);
+}
+lua_Number smlua_to_number(lua_State *L, int index) {
+    const TValue *v = argument(L, index);
+    if (ttisfloat(v)) {
+        gSmLuaConvertSuccess = true;
+        return fltvalue(v);
+    }
+    if (!ttisinteger(v) || ivalue(v) != (s32) ivalue(v)) { return n64smlua_to_number(L, index); }
+    gSmLuaConvertSuccess = true;
+    return (s32) ivalue(v);
+}
+void *smlua_to_cobject(lua_State *L, int index, u16 lot) {
+    const TValue *v = argument(L, index);
+    if (sObjects == NULL || !ttisfulluserdata(v) || uvalue(v)->metatable != sObjects) { return n64smlua_to_cobject(L, index, lot); }
+    const CObject *o = OBJECT(uvalue(v));
+    if (o->lot != lot || o->pointer == NULL || o->freed) { return n64smlua_to_cobject(L, index, lot); }
+    gSmLuaConvertSuccess = true;
+    return o->pointer;
+}
+
+/* Before the collector frees what it hasn't marked (lgc.c's atomic, as Lua's own cache of strings): what's kept of it */
+void n64_lua_fields_clear(void) {
+    if (sObjects == NULL) { return; }
+    for (u32 i = 0; i < FIELDS; i++) {
+        struct Field *f = &sKept->fields[i];
+        if (f->key != NULL && iswhite(f->key)) { f->key = NULL; }
+    }
+    for (u32 i = 0; i < OBJECTS; i++) {
+        if (sKept->objects[i] != NULL && iswhite(sKept->objects[i])) { sKept->objects[i] = NULL; }
+    }
+}
+
+/* Lua's started (its objects' metatable on the stack's top), or stopping (NULL); with no room, coopdx's way only */
+void n64_lua_fields_start(lua_State *L) {
+    sObjects = NULL;
+    free(sBlock);
+    sBlock = NULL;
+    if (L == NULL || (sBlock = calloc(1, sizeof(struct Kept) + 15)) == NULL) { return; }
+    sKept = (struct Kept *) (((u32) sBlock + 15) & ~15);
+    sObjects = hvalue(L->top - 1);
+}
+
+#ifdef N64_AUTOPLAY /* the luamod test (n64/src/autoplay.c) */
+#include <stdio.h>
+#include "lauxlib.h"
+#include "game/camera.h"
+#include "game/hardcoded.h"
+#include "game/level_update.h"
+#include "pc/network/network_player.h"
+
+/* coopdx's own functions: t.key's value pushed; and t.key = the value on the top, which it pops */
+static void coopdx_get(lua_State *L, int t, const char *key) {
+    luaL_getmetatable(L, "CObject");
+    lua_getfield(L, -1, "__index");
+    lua_remove(L, -2);
+    lua_pushvalue(L, t);
+    lua_pushstring(L, key);
+    lua_call(L, 2, 1);
+}
+static void coopdx_set(lua_State *L, int t, const char *key) {
+    luaL_getmetatable(L, "CObject");
+    lua_getfield(L, -1, "__newindex");
+    lua_remove(L, -2);
+    lua_pushvalue(L, t);
+    lua_pushstring(L, key);
+    lua_pushvalue(L, -4);
+    lua_call(L, 3, 0);
+    lua_pop(L, 1);
+}
+
+static u32 field_size(const struct LuaObjectField *f) {
+    switch (f->valueType) {
+        case LVT_BOOL: case LVT_U8: case LVT_S8: return 1;
+        case LVT_U16: case LVT_S16: case LVT_F32_S16: return 2;
+        case LVT_COBJECT: case LVT_STRING: return 0; /* (not copied: not written) */
+        default: return 4;
+    }
+}
+
+/* Every field of `p`'s (a `lot`): what this file reads and writes of it is what coopdx's functions do, those written in
+ * a copy of it. How many aren't; `direct`, how many reads and writes were compared. */
+static u32 test_fields(lua_State *L, u16 lot, void *p, u32 *direct) {
+    extern struct LuaObjectTable sLuaObjectTable[], sLuaObjectAutogenTable[];
+    const struct LuaObjectTable *table = lot > LOT_AUTOGEN_MIN ? &sLuaObjectAutogenTable[lot - LOT_AUTOGEN_MIN - 1] : &sLuaObjectTable[lot];
+    u32 wrong = 0, size = 0;
+    for (u32 i = 0; i < table->fieldCount; i++) {
+        const struct LuaObjectField *f = &table->fields[i];
+        if (f->valueType != LVT_FUNCTION && f->valueType != LVT_PROPERTY) { size = MAX(size, f->valueOffset + field_size(f)); }
+    }
+    size = (size + 7) & ~7;
+    u8 *copy = malloc(size), *theirs = malloc(size);
+    s32 top = lua_gettop(L);
+    smlua_push_object(L, lot, p, NULL);
+    smlua_push_object(L, lot, copy, NULL);
+    for (u32 i = 0; i < table->fieldCount; i++) {
+        const struct LuaObjectField *f = &table->fields[i];
+        bool object = f->valueType == LVT_COBJECT || f->valueType == LVT_COBJECT_P;
+        bool number = f->valueType <= LVT_F32 && f->valueType % 2 == 0 && f->valueType != LVT_BOOL;
+        number |= f->valueType == LVT_F32_S16;
+        if (f->count > 1 || !(object || number || f->valueType == LVT_BOOL)) { continue; }
+        TValue got;
+        coopdx_get(L, top + 1, f->key);
+        lua_pushstring(L, f->key);
+        const TValue *key = L->top - 1, *object_ = L->ci->func + top + 1;
+        if (!ttisshrstring(key)) { /* a long name's: coopdx's way always */
+            lua_settop(L, top + 2);
+            continue;
+        }
+        bool ok = n64_lua_field_get(object_, tsvalue(key), &got) && luaV_rawequalobj(&got, L->top - 2);
+        (*direct)++;
+        for (u32 v = 0; ok && !object && !f->immutable && v < (number ? 5 : 2); v++) {
+            static const f64 sNumbers[] = { 5, -3, 70000, 2.75, -2.75 };
+            for (u32 way = 0; way < 2; way++) {
+                memcpy(copy, p, size);
+                if (!number) { lua_pushboolean(L, v); } else if (v < 3) { lua_pushinteger(L, sNumbers[v]); } else { lua_pushnumber(L, sNumbers[v]); }
+                if (way == 0) {
+                    coopdx_set(L, top + 2, f->key);
+                    memcpy(theirs, copy, size);
+                } else {
+                    ok = n64_lua_field_set(L->ci->func + top + 2, tsvalue(L->top - 2), L->top - 1) && memcmp(copy, theirs, size) == 0;
+                    lua_pop(L, 1);
+                    (*direct)++;
+                }
+            }
+        }
+        if (!ok) {
+            printf("lua: %u's %s isn't as coopdx's\n", lot, f->key);
+            wrong++;
+        }
+        lua_settop(L, top + 2);
+    }
+    /* one freed: coopdx's way, which says so */
+    lua_pushstring(L, table->fields[0].key);
+    TValue got;
+    smlua_cobject_invalidate(copy, lot);
+    wrong += n64_lua_field_get(L->ci->func + top + 2, tsvalue(L->top - 1), &got);
+    lua_settop(L, top);
+    free(copy);
+    free(theirs);
+    return wrong;
+}
+
+/* one structure of the game's each call, all of them twice (FALSE: done) */
+bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct) {
+    lua_State *L = gLuaState;
+    struct MarioState *m = &gMarioStates[0];
+    static Vtx sVertex;
+    static Vec3f sFloats = { 1.5f, -2, 3 };
+    static Vec3s sShorts = { 1, -2, 3 };
+    static Color sColor = { 1, 200, 3 };
+    const struct { u16 lot; void *p; } objects[] = {
+        { LOT_MARIOSTATE, m }, { LOT_OBJECT, m->marioObj }, { LOT_NETWORKPLAYER, &gNetworkPlayers[0] },
+        { LOT_LAKITUSTATE, &gLakituState }, { LOT_AREA, m->area }, { LOT_CAMERA, m->area->camera },
+        { LOT_CONTROLLER, m->controller }, { LOT_MARIOBODYSTATE, m->marioBodyState }, { LOT_SURFACE, m->floor },
+        { LOT_GRAPHNODEOBJECT, &m->marioObj->header.gfx }, { LOT_ANIMINFO, &m->marioObj->header.gfx.animInfo },
+        { LOT_LEVELVALUES, &gLevelValues }, { LOT_SERVERSETTINGS, &gServerSettings },
+        { LOT_VTX, &sVertex }, { LOT_VEC3F, sFloats }, { LOT_VEC3S, sShorts }, { LOT_COLOR, sColor },
+    };
+    u32 i = step % ARRAY_COUNT(objects);
+    sVertex.v.ob[0] = -300;
+    *wrong += test_fields(L, objects[i].lot, objects[i].p, direct);
+    if (i % 4 == 3) { lua_gc(L, LUA_GCCOLLECT, 0); } /* what's kept of what's freed goes with it */
+    return step + 1 < 2 * ARRAY_COUNT(objects);
+}
+#endif
