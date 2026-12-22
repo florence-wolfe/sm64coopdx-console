@@ -200,10 +200,10 @@ static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, 
     f32 left = x * toX, top = y * toY, right = MIN((x + w) * toX, t->w), bottom = MIN((y + h) * toY, t->h);
     f32 across = 1024.0f * w / h / (w * toX), down = 1024.0f / (h * toY); /* the quad's units a texel */
     u32 columns = (t->w + t->cell_w - 1) / t->cell_w;
-    bool picture = t->kind == LAOT_PICTURE;
+    bool picture = t->kind == LAOT_PICTURE || t->kind == LAOT_GAME;
     if (left >= right || top >= bottom) { return; }
     image_begin(filter || t->w < t->width, !picture);
-    if (picture) {
+    if (t->kind == LAOT_PICTURE) {
         const u8 *palette = n64_mod_texture_cell(t, N64_PALETTE);
         if (palette == NULL) { goto end; }
         gDPSetTextureLUT(gDisplayListHead++, G_TT_RGBA16);
@@ -218,6 +218,9 @@ static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, 
             if (t->kind == LAOT_MASK4) {
                 gDPLoadTextureBlock_4b(gDisplayListHead++, cell, G_IM_FMT_I, t->cell_w, t->cell_h, 0, G_TX_CLAMP, G_TX_CLAMP,
                                        G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+            } else if (t->kind == LAOT_GAME) {
+                gDPLoadTextureBlock(gDisplayListHead++, cell, G_IM_FMT_RGBA, G_IM_SIZ_16b, t->cell_w, t->cell_h, 0,
+                                    G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
             } else {
                 gDPLoadTextureBlock(gDisplayListHead++, cell, picture ? G_IM_FMT_CI : G_IM_FMT_I, G_IM_SIZ_8b, t->cell_w,
                                     t->cell_h, 0, G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
@@ -236,7 +239,7 @@ static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, 
         }
     }
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
-    if (picture) {
+    if (t->kind == LAOT_PICTURE) {
         gDPPipeSync(gDisplayListHead++);
         gDPSetTextureLUT(gDisplayListHead++, G_TT_NONE);
     }

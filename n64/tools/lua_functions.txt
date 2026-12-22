@@ -14,6 +14,7 @@ camera_config_is_mouse_look_enabled
 camera_freeze
 camera_romhack_set_collisions
 camera_unfreeze
+cast_graph_node
 clock_elapsed_f64
 collision_find_surface_on_ray
 coss
@@ -80,6 +81,18 @@ get_time
 get_uncolored_string
 get_volume_level
 get_water_level
+gfx_copy
+gfx_create
+gfx_delete
+gfx_get_command
+gfx_get_from_name
+gfx_get_length
+gfx_get_next_command
+gfx_get_op
+gfx_get_vertex_buffer
+gfx_get_vertex_count
+gfx_parse
+gfx_set_command
 hud_hide
 hud_render_power_meter
 init_single_mario
@@ -89,6 +102,8 @@ load_object_collision_model
 log_to_console
 mario_drop_held_object
 mario_set_forward_vel
+n64_uv_scroll
+n64_uv_scroll_update
 nearest_mario_state_to_object
 network_get_player_text_color_string
 network_global_index_from_local
@@ -149,7 +164,9 @@ set_water_level
 sins
 skip_camera_interpolation
 sm64_to_radians
+smlua_collision_util_get
 smlua_level_util_get_info_from_short_name
+smlua_model_util_get_id
 spawn_non_sync_object
 spawn_sync_object
 stop_sound
@@ -161,3 +178,4 @@ vec3f_dist
 vec3f_hdist
 vec3f_rotate_zxy
 vec3f_sub
+vtx_get_vertex

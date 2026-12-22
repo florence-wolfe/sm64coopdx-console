@@ -207,7 +207,7 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 fi
 
 /* A pack's compiled Lua mod: paged, where its pages have addresses read into the heap. Not a delivered pack's yet: what's
  * in the cartridge's memory there changes with the packs delivered, and its code stays there. */
-static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum) {
+static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 firstImport) {
     if (rom >= N64_PACKS_DELIVERED) {
         printf("mods: %s is Lua, which only the ROM's packs can have\n", row->name);
         return false;
@@ -226,7 +226,7 @@ static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum) {
         return false;
     }
     const struct laot_Mod *mod = (const struct laot_Mod *) (at + row->mod);
-    if (!n64_lua_mod_add(mod, rom + row->rom + row->size + size, checksum)) {
+    if (!n64_lua_mod_add(mod, rom + row->rom + row->size + size, firstImport, checksum)) {
         printf("mods: the list is full, without %s\n", row->name); /* (its area kept, unused) */
         return false;
     }
@@ -337,7 +337,7 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
             added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
         }
         if (!added && sModsAddedCount < MAX_MODS
-            && (mods[i].paged ? add_lua_mod(&mods[i], rom, h->checksum) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
+            && (mods[i].paged ? add_lua_mod(&mods[i], rom, h->checksum, firstImport) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
             sModsAdded[sModsAddedCount].checksum = h->checksum;
             sModsAdded[sModsAddedCount++].row = i;
         }

@@ -487,7 +487,11 @@ struct ModelUtilsInfo sModels[E_MODEL_MAX] = {
     MODEL_UTIL_GEO_PERM(E_MODEL_WARIOS_WINGED_METAL_CAP,   warios_winged_metal_cap_geo,   MODEL_WARIOS_WINGED_METAL_CAP),
 };
 
+#ifdef TARGET_N64
+#define CUSTOM_MODEL_CHUNK_SIZE 32 // 20 bytes of the heap each
+#else
 #define CUSTOM_MODEL_CHUNK_SIZE 256
+#endif
 static u16 sCustomModelsCount = 0;
 static u16 sMaxCustomModelsCount = CUSTOM_MODEL_CHUNK_SIZE;
 struct ModelUtilsInfo *sCustomModels = NULL;

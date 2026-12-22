@@ -141,6 +141,10 @@ pub struct Converter {
     keep: HashMap<String, i64>,
     inherited: HashMap<String, BTreeSet<i64>>,
     cap: Option<usize>,
+    /// A Lua mod's model (for_lua): its geo layouts call the functions its Lua has by their names.
+    lua: bool,
+    /// The lists its Lua names, and may change (n64/src/mod_gfx.c): each command in its place, as coopdx has them.
+    pub kept: BTreeSet<String>,
     alias: HashMap<String, String>,
     /// The lists of triangles drawn on others in decal mode, and those they lie on (decals).
     decal_lists: HashSet<String>,
@@ -251,6 +255,11 @@ fn halve(w: usize, h: usize, px: &[Rgba], along_w: bool, mean: bool) -> (usize, 
 /// many more (11 to 15 shift left, 16 less).
 fn shift_up(shift: i64, steps: i64) -> i64 {
     if shift <= 10 || shift + steps < 16 { shift + steps } else { shift + steps - 16 }
+}
+
+/// And made `steps` times bigger.
+fn shift_down(shift: i64, steps: i64) -> i64 {
+    if shift <= 10 { (shift - steps).rem_euclid(16) } else { (shift - steps).max(11) }
 }
 
 /// A coordinate pair (10.2 fixed point, the second the last texel's) on a side made half as long.
@@ -436,14 +445,31 @@ impl Converter {
     /// The files' models (each a file's name and what it has: a character's body, then its caps), converted.
     /// `cap`: every texture made smaller until its bytes are at most that many (cap_textures).
     pub fn new(files: Vec<(String, Model)>, cap: Option<usize>) -> Result<Converter, String> {
-        let mut c = Converter { funcs: builtin_functions(), cap, ..Converter::default() };
+        Converter { cap, ..Converter::default() }.made(files)
+    }
+
+    /// A Lua mod's model, `names` what its scripts have strings of.
+    pub fn for_lua(file: String, m: Model, cap: Option<usize>, names: &HashSet<String>) -> Result<Converter, String> {
+        let kept = m.dls.keys().filter(|n| names.contains(*n)).cloned().collect();
+        Converter { cap, lua: true, kept, ..Converter::default() }.made(vec![(file, m)])
+    }
+
+    fn made(mut self, files: Vec<(String, Model)>) -> Result<Converter, String> {
+        self.funcs = builtin_functions();
         for (file, m) in files {
-            c.add(&file, m);
+            self.add(&file, m);
         }
-        c.first_cases()?;
-        c.drop_unreached();
-        c.analyze()?;
-        Ok(c)
+        if !self.lua {
+            self.first_cases()?;
+        }
+        self.drop_unreached();
+        self.kept.retain(|n| self.dls.contains_key(n));
+        self.analyze()?;
+        let moved: Vec<String> = self.kept.iter().filter(|n| self.cmds[*n].len() != self.dls[*n].len()).cloned().collect();
+        for name in moved {
+            self.issue("lists its Lua names, their commands not in coopdx's places", name);
+        }
+        Ok(self)
     }
 
     fn issue(&mut self, kind: &'static str, what: impl Into<String>) {
@@ -926,6 +952,15 @@ impl Converter {
             if t.fmt == 0 && t.siz == 3 && blocks {
                 t.siz = 2;
             }
+            // one its mod's Lua may put another picture in the place of: room for a 32x32 one, as on a PC any fits
+            let t = &self.textures[i];
+            let kept = blocks && !t.uses.is_empty() && t.uses.iter().all(|u| self.kept.contains(&self.list_name(u.load.0)));
+            let t = &mut self.textures[i];
+            while kept && t.fmt == 0 && t.w * t.h * 4 <= 32 * 32 {
+                let (w, h) = (t.w * 2, t.h * 2);
+                t.px = (0..w * h).map(|k| t.px[k / w / 2 * t.w + k % w / 2]).collect();
+                (t.w, t.h) = (w, h);
+            }
         }
         if let Some(cap) = self.cap {
             self.cap_textures(cap);
@@ -997,7 +1032,7 @@ impl Converter {
         }
         let mut smaller = vec![];
         for (n, t) in &self.textures {
-            if (t.w, t.h, BITS[t.siz as usize]) != t.was {
+            if (t.w, t.h, BITS[t.siz as usize]) != t.was && t.w <= t.was.0 {
                 let (ow, oh, ob) = t.was;
                 smaller.push(format!("{n} {ow}x{oh} {ob}-bit to {}x{} {}-bit", t.w, t.h, BITS[t.siz as usize]));
             }
@@ -1256,7 +1291,18 @@ impl Converter {
         tile.line = if b < 32 { (w as i64 * b / 8 + 7) / 8 } else { (w as i64 * 2 + 7) / 8 };
         for (along_w, done) in [(true, ow / w), (false, oh / h)] {
             if done == 0 {
-                return Err(format!("{tex}: made larger"));
+                let steps = i64::from((if along_w { w / ow } else { h / oh }).ilog2());
+                let tile = self.tile_mut(u.tile);
+                let (mask, shift) = if along_w { (&mut tile.masks, &mut tile.shifts) } else { (&mut tile.maskt, &mut tile.shiftt) };
+                *mask += if *mask == 0 { 0 } else { steps };
+                *shift = shift_down(*shift, steps);
+                if let Some(size) = u.size
+                    && let Cmd::TileSize(r) = self.at_mut(size)
+                {
+                    let (lr, ul) = if along_w { (&mut r.lrs, r.uls) } else { (&mut r.lrt, r.ult) };
+                    *lr = ((*lr - ul + 4) << steps) + ul - 4;
+                }
+                continue;
             }
             let steps = i64::from(done.ilog2());
             if steps == 0 {
@@ -1771,6 +1817,7 @@ impl Converter {
     /// one, coopdx's player colors as the console's, pointers resolved, what isn't written left out.
     fn lines(&mut self, name: &str) -> Result<Vec<Cmd>, String> {
         let cmds = self.cmds[name].clone();
+        let kept = self.kept.contains(name);
         let (mut out, mut prim, mut i) = (vec![], (0, 0, 255), 0);
         while i < cmds.len() {
             let c = &cmds[i];
@@ -1783,6 +1830,7 @@ impl Converter {
                 && (3..=17).contains(src)
             {
                 out.push(Cmd::CopyLightsPlayerPart((src - 3) / 2));
+                out.extend(kept.then_some(Cmd::Noop));
                 i += 2;
                 continue;
             }
@@ -1795,6 +1843,7 @@ impl Converter {
                     let kind = if color == 0 { SITE_PRIM_PART } else { SITE_ENV_PART };
                     Cmd::PlayerColor(self.site([kind, part, offset, alpha, 0, m << 8 | l]))
                 }
+                Cmd::Geometry { clear: 0, set: 0 } | Cmd::Dropped if kept => Cmd::Noop,
                 Cmd::Geometry { clear: 0, set: 0 } => continue,
                 Cmd::Geometry { clear, set } => {
                     let known = COOPDX_TO_F3DEX3.iter().fold(GEOMETRY, |k, &(coopdx, _)| k | coopdx);
@@ -1896,9 +1945,13 @@ impl Converter {
         let cycle = |data| Cmd::OtherMode { high: true, shift: 20, n: 2, data };
         let (mut cycles, mut forced) = (1, false);
         let mut result = vec![];
+        let mut places: HashMap<String, Vec<usize>> = HashMap::new(); // where each command of a kept list's went
         for (name, lines) in lists {
             let mut out: Vec<Cmd> = vec![];
             for mut c in lines {
+                if self.kept.contains(&name) {
+                    places.entry(name.clone()).or_default().push(out.len());
+                }
                 if c == cycle(0x100000) {
                     cycles = 2;
                     out.push(c);
@@ -1945,8 +1998,31 @@ impl Converter {
         for (name, lines) in result.iter_mut() {
             if marked.contains(name) {
                 lines.insert(0, Cmd::MarkBlenderChanged);
+                places.entry(name.clone()).and_modify(|p| p.iter_mut().skip(1).for_each(|at| *at += 1));
             }
         }
+        // a kept list's command that's several here: a call to a list of them in its place, or, its end, a branch to one
+        let mut called = vec![];
+        for (name, lines) in result.iter_mut() {
+            let Some(places) = places.get(name) else { continue };
+            let mut out = vec![];
+            for (i, &at) in places.iter().enumerate() {
+                let (next, last) = (places.get(i + 1).copied().unwrap_or(lines.len()), i + 1 == places.len());
+                let mut written = Object { name: String::new(), global: false, align: 8, bytes: vec![], fixups: vec![] };
+                for c in &lines[at..next] {
+                    gbi::encode(c, &mut written)?;
+                }
+                if written.bytes.len() == 8 {
+                    out.push(lines[at].clone());
+                    continue;
+                }
+                let list = format!("{name}_{i}");
+                out.push(Cmd::Dl { ptr: Pointer::To(Target::Sym(list.clone(), 0)), raw: 0, branch: last });
+                called.push((list, lines[at..next].iter().cloned().chain((!last).then_some(Cmd::End)).collect()));
+            }
+            *lines = out;
+        }
+        result.extend(called);
         Ok(result)
     }
 
@@ -2000,17 +2076,26 @@ impl Converter {
             }
             objects.push(o);
         }
+        // (what its Lua may change is its own: no other list has the same one)
+        let changed: HashSet<String> = self.kept.iter().flat_map(|n| &self.cmds[n]).filter_map(|c| match c {
+            Cmd::Vtx { ptr, .. } => vtx_at(ptr).map(|(array, _)| array),
+            _ => None,
+        }).collect();
         let mut seen: HashMap<Vec<Vertex>, String> = HashMap::new();
         for (name, vtx) in &self.vertices {
-            if let Some(f) = seen.get(vtx) {
+            let own = changed.contains(name);
+            if let Some(f) = seen.get(vtx).filter(|_| !own) {
                 self.alias.insert(name.clone(), f.clone());
                 continue;
             }
-            seen.insert(vtx.clone(), name.clone());
+            if !own {
+                seen.insert(vtx.clone(), name.clone());
+            }
             let mut bytes = vec![];
             for v in vtx {
                 for x in v.pos {
-                    bytes.extend((x as i16).to_be_bytes());
+                    // (a float's one past them, a flood's edge at 32768: else on the other side)
+                    bytes.extend((x.clamp(i16::MIN.into(), i16::MAX.into()) as i16).to_be_bytes());
                 }
                 bytes.extend(v.flag.to_be_bytes());
                 bytes.extend(v.st[0].to_be_bytes());
@@ -2024,11 +2109,14 @@ impl Converter {
         let mut emitted: Vec<(String, Vec<Cmd>)> = vec![];
         for name in self.dl_order()? {
             let lines = self.lines(&name)?;
-            if let Some(f) = seen.get(&lines) {
+            let own = self.kept.contains(&name);
+            if let Some(f) = seen.get(&lines).filter(|_| !own) {
                 self.alias.insert(name, f.clone());
                 continue;
             }
-            seen.insert(lines.clone(), name.clone());
+            if !own {
+                seen.insert(lines.clone(), name.clone());
+            }
             emitted.push((name, lines));
         }
         for (name, lines) in self.rdp_models(emitted)? {
@@ -2055,6 +2143,9 @@ impl Converter {
         self.alias.extend(self.tops.clone());
         for name in self.geo_order() {
             objects.push(self.geo_object(&name)?);
+        }
+        for f in self.lua_usage.keys().filter(|_| self.lua) {
+            objects.push(object(&format!("lua_{f}"), false, 4, f.bytes().chain([0]).collect()));
         }
         Ok(objects)
     }
@@ -2134,6 +2225,14 @@ impl Converter {
                 0x0D => {
                     o.word(bbh(op, 0, 0));
                     o.word(hh(i + 1)?);
+                    i += 2;
+                }
+                // GEO_SWITCH_CASE_EXT and GEO_ASM_EXT, their function's name where the game reads it (n64/src/mod_gfx.c)
+                0x22 | 0x23 if self.lua && lua(i + 1).is_some() => {
+                    let f = lua(i + 1).unwrap();
+                    o.word(bbh(op, 0, half));
+                    o.pointer(&Pointer::To(Target::Sym(format!("lua_{f}"), 0)));
+                    self.lua_usage.insert(f, "its own");
                     i += 2;
                 }
                 0x0E | 0x22 => {

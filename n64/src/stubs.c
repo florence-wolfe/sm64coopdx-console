@@ -198,18 +198,14 @@ void dynos_gfx_swap_animations(UNUSED void *ptr) {}
 Gfx *dynos_gfx_get_writable_display_list(Gfx *gfx) { return gfx; }
 void dynos_smlua_clear_gfx_command_cache(void) {}
 void dynos_actor_override(UNUSED struct Object *obj, UNUSED void **aSharedChild) {}
-bool dynos_actor_get_mod_index_and_token(UNUSED struct GraphNode *graphNode, UNUSED u32 tokenIndex,
-                                         UNUSED s32 *modIndex, UNUSED s32 *modFileIndex,
-                                         UNUSED const char **token) { return false; }
+void dynos_actor_register_modified_graph_node(UNUSED struct GraphNode *node) {} /* (what Lua changed goes with its level) */
 bool dynos_behavior_get_active_mod_index(UNUSED BehaviorScript *bhvScript, UNUSED s32 *modIndex,
                                          UNUSED s32 *modFileIndex) { return false; }
 const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u32 index) { return NULL; }
-Collision *dynos_collision_get(UNUSED const char *collisionName) { return NULL; }
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
 bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
 void dynos_level_load_background(UNUSED void *ptr) {}
 bool dynos_warp_to_start_level(void) { return false; }
-const void *dynos_geolayout_get(UNUSED const char *name) { return NULL; }
 Trajectory *dynos_level_get_trajectory(UNUSED const char *name) { return NULL; }
 struct MovtexQuadCollection *dynos_movtexqc_get_from_id(UNUSED u32 id) { return NULL; }
 struct MovtexQuadCollection *dynos_movtexqc_get_from_index(UNUSED s32 index) { return NULL; }

@@ -10,6 +10,7 @@
 #include "game/memory.h"
 #include "data/dynos.c.h"
 #include "pc/lua/utils/smlua_model_utils.h"
+#include "mod_assets.h"
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
@@ -123,6 +124,7 @@ static struct GraphNode *load(u32 *aId, enum ModelPool aModelPool, void *aAsset,
     if (!sModelPools[aModelPool]) { sModelPools[aModelPool] = dynamic_pool_init(); }
 
     struct GraphNode *node;
+    void *aGeo;
     if ((node = check_pool(MODEL_POOL_PERMANENT, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
     if (aModelPool == MODEL_POOL_SESSION) {
         if ((node = check_pool(MODEL_POOL_SESSION, aId, aAsset, aDeDuplicate)) != NULL) { return node; }
@@ -134,7 +136,8 @@ static struct GraphNode *load(u32 *aId, enum ModelPool aModelPool, void *aAsset,
 
     switch (mlt) {
         case MLT_GEO:
-            node = process_geo_layout(sModelPools[aModelPool], aAsset);
+            aGeo = n64_mod_model_geo(aAsset); /* a Lua mod's, its block read now */
+            node = aGeo != NULL ? process_geo_layout(sModelPools[aModelPool], aGeo) : NULL;
             break;
         case MLT_DL:
             node = (struct GraphNode *) init_graph_node_display_list(sModelPools[aModelPool], NULL, aLayer, aAsset);
@@ -265,7 +268,10 @@ void n64_models_forget(void *start, void *end) {
 void dynos_model_clear_pool(enum ModelPool aModelPool) {
     if (!sModelPools[aModelPool]) { return; }
     dynamic_pool_free_pool(sModelPools[aModelPool]);
-    if (aModelPool == MODEL_POOL_LEVEL) { sOverwriteCount = 0; }
+    if (aModelPool == MODEL_POOL_LEVEL) {
+        sOverwriteCount = 0;
+        n64_mod_models_free();
+    }
 
     for (u32 a = 0; a < sAssetCount[aModelPool]; a++) {
         struct ModelInfo *info = &sAssets[aModelPool][a];

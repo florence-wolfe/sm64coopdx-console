@@ -11,6 +11,7 @@ mod lua;
 mod luac;
 mod lua_c;
 mod model;
+mod models;
 mod pack;
 mod source;
 mod textures;

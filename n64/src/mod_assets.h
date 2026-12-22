@@ -1,14 +1,20 @@
-/* What a pack's Lua mod draws (its laot_Mod's lists, n64/lua/laotmod.h), read from the cartridge as it's used
+/* What a pack's Lua mod draws and stands on (its laot_Mod's lists, n64/lua/laotmod.h), read from the cartridge as it's used
  * (n64/src/mod_assets.c). */
 #pragma once
-#include <PR/ultratypes.h>
+#include <ultra64.h>
 #include <stdbool.h>
 
 struct laot_Mod;
 struct laot_Texture;
 
-/* The mods Lua has on now and where each one's assets are in the ROM (n64/src/lua_calls.c); none: 0 of them */
-void n64_mod_assets_on(const struct laot_Mod *const *mods, const u32 *roms, u32 count);
+/* A mod, where its assets are in the ROM, and its pack's first name of the game's (n64/src/characters.c's sImports) */
+struct N64ModAssets {
+    const struct laot_Mod *mod;
+    u32 rom;
+    u16 firstImport;
+};
+/* The mods Lua has on now (n64/src/lua_calls.c); none: 0 of them */
+void n64_mod_assets_on(const struct N64ModAssets *mods, u32 count);
 /* each frame: what hasn't been used for a while given back to the heap */
 void n64_mod_assets_update(void);
 
@@ -19,3 +25,26 @@ static inline bool n64_is_mod_texture(const void *texture) {
 /* a texture's cell in RAM, or its palette, for the frame being drawn; NULL: no room for it */
 #define N64_PALETTE 0xFFFF
 const u8 *n64_mod_texture_cell(const struct laot_Texture *t, u32 cell);
+
+/* The geo layout of a model Lua found by its name (dynos_geolayout_get gives its row), its block read into the heap if
+ * it isn't there; any other asset itself. NULL: no room for it. */
+void *n64_mod_model_geo(void *asset);
+/* the level's models are gone (n64/src/models.c), and so their blocks */
+void n64_mod_models_free(void);
+
+/* For the lists Lua changes (n64/src/mod_gfx.c): a model's list by its name, its model loaded until the mods on change;
+ * the commands from one in it to its end (0: none of theirs); the bytes from a place in a model to its end */
+Gfx *n64_mod_list(const char *name, u32 *length);
+u32 n64_mod_list_rest(const Gfx *gfx);
+u32 n64_mod_model_rest(const void *p);
+/* a texture's texel, RGBA16; less than 0: no room to read it */
+s32 n64_mod_texel(const struct laot_Texture *t, u32 x, u32 y);
+
+u32 n64_mod_models_waiting(void); /* the heap that models of mods that are off have until the level goes */
+
+/* (n64/src/mod_gfx.c's, which is paged: called long) */
+#define PAGED_CALL __attribute__((long_call))
+PAGED_CALL void n64_mod_gfx_off(void);
+PAGED_CALL u32 n64_mod_gfx_waiting(void);
+PAGED_CALL void n64_mod_gfx_level_gone(void);
+PAGED_CALL void n64_mod_gfx_update(void); /* every 32 frames */

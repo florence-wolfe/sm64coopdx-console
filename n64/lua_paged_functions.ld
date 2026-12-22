@@ -184,6 +184,40 @@
         *(.text.str_format);
         *(.text.tremove);
         *(.text.aux_getn);
+        *(.text.smlua_func_n64_uv_scroll_update);
+        *(.text.scroll_call);
+        *(.text.smlua_func_n64_uv_scroll);
+        *(.text.smlua_func_djui_hud_print_text_interpolated);
+        *(.text.smlua_func_djui_hud_render_texture_tile_interpolated);
+        *(.text.smlua_func_djui_attempting_to_open_playerlist);
+        *(.text.network_send_lua_sync_table);
+        *(.text.n64smlua_call_event_hooks_HOOK_ON_OBJECT_LOAD);
+        *(.text.n64smlua_call_event_hooks_HOOK_ON_OBJECT_UNLOAD);
+        *(.text.smlua_func_obj_has_behavior_id);
+        *(.text.smlua_func_gfx_get_from_name);
+        *(.text.gfx_get_from_name*);
+        /* and in Flood's voting */
+        *(.text.smlua_func_hud_render_power_meter);
+        *(.text.smlua_func_table_copy);
+        *(.text.smlua_func_get_level_name);
+        *(.text.smlua_func_network_get_player_text_color_string);
+        *(.text.smlua_func_obj_get_nearest_object_with_behavior_id);
+        *(.text.smlua_func_vec3f_hdist);
+        *(.text.smlua_func_vec3f_dist);
+        *(.text.smlua_func_djui_hud_get_resolution);
+        *(.text.smlua_get_number_field);
+        *(.text.laot_frexp);
+        *(.text.addlenmod);
+        *(.text.digits*);
+        *(.text.putfloat);
+        /* and with consoles linked */
+        *(.text.n64smlua_call_event_hooks_HOOK_ALLOW_INTERACT);
+        *(.text.n64smlua_get_any_integer_mod_variable);
+        *(.text.smlua_cobject_invalidate_internal);
+        *(.text.n64network_receive_lua_sync_table);
+        *(.text.n64network_send_lua_sync_table_fields);
+        *(.text.smlua_set_sync_table_field_from_network);
+        *(.text.packet_read_lnt);
         /* and the strings and tables of theirs (those of coopdx's generated bindings are their errors') */
         *src/pc/lua/smlua_cobject.o(.rodata*);
         *src/pc/lua/smlua_utils.o(.rodata*);
@@ -195,3 +229,4 @@
         *n64/lua/lbaselib.o(.rodata*);
         *n64/lua/lmathlib.o(.rodata*);
         *src/pc/lua/smlua_sync_table.o(.rodata*);
+        *(.mod_textures); /* the game's that mods find by name (n64/src/mod_assets.c), looked through each frame */

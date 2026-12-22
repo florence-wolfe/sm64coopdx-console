@@ -390,7 +390,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (161: what Flood uses but for sound files, models, collision and animations of its own, editing display lists,
+  (179: what Flood uses but for sound files and animations of its own,
   lighting and shaders, and a mod's files), each coopdx's own by its generated binding, paged, so they take
   9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
   once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
@@ -454,8 +454,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.
   So a mod's functions that run often are copied into RAM side by side (`n64/src/lua_code.c`: blocks of 16 KB, as many as
   the heap has room for with 32 KB left, one given back when there's less, all when something finds no room), and coopdx's
-  are together in the paged segment, with their strings (`n64/lua_paged_functions.ld`, by a profile's; the generated
-  bindings' strings aren't merged with others', `n64/Makefile`: "texture" was the end of `djui_hud_render_texture`'s name,
+  are together in the paged segment, with their strings (`n64/lua_paged_functions.ld`, by a profile's; coopdx's Lua's
+  strings and its libraries' aren't merged with others', `n64/Makefile`, which doesn't make a file again as that option
+  changes: "texture" was the end of `djui_hud_render_texture`'s name,
   a page of its own). Lua's libraries and what loads a script and tells its errors are paged too (`n64/sm64.ld`'s
   `LUA_COLD`), 30 KB of every ROM's RAM, with the hooks' tables, as long as what's hooked.
   Lua's own data: a table's node is 24 bytes (32 in Lua's, its key's tag and next in what pads its value,
@@ -474,8 +475,24 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Flood's HUD (its timer, the rank, the XP bar) draws and runs to its end with them, 42-44 ms a frame in BOB and 41-42 in
   the castle. That's as a course's surfaces and their nodes, up to 6,000, are now in blocks of 2 KB of their own
   (`src/game/memory.h`'s `struct GrowingArray`), where each had the heap's 16 bytes too: some 120 KB of the heap in every
-  game, without which the castle ran out (99-111 ms). Not yet: vanilla's textures by their names (Flood asks for three, for
-  its floods).
+  game, without which the castle ran out (99-111 ms).
+  Vanilla's textures that Flood asks for by name are in the game's paged segment (`mod_assets.c`'s `sGame`: three).
+  A mod's own models (its `actors/*.bin`) and collisions (`*.col`), by their files' names as DynOS has them: a model is made
+  a block as a character's (`netplay/app/src/convert/models.rs`, `model.rs`), its textures smaller until it's 48 KB at most
+  (Flood's 20 are 1-27 KB, one 46), and stays in the cartridge. Its row's address in the mod's paged data is what DynOS's
+  geo layout is on PC: `n64/src/models.c` has `n64_mod_model_geo` read the block into the heap and link it as an object
+  first has the model in a level, and its graph nodes made; all of a level's go with its models. With no room for one it's
+  tried again half a second on. A collision (Flood's eight are 2 KB) is in the mod's paged data, read there each frame.
+  A display list that the mod's scripts name (any string of theirs) may be read and changed by them
+  (`n64/src/mod_gfx.c`, paged: coopdx's `gfx_*` and `vtx_*`), so it keeps coopdx's commands in their places: one that's
+  several on the console is a call to a list of them, one it hasn't a no-op (`Converter::for_lua`). Its model stays loaded
+  while the mod is on, and its vertices are its own. A texture that Lua puts in one (`gfx_set_command`, which takes the
+  three commands Flood sets) is made 16-bit colors of the size of the tile that reads it, at least 32x32 where the model had
+  a smaller one. A geo function of the mod's Lua is called by its name, which its geo layout has. Lists that Lua made and
+  models it changed are kept, once it stops, until the level goes, as they're still drawn.
+  The UV scroll library many mods have (`lib/uv-scroll.lua`) is the console's own instead
+  (`netplay/app/src/convert/uv_scroll.lua`): its tables for a flood's 537 vertices took 270 KB, and some 1,000 steps a frame;
+  in C it's 9 KB, and a callback that gives two of the vertices what it did last is asked for no more.
   Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
   want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
   of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the

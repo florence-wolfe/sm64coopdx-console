@@ -110,7 +110,7 @@ enum { N64_RELOC_32, N64_RELOC_26, N64_RELOC_HI16, N64_RELOC_LO16 };
  * assets are in the ROM and its pack's checksum (FALSE: no room) (n64/src/lua_calls.c). */
 struct laot_Mod;
 const struct laot_Mod *n64_lua_mod(u32 i);
-bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u32 checksum);
+bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u16 firstImport, u32 checksum);
 void n64_rom_read(u8 *dst, u32 rom, u32 size); /* the bytes at `rom`, now (size and dst of 8 bytes, 16 for its cache lines) */
 struct N64CodeReloc {
     u32 place;        /* the offset in the block, its kind in the top two bits */

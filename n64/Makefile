@@ -354,7 +354,7 @@ $(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/m
 $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c: src/pc/lua/smlua_cobject_autogen.c $(TOOLS_DIR)/lua_fields.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/lua_fields.py $< $@
 # coopdx's names for Lua, looked for as they're used (n64/src/lua_globals.c).
-LUA_BIND_FILES := $(addprefix src/pc/lua/smlua_,functions_autogen.c functions.c hooks.c cobject.c)
+LUA_BIND_FILES := $(addprefix src/pc/lua/smlua_,functions_autogen.c functions.c hooks.c cobject.c) $(N64)/src/mod_gfx.c
 $(BUILD_DIR)/n64gen/lua_globals.s: src/pc/lua/smlua_constants_autogen.c $(TOOLS_DIR)/lua_functions.txt $(LUA_BIND_FILES) $(TOOLS_DIR)/lua_globals.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/lua_globals.py $< $(TOOLS_DIR)/lua_functions.txt $@ $(LUA_BIND_FILES)
 $(BUILD_DIR)/n64gen/custom_font_%.i4.inc.c: textures/custom_font/custom_font_%.rgba32.png $(TOOLS_DIR)/djui_fonts.py
@@ -638,13 +638,14 @@ $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 # The Mario head's (n64/sm64.ld).
 $(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES): GAME_CFLAGS += -mlong-calls
 # coopdx's Lua's, and the functions it has that the game calls named for it (n64/src/lua_calls.c).
-LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/src/pc/mods/mods_utils.o
+LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/$(N64)/src/mod_gfx.o \
+                     $(BUILD_DIR)/src/pc/mods/mods_utils.o
 $(LUA_PAGED_O_FILES): GAME_CFLAGS += -mlong-calls -include $(N64)/src/lua_names.h
 $(LUA_PAGED_O_FILES): $(BUILD_DIR)/n64gen/mod_hooks.c
 $(BUILD_DIR)/n64gen/smlua_cobject_autogen.o: GAME_CFLAGS += -Isrc/pc/lua
 # These' strings (names, mostly) not merged with the others paged (n64/sm64.ld): a frame's "texture" was the end of
 # one's "djui_hud_render_texture", on a page of its own.
-$(BUILD_DIR)/n64gen/smlua_cobject_autogen.o $(patsubst %,$(BUILD_DIR)/src/pc/lua/smlua_%.o,functions_autogen hooks): GAME_CFLAGS += -fno-merge-constants
+$(LUA_PAGED_O_FILES) $(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib): GAME_CFLAGS += -fno-merge-constants
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

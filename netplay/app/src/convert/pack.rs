@@ -307,7 +307,16 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
             blob.extend(f.to_be_bytes());
         }
         blob.resize(blob.len().next_multiple_of(16), 0);
+        let assets = blob.len();
         blob.extend(&m.assets);
+        // (a name the game hasn't is a geo function of its Lua's: the game says which it has as it starts)
+        for (at, symbol) in &m.asset_imports {
+            let index = imports.iter().position(|n| n == symbol).unwrap_or_else(|| {
+                imports.push(symbol.clone());
+                imports.len() - 1
+            });
+            blob[assets + at..assets + at + 2].copy_from_slice(&(index as u16).to_be_bytes());
+        }
         blob.resize(blob.len().next_multiple_of(16), 0);
         let mut row = vec![0; 32];
         row[..name.len()].copy_from_slice(name);

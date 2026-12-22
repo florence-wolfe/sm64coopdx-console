@@ -1088,6 +1088,7 @@ Gfx *geo_process_lua_function(s32 callContext, struct GraphNode *node, UNUSED Ma
     if (0 != smlua_call_hook(L, 2, 0, 0, mod, modFile)) {
         LOG_LUA("Failed to call the function callback: '%s'", funcStr);
     }
+    luaL_unref(L, LUA_REGISTRYINDEX, funcRef); // each frame's, else kept until Lua stops
 
     return NULL;
 }

@@ -51,6 +51,7 @@
 #include "data/dynos.c.h"
 #include "characters.h"
 #include "behavior_table.h"
+#include "mod_assets.h"
 #include "paging.h"
 s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
 #include "pc/lua/smlua.h"
@@ -981,7 +982,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
         sLuamodDone = true;
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks ? 64 : 0), "on and off again, no more kept", gHeapUsed - sOff);
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks ? 64 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff);
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;

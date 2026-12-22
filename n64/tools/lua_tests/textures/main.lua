@@ -1,6 +1,7 @@
 -- name: Texture Test
 -- description: a mod's own textures on the console (N64_AUTOPLAY_DO=luamod): found by their names, with the size their mod
--- has them in, and drawn whole, a part, turned, big ones and masks, in the picture that fb.py takes of it.
+-- has them in, and drawn whole, a part, turned, big ones and masks, in the picture that fb.py takes of it; and a model and
+-- collision of its own, a platform that Mario stands on; and a sign, whose material and triangles its Lua changes.
 
 local function check(what, ok, got)
     print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (0)")
@@ -37,4 +38,103 @@ hook_event(HOOK_ON_HUD_RENDER, function()
     drawn = drawn + 1
     if frames == 30 then is("one there isn't", get_texture_info("test_nothing"), nil) end
     if frames == 60 then check("drawn each frame", drawn == frames, drawn) end
+end)
+
+local E_MODEL_PLATFORM = smlua_model_util_get_id("test_platform_geo")
+local COL_PLATFORM = smlua_collision_util_get("test_platform_collision")
+check("a model's id, one of the mod's own", E_MODEL_PLATFORM > E_MODEL_MAX - 1, E_MODEL_PLATFORM)
+is("the same each time", smlua_model_util_get_id("test_platform_geo"), E_MODEL_PLATFORM)
+check("a collision, by its file's name", COL_PLATFORM ~= nil, COL_PLATFORM)
+
+local id_bhvTestPlatform = hook_behavior(nil, OBJ_LIST_SURFACE, true, function(o)
+    o.oFlags = OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE
+    o.collisionData = COL_PLATFORM
+    o.oCollisionDistance = 1000
+end, function(o) load_object_collision_model() end, "bhvTestPlatform")
+
+local platform, updates = nil, 0
+hook_event(HOOK_UPDATE, function()
+    local m = gMarioStates[0]
+    if m.marioObj == nil then return end
+    updates = updates + 1
+    if updates == 5 then
+        platform = spawn_non_sync_object(id_bhvTestPlatform, E_MODEL_PLATFORM, m.pos.x, m.pos.y - 40, m.pos.z, nil)
+        check("an object with it", platform ~= nil, platform)
+        check("its model there", platform.header.gfx.sharedChild ~= nil, nil)
+        m.pos.y = m.pos.y + 300
+        set_mario_action(m, ACT_FREEFALL, 0)
+    end
+    if updates == 50 then
+        is("Mario on it", m.floor and m.floor.object, platform)
+        is("as high as it is", m.pos.y, platform.oPosY + 100)
+        is("standing", m.action & ACT_FLAG_AIR, 0)
+    end
+end)
+
+-- the sign: as it's drawn, its material a copy with another picture, as Flood's floods have theirs
+local E_MODEL_SIGN = smlua_model_util_get_id("test_sign_geo")
+local UvScroll = require("/lib/uv-scroll")
+local material, length = gfx_get_from_name("mat_test_sign")
+local triangles = gfx_get_from_name("test_sign_tri")
+check("a list by its name, before its model is drawn", material ~= nil and triangles ~= nil, material)
+is("its commands, as coopdx has them", length, 11)
+is("and by its pointer", gfx_get_length(material), 11)
+is("its texture's image where coopdx has it", gfx_get_op(gfx_get_command(material, 5)), G_SETTIMG)
+is("none past its end", gfx_get_command(material, 11), nil)
+is("a list there isn't", gfx_get_from_name("no_such_list"), nil)
+
+local signs, images = 0, 0
+function test_sign_geo(node, stack)
+    signs = signs + 1
+    local made = gfx_get_from_name("test_sign_made")
+    if made == nil then
+        check("the object drawn", geo_get_current_object() ~= nil, nil)
+        made = gfx_create("test_sign_made", gfx_get_length(material))
+        gfx_copy(made, material, gfx_get_length(material))
+        gfx_parse(made, function(cmd, op)
+            if op == G_SETTIMG then
+                images = images + 1
+                gfx_set_command(cmd, "gsDPSetTextureImage(%i, %i, %i, %t)", 0, 2, 16, corners.texture)
+            end
+        end)
+    end
+    cast_graph_node(node.next).displayList = made
+end
+
+-- its triangles' texture coordinates, two panels' apart: scaled, and each panel's brought back near 0
+local scale = 2
+check("a list scrolled", UvScroll.hook_scrolling_function("test_sign_tri", function(vtx, made, now)
+    now[1], now[2] = made[1] * scale, made[2] * scale
+end), nil)
+is("one there isn't", UvScroll.hook_scrolling_function("no_such_list", function() end), false)
+local vertices = gfx_get_vertex_buffer(gfx_get_command(triangles, 1))
+is("its vertices", gfx_get_vertex_count(gfx_get_command(triangles, 1)), 8)
+local places = { { 0, 0 }, { 1024, 0 }, { 1024, 1024 }, { 0, 1024 }, { 9000, -9000 }, { 10000, -9000 }, { 10000, -8000 }, { 9000, -8000 } }
+local function scrolled(what)
+    local wrong = nil
+    for i, p in ipairs(places) do
+        local first = i <= 4 and 1 or 5
+        local v = vtx_get_vertex(vertices, i - 1)
+        local got = { v.tu, v.tv }
+        for k = 1, 2 do
+            local wanted = p[k] * scale - 8191 * ((places[first][k] + places[first + 2][k]) * scale // 16382)
+            if got[k] ~= wanted then wrong = i .. ": " .. got[k] .. ", not " .. wanted end
+        end
+    end
+    is(what, wrong, nil)
+end
+
+hook_event(HOOK_UPDATE, function()
+    local m = gMarioStates[0]
+    if m.marioObj == nil then return end
+    if updates == 10 then
+        spawn_non_sync_object(id_bhvStaticObject, E_MODEL_SIGN, m.pos.x, platform.oPosY + 130, m.pos.z - 500, nil)
+        scrolled("its texture coordinates scaled")
+        scale = 3
+    end
+    if updates == 12 then scrolled("and again once the callback's are others") end
+    if updates == 40 then
+        check("its Lua called as it's drawn", signs > 10, signs)
+        is("the images it set", images, 1)
+    end
 end)

@@ -7,7 +7,7 @@
 use super::Source;
 use super::code::Paged;
 use super::luac::{self, Constant, Function, Op, Rk, rk};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -130,7 +130,32 @@ impl Header {
 
 /// The C of a mod's list of its scripts (n64/lua/laotmod.h): what its `header` says, its folder's name, the entry of
 /// coopdx's own Lua's C, and each script's file and its C's entry.
-fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], textures: &[super::textures::Texture]) -> String {
+/// The UV scroll library many mods have (lib/uv-scroll.lua), and what the console runs in its place.
+const UV_SCROLL: &str = include_str!("uv_scroll.lua");
+fn is_uv_scroll(raw: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(raw);
+    ["function UvScroll.hook_scrolling_function(gfx_name, callback)", "function group_vertices_into_chunks("].iter().all(|s| text.contains(s))
+}
+
+/// Every string of a script's functions.
+fn strings(f: &luac::Function, names: &mut HashSet<String>) {
+    names.extend(f.constants.iter().filter_map(|c| match c {
+        luac::Constant::String(s) => String::from_utf8(s.clone()).ok(),
+        _ => None,
+    }));
+    f.functions.iter().for_each(|g| strings(g, names));
+}
+
+/// What a mod has besides its scripts, as its list says it: its textures, its models (each with its block's place) and
+/// its collisions.
+#[derive(Default)]
+struct Assets {
+    textures: Vec<super::textures::Texture>,
+    models: Vec<(super::models::Model, usize)>,
+    collisions: Vec<super::models::Collision>,
+}
+
+fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], assets: &Assets) -> String {
     let mut out = String::from("/* made by the app of a mod's scripts (netplay/app/src/convert/lua_c.rs) */\n#include \"laotmod.h\"\n\n");
     for entry in scripts.iter().map(|(_, entry)| entry.as_str()).chain([prelude]) {
         writeln!(out, "int {entry} (struct lua_State *L);").unwrap();
@@ -138,14 +163,37 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
     let string = |s: &str| c_string(s.as_bytes());
     let or_null = |s: &Option<String>| s.as_deref().map_or("0".into(), string);
     writeln!(out, "\nstatic const struct laot_Texture textures[] = {{").unwrap();
-    for t in textures {
+    for t in &assets.textures {
         let (name, (cw, ch)) = (string(&t.name), t.cell);
         writeln!(out, "  {{ {name}, {}, {}, {}, {}, {}, {cw}, {ch}, {} }},", t.width, t.height, t.w, t.h, t.kind as u8, t.at).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    writeln!(out, "\nstatic const struct laot_Model models[] = {{").unwrap();
+    for (m, at) in &assets.models {
+        let (b, geo) = (&m.block, m.geo);
+        writeln!(out, "  {{ {}, {at}, {}, {geo}, {}, {} }},", string(&m.name), b.data.len(), b.relocs.len(), b.imports.len()).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    for (i, c) in assets.collisions.iter().enumerate() {
+        let words: Vec<String> = c.words.iter().map(|w| w.to_string()).collect();
+        writeln!(out, "\nstatic const short collision_{i}[] = {{ {} }};", words.join(", ")).unwrap();
+    }
+    // (by their names, as the console looks for them)
+    let mut lists: Vec<_> = assets.models.iter().enumerate().flat_map(|(i, (m, _))| m.lists.iter().map(move |l| (l, i))).collect();
+    lists.sort();
+    writeln!(out, "\nstatic const struct laot_List lists[] = {{").unwrap();
+    for ((name, at, length), model) in &lists {
+        writeln!(out, "  {{ {}, models + {model}, {at}, {length} }},", string(name)).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    writeln!(out, "\nstatic const struct laot_Collision collisions[] = {{").unwrap();
+    for (i, c) in assets.collisions.iter().enumerate() {
+        writeln!(out, "  {{ {}, collision_{i} }},", string(&c.name)).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
     write!(
         out,
-        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, {}, {{\n",
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, {}, {{\n",
         string(header.name.as_deref().unwrap_or(folder)),
         or_null(&header.description),
         or_null(&header.category),
@@ -153,7 +201,10 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         string(folder),
         !header.unpausable as u8,
         header.ignore_warnings as u8,
-        textures.len(),
+        assets.textures.len(),
+        assets.models.len(),
+        lists.len(),
+        assets.collisions.len(),
         scripts.len()
     )
     .unwrap();
@@ -240,6 +291,7 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     };
     let mut sources = vec![("prelude".to_string(), script(&luac::read(&compile("coopdx", prelude().as_bytes())?)?, "=coopdx", "prelude", CONSOLE))];
     let mut scripts = vec![];
+    let mut names = HashSet::new();
     let mut header = Header::default();
     for (file, raw) in source.scripts()? {
         if file == "main.lua" {
@@ -248,9 +300,11 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
         if file.len() >= MAX_PATH {
             return Err(format!("{file}: a path longer than the console's {MAX_PATH} characters"));
         }
+        let raw = if is_uv_scroll(&raw) { UV_SCROLL.into() } else { raw };
         let bytecode = if file.ends_with(".luac") { Ok(raw) } else { compile(&file, &raw) };
         match bytecode.and_then(|b| luac::read(&b).map_err(|e| format!("{file}: {e}"))) {
             Ok(main) => {
+                strings(&main, &mut names);
                 let entry = format!("script_{}", scripts.len());
                 sources.push((entry.clone(), script(&main, &format!("={file}"), &entry, CONSOLE)));
                 scripts.push((file, entry));
@@ -261,11 +315,16 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     if scripts.is_empty() {
         return Err("it has no scripts".into());
     }
-    let (textures, assets, left_out) = super::textures::textures(source);
+    let (textures, mut assets, left_out) = super::textures::textures(source);
     issues.extend(left_out);
-    sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &textures)));
+    let (models, collisions, left_out) = super::models::models(source, &names);
+    issues.extend(left_out);
+    let mut asset_imports = vec![];
+    let models = models.into_iter().map(|m| (m.put(&mut assets, &mut asset_imports), m)).map(|(at, m)| (m, at)).collect();
+    let has = Assets { textures, models, collisions };
+    sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has)));
     let objects = compiled(&sources, gcc)?;
-    Ok((Paged { assets, ..super::code::paged(folder, &objects)? }, issues))
+    Ok((Paged { assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
 }
 
 /// The console's SYS_MAX_PATH (src/pc/platform.h), less what coopdx's require puts after a path (".luac").
@@ -978,7 +1037,7 @@ end"#,
         let mut sources: Vec<(String, String)> = programs.iter().enumerate().map(|(i, p)| (format!("aot_{i}"), c_of(p, i, CONSOLE))).collect();
         sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
         let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
-        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts, &[])));
+        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts, &Assets::default())));
         let block = super::super::code::paged("lua_test", &super::compiled(&sources, Path::new(&gcc)).unwrap()).unwrap();
         println!("{} bytes, {} addresses", block.data.len(), block.fixes.len() - block.data.len().div_ceil(0x1000) - 1);
         let pack = super::super::pack::pack(&[], &[], &[], &[block]).unwrap();

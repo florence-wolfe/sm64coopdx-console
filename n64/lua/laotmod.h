@@ -21,8 +21,9 @@ struct laot_Script {
 /* A texture's size as its mod has it, which scripts are told, and as it's
 ** here; how its texels are, each cell's of them (a row of cells after
 ** another), and its place among the assets. */
-enum { LAOT_PICTURE, LAOT_MASK, LAOT_MASK4 };  /* a palette of 256 RGBA16
-  colors, then a byte a texel; a byte of alpha; 4 bits of it */
+enum { LAOT_PICTURE, LAOT_MASK, LAOT_MASK4, LAOT_GAME };  /* a palette of 256 RGBA16
+  colors, then a byte a texel; a byte of alpha; 4 bits of it; and the game's own,
+  RGBA16, where it's in the game */
 struct laot_Texture {
   const char *name;
   unsigned short width, height;
@@ -30,6 +31,24 @@ struct laot_Texture {
   unsigned char kind;
   unsigned char cell_w, cell_h;
   unsigned int at;
+};
+
+struct laot_Model {
+  const char *name;
+  unsigned int at, size, geo;
+  unsigned short relocs, imports;
+};
+
+/* a display list in a model's block that the scripts name */
+struct laot_List {
+  const char *name;
+  const struct laot_Model *model;
+  unsigned int at, length;
+};
+
+struct laot_Collision {
+  const char *name;
+  const short *words;
 };
 
 struct laot_Mod {
@@ -43,6 +62,12 @@ struct laot_Mod {
   int (*prelude) (struct lua_State *L);
   const struct laot_Texture *textures;
   unsigned int texture_count;
+  const struct laot_Model *models;
+  unsigned int model_count;
+  const struct laot_List *lists;
+  unsigned int list_count;
+  const struct laot_Collision *collisions;
+  unsigned int collision_count;
   unsigned int count;
   struct laot_Script scripts[];
 };

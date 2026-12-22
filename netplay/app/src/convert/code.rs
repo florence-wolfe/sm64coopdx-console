@@ -49,8 +49,10 @@ pub struct Paged {
     pub fixes: Vec<u16>,
     /// its struct laot_Mod (n64/lua/laotmod.h), an offset in its data
     pub module: u32,
-    /// what it draws and plays (textures.rs), in the cartridge after its fixes, read as it's used
+    /// what it draws and plays (textures.rs, models.rs), in the cartridge after its fixes, read as it's used
     pub assets: Vec<u8>,
+    /// the places in them of the game's names their blocks use (an import's index, pack.rs's)
+    pub asset_imports: Vec<(usize, String)>,
 }
 
 const SHT_PROGBITS: u32 = 1;
@@ -146,7 +148,7 @@ pub fn paged(name: &str, objects: &[(String, Vec<u8>)]) -> Result<Paged, String>
     }
     fixes.extend(places.iter().map(|p| (p % PAGE as u32) as u16));
     let module = *globals.get("laot_mod").ok_or_else(|| format!("{name}: no laot_mod"))?;
-    Ok(Paged { name: name.to_string(), data, fixes, module, assets: vec![] })
+    Ok(Paged { name: name.to_string(), data, fixes, module, assets: vec![], asset_imports: vec![] })
 }
 
 /// The console's pages (n64/src/paging.c).
