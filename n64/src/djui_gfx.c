@@ -18,6 +18,8 @@
 #include "game/ingame_menu.h"
 #include "game/memory.h"
 #include "gfx_dimensions.h"
+#include "laotmod.h"
+#include "mod_assets.h"
 
 /* Text: the text's color (the environment's, as DJUI sets it), the glyph's alpha (an intensity texel's is
  * its intensity) times the color's; then times the primitive color (djui_hud's tint). */
@@ -182,12 +184,76 @@ static void image_end(void) {
     gSPSetGeometryMode(gDisplayListHead++, G_LIGHTING | G_CULL_BACK);
 }
 
+/* A scale by 1/1024, as sTileUnits': a mod's texture's cells' edges, anywhere across its quad. */
+static const Mtx_Fixed sCellUnits = { .m = {
+    { 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+    { 0x00000000, 0x00010000, 0x00000000, 0x00000001 },
+    { 0x00400000, 0x00000000, 0x00000040, 0x00000000 },
+    { 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
+} };
+
+/* The part from (x, y), w by h, of a mod's texture (n64/src/mod_assets.c), in the texels its mod knows it by: a quad for
+ * each cell it's in, over the unit square's height and w / h of its width. */
+static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, u32 h, bool filter) {
+    /* in the texels it has here */
+    f32 toX = (f32) t->w / t->width, toY = (f32) t->h / t->height;
+    f32 left = x * toX, top = y * toY, right = MIN((x + w) * toX, t->w), bottom = MIN((y + h) * toY, t->h);
+    f32 across = 1024.0f * w / h / (w * toX), down = 1024.0f / (h * toY); /* the quad's units a texel */
+    u32 columns = (t->w + t->cell_w - 1) / t->cell_w;
+    bool picture = t->kind == LAOT_PICTURE;
+    if (left >= right || top >= bottom) { return; }
+    image_begin(filter || t->w < t->width, !picture);
+    if (picture) {
+        const u8 *palette = n64_mod_texture_cell(t, N64_PALETTE);
+        if (palette == NULL) { goto end; }
+        gDPSetTextureLUT(gDisplayListHead++, G_TT_RGBA16);
+        gDPLoadTLUT_pal256(gDisplayListHead++, palette);
+    }
+    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(&sCellUnits), G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+    for (u32 row = top / t->cell_h; row * t->cell_h < bottom; row++) {
+        for (u32 column = left / t->cell_w; column * t->cell_w < right; column++) {
+            const u8 *cell = n64_mod_texture_cell(t, row * columns + column);
+            Vtx *vtx = cell != NULL ? alloc_display_list(sizeof(Vtx) * 4) : NULL;
+            if (vtx == NULL) { continue; }
+            if (t->kind == LAOT_MASK4) {
+                gDPLoadTextureBlock_4b(gDisplayListHead++, cell, G_IM_FMT_I, t->cell_w, t->cell_h, 0, G_TX_CLAMP, G_TX_CLAMP,
+                                       G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+            } else {
+                gDPLoadTextureBlock(gDisplayListHead++, cell, picture ? G_IM_FMT_CI : G_IM_FMT_I, G_IM_SIZ_8b, t->cell_w,
+                                    t->cell_h, 0, G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+            }
+            f32 cx = column * t->cell_w, cy = row * t->cell_h;
+            f32 x0 = MAX(left, cx), y0 = MAX(top, cy), x1 = MIN(right, cx + t->cell_w), y1 = MIN(bottom, cy + t->cell_h);
+            s16 l = (x0 - left) * across + 0.5f, r = (x1 - left) * across + 0.5f;
+            s16 u = -((y0 - top) * down + 0.5f), d = -((y1 - top) * down + 0.5f);
+            s16 s0 = (x0 - cx) * 32, s1 = (x1 - cx) * 32, t0 = (y0 - cy) * 32, t1 = (y1 - cy) * 32;
+            vtx[0] = (Vtx) {{{ l, d, 0 }, 0, { s0, t1 }, { 0xff, 0xff, 0xff, 0xff }}};
+            vtx[1] = (Vtx) {{{ r, d, 0 }, 0, { s1, t1 }, { 0xff, 0xff, 0xff, 0xff }}};
+            vtx[2] = (Vtx) {{{ r, u, 0 }, 0, { s1, t0 }, { 0xff, 0xff, 0xff, 0xff }}};
+            vtx[3] = (Vtx) {{{ l, u, 0 }, 0, { s0, t0 }, { 0xff, 0xff, 0xff, 0xff }}};
+            gSPVertex(gDisplayListHead++, vtx, 4, 0);
+            gSP2Triangles(gDisplayListHead++, 0, 1, 2, 0x0, 0, 2, 3, 0x0);
+        }
+    }
+    gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+    if (picture) {
+        gDPPipeSync(gDisplayListHead++);
+        gDPSetTextureLUT(gDisplayListHead++, G_TT_NONE);
+    }
+end:
+    image_end();
+}
+
 void djui_gfx_render_texture(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, bool filter) {
     djui_gfx_render_texture_tile(texture, w, h, fmt, siz, 0, 0, w, h, filter);
 }
 
 void djui_gfx_render_texture_tile(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, u32 tileX, u32 tileY, u32 tileW,
                                   u32 tileH, bool filter) {
+    if (n64_is_mod_texture(texture)) {
+        if (tileW != 0 && tileH != 0) { mod_texture_tile((const void *) texture, tileX, tileY, tileW, tileH, filter); }
+        return;
+    }
     if (texture == NULL || tileW == 0 || tileH == 0 || !fits_tmem(siz, tileW, tileH)) { return; }
     image_begin(filter, false);
     load_tile(texture, w, h, fmt, siz, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);

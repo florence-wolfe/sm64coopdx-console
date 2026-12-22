@@ -13,6 +13,7 @@ mod lua_c;
 mod model;
 mod pack;
 mod source;
+mod textures;
 mod voice;
 
 use gbi::Pointer;

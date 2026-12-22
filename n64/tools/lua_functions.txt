@@ -41,6 +41,7 @@ djui_hud_get_screen_height
 djui_hud_get_screen_width
 djui_hud_measure_text
 djui_hud_print_text
+djui_hud_print_text_interpolated
 djui_hud_render_rect
 djui_hud_render_rect_interpolated
 djui_hud_render_texture
@@ -74,6 +75,7 @@ get_level_course_num
 get_level_name
 get_level_name_ascii
 get_local_discord_id
+get_texture_info
 get_time
 get_uncolored_string
 get_volume_level

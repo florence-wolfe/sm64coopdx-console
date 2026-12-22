@@ -536,7 +536,11 @@ pub fn pack(file: &[u8]) -> Result<(), String> {
         let r = HEADER + ROW * characters + LEVEL_ROW * levels + MOD_ROW * i;
         let (rom, size, relocs) = (word(r + 32)? as usize, word(r + 36)? as usize, word(r + 44)? as usize);
         // (a paged one's places are halfwords, n64/src/characters.h's struct N64ModAsset)
-        let each = if word(r + 52)? != 0 { 2 } else { 12 };
+        let paged = word(r + 52)? != 0;
+        let each = if paged { 2 } else { 12 };
+        if paged && word(r + 40)? as usize > file.len() - rom.min(file.len()) {
+            return Err("a mod's assets past the pack's end".into());
+        }
         if rom.checked_add(size).and_then(|e| e.checked_add(relocs.checked_mul(each)?)).is_none_or(|e| e > file.len()) {
             return Err("a mod's block past the pack's end".into());
         }

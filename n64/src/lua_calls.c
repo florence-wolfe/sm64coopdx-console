@@ -32,6 +32,7 @@
 #include "mods.h"
 #include "host_settings.h"
 #include "lobby.h"
+#include "mod_assets.h"
 #include "lua_host.h"
 #include "lua_calls.h"
 
@@ -172,6 +173,7 @@ void n64_lua_save_file_set_flags(u32 flags) {
 
 #define MAX_LUA_MODS 4
 static const struct laot_Mod *sLuaMods[MAX_LUA_MODS];
+static u32 sLuaAssets[MAX_LUA_MODS]; /* where each one's are in the ROM */
 static struct BuiltinMod sListed[MAX_LUA_MODS];
 static u32 sLuaModCount;
 static const struct laot_Mod *sLoaded[MAX_LUA_MODS]; /* those on when Lua started */
@@ -183,12 +185,13 @@ u16 gN64LuaGame;
 static u16 sLoadedGame;
 static bool sLoadedJoined; /* and whether another console was the host */
 
-bool n64_lua_mod_add(const struct laot_Mod *mod, u32 checksum) {
+bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u32 checksum) {
     if (sLuaModCount == MAX_LUA_MODS) { return false; }
     struct BuiltinMod *listed = &sListed[sLuaModCount];
     listed->name = mod->name;
     listed->description = mod->description != NULL ? mod->description : "";
     if (!n64_mod_add(listed, checksum)) { return false; }
+    sLuaAssets[sLuaModCount] = assets;
     sLuaMods[sLuaModCount++] = mod;
     return true;
 }
@@ -255,6 +258,7 @@ void smlua_shutdown(void) {
     sOn = false;
     undo_changes();
     sLoadedCount = 0;
+    n64_mod_assets_on(NULL, NULL, 0);
     n64_lua_activate(sLoaded, 0);
 }
 
@@ -274,6 +278,9 @@ void smlua_init(void) {
         printf("lua: no room for its mods' files\n");
         return;
     }
+    u32 assets[MAX_LUA_MODS];
+    for (u32 i = 0; i < sLoadedCount; i++) { assets[i] = sLuaAssets[listed(sLoaded[i]) - sListed]; }
+    n64_mod_assets_on(sLoaded, assets, sLoadedCount);
     sOn = true;
     n64smlua_init();
     if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */

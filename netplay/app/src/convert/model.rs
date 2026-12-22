@@ -192,7 +192,7 @@ fn geo_switch(op: u32) -> bool {
     op == 0x0E || op == 0x22
 }
 
-fn rgba16(p: &Rgba) -> u16 {
+pub(super) fn rgba16(p: &Rgba) -> u16 {
     let c = |v: u8| ((u32::from(v) + 4) * 31 / 255) as u16;
     c(p[0]) << 11 | c(p[1]) << 6 | c(p[2]) << 1 | u16::from(p[3] != 0)
 }
@@ -260,7 +260,7 @@ fn halve_span(ul: &mut i64, lr: &mut i64) {
 }
 
 /// At most n RGBA16 values standing for colors (RGBA16 values with their counts): median cut.
-fn quantize(colors: &IndexMap<u16, usize>, n: usize) -> HashMap<u16, u16> {
+pub(super) fn quantize(colors: &IndexMap<u16, usize>, n: usize) -> HashMap<u16, u16> {
     let channels = |v: u16| [v >> 11 & 31, v >> 6 & 31, v >> 1 & 31, v & 1];
     let mut boxes: Vec<Vec<(u16, usize)>> = vec![colors.iter().map(|(&v, &k)| (v, k)).collect()];
     while boxes.len() < n {

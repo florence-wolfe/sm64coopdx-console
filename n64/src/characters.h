@@ -96,7 +96,7 @@ struct N64ModAsset {
     char name[32];    /* its file's */
     u32 rom;          /* its block's place in the ROM (in a pack: in the pack) */
     u32 size;         /* its code's and data's bytes, a multiple of 16 */
-    u32 bss;          /* its zeroed bytes */
+    u32 bss;          /* its zeroed bytes (paged: its assets', in the ROM after its fixes, n64/src/mod_assets.c) */
     u32 relocs;       /* (paged: its fixes, halfwords) */
     u32 mod;          /* its struct BuiltinMod (paged: its struct laot_Mod, n64/lua/laotmod.h), an offset in its data */
     u32 paged;        /* 0 or 1 (0 in a pack made before mods were) */
@@ -106,11 +106,12 @@ struct N64ModAsset {
  * names (the game's), plus the addend. */
 enum { N64_RELOC_32, N64_RELOC_26, N64_RELOC_HI16, N64_RELOC_LO16 };
 #define N64_RELOC_SELF 0xFFFFFFFF
-/* The packs' compiled Lua mods, in the order found (NULL: no more), each in the paged window; one more, its pack's
- * checksum (FALSE: no room) (n64/src/lua_calls.c). */
+/* The packs' compiled Lua mods, in the order found (NULL: no more), each in the paged window; one more, where its
+ * assets are in the ROM and its pack's checksum (FALSE: no room) (n64/src/lua_calls.c). */
 struct laot_Mod;
 const struct laot_Mod *n64_lua_mod(u32 i);
-bool n64_lua_mod_add(const struct laot_Mod *mod, u32 checksum);
+bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u32 checksum);
+void n64_rom_read(u8 *dst, u32 rom, u32 size); /* the bytes at `rom`, now (size and dst of 8 bytes, 16 for its cache lines) */
 struct N64CodeReloc {
     u32 place;        /* the offset in the block, its kind in the top two bits */
     u32 symbol;       /* N64_RELOC_SELF, or which of its pack's names */

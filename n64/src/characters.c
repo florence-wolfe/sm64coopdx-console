@@ -114,7 +114,7 @@ static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *d
     c->capEnemyDecalGfx = (data != NULL && a->capEnemy[1]) ? (Gfx *) (data + a->capEnemy[1]) : mario_cap_m_logo_decal;
 }
 
-static void rom_read(u8 *dst, u32 rom, u32 size) {
+void n64_rom_read(u8 *dst, u32 rom, u32 size) {
     OSIoMesg io;
     OSMesgQueue queue;
     OSMesg mesg;
@@ -139,7 +139,7 @@ static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *contex
 /* A block read and linked: but a relocation or import at no word of its data, or of a name the packs haven't, which the
  * app's check refuses a pack for (netplay/app/src/check.rs), and so the game doesn't write past it. */
 void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport) {
-    rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
+    n64_rom_read(at, rom, ALIGN16(size + relocs * 4 + imports * 8));
     u32 *reloc = (u32 *) (at + size);
     for (u32 i = 0; i < relocs; i++) {
         if (reloc[i] < size && size - reloc[i] >= 4 && !(reloc[i] & 3)) { *(u32 *) (at + reloc[i]) += (u32) at; }
@@ -167,7 +167,7 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 fi
         printf("mods: no room for %s's code (%u bytes)\n", row->name, MAX(read, row->size + row->bss));
         return false;
     }
-    rom_read(at, rom + row->rom, read);
+    n64_rom_read(at, rom + row->rom, read);
     const struct N64CodeReloc *r = (const struct N64CodeReloc *) (at + row->size);
     for (u32 i = 0; i < row->relocs; i++, r++) {
         u32 value = (u32) at;
@@ -218,7 +218,7 @@ static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum) {
         printf("mods: no room for %s's Lua\n", row->name);
         return false;
     }
-    rom_read((u8 *) fixes, rom + row->rom + row->size, size);
+    n64_rom_read((u8 *) fixes, rom + row->rom + row->size, size);
     u32 at = n64_paging_add(rom + row->rom, row->size, fixes);
     if (at == 0) {
         printf("mods: no room to page %s's Lua (%u bytes)\n", row->name, row->size);
@@ -226,7 +226,7 @@ static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum) {
         return false;
     }
     const struct laot_Mod *mod = (const struct laot_Mod *) (at + row->mod);
-    if (!n64_lua_mod_add(mod, checksum)) {
+    if (!n64_lua_mod_add(mod, rom + row->rom + row->size + size, checksum)) {
         printf("mods: the list is full, without %s\n", row->name); /* (its area kept, unused) */
         return false;
     }
@@ -354,7 +354,7 @@ static u32 read_packs(u32 rom, bool add) {
     bool delivered = rom == N64_PACKS_DELIVERED;
     u32 names = 0;
     for (;; rom += h->size) {
-        rom_read((u8 *) &sHeader, rom, sizeof(sHeader));
+        n64_rom_read((u8 *) &sHeader, rom, sizeof(sHeader));
         if (memcmp(h->magic, N64_PACK_MAGIC, sizeof(h->magic)) != 0 || h->size == 0) { break; }
         if (h->abi != gN64PackAbi) {
             if (add) {
@@ -365,7 +365,7 @@ static u32 read_packs(u32 rom, bool add) {
         }
         struct N64PackHeader *pack = malloc(h->head);
         if (pack == NULL) { continue; } /* a head no pack has (the heap says so) */
-        rom_read((u8 *) pack, rom, h->head);
+        n64_rom_read((u8 *) pack, rom, h->head);
         names += h->imports;
         const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (pack + 1);
         for (u32 i = 0; !add && i < h->characters; i++) {

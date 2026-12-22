@@ -390,7 +390,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (159: what Flood uses but for textures, sound files, models, collision and animations of its own, editing display lists,
+  (161: what Flood uses but for sound files, models, collision and animations of its own, editing display lists,
   lighting and shaders, and a mod's files), each coopdx's own by its generated binding, paged, so they take
   9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
   once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
@@ -464,7 +464,19 @@ near a player would need coopdx's network spawning, so their ids agree between c
   are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else.
   A hook that fails (coopdx's too: a script's error each frame) left the error on Lua's stack, until it ran past its end
   into the heap: some 100 frames of Flood's HUD. It's popped now, on PC too.
-  With all that a frame of Flood's is 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
+  A mod's own textures (its `textures/*.tex`, a name and a PNG): the app makes each one cells that TMEM takes
+  (`netplay/app/src/convert/textures.rs`), 2 KB: 256 colors and a byte a texel, or what's white with soft edges (a font, a
+  circle) its alpha alone, 8 bits or, a big sheet's, 4. The screen is 320x240, so those of up to 128x128 are 64x64 here, the
+  bigger ones 128x128, a font's sheet 256x256; scripts are told the size their mod has them in, which they place them by.
+  They stay in the cartridge (Flood's 90 are 408 KB): `n64/src/mod_assets.c` reads a cell into the heap when it's
+  first drawn, 0.4 ms, and gives it back once it hasn't been for 60 frames. `n64/src/djui_gfx.c` draws a texture as a
+  rectangle for each of its cells, a part of one too, turned or not. `n64/tools/lua_tests/textures` draws one of each kind.
+  Flood's HUD (its timer, the rank, the XP bar) draws and runs to its end with them, 42-44 ms a frame in BOB and 41-42 in
+  the castle. That's as a course's surfaces and their nodes, up to 6,000, are now in blocks of 2 KB of their own
+  (`src/game/memory.h`'s `struct GrowingArray`), where each had the heap's 16 bytes too: some 120 KB of the heap in every
+  game, without which the castle ran out (99-111 ms). Not yet: vanilla's textures by their names (Flood asks for three, for
+  its floods).
+  Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
   want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
   of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the
   fullest, has 41 then until its last 16 KB of heap are gone and with them a block of the copies: 50. Three consoles linked,

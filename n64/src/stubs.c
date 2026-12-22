@@ -205,7 +205,6 @@ bool dynos_behavior_get_active_mod_index(UNUSED BehaviorScript *bhvScript, UNUSE
                                          UNUSED s32 *modFileIndex) { return false; }
 const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u32 index) { return NULL; }
 Collision *dynos_collision_get(UNUSED const char *collisionName) { return NULL; }
-bool dynos_texture_get_from_data(UNUSED const Texture *tex, UNUSED struct TextureInfo *outTextureInfo) { return false; }
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
 bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
 void dynos_level_load_background(UNUSED void *ptr) {}

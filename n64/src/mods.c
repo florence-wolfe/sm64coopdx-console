@@ -13,6 +13,7 @@
 #include "pc/network/packets/packet.h"
 #include "mods.h"
 #include "lua_calls.h"
+#include "mod_assets.h"
 
 static const struct BuiltinMod *const sGameMods[] = {
     &gModFasterSwimming,
@@ -159,6 +160,7 @@ void n64_mods_update(void) {
     n64_lua_mods_update();
     smlua_call_event_hooks(HOOK_UPDATE);
     network_send_lua_sync_table_fields(); /* the frame's */
+    n64_mod_assets_update();
     if (gNetworkType != NT_CLIENT) { sSharedTaken = 0; } /* a game joined next numbers its own */
     if (gNetworkType != NT_SERVER) { return; }
     u32 connected = 0;

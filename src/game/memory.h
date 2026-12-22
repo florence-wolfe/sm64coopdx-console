@@ -62,7 +62,16 @@ struct GrowingArray
     u32 capacity;
     GrowingArrayAllocFunc alloc;
     GrowingArrayFreeFunc free;
+#ifdef TARGET_N64
+    // With no alloc: its elements (all of a size) are from blocks of its own, GROWING_ARRAY_BLOCK bytes each, freed with
+    // them, as a course's collision's 6000 took the heap's 16 bytes more each, 100 KB; free is only told of each then.
+    struct GrowingArrayBlock* blocks;
+    u8 *next, *end; // the newest block's, not yet elements
+#endif
 };
+#ifdef TARGET_N64
+#define GROWING_ARRAY_BLOCK 2032 // 2 KB with the heap's header
+#endif
 
 struct MarioAnimation;
 struct Animation;

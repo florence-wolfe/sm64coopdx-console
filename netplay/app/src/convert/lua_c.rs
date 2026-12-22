@@ -130,16 +130,22 @@ impl Header {
 
 /// The C of a mod's list of its scripts (n64/lua/laotmod.h): what its `header` says, its folder's name, the entry of
 /// coopdx's own Lua's C, and each script's file and its C's entry.
-fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)]) -> String {
+fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], textures: &[super::textures::Texture]) -> String {
     let mut out = String::from("/* made by the app of a mod's scripts (netplay/app/src/convert/lua_c.rs) */\n#include \"laotmod.h\"\n\n");
     for entry in scripts.iter().map(|(_, entry)| entry.as_str()).chain([prelude]) {
         writeln!(out, "int {entry} (struct lua_State *L);").unwrap();
     }
     let string = |s: &str| c_string(s.as_bytes());
     let or_null = |s: &Option<String>| s.as_deref().map_or("0".into(), string);
+    writeln!(out, "\nstatic const struct laot_Texture textures[] = {{").unwrap();
+    for t in textures {
+        let (name, (cw, ch)) = (string(&t.name), t.cell);
+        writeln!(out, "  {{ {name}, {}, {}, {}, {}, {}, {cw}, {ch}, {} }},", t.width, t.height, t.w, t.h, t.kind as u8, t.at).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
     write!(
         out,
-        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude}, {}, {{\n",
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, {}, {{\n",
         string(header.name.as_deref().unwrap_or(folder)),
         or_null(&header.description),
         or_null(&header.category),
@@ -147,6 +153,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         string(folder),
         !header.unpausable as u8,
         header.ignore_warnings as u8,
+        textures.len(),
         scripts.len()
     )
     .unwrap();
@@ -254,9 +261,11 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     if scripts.is_empty() {
         return Err("it has no scripts".into());
     }
-    sources.push(("list".into(), list(&header, folder, "prelude", &scripts)));
+    let (textures, assets, left_out) = super::textures::textures(source);
+    issues.extend(left_out);
+    sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &textures)));
     let objects = compiled(&sources, gcc)?;
-    Ok((super::code::paged(folder, &objects)?, issues))
+    Ok((Paged { assets, ..super::code::paged(folder, &objects)? }, issues))
 }
 
 /// The console's SYS_MAX_PATH (src/pc/platform.h), less what coopdx's require puts after a path (".luac").
@@ -969,7 +978,7 @@ end"#,
         let mut sources: Vec<(String, String)> = programs.iter().enumerate().map(|(i, p)| (format!("aot_{i}"), c_of(p, i, CONSOLE))).collect();
         sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
         let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
-        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts)));
+        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts, &[])));
         let block = super::super::code::paged("lua_test", &super::compiled(&sources, Path::new(&gcc)).unwrap()).unwrap();
         println!("{} bytes, {} addresses", block.data.len(), block.fixes.len() - block.data.len().div_ceil(0x1000) - 1);
         let pack = super::super::pack::pack(&[], &[], &[], &[block]).unwrap();

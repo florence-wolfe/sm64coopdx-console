@@ -307,11 +307,13 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
             blob.extend(f.to_be_bytes());
         }
         blob.resize(blob.len().next_multiple_of(16), 0);
+        blob.extend(&m.assets);
+        blob.resize(blob.len().next_multiple_of(16), 0);
         let mut row = vec![0; 32];
         row[..name.len()].copy_from_slice(name);
         row.extend((offset as u32).to_be_bytes()); // its place, past the head (below)
         row.extend((m.data.len() as u32).to_be_bytes());
-        row.extend([0; 4]); // no zeroed bytes
+        row.extend((m.assets.len().next_multiple_of(16) as u32).to_be_bytes()); // no zeroed bytes: its assets'
         row.extend((m.fixes.len() as u32).to_be_bytes());
         row.extend(m.module.to_be_bytes());
         row.extend(1u32.to_be_bytes()); // paged

@@ -232,6 +232,11 @@ static void arena_free(void *p) {
     free(p);
 }
 
+static void arena_free_surface(void *p) {
+    smlua_invalidate_surface(p);
+    arena_free(p);
+}
+
 /* While a pack's level (one with an arena) loads its static surfaces, each goes at the head of its lists, and the lists
  * are put in order once they're all there (sort_static_cells): coopdx's levels' lists, a thousand floors long in CO's
  * cells, took seconds put in order one surface at a time, add_surface walking each list (the watchdog's 3 s passed).
@@ -921,22 +926,29 @@ void alloc_surface_pools(void) {
     // a pack's level's from its arena (n64_surface_arena): the last level's freed first, as its arena had them
     bool arena = sNextArena.count != 0;
     sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, arena ? MAX(sNextArena.nodes, 0x1000) : 0x1000,
-                                                 arena ? arena_alloc : malloc, arena ? arena_free : free);
+                                                 arena ? arena_alloc : NULL, arena ? arena_free : NULL);
     sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, arena ? MAX(sNextArena.surfaces, 0x400) : 0x400,
-                                                 arena ? arena_alloc : malloc, arena ? arena_free : smlua_free_surface);
+                                                 arena ? arena_alloc : NULL, arena ? arena_free_surface : smlua_invalidate_surface);
     sArena = sNextArena;
     sArenaSpan = 0;
     sArenaAt = sArena.count != 0 ? sArena.spans[0][0] : NULL;
+
+    // (from their blocks: src/game/memory.h's struct GrowingArray)
+    sSurfaceSOCNodePool     = growing_array_init(sSurfaceSOCNodePool, 0x800, NULL, NULL);
+    sSurfaceSOCPool         = growing_array_init(sSurfaceSOCPool, 0x200, NULL, smlua_invalidate_surface);
+
+    sSurfaceDynamicNodePool = growing_array_init(sSurfaceDynamicNodePool, 0x1000, NULL, NULL);
+    sSurfaceDynamicPool     = growing_array_init(sSurfaceDynamicPool, 0x400, NULL, smlua_invalidate_surface);
 #else
     sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, 0x1000, malloc, free);
     sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, 0x400, malloc, smlua_free_surface);
-#endif
 
     sSurfaceSOCNodePool     = growing_array_init(sSurfaceSOCNodePool, 0x800, malloc, free);
     sSurfaceSOCPool         = growing_array_init(sSurfaceSOCPool, 0x200, malloc, smlua_free_surface);
 
     sSurfaceDynamicNodePool = growing_array_init(sSurfaceDynamicNodePool, 0x1000, malloc, free);
     sSurfaceDynamicPool     = growing_array_init(sSurfaceDynamicPool, 0x400, malloc, smlua_free_surface);
+#endif
 
     gEnvironmentRegions = NULL;
     gSurfaceNodesAllocated = 0;

@@ -211,14 +211,48 @@ void growing_pool_free_pool(struct GrowingPool *pool) {
  // growing array //
 ///////////////////
 
+#ifdef TARGET_N64
+struct GrowingArrayBlock { struct GrowingArrayBlock *prev; u32 pad[3]; };
+
+static void *growing_array_block_alloc(struct GrowingArray *array, u32 size) {
+    size = ALIGN_UP(size, 8);
+    if (array->next == NULL || (u32) (array->end - array->next) < size) {
+        struct GrowingArrayBlock *block = malloc(GROWING_ARRAY_BLOCK);
+        if (!block) { return NULL; }
+        block->prev = array->blocks;
+        array->blocks = block;
+        array->next = (u8 *) (block + 1);
+        array->end = (u8 *) block + GROWING_ARRAY_BLOCK;
+    }
+    void *elem = array->next;
+    array->next += size;
+    return elem;
+}
+
+static void growing_array_free_blocks(struct GrowingArray *array) {
+    while (array->blocks) {
+        struct GrowingArrayBlock *prev = array->blocks->prev;
+        free(array->blocks);
+        array->blocks = prev;
+    }
+    array->next = array->end = NULL;
+}
+#endif
+
 static void growing_array_free_elements(struct GrowingArray *array) {
     if (array) {
         if (array->buffer) {
             for (u32 i = 0; i != array->capacity; ++i) {
                 if (array->buffer[i]) {
+#ifdef TARGET_N64
+                    if (array->free != NULL)
+#endif
                     array->free(array->buffer[i]);
                 }
             }
+#ifdef TARGET_N64
+            growing_array_free_blocks(array);
+#endif
             memset(array->buffer, 0, sizeof(void *) * array->capacity);
         }
         array->count = 0;
@@ -250,6 +284,10 @@ struct GrowingArray *growing_array_init(struct GrowingArray *array, u32 capacity
             free(array);
             return NULL;
         }
+#ifdef TARGET_N64
+        array->blocks = NULL;
+        array->next = array->end = NULL;
+#endif
     }
 
     array->capacity = capacity;
@@ -275,7 +313,11 @@ void *growing_array_alloc(struct GrowingArray *array, u32 size) {
         // Alloc element if needed
         void **elem = &array->buffer[array->count++];
         if (!*elem) {
+#ifdef TARGET_N64
+            *elem = array->alloc != NULL ? array->alloc(size) : growing_array_block_alloc(array, size);
+#else
             *elem = array->alloc(size);
+#endif
         }
 #ifdef TARGET_N64
         // the console's: a frame's dynamic surfaces and their nodes are more than its data cache holds, so

@@ -306,7 +306,7 @@ impl Model {
 
 pub type Rgba = [u8; 4];
 
-/// A PNG's width, height and pixels: 8-bit, not interlaced (what fast64 and DynOS write).
+/// A PNG's width, height and pixels: 8-bit, not interlaced (what fast64 and DynOS write), or 16-bit, the high 8 of each.
 pub fn png_decode(data: &[u8]) -> Result<(usize, usize, Vec<Rgba>), String> {
     if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("not a PNG".into());
@@ -329,7 +329,7 @@ pub fn png_decode(data: &[u8]) -> Result<(usize, usize, Vec<Rgba>), String> {
     let h = header.ok_or("a PNG with no header")?;
     let (w, hgt) = (u32::from_be_bytes(h[0..4].try_into().unwrap()) as usize, u32::from_be_bytes(h[4..8].try_into().unwrap()) as usize);
     let (depth, ctype, interlace) = (h[8], h[9], h[12]);
-    if depth != 8 || interlace != 0 {
+    if !matches!(depth, 8 | 16) || interlace != 0 {
         return Err(format!("a PNG of depth {depth}, interlace {interlace}"));
     }
     let channels = match ctype {
@@ -342,6 +342,8 @@ pub fn png_decode(data: &[u8]) -> Result<(usize, usize, Vec<Rgba>), String> {
     if w.saturating_mul(hgt) > MOST_BYTES / 4 {
         return Err(format!("a {w}x{hgt} PNG, too big"));
     }
+    let bytes = usize::from(depth / 8);
+    let channels = channels * bytes; // (a pixel's bytes, till they're its channels below)
     let stride = w * channels;
     let raw = inflate(&idat, (stride + 1) * hgt)?;
     let mut rows: Vec<Vec<u8>> = vec![];
@@ -371,7 +373,7 @@ pub fn png_decode(data: &[u8]) -> Result<(usize, usize, Vec<Rgba>), String> {
     let mut px = Vec::with_capacity(w * hgt);
     for line in &rows {
         for x in 0..w {
-            let p = &line[x * channels..(x + 1) * channels];
+            let p: Vec<u8> = line[x * channels..(x + 1) * channels].iter().step_by(bytes).copied().collect();
             px.push(match ctype {
                 0 => [p[0], p[0], p[0], 255],
                 2 => [p[0], p[1], p[2], 255],
