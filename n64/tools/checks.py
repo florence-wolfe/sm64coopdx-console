@@ -19,6 +19,7 @@ def main():
         sys.exit(f"{sys.argv[1]}: no consoles' logs")
     failed = False
     same = {}  # name: {console: value}
+    late = set()  # those that joined a game under way (relay.py's RELAY_LATE): not in the menus the others were
     for log in logs:
         name, done, stopped = log.parent.name, False, None
         for line in open(log, errors="replace"):
@@ -30,6 +31,8 @@ def main():
             if m:
                 same.setdefault(m.group(1), {})[name] = m.group(2)
             done |= line.startswith("autoplay: checks done")
+            if line.startswith("autoplay: lobby: joined a game under way"):
+                late.add(name)
             if STOPPED.match(line) and stopped is None:
                 stopped = line.strip()
         if stopped:
@@ -39,7 +42,7 @@ def main():
             print(f"{name:6} FAIL didn't get through its checks")
             failed = True
     for what, values in same.items():
-        agree = len(set(values.values())) == 1 and len(values) == len(logs)
+        agree = len(set(values.values())) == 1 and len(values.keys() | late) == len(logs)
         print(f"{'all':6} {'ok' if agree else 'FAIL':4} same {what}: "
               + ", ".join(f"{n} {v}" for n, v in sorted(values.items())))
         failed |= not agree

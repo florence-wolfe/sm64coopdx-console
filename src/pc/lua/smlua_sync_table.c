@@ -161,6 +161,10 @@ static void smlua_sync_table_call_hook(int syncTableIndex, int keyIndex, int pre
     LUA_STACK_CHECK_END(L);
 }
 
+#ifdef TARGET_N64
+static bool sSendingAgain = false; // to one that had them all but the last: nothing has changed, so no hooks called
+#endif
+
 static bool smlua_sync_table_send_field(u8 toLocalIndex, int stackIndex, bool alterSeq) {
     lua_State* L = gLuaState;
     LUA_STACK_CHECK_BEGIN(L);
@@ -291,6 +295,9 @@ static bool smlua_sync_table_send_field(u8 toLocalIndex, int stackIndex, bool al
      // call hook //
     ///////////////
 
+#ifdef TARGET_N64
+    if (!sSendingAgain)
+#endif
     smlua_sync_table_call_hook(syncTableIndex, keyIndex, prevValueIndex, valueIndex);
 
 
@@ -525,6 +532,27 @@ static void smlua_sync_table_send_table(u8 toLocalIndex) {
         lua_pop(L, 1); // removed value ; keeps 'key' for next iteration
     }
 
+#ifdef TARGET_N64
+    // and those gone since they were set, which have only their number
+    if (sSendingAgain) {
+        lua_getfield(L, tableIndex, "_seq");
+        int seqIndex = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, seqIndex) != 0) {
+            lua_pop(L, 1); // the number
+            lua_pushvalue(L, -1);
+            if (lua_rawget(L, internalIndex) == LUA_TNIL) { // (its nil the value sent)
+                lua_pushvalue(L, tableIndex);
+                lua_insert(L, -3);
+                smlua_sync_table_send_field(toLocalIndex, seqIndex, false);
+                lua_remove(L, -3);
+            }
+            lua_pop(L, 1); // the value
+        }
+        lua_pop(L, 1); // _seq
+    }
+#endif
+
     lua_pop(L, 1); // remove internal table
 
     LUA_STACK_CHECK_END(L);
@@ -577,3 +605,14 @@ void smlua_sync_table_send_all(u8 toLocalIndex) {
     }
     LUA_STACK_CHECK_END(gLuaState);
 }
+
+#ifdef TARGET_N64
+// (a guest's too, whose fields are its own: src/pc/network/packets/packet_lua_sync_table.c)
+void smlua_sync_table_send_all_again(u8 toLocalIndex) {
+    sSendingAgain = true;
+    for (int i = 0; i < gActiveMods.entryCount; i++) {
+        smlua_sync_table_send_all_file(toLocalIndex, gActiveMods.entries[i]->relativePath);
+    }
+    sSendingAgain = false;
+}
+#endif

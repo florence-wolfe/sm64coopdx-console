@@ -19,7 +19,8 @@ order), RELAY_SEED (the random choices'; 1 by default). The computer's own messa
 are. An Ares that closes is gone for the others, as a player's app tells them when its player quits
 (netplay/app's LINK_PEER_GONE), and the rest carry on. RELAY_LATE (NAME=SECONDS, comma separated: join2=70)
 has a console told to join only that long after the relay starts, a player joining a game under way; till
-then it's in a game of its own. RELAY_POKE (NAME=SECONDS:ADDRESS:HEX, comma separated: join1=40:80323a59:01)
+then it's in a game of its own. RELAY_STALL (NAME=SECONDS:LONG: join1=95:8) has nothing go to or from a console for
+that long from then, and what's sent meanwhile lost: a player's bad connection. RELAY_POKE (NAME=SECONDS:ADDRESS:HEX, comma separated: join1=40:80323a59:01)
 writes those bytes into a console's memory that long after the relay starts, a state forced for a test.
 
 Each console's exchanges run on a thread of their own: the debugger's answers wait on its Ares, and polled in
@@ -27,6 +28,7 @@ turn, five busy instances held the host's ring up until it was full (its datagra
 import collections
 import os
 import random
+import select
 import socket
 import struct
 import sys
@@ -70,12 +72,16 @@ class Gdb:
     def resume(self):
         """Ares halts the emulation when a client connects; 'c' resumes it, unanswered (Ares still answers
         reads and writes while it runs). Before the console has powered on, Ares answers 'c' at once with a
-        stop and stays halted: so 'c' again until one goes unanswered (as sm64-splitscreen-online's app)."""
+        stop and stays halted: so 'c' again until one goes unanswered (as sm64-splitscreen-online's app). Or is by a
+        stop the game handles itself, which only a console that runs has: with a page wanted every few ms there was
+        always one, and it went on five a second, a minute for a Lua mod's first frames."""
         while True:
             self.sock.sendall(self.packet("c"))
             self.sock.settimeout(0.3)
             try:
-                self.reply()
+                if self.reply() in HANDLED:
+                    self.sock.sendall(self.packet("c"))
+                    break
             except socket.timeout:
                 break
             finally:
@@ -111,6 +117,26 @@ class Gdb:
                 self.sock.sendall(self.packet("c"))
             else:
                 self.stopped = True  # the console halted: the answer to 'c', resumed after this request
+
+    def wait(self, seconds):
+        """That long, a console that stops for what it handles itself resumed as it does: the title screen with a Lua mod
+        on can want 50 pages a frame, each a stop, which a sleep left halted till the next request."""
+        until = time.time() + seconds
+        while (left := until - time.time()) > 0 and not self.stopped:
+            s = self.pending.find(b"$")
+            e = self.pending.find(b"#", s)
+            if s < 0 or e < 0 or len(self.pending) < e + 3:  # (an ack alone isn't a reply)
+                if select.select([self.sock], [], [], left)[0]:
+                    data = self.sock.recv(65536)
+                    if not data:
+                        raise ConnectionError("Ares closed the debug connection")
+                    self.pending += data
+                continue
+            reply = self.reply()
+            if reply in HANDLED:
+                self.sock.sendall(self.packet("c"))
+            elif reply[:1] in ("S", "T"):
+                self.stopped = True
 
     @staticmethod
     def pieces(addr, n):
@@ -263,12 +289,21 @@ def main():
     if loss or delay or jitter:
         print(f"relay: losing {loss:.0%}, holding {delay * 1000:.0f} ms, give or take {jitter * 1000:.0f}", flush=True)
 
+    stalls = {}  # name: (from, to), seconds after the start
+    for item in filter(None, os.environ.get("RELAY_STALL", "").split(",")):
+        name, spec = item.split("=")
+        stalls[name] = (float(spec.split(":")[0]), sum(map(float, spec.split(":"))))
+        print(f"relay: {name}: nothing to or from it from {stalls[name][0]:.0f} to {stalls[name][1]:.0f} s", flush=True)
+
+    def stalled(name):
+        return name in stalls and stalls[name][0] <= time.time() - start < stalls[name][1]
+
     lock = threading.Lock()  # the routing's: held, lost, rng and counts
     stop = threading.Event()
 
     def send(console, peer, d):  # with the lock held
         nonlocal lost
-        if rng.random() < loss:
+        if stalled(console.name) or rng.random() < loss:
             lost += 1
         elif delay or jitter:
             held.append((time.time() + max(0.0, delay + rng.uniform(-jitter, jitter)), console, (peer, d)))
@@ -286,6 +321,7 @@ def main():
                     src.pokes.remove(poke)
                     print(f"relay: {now_s(start)} {src.name}: wrote {poke[2].hex()} at {poke[1]:08x}", flush=True)
                 sent = src.exchange()
+                src.gdb.wait(0.002)
             except (OSError, ConnectionError) as e:  # its Ares closed: gone, its peers told as a vanish's
                 print(f"relay: {now_s(start)} {src.name}: {e}", flush=True)
                 src.closed = src.vanished = True
@@ -300,7 +336,7 @@ def main():
                     else:
                         host.to_console.append(gone(k))
                         src.to_console.append(gone(0))
-                for peer, d in sent if not src.vanished else []:
+                for peer, d in sent if not src.vanished and not stalled(src.name) else []:
                     peers = [peer]
                     if src is host and peer == PEER_MANY:  # each of the peers it names gets the datagram
                         peers, d = list(d[1:1 + d[0]]), d[1 + d[0]:]
@@ -317,7 +353,6 @@ def main():
                     c[0] += 1
                     c[1] += len(d)
                     c[2][d[0] if d else -1] += 1
-            time.sleep(0.002)
 
     start = last = time.time()
     for k, c in enumerate(consoles):

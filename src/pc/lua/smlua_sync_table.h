@@ -14,5 +14,8 @@ void smlua_set_sync_table_field_from_network(u64 seq, u16 modRemoteIndex, u16 ln
 void smlua_sync_table_init_globals(const char* path, u16 remoteIndex);
 void smlua_bind_sync_table(void);
 void smlua_sync_table_send_all(u8 toLocalIndex);
+#ifdef TARGET_N64
+void smlua_sync_table_send_all_again(u8 toLocalIndex);
+#endif
 
 #endif

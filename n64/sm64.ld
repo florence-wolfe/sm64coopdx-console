@@ -75,7 +75,7 @@ OUTPUT_ARCH (mips)
  * errors, what loads a script; called long, n64/lua/luaconf.h's LUAI_COLD). What it writes is the game's. */
 #define LUA_COLD *n64/lua/lstrlib.o *n64/lua/laotlib.o *n64/lua/lauxlib.o *n64/lua/lbaselib.o *n64/lua/ltablib.o \
                  *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o
-#define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o
+#define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \

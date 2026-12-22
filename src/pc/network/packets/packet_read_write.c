@@ -3,7 +3,6 @@
 #include "pc/debuglog.h"
 
 #define PACKET_FLAG_BUFFER_OFFSET        3
-#define PACKET_DESTINATION_BUFFER_OFFSET 4
 #define PACKET_ORDERED_SEQ_ID_OFFSET     8
 
 static u16 sNextSeqNum = 1;

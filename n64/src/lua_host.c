@@ -244,7 +244,9 @@ void n64_lua_prelude(lua_State *L) {
     if (sActive[0]->prelude(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         printf("lua: coopdx's own didn't run: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);
+        return;
     }
+    n64_lua_sync_tables_start(L);
 }
 
 void n64_lua_close(lua_State *L) {

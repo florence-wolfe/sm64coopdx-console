@@ -11,11 +11,16 @@
 #include "pc/network/packets/packet.h"
 #include "host_settings.h"
 #include "mods.h"
+#include "lua_calls.h"
 #include "mods/hide_and_seek.h"
 
 STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
 static struct HostSettings sOwn;
+/* The host's sends are numbered: reliable packets aren't ordered, and one sent again can come after a newer one. The
+ * host's last number, or in another's game the last taken, if any's been. */
+static u16 sNumber;
+static bool sTaken;
 
 static void current(struct HostSettings *s) {
     bzero(s, sizeof(*s));
@@ -54,9 +59,17 @@ bool n64_host_settings_editable(void) {
  * them): sent to its players if it hosts any. */
 void n64_host_settings_keep(void) {
     current(&sOwn);
+    n64_host_settings_send();
+}
+
+/* its players' again: Lua's mods have started again, whose game's number goes with them (n64/src/lua_calls.c) */
+void n64_host_settings_send(void) {
     if (gNetworkType != NT_SERVER || !network_player_any_connected()) { return; }
+    if (n64_lua_mods_stale()) { return; } /* (sent this frame, as they start again) */
     struct Packet p = { 0 };
     packet_init(&p, PACKET_N64_HOST_SETTINGS, true, PLMT_NONE);
+    sNumber++;
+    packet_write(&p, &sNumber, sizeof(u16));
     packet_write(&p, &sOwn, sizeof(sOwn));
     n64_mods_write_enabled(&p); /* its mods by their ids, for the players' own lists (sOwn's by its) */
     network_send(&p);
@@ -75,13 +88,19 @@ void n64_host_settings_load(const struct HostSettings *s) {
 
 /* leaving another's game */
 void n64_host_settings_restore(void) {
+    sTaken = false;
     apply(&sOwn);
 }
 
 /* the host's, changed */
 void network_receive_n64_host_settings(struct Packet *p) {
     if (gNetworkType != NT_CLIENT) { return; }
+    u16 number;
     struct HostSettings s;
+    packet_read(p, &number, sizeof(u16));
+    if (sTaken && (s16) (number - sNumber) <= 0) { return; } /* older */
+    sNumber = number;
+    sTaken = true;
     packet_read(p, &s, sizeof(s));
     apply(&s);
     n64_mods_read_enabled(p);

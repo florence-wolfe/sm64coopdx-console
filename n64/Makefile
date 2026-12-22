@@ -181,7 +181,8 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
                      $(wildcard src/pc/network/packets/*.c))
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \
-                     _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c
+                     _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c \
+                   $(addprefix src/pc/network/packets/packet_lua_,custom.c sync_table.c)
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
                    $(DJUI_C_FILES) src/pc/dialog_table.c src/pc/lua/utils/smlua_model_utils.c src/pc/lua/utils/smlua_obj_utils.c \

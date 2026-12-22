@@ -95,7 +95,11 @@ network_is_moderator
 network_is_server
 network_local_index_from_global
 network_player_set_description
+network_send
+network_send_bytestring
+network_send_bytestring_to
 network_send_object
+network_send_to
 obj_check_hitbox_overlap
 obj_compute_vel_from_move_pitch
 obj_get_first

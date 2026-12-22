@@ -390,8 +390,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (151: what Flood uses but for textures, sound files, models, collision and animations of its own, editing display lists,
-  lighting and shaders, a mod's files, and messages), each coopdx's own by its generated binding, paged, so they take
+  (159: what Flood uses but for textures, sound files, models, collision and animations of its own, editing display lists,
+  lighting and shaders, and a mod's files), each coopdx's own by its generated binding, paged, so they take
   9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
   once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
   (coopdx's backup slot), never the player's own (`n64_lua_save_file_set_flags`): Flood sets flags before it goes to that
@@ -411,21 +411,44 @@ near a player would need coopdx's network spawning, so their ids agree between c
   In Ares (`n64/tools/lua_tests/speed`): a table's field 1 us, `m.action` 3 (27 before), an object's field 3 (33),
   `gMarioStates[0].pos.x` 11 (73), a Lua function's call 5-6, a C function's 7-9 (`sins(1)`; 9 and more before:
   `luaD_call` calls a plain one itself, and coopdx's functions' arguments are read with one call, not four to six),
-  a function's or global's name 7 more unless it's a local, a string field or a pointer (`o.behavior`) 35-48,
-  `gGlobalSyncTable.x` 32. Most of each is the caches' misses, so what's called most of Lua's runtime is side by side, 14
+  a function's or global's name 7 more unless it's a local, a string field or a pointer (`o.behavior`) 20,
+  `gGlobalSyncTable.x` 5-6 (32 by its metatable's function), set to something else 210 (coopdx's way whole, its hook and
+  packet). Most of each is the caches' misses, so what's called most of Lua's runtime is side by side, 14
   KB of the instruction cache's 16 (`n64/lua_hot_functions.ld`).
   `n64/tools/lua_tests/objects` checks what a mod sees of them: the same object each time, a table's key too, its own
   fields (`define_custom_obj_fields`), and C functions' odd arguments and results.
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
   The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48
-  scripts all load and run with no error, in 1.6 s, 509 KB of the heap once what loading left is collected; off, all of it back. Nothing's sent to other consoles yet.
+  scripts all load and run with no error, in 1.6 s, 509 KB of the heap once what loading left is collected; off, all of it back.
   Hooks: the game's dispatchers (`n64/tools/mod_hooks.py`'s, and those written by hand in `n64/src/mods.c`) call the
   built-in mods', then coopdx's own for Lua's, if a mod has hooked the event (`gN64LuaHooked`'s bit, all one costs
   otherwise). `n64/tools/lua_tests/hooks` has each that Flood uses but `HOOK_ON_PACKET_RECEIVE`, a behavior and an action of
   its own and a function on one of the game's: most as BOB and a warp to PSS call them, the rest called by the test, with
   what they give back. An error or warning is in the log once, not each frame (`n64/src/lua_log.h`), which took 42 KB of
   coopdx's 109 KB of bindings too.
+  What a mod shares (`gGlobalSyncTable`, `gPlayerSyncTable`, `network_send`) is coopdx's own
+  (`smlua_sync_table.c`, `src/pc/network/packets/packet_lua_*.c`), with these its console's. A mod is named in a packet by
+  its id and the number of the game of Lua's it's of (`n64_lua_mod_key`), not its place in a list, each console's own; the
+  host's number goes with its mods that are on (the join, `PACKET_N64_HOST_SETTINGS`), one more each time its Lua starts
+  again, and its players' start again with it, then ask for the tables as one that joins does: here mods can be switched in
+  a game, and what a console still sends of the last one is no one's. (A table's fields are numbered from its start: one
+  from before would keep out all those after.) The host's settings are numbered too: an older one sent again came last. A
+  frame's fields go in one packet, not one each: a reliable packet is 1 KB of the heap for each player until it's had, and a
+  player that joins gets every field. A message is 1 KB at most (3 on PC), an error past it. A packet's read in a protected
+  call, so that one that isn't as it should be leaves nothing on Lua's stack, nor stops the console; coopdx never freed a
+  message's strings. A player that's stopped answering (coopdx keeps it 15 seconds) is sent no more once 16 are waiting, at
+  Flood's one a frame 500 KB else, and every field as it is once it has had those. Two of coopdx's reliable packets' faults
+  that lost or doubled them, on a bad network (`RELAY_LOSS=0.1`): a packet to several players is one number, and any's ack
+  dropped the first one waiting, another's (`network_receive_ack`); and one sent to many, sent again, had another
+  destination in it, so another hash, and was taken twice (`network_send_to`; the console's own, since v0.0.4).
+  The runtime does the tables' metamethods itself (`lvm.c`'s `synctable` and `syncsame`: a read is of the table in `_table`,
+  and a field set to what it is does nothing), if they're coopdx's own.
+  `N64_AUTOPLAY_DO=luasync` (consoles linked, `n64/tools/lua_tests/sync`'s pack appended): every kind of value, a field set
+  each frame, a hundred at once, messages to all and to one, on each console what the others set; then the host switches the
+  mod off and on, and all of it again; with `RELAY_LATE=join2=130` and `N64_AUTOPLAY_PLAYERS=2`, one that joins once it's over has the tables too (but a field gone since is as its script set it: coopdx sends the
+  fields there are). The mod
+  alone (`luamod`) has what's local, and what coopdx doesn't let: an error in the log and its popup, "has script errors!".
   A frame with Flood on took 145-280 ms at first: some 100 pages of 4 KB used in each, 160 KB kept, so nearly all were
   copied again each frame, 0.85 ms each (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each frame uses).
   What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.
@@ -441,9 +464,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else.
   A hook that fails (coopdx's too: a script's error each frame) left the error on Lua's stack, until it ran past its end
   into the heap: some 100 frames of Flood's HUD. It's popped now, on PC too.
-  With all that a frame of Flood's is 37-40 ms in BOB and 35 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
-  want of its textures; with stand-ins for them, so that it draws, 44 and 42, nothing copied in most: 37 of the CPU's, 19
-  of them the game's own, some 20 the 30 or so functions Flood has hooked, 12 of those its HUD's. (The profiler's samples in
+  With all that a frame of Flood's is 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
+  want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
+  of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the
+  fullest, has 41 then until its last 16 KB of heap are gone and with them a block of the copies: 50. Three consoles linked,
+  35-44 in BOB. In the menus (the title screen, the file select: the console's own, before a game) mods' hooks aren't
+  called, but for the network's (`n64_lua_playing`): with the Mario head's, Flood's pages were 58 a frame, 86 ms. (The profiler's samples in
   Ares fall at the starts of blocks of code, so that short ones, as the table of jumps, seem more than they are.)
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
@@ -1309,7 +1335,7 @@ Next to coopdx on PC:
   nametags' health meters are off (stubbed, `n64/src/stubs.c`).
 - coopdx's five palette presets only (no saved ones), no chat (no keyboard); the popup for a player
   leaving and the Rumble Pak untested.
-- Not coming: Lua mods, DynOS's model packs, Discord, coopnet.
+- Not coming: DynOS's model packs, Discord, coopnet.
 
 Small:
 - Memory: coopdx's 16 KB table of removed sync IDs (`packet_area.c`), which the console's objects would

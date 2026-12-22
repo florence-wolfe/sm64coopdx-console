@@ -310,6 +310,11 @@ void network_send_to(u8 localIndex, struct Packet* p) {
             LOG_ERROR("Could not set destination to %u", idx);
             return;
         }
+#ifdef TARGET_N64
+        // one sent to many (network_send_to_many) and now again is as it was: with another destination its hash was
+        // another's, and who had had it took it for a new one
+        if (!p->sent || p->buffer[PACKET_DESTINATION_BUFFER_OFFSET] != PACKET_DESTINATION_BROADCAST)
+#endif
         packet_set_destination(p, p->requestBroadcast
                                 ? PACKET_DESTINATION_BROADCAST
                                 : gNetworkPlayers[idx].globalIndex);

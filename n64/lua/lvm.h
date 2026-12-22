@@ -99,6 +99,13 @@
 int n64_lua_field_get (const TValue *t, const TString *key, TValue *val);
 int n64_lua_field_set (const TValue *t, const TString *key, const TValue *v);
 void n64_lua_fields_clear (void);
+/* coopdx's sync tables (gGlobalSyncTable, gPlayerSyncTable[i], n64/src/
+   lua_fields.c): their metatables' functions, whose reads are of the table
+   in their field '_table' */
+extern struct n64_LuaSyncTables {
+  const void *index, *readonly_index, *newindex;
+  TString *table;  /* "_table" */
+} gN64LuaSyncTables;
 #define luai_objectfield(f,t,key,v) \
   (ttisfulluserdata(t) && ttisshrstring(key) && f(t, tsvalue(key), v))
 #else

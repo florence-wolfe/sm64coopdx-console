@@ -15,6 +15,7 @@
 #define PACKET_LENGTH 3000
 #endif
 #define PACKET_DESTINATION_BROADCAST ((u8)-1)
+#define PACKET_DESTINATION_BUFFER_OFFSET 4
 #define PACKET_DESTINATION_SERVER ((u8)-2)
 
 struct NetworkPlayer;
@@ -198,6 +199,9 @@ void network_forget_all_reliable_from(u8 localIndex);
 void network_send_ack(struct Packet* p);
 void network_receive_ack(struct Packet* p);
 void network_remember_reliable(struct Packet* p);
+#ifdef TARGET_N64
+u32 network_reliable_waiting(u8 localIndex, enum PacketType packetType);
+#endif
 void network_update_reliable(void);
 
 // packet_ordered.c

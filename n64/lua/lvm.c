@@ -152,6 +152,39 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
 }
 
 
+#if defined(LUA_AOT) && defined(TARGET_N64)
+/*
+** What coopdx's sync tables' metamethods do, without a call: '__index' is
+** "return rawget(t, '_table')[k]" (the table to look in, or NULL: another
+** function, called), and '__newindex' nothing if the value is what's there.
+*/
+static const TValue *synctable (const TValue *t, const TValue *tm) {
+  const struct n64_LuaSyncTables *s = &gN64LuaSyncTables;
+  const void *f = gcvalue(tm);
+  if (ttisLclosure(tm) && (f == s->index || f == s->readonly_index) &&
+      ttistable(t)) {
+    const TValue *in = luaH_getshortstr(hvalue(t), s->table);
+    if (ttistable(in)) return in;
+  }
+  return NULL;
+}
+
+static int syncsame (const TValue *t, const TValue *tm, const TValue *key,
+                     const TValue *val) {
+  const struct n64_LuaSyncTables *s = &gN64LuaSyncTables;
+  if (ttisLclosure(tm) && gcvalue(tm) == s->newindex && ttistable(t)) {
+    const TValue *in = luaH_getshortstr(hvalue(t), s->table);
+    if (ttistable(in) && hvalue(in)->metatable == NULL)
+      return luaV_rawequalobj(luaH_get(hvalue(in), key), val);
+  }
+  return 0;
+}
+#else
+#define synctable(t,tm)	NULL
+#define syncsame(t,tm,key,val)	0
+#endif
+
+
 /*
 ** Finish the table access 'val = t[key]'.
 ** if 'slot' is NULL, 't' is not a table; otherwise, 'slot' points to
@@ -180,8 +213,12 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
       /* else will try the metamethod */
     }
     if (ttisfunction(tm)) {  /* is metamethod a function? */
-      luaT_callTM(L, tm, t, key, val, 1);  /* call it */
-      return;
+      const TValue *in = synctable(t, tm);
+      if (in == NULL) {
+        luaT_callTM(L, tm, t, key, val, 1);  /* call it */
+        return;
+      }
+      tm = in;
     }
     t = tm;  /* else try to access 'tm[key]' */
     if (luaV_fastget(L,t,key,slot,luaH_get)) {  /* fast track? */
@@ -228,6 +265,7 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
     }
     /* try the metamethod */
     if (ttisfunction(tm)) {
+      if (syncsame(t, tm, key, val)) return;
       luaT_callTM(L, tm, t, key, val, 0);
       return;
     }

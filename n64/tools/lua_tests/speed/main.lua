@@ -48,4 +48,8 @@ hook_event(HOOK_ON_MODS_LOADED, function()
     time("m.controller.buttonDown", function(n) for i = 1, n do x = m.controller.buttonDown end end)
     time("gLakituState.pos.x", function(n) for i = 1, n do x = gLakituState.pos.x end end)
     time("gGlobalSyncTable.x", function(n) for i = 1, n do x = gGlobalSyncTable.x end end)
+    time("gPlayerSyncTable[0].x", function(n) for i = 1, n do x = gPlayerSyncTable[0].x end end)
+    gGlobalSyncTable.x = 1
+    time("gGlobalSyncTable.x = 1, as it is", function(n) for i = 1, n do gGlobalSyncTable.x = 1 end end)
+    time("gGlobalSyncTable.x = i", function(n) for i = 1, n do gGlobalSyncTable.x = i end end)
 end)

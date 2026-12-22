@@ -49,6 +49,7 @@ void n64_mods_list(void); /* the game's own, as it starts: before its packs' */
 bool n64_mod_add(const struct BuiltinMod *mod, u32 checksum); /* a pack's (its checksum), after them; FALSE: no room */
 const struct BuiltinMod *n64_mod_named(const char *name); /* NULL: none */
 bool n64_mod_enabled(const struct BuiltinMod *mod);
+u32 n64_mod_id(const struct BuiltinMod *mod); /* what it's called on every console */
 /* to the host's copy of the mod (this console's own, delivered now, when it's the host) */
 void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 length);
 void n64_mod_storage_save(const struct BuiltinMod *mod);

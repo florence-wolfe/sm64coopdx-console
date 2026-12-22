@@ -179,8 +179,6 @@ void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's
     snprintf(sLast, sizeof(sLast), "%s", text);
     djui_popup_create(text, 1);
 }
-void network_send_lua_sync_table(UNUSED u8 toLocalIndex, UNUSED u64 seq, UNUSED u16 modRemoteIndex, UNUSED u16 lntKeyCount,
-                                 UNUSED struct LSTNetworkType *lntKeys, UNUSED struct LSTNetworkType *lntValue) {}
 bool smlua_audio_utils_override(UNUSED u8 sequenceId, UNUSED s32 *bankId, UNUSED void **seqData) { return false; }
 bool mods_get_all_pausable(void) { return true; }
 /* The vanilla dialog, which the dialog table (src/pc/dialog_table.c) starts from: smlua_text_utils.c's. */
@@ -223,7 +221,6 @@ struct Mods gLocalMods = { 0 };
 struct Mods gRemoteMods = { 0 };
 void mods_activate(UNUSED struct Mods *mods) {}
 void dynos_behavior_hook_all_custom_behaviors(void) {}
-void network_send_lua_sync_table_request(void) {}
 bool ban_list_contains(UNUSED char *address) { return false; }
 bool moderator_list_contains(UNUSED char *address) { return false; }
 void network_send_moderator(UNUSED u8 toLocalIndex) {}
@@ -232,7 +229,7 @@ struct DjuiChatBox *gDjuiChatBox = NULL;
 struct DjuiChatBox *djui_chat_box_create(void) { return NULL; }
 void djui_panel_modlist_create(UNUSED struct DjuiBase *caller) {}
 void djui_panel_join_message_error(UNUSED char *message) {}
-/* the receivers of what the console doesn't send: mods' and Lua's packets, chat, popups */
+/* the receivers of what the console doesn't send: mods' files, chat, popups */
 void network_receive_mod_list_request(UNUSED struct Packet *p) {}
 void network_receive_mod_list(UNUSED struct Packet *p) {}
 void network_receive_mod_list_entry(UNUSED struct Packet *p) {}
@@ -240,10 +237,6 @@ void network_receive_mod_list_file(UNUSED struct Packet *p) {}
 void network_receive_mod_list_done(UNUSED struct Packet *p) {}
 void network_receive_download_request(UNUSED struct Packet *p) {}
 void network_receive_download(UNUSED struct Packet *p) {}
-void network_receive_lua_sync_table_request(UNUSED struct Packet *p) {}
-void network_receive_lua_sync_table(UNUSED struct Packet *p) {}
-void network_receive_lua_custom(UNUSED struct Packet *p) {}
-void network_receive_lua_custom_bytestring(UNUSED struct Packet *p) {}
 void network_receive_custom(UNUSED struct Packet *p) {}
 void network_receive_chat(UNUSED struct Packet *p) {}
 void network_receive_chat_command(UNUSED struct Packet *p) {}

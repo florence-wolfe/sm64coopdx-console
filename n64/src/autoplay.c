@@ -68,7 +68,7 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
     || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) \
-    || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek)
+    || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_DO_luasync)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 /* the tests of a whole HORSE game, from its file select button and setup (lobby_phase) */
@@ -280,6 +280,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_luasync)
+#define COURSE_FRAMES 4500 /* two goes of its mod's steps, or one that joins 70 seconds in */
 #elif defined(N64_AUTOPLAY_DO_luarun)
 #define COURSE_FRAMES (240 + 540) /* its frames */
 #elif defined(N64_AUTOPLAY_DO_luamod)
@@ -968,7 +970,9 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     if (t == LUAMOD_OFF - 1) {
         extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
         printf("autoplay: luamod: %u errors in all\n", gN64LuaErrors);
-        if (strstr(mod->name, " Test") != NULL) { check(gN64LuaErrors == 0, "its hooks ran, no errors", gN64LuaErrors); }
+        if (strstr(mod->name, " Test") != NULL) { /* (but those it says it made) */
+            check(gN64LuaErrors == smlua_get_any_integer_mod_variable("testErrors"), "its hooks ran, no errors", gN64LuaErrors);
+        }
         check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack, a hook that failed's either", lua_gettop(gLuaState));
     }
     if (t == LUAMOD_LOOK) {
@@ -1505,6 +1509,50 @@ static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
            gBuiltinModsEnabled, gServerSettings.nametags, network_player_connected_count(), gGlobalTimer);
     sDone = TRUE;
 }
+
+/* N64_AUTOPLAY_DO=luasync (consoles linked, in BOB; checks.py): the ROM's packs' first Lua mod (n64/tools/lua_tests/sync)
+ * on the host before anyone joins: what it shares, which it checks itself on each console (its syncDone, then); then the
+ * host switches it off, and on again a second later: each console's Lua starts again, and all of it a second time. One
+ * that joins once it's over (RELAY_LATE=join2=130, N64_AUTOPLAY_PLAYERS=2) has the tables too. */
+#ifdef N64_AUTOPLAY_DO_luasync
+#include "laotmod.h"
+#include "lua_calls.h"
+#include "lua_host.h"
+static u32 sFramesInMenus; /* its syncFrames, as the menus last had it */
+static void luasync_steps(OSContPad *pad, u32 t) {
+    extern u32 gN64LuaErrors; /* n64/src/lua_host.c: those since the console started */
+    static u32 sGoes, sDoneAt;
+    static u16 sIn, sLoaded; /* the game of Lua's whose go is done, and the one looked at */
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    u8 mod = last_mod_named(n64_lua_mod(0)->name);
+    if (t == 240) { check(sFramesInMenus == 0, "the mod had no frames in the menus", sFramesInMenus); }
+    if (gN64LuaGame != sIn && gLuaState != NULL && smlua_get_any_integer_mod_variable("syncDone") == 1) {
+        sIn = gN64LuaGame;
+        sGoes++;
+        sDoneAt = t;
+        printf("autoplay: luasync: go %u done, %u bytes of the heap, frame %u\n", sGoes, gHeapUsed, gGlobalTimer);
+        check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack", lua_gettop(gLuaState));
+    }
+    if (gN64LuaGame != sLoaded && gLuaState != NULL) {
+        sLoaded = gN64LuaGame;
+        printf("autoplay: luasync: Lua's game %u, frame %u\n", sLoaded, gGlobalTimer);
+    }
+    bool last = sGoes == 2 || (sGoes == 1 && t >= sDoneAt + 1200); /* (one that joins in the second) */
+    if (sGoes == 1 && gNetworkType == NT_SERVER && (t == sDoneAt + 90 || t == sDoneAt + 120)) {
+        gBuiltinModsEnabled ^= 1u << mod;
+        n64_host_settings_keep();
+        printf("autoplay: luasync: the host's mod %s, frame %u\n", (gBuiltinModsEnabled >> mod) & 1 ? "on" : "off", gGlobalTimer);
+    }
+    static bool sSaid;
+    if ((last && t >= sDoneAt + 60 && !sSaid) || (t == COURSE_FRAMES - 60 && !sSaid)) {
+        sSaid = TRUE;
+        check(last, "the mod's checks came", sGoes);
+        check(gN64LuaErrors == 0, "no errors", gN64LuaErrors);
+        printf("autoplay: checks done\n");
+    }
+}
+#endif
 
 static void hostmods_steps(OSContPad *pad, u32 t) {
     static const struct { u16 from, to, button; bool host; const char *what; } sSteps[] = {
@@ -3362,6 +3410,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_hostmods
     if (t >= 240) { hostmods_steps(pad, t); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_luasync
+    if (t >= 240) { luasync_steps(pad, t); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_characters
     if (t >= 240) { characters_steps(pad, t); return; }
 #endif
@@ -3730,7 +3781,9 @@ static bool lobby_phase(OSContPad *pad) {
     bool stands = m->marioObj != NULL && gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL
                   && m->action == ACT_IDLE && get_dialog_id() == DIALOG_NONE;
     sStood = stands ? sStood + 1 : 0;
-    if (!stands && sFrames % 20 < 3) { pad->button = A_BUTTON; }
+    /* A for the intro and its dialogs, not to a Mario that can move: he'd jump, and land as the next came, for ever */
+    bool moves = m->marioObj != NULL && (m->action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE && get_dialog_id() == DIALOG_NONE;
+    if (!moves && sFrames % 20 < 3) { pad->button = A_BUTTON; }
     if (sStood == 30) {
         printf("autoplay: lobby: through the castle's intro, frame %u\n", sFrames);
         log_marios("through the intro");
@@ -3839,6 +3892,10 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_LEVELS
 #ifdef N64_AUTOPLAY_DO_hostmods
     host_before_joins(gBuiltinMods[last_mod_named("Faster Swimming")], FALSE);
+#endif
+#ifdef N64_AUTOPLAY_DO_luasync
+    host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
+    if (n64_lobby_in_menus() && gLuaState != NULL) { sFramesInMenus = smlua_get_any_integer_mod_variable("syncFrames"); }
 #endif
 #ifdef N64_AUTOPLAY_DO_stars
     host_before_joins(NULL, TRUE); /* its mod, switched on later (stars_steps) */

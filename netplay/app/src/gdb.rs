@@ -165,7 +165,8 @@ impl Gdb {
     /// Ares halts the emulation when a client connects. 'c' resumes it and gets no reply (none until
     /// a breakpoint, and we set none); Ares still answers memory reads and writes while running.
     /// Before the emulated console has powered on, Ares answers 'c' at once with a stop and stays
-    /// halted, so this repeats 'c' until one goes unanswered.
+    /// halted, so this repeats 'c' until one goes unanswered, or is by a stop for an exception the game
+    /// handles: only a console that runs has those, and one loading its pages has one every few milliseconds.
     pub fn resume(&mut self) -> Result<()> {
         loop {
             self.writer.write_all(&packet("c"))?;
@@ -173,6 +174,10 @@ impl Gdb {
             let answer = self.packet_in();
             self.reader.get_ref().set_read_timeout(Some(TIMEOUT))?;
             match answer {
+                Ok(stop) if STOPS_HANDLED.contains(&stop.as_str()) => {
+                    self.writer.write_all(&packet("c"))?;
+                    return Ok(());
+                }
                 Ok(_) => std::thread::sleep(Duration::from_millis(200)),
                 Err(GdbError::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
                     return Ok(());
@@ -240,6 +245,18 @@ mod tests {
         let (port, _ares) = fake_ares(vec!["+$OK#9a", "$S10#b8$00ff#00"]);
         let mut gdb = Gdb::connect(port).unwrap();
         assert!(matches!(gdb.batch(&[read_request(0xA0270000, 2)]), Err(GdbError::Stopped(s)) if s == "S10"));
+    }
+
+    #[test]
+    fn a_console_loading_its_pages_is_resumed_once() {
+        // each 'c' answered by the next page's stop: it went on, one each 200 ms, for as long as there were pages
+        let (port, ares) = fake_ares(vec!["+$OK#9a", "$S10#b4", "$S0b#e5", "$S0b#e5", "$S0b#e5", "$S0b#e5"]);
+        let mut gdb = Gdb::connect(port).unwrap();
+        let sent = Instant::now();
+        gdb.resume().unwrap();
+        assert!(sent.elapsed() < Duration::from_millis(400), "{:?}", sent.elapsed());
+        drop(gdb);
+        ares.join().unwrap();
     }
 
     #[test]

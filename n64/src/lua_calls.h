@@ -11,4 +11,14 @@ extern u32 gN64LuaBehaviors[32];
 static inline void n64_lua_behavior_hooked(u32 id) {
     if (id < 32 * 32) { gN64LuaBehaviors[id / 32] |= 1u << id % 32; } /* (a mod's own are past those) */
 }
-#define LUA_HOOKED(hook) ((gN64LuaHooked[(hook) / 32] >> ((hook) % 32)) & 1)
+/* What a mod is called in a packet: its id and the number of the game of Lua's it's of (the host's: another each time its
+ * Lua mods start again), whatever its place in gActiveMods, each console's own; and whose a key is: its place, or 0xFFFF,
+ * no mod's that's on here now. */
+u32 n64_lua_mod_key(u16 index);
+u16 n64_lua_mod_of_key(u32 key);
+void network_send_lua_sync_table_fields(void); /* what's to be sent of sync tables, sent (packet_lua_sync_table.c) */
+extern u16 gN64LuaGame;
+bool n64_lua_mods_stale(void); /* those on aren't those Lua started with: it starts again this frame */
+
+#define LUA_HOOKED(hook) (((gN64LuaHooked[(hook) / 32] >> ((hook) % 32)) & 1) && n64_lua_playing(hook))
+bool n64_lua_playing(u32 hook); /* whether mods have it called now: not in the menus, but for the network's */

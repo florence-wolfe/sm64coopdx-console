@@ -24,9 +24,14 @@
 #include "pc/lua/utils/smlua_misc_utils.h"
 #include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/mods/mods.h"
+#include "pc/network/network.h"
+#include "pc/network/network_player.h"
+#include "pc/network/packets/packet.h"
 #include "laotmod.h"
 #include "characters.h"
 #include "mods.h"
+#include "host_settings.h"
+#include "lobby.h"
 #include "lua_host.h"
 #include "lua_calls.h"
 
@@ -36,6 +41,20 @@ u32 gN64LuaHooked[(HOOK_MAX + 31) / 32];
 u32 gN64LuaBehaviors[32];
 STATIC_ASSERT(id_bhv_max_count <= 32 * 32, "a bit each in gN64LuaBehaviors");
 u32 gN64LuaLoadErrors; /* those of its mods' scripts as they loaded, for the tests */
+
+/* The title screen and file select are the console's, before a game: on PC mods are only ever in one. So what they do each
+ * frame and draw waits for it (Flood's, with the Mario head's, was 18 pages more than the 40 kept: 86 ms a frame), but what
+ * the network brings doesn't: its host's game may be under way. */
+bool n64_lua_playing(u32 hook) {
+    switch (hook) {
+        case HOOK_JOINED_GAME:
+        case HOOK_ON_PLAYER_CONNECTED:
+        case HOOK_ON_PLAYER_DISCONNECTED:
+        case HOOK_ON_PACKET_RECEIVE:
+        case HOOK_ON_PACKET_BYTESTRING_RECEIVE: return true;
+        default: return !n64_lobby_in_menus();
+    }
+}
 
 #define PAGED(type, name, ...) extern type n64##name(__VA_ARGS__) __attribute__((long_call))
 /* coopdx's `name`, when Lua's on; else `none` */
@@ -93,6 +112,49 @@ void smlua_free(void *ptr, u16 lot) {
     }
 }
 
+/* ---- what mods share: coopdx's sync tables and messages (src/pc/network/packets/packet_lua_*.c) ---- */
+
+PAGED(void, network_send_lua_sync_table_request, void);
+void network_send_lua_sync_table_request(void) {
+    if (sOn) { n64network_send_lua_sync_table_request(); }
+}
+/* Received ones, in a call of Lua's own: what one that isn't as it should be leaves on its stack goes with it, and an
+ * error in it (a nil for a key, no memory) isn't the console's end. */
+static int receive_in(lua_State *L) {
+    void (*receive)(struct Packet *) = (void (*)(struct Packet *)) lua_touserdata(L, 1);
+    struct Packet *p = lua_touserdata(L, 2);
+    lua_settop(L, 0);
+    receive(p);
+    return 0;
+}
+static void receive(void (*receiver)(struct Packet *), struct Packet *p) {
+    if (!sOn) { return; }
+    lua_pushcfunction(gLuaState, receive_in);
+    lua_pushlightuserdata(gLuaState, (void *) receiver);
+    lua_pushlightuserdata(gLuaState, p);
+    if (lua_pcall(gLuaState, 2, 0, 0) != LUA_OK) {
+        n64_lua_log("", "a packet of mods' not taken: %s", lua_tostring(gLuaState, -1));
+        lua_pop(gLuaState, 1);
+    }
+}
+PAGED(void, network_receive_lua_sync_table_request, struct Packet *p);
+void network_receive_lua_sync_table_request(struct Packet *p) { receive(n64network_receive_lua_sync_table_request, p); }
+PAGED(void, network_receive_lua_sync_table, struct Packet *p);
+void network_receive_lua_sync_table(struct Packet *p) { receive(n64network_receive_lua_sync_table, p); }
+PAGED(void, network_receive_lua_custom, struct Packet *p);
+void network_receive_lua_custom(struct Packet *p) { receive(n64network_receive_lua_custom, p); }
+PAGED(void, network_receive_lua_custom_bytestring, struct Packet *p);
+void network_receive_lua_custom_bytestring(struct Packet *p) { receive(n64network_receive_lua_custom_bytestring, p); }
+
+PAGED(void, network_send_lua_sync_table_fields, void);
+PAGED(void, network_send_lua_sync_table_again, struct Packet *p);
+void network_send_lua_sync_table_fields(void) {
+    extern u32 gN64LuaBehind; /* src/pc/network/packets/packet_lua_sync_table.c */
+    if (!sOn) { return; }
+    n64network_send_lua_sync_table_fields();
+    if (gN64LuaBehind != 0) { receive(n64network_send_lua_sync_table_again, NULL); }
+}
+
 /* A mod's flags for the save: only in its file's other copy (coopdx's backup slot), never the player's own. Flood sets
  * the caps and doors it wants before it goes to that copy, which on PC leaves them in the player's file for good. */
 void n64_lua_save_file_set_flags(u32 flags) {
@@ -114,6 +176,12 @@ static struct BuiltinMod sListed[MAX_LUA_MODS];
 static u32 sLuaModCount;
 static const struct laot_Mod *sLoaded[MAX_LUA_MODS]; /* those on when Lua started */
 static u32 sLoadedCount;
+/* The number of the game of Lua's: the host's, which goes with its mods that are on (n64/src/mods.c), one more each time
+ * they start again: its players' start again with it. What the last game's consoles still send isn't this one's (a sync
+ * table's fields are numbered from its start: one from before would keep out all those after). */
+u16 gN64LuaGame;
+static u16 sLoadedGame;
+static bool sLoadedJoined; /* and whether another console was the host */
 
 bool n64_lua_mod_add(const struct laot_Mod *mod, u32 checksum) {
     if (sLuaModCount == MAX_LUA_MODS) { return false; }
@@ -136,6 +204,21 @@ static u32 mods_on(const struct laot_Mod **mods) {
         if (n64_mod_enabled(&sListed[i])) { mods[count++] = sLuaMods[i]; }
     }
     return count;
+}
+
+static const struct BuiltinMod *listed(const struct laot_Mod *mod) {
+    u32 i = 0;
+    while (sLuaMods[i] != mod) { i++; }
+    return &sListed[i];
+}
+u32 n64_lua_mod_key(u16 index) {
+    return index < sLoadedCount ? n64_mod_id(listed(sLoaded[index])) + sLoadedGame * 0x9E3779B1u : 0;
+}
+u16 n64_lua_mod_of_key(u32 key) {
+    for (u32 i = 0; i < sLoadedCount; i++) {
+        if (n64_lua_mod_key(i) == key) { return i; }
+    }
+    return 0xFFFF;
 }
 
 PAGED(void, smlua_init, void);
@@ -179,6 +262,12 @@ void smlua_shutdown(void) {
 void smlua_init(void) {
     smlua_shutdown();
     sLoadedCount = mods_on(sLoaded);
+    sLoadedJoined = gNetworkType == NT_CLIENT;
+    if (!sLoadedJoined) {
+        gN64LuaGame++;
+        n64_host_settings_send(); /* its players', if there are */
+    }
+    sLoadedGame = gN64LuaGame;
     if (sLoadedCount == 0) { return; }
     u32 start = osGetCount(), errors = gN64LuaErrors;
     if (!n64_lua_activate(sLoaded, sLoadedCount)) {
@@ -199,6 +288,19 @@ void smlua_init(void) {
            (loaded - start) / 46875, heap, gN64LuaHeap, (osGetCount() - loaded) / 46875);
 }
 
+bool n64_lua_mods_stale(void) {
+    if (gNetworkType == NT_CLIENT) { /* the host's, as it has started them again; joining, coopdx's join starts them */
+        return gNetworkPlayerServer != NULL && (!sLoadedJoined || gN64LuaGame != sLoadedGame);
+    }
+    const struct laot_Mod *on[MAX_LUA_MODS];
+    u32 count = mods_on(on);
+    if (sLoadedJoined || count != sLoadedCount) { return true; }
+    for (u32 i = 0; i < count; i++) {
+        if (on[i] != sLoaded[i]) { return true; }
+    }
+    return false;
+}
+
 /* each frame (n64/src/mods.c), before its hooks */
 void n64_lua_mods_update(void) {
     void n64_lua_code_update(void); /* n64/src/lua_code.c */
@@ -206,9 +308,11 @@ void n64_lua_mods_update(void) {
     if (sOn && sLevel != gCurrLevelNum) { n64_lua_collect(); }
     sLevel = gCurrLevelNum;
     if (sOn) { n64_lua_code_update(); }
-    const struct laot_Mod *on[MAX_LUA_MODS];
-    u32 count = mods_on(on);
-    bool same = count == sLoadedCount;
-    for (u32 i = 0; same && i < count; i++) { same = on[i] == sLoaded[i]; }
-    if (!same) { smlua_init(); }
+    if (!n64_lua_mods_stale()) { return; }
+    smlua_init();
+    if (sLoadedJoined && sOn) { /* the host's changed them in the game: as it is for one that joins with them on */
+        network_send_lua_sync_table_request();
+        PAGED(void, smlua_call_event_hooks_HOOK_JOINED_GAME, void);
+        if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
+    }
 }

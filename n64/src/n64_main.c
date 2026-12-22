@@ -120,6 +120,9 @@ static void watchdog(void) {
 }
 
 static void fault_thread(UNUSED void *arg) {
+    /* its first use of the FPU (n64_fpu_emulate's) is an exception, as each thread's (libultra lets it have it then): now,
+     * as the others', not in a game: Ares's debugger stops for it as for nothing else but a reset, which the app took it for */
+    __asm__ volatile("mfc1 $zero, $f0");
     osSetEventMesg(OS_EVENT_CPU_BREAK, &sFaultQueue, (OSMesg) 1);
     osSetEventMesg(OS_EVENT_FAULT, &sFaultQueue, (OSMesg) 2);
     osSetTimer(&sWatchdogTimer, COUNTS_PER_SECOND, COUNTS_PER_SECOND, &sFaultQueue, (OSMesg) MESG_WATCHDOG);

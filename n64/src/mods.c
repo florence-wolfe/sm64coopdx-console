@@ -82,6 +82,10 @@ static u8 id_index(u32 id) {
     return i;
 }
 
+u32 n64_mod_id(const struct BuiltinMod *mod) {
+    return sIds[mod_index(mod)];
+}
+
 bool n64_mod_enabled(const struct BuiltinMod *mod) {
     return (gBuiltinModsEnabled >> mod_index(mod)) & 1;
 }
@@ -91,6 +95,7 @@ bool n64_mod_enabled(const struct BuiltinMod *mod) {
 void n64_mods_write_enabled(struct Packet *p) {
     u8 count = 0;
     for (u8 i = 0; i < gBuiltinModCount; i++) { count += (gBuiltinModsEnabled >> i) & 1; }
+    packet_write(p, &gN64LuaGame, sizeof(u16)); /* n64/src/lua_calls.c */
     packet_write(p, &count, sizeof(u8));
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         if ((gBuiltinModsEnabled >> i) & 1) { packet_write(p, &sIds[i], sizeof(u32)); }
@@ -100,6 +105,7 @@ void n64_mods_write_enabled(struct Packet *p) {
 /* those this console has (a guest's own others off) */
 void n64_mods_read_enabled(struct Packet *p) {
     u8 count = 0;
+    packet_read(p, &gN64LuaGame, sizeof(u16));
     packet_read(p, &count, sizeof(u8));
     gBuiltinModsEnabled = 0;
     for (u8 k = 0; k < count && k < MAX_MODS; k++) {
@@ -152,6 +158,7 @@ void n64_mods_update(void) {
     void n64_lua_mods_update(void); /* n64/src/lua_calls.c */
     n64_lua_mods_update();
     smlua_call_event_hooks(HOOK_UPDATE);
+    network_send_lua_sync_table_fields(); /* the frame's */
     if (gNetworkType != NT_CLIENT) { sSharedTaken = 0; } /* a game joined next numbers its own */
     if (gNetworkType != NT_SERVER) { return; }
     u32 connected = 0;

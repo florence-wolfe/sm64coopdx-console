@@ -84,6 +84,13 @@ void network_receive_ack(struct Packet* p) {
     // find in list and remove
     struct PacketLinkedList* node = head;
     while (node != NULL) {
+#ifdef TARGET_N64
+        // a host's to several players is one number, a node each: another's ack dropped one that was still to come
+        if (gNetworkType == NT_SERVER && p->localIndex != UNKNOWN_LOCAL_INDEX && node->p.localIndex != p->localIndex) {
+            node = node->next;
+            continue;
+        }
+#endif
         if (node->p.seqId == seqId) {
             remove_node_from_list(node);
             break;
@@ -91,6 +98,17 @@ void network_receive_ack(struct Packet* p) {
         node = node->next;
     }
 }
+
+#ifdef TARGET_N64
+// how many of the type the player hasn't said it has yet
+u32 network_reliable_waiting(u8 localIndex, enum PacketType packetType) {
+    u32 count = 0;
+    for (struct PacketLinkedList* node = head; node != NULL; node = node->next) {
+        count += node->p.localIndex == localIndex && node->p.packetType == packetType;
+    }
+    return count;
+}
+#endif
 
 void network_remember_reliable(struct Packet* p) {
     if (!p->reliable) { return; }

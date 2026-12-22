@@ -293,9 +293,30 @@ void n64_lua_fields_clear(void) {
     }
 }
 
+struct n64_LuaSyncTables gN64LuaSyncTables;
+
+/* coopdx's own Lua has run (src/pc/lua/smlua_constants_autogen.c, which makes the metatables): the functions the runtime
+ * does itself, kept from the collector */
+void n64_lua_sync_tables_start(lua_State *L) {
+    static const char *const sWhich[3][2] = { { "_SyncTable", "__index" }, { "_ReadOnlyTable", "__index" }, { "_SyncTable", "__newindex" } };
+    const void *f[3] = { NULL };
+    for (u32 i = 0; i < 3; i++) {
+        if (lua_getglobal(L, sWhich[i][0]) == LUA_TTABLE) {
+            lua_getfield(L, -1, sWhich[i][1]);
+            f[i] = gcvalue(L->top - 1);
+            luaL_ref(L, LUA_REGISTRYINDEX);
+        }
+        lua_pop(L, 1);
+    }
+    lua_pushstring(L, "_table");
+    gN64LuaSyncTables = (struct n64_LuaSyncTables) { f[0], f[1], f[2], tsvalue(L->top - 1) };
+    luaL_ref(L, LUA_REGISTRYINDEX);
+}
+
 /* Lua's started (its objects' metatable on the stack's top), or stopping (NULL); with no room, coopdx's way only */
 void n64_lua_fields_start(lua_State *L) {
     sObjects = NULL;
+    if (L == NULL) { bzero(&gN64LuaSyncTables, sizeof(gN64LuaSyncTables)); } /* (they start before this: n64_lua_prelude) */
     free(sBlock);
     sBlock = NULL;
     if (L == NULL || (sBlock = calloc(1, sizeof(struct Kept) + 15)) == NULL) { return; }
