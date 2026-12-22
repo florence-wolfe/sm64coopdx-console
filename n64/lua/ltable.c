@@ -52,7 +52,11 @@
 ** maximum number of elements in a table, 2^MAXABITS + 2^MAXHBITS, still
 ** fits comfortably in an unsigned int.)
 */
+#if defined(LUA_AOT)
+#define MAXHBITS	14	/* a node's 'next' is a short */
+#else
 #define MAXHBITS	(MAXABITS - 1)
+#endif
 
 
 #define hashpow2(t,n)		(gnode(t, lmod((n), sizenode(t))))
@@ -75,8 +79,12 @@
 #define dummynode		(&dummynode_)
 
 static const Node dummynode_ = {
+#if defined(LUA_AOT)
+  {NILCONSTANT, 0, LUA_TNIL, {NULL}}
+#else
   {NILCONSTANT},  /* value */
   {{NILCONSTANT, 0}}  /* key */
+#endif
 };
 
 
@@ -164,12 +172,14 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
     return i;  /* yes; that's the index */
   else {
     int nx;
+    TValue aux;
     Node *n = mainposition(t, key);
     for (;;) {  /* check whether 'key' is somewhere in the chain */
+      const TValue *k = nodekey(n, &aux);
       /* key may be dead already, but it is ok to use it in 'next' */
-      if (luaV_rawequalobj(gkey(n), key) ||
-            (ttisdeadkey(gkey(n)) && iscollectable(key) &&
-             deadvalue(gkey(n)) == gcvalue(key))) {
+      if (luaV_rawequalobj(k, key) ||
+            (ttisdeadkey(k) && iscollectable(key) &&
+             deadvalue(k) == gcvalue(key))) {
         i = cast_int(n - gnode(t, 0));  /* key index in hash table */
         /* hash elements are numbered after array ones */
         return (i + 1) + t->sizearray;
@@ -194,7 +204,8 @@ int luaH_next (lua_State *L, Table *t, StkId key) {
   }
   for (i -= t->sizearray; cast_int(i) < sizenode(t); i++) {  /* hash part */
     if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
-      setobj2s(L, key, gkey(gnode(t, i)));
+      TValue aux;
+      setobj2s(L, key, nodekey(gnode(t, i), &aux));
       setobj2s(L, key+1, gval(gnode(t, i)));
       return 1;
     }
@@ -289,7 +300,8 @@ static int numusehash (const Table *t, unsigned int *nums, unsigned int *pna) {
   while (i--) {
     Node *n = &t->node[i];
     if (!ttisnil(gval(n))) {
-      ause += countint(gkey(n), nums);
+      TValue aux;
+      ause += countint(nodekey(n, &aux), nums);
       totaluse++;
     }
   }
@@ -323,7 +335,7 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
     for (i = 0; i < (int)size; i++) {
       Node *n = gnode(t, i);
       gnext(n) = 0;
-      setnilvalue(wgkey(n));
+      setkeynil(n);
       setnilvalue(gval(n));
     }
     t->lsizenode = cast_byte(lsize);
@@ -376,7 +388,8 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
     if (!ttisnil(gval(old))) {
       /* doesn't need barrier/invalidate cache, as entry was
          already present in the table */
-      setobjt2t(L, luaH_set(L, t, gkey(old)), gval(old));
+      TValue aux;
+      setobjt2t(L, luaH_set(L, t, nodekey(old, &aux)), gval(old));
     }
   }
   if (oldhsize > 0)  /* not the dummy node? */
@@ -442,7 +455,7 @@ static Node *getfreepos (Table *t) {
   if (!isdummy(t)) {
     while (t->lastfree > t->node) {
       t->lastfree--;
-      if (ttisnil(gkey(t->lastfree)))
+      if (keyisnil(t->lastfree))
         return t->lastfree;
     }
   }
@@ -474,6 +487,7 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   mp = mainposition(t, key);
   if (!ttisnil(gval(mp)) || isdummy(t)) {  /* main position is taken? */
     Node *othern;
+    TValue okey;
     Node *f = getfreepos(t);  /* get a free place */
     if (f == NULL) {  /* cannot find a free place? */
       rehash(L, t, key);  /* grow table */
@@ -481,7 +495,7 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
       return luaH_set(L, t, key);  /* insert key into grown table */
     }
     lua_assert(!isdummy(t));
-    othern = mainposition(t, gkey(mp));
+    othern = mainposition(t, nodekey(mp, &okey));
     if (othern != mp) {  /* is colliding node out of its main position? */
       /* yes; move colliding node into free position */
       while (othern + gnext(othern) != mp)  /* find previous */
@@ -503,7 +517,7 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
       mp = f;
     }
   }
-  setnodekey(L, &mp->i_key, key);
+  setnodekey(L, mp, key);
   luaC_barrierback(L, t, key);
   lua_assert(ttisnil(gval(mp)));
   return gval(mp);
@@ -520,7 +534,7 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
   else {
     Node *n = hashint(t, key);
     for (;;) {  /* check whether 'key' is somewhere in the chain */
-      if (ttisinteger(gkey(n)) && ivalue(gkey(n)) == key)
+      if (keyisint(n, key))
         return gval(n);  /* that's it */
       else {
         int nx = gnext(n);
@@ -540,8 +554,7 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
   Node *n = hashstr(t, key);
   lua_assert(key->tt == LUA_TSHRSTR);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
-    const TValue *k = gkey(n);
-    if (ttisshrstring(k) && eqshrstr(tsvalue(k), key))
+    if (keyisshrstr(n, key))
       return gval(n);  /* that's it */
     else {
       int nx = gnext(n);
@@ -558,9 +571,10 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
 ** which may be in array part, nor for floats with integral values.)
 */
 static const TValue *getgeneric (Table *t, const TValue *key) {
+  TValue aux;
   Node *n = mainposition(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
-    if (luaV_rawequalobj(gkey(n), key))
+    if (luaV_rawequalobj(nodekey(n, &aux), key))
       return gval(n);  /* that's it */
     else {
       int nx = gnext(n);

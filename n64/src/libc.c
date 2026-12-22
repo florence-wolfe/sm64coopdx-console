@@ -37,7 +37,7 @@ struct FreeBlock {
 static struct FreeBlock *sFree;
 static u8 *sHeapEnd;
 u32 gHeapUsed; /* bytes in use, headers included */
-u32 gHeapPeak; /* the most there were: within a frame too, as when a level loads */
+u32 gHeapPeak; /* the most there were: within a frame too, as when a level loads; but Lua's copies of its code */
 
 static struct Block *next_block(struct Block *b) {
     u8 *next = (u8 *) b + b->size;
@@ -66,7 +66,7 @@ static void heap_init(void) {
     list_add(f);
 }
 
-static void *heap_alloc(size_t size, void *caller) {
+static void *heap_take(size_t size, void *caller) {
     OSIntMask mask = __osDisableInt();
     if (sHeapEnd == NULL) { heap_init(); }
     u32 need = ALIGN16(size) + HEADER;
@@ -77,7 +77,6 @@ static void *heap_alloc(size_t size, void *caller) {
     }
     if (f == NULL) {
         __osRestoreInt(mask);
-        printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller);
         return NULL;
     }
     list_remove(f);
@@ -95,9 +94,18 @@ static void *heap_alloc(size_t size, void *caller) {
     b->used = TRUE;
     b->caller = (u32) caller;
     gHeapUsed += b->size;
-    if (gHeapUsed > gHeapPeak) { gHeapPeak = gHeapUsed; }
+    extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c: given back when there's no room (heap_alloc) */
+    if (gHeapUsed - gN64LuaCodeHeap > gHeapPeak) { gHeapPeak = gHeapUsed - gN64LuaCodeHeap; }
     __osRestoreInt(mask);
     return (u8 *) b + HEADER;
+}
+
+static void *heap_alloc(size_t size, void *caller) {
+    int n64_lua_code_release(void); /* n64/src/lua_code.c: what it has only copies in */
+    void *p = heap_take(size, caller);
+    if (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller); }
+    if (p == NULL) { printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller); }
+    return p;
 }
 
 void *malloc(size_t size) {

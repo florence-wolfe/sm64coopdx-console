@@ -125,8 +125,8 @@ static void reallymarkobject (global_State *g, GCObject *o);
 */
 static void removeentry (Node *n) {
   lua_assert(ttisnil(gval(n)));
-  if (valiswhite(gkey(n)))
-    setdeadvalue(wgkey(n));  /* unused and unmarked key; remove it */
+  if (keyiswhite(n))
+    setkeydead(n);  /* unused and unmarked key; remove it */
 }
 
 
@@ -385,7 +385,7 @@ static void traverseweakvalue (global_State *g, Table *h) {
       removeentry(n);  /* remove it */
     else {
       lua_assert(!ttisnil(gkey(n)));
-      markvalue(g, gkey(n));  /* mark key */
+      { TValue aux; markvalue(g, nodekey(n, &aux)); }  /* mark key */
       if (!hasclears && iscleared(g, gval(n)))  /* is there a white value? */
         hasclears = 1;  /* table will have to be cleared */
     }
@@ -412,6 +412,7 @@ static int traverseephemeron (global_State *g, Table *h) {
   int hasclears = 0;  /* true if table has white keys */
   int hasww = 0;  /* true if table has entry "white-key -> white-value" */
   Node *n, *limit = gnodelast(h);
+  TValue aux;
   unsigned int i;
   /* traverse array part */
   for (i = 0; i < h->sizearray; i++) {
@@ -425,7 +426,7 @@ static int traverseephemeron (global_State *g, Table *h) {
     checkdeadkey(n);
     if (ttisnil(gval(n)))  /* entry is empty? */
       removeentry(n);  /* remove it */
-    else if (iscleared(g, gkey(n))) {  /* key is not marked (yet)? */
+    else if (iscleared(g, nodekey(n, &aux))) {  /* key is not marked (yet)? */
       hasclears = 1;  /* table must be cleared */
       if (valiswhite(gval(n)))  /* value not marked yet? */
         hasww = 1;  /* white-white entry */
@@ -457,7 +458,7 @@ static void traversestrongtable (global_State *g, Table *h) {
       removeentry(n);  /* remove it */
     else {
       lua_assert(!ttisnil(gkey(n)));
-      markvalue(g, gkey(n));  /* mark key */
+      { TValue aux; markvalue(g, nodekey(n, &aux)); }  /* mark key */
       markvalue(g, gval(n));  /* mark value */
     }
   }
@@ -656,8 +657,9 @@ static void clearkeys (global_State *g, GCObject *l, GCObject *f) {
   for (; l != f; l = gco2t(l)->gclist) {
     Table *h = gco2t(l);
     Node *n, *limit = gnodelast(h);
+    TValue aux;
     for (n = gnode(h, 0); n < limit; n++) {
-      if (!ttisnil(gval(n)) && (iscleared(g, gkey(n)))) {
+      if (!ttisnil(gval(n)) && (iscleared(g, nodekey(n, &aux)))) {
         setnilvalue(gval(n));  /* remove value ... */
       }
       if (ttisnil(gval(n)))  /* is entry empty? */

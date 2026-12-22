@@ -9,34 +9,43 @@
 
 #include <stddef.h>
 
-double laot_floor (double x);
-double laot_ceil (double x);
-double laot_fmod (double x, double y);
-double laot_frexp (double x, int *e);
-double laot_ldexp (double x, int e);
-double laot_sin (double x);
-double laot_cos (double x);
-double laot_tan (double x);
-double laot_asin (double x);
-double laot_acos (double x);
-double laot_atan2 (double y, double x);
-double laot_exp (double x);
-double laot_log (double x);
-double laot_log2 (double x);
-double laot_log10 (double x);
-double laot_pow (double x, double y);
-double laot_sinh (double x);
-double laot_cosh (double x);
-double laot_tanh (double x);
+/* (luaconf.h's, which laotlib.c doesn't have) */
+#if !defined(LUAI_COLD)
+#if defined(TARGET_N64)
+#define LUAI_COLD	__attribute__((long_call))
+#else
+#define LUAI_COLD
+#endif
+#endif
+
+LUAI_COLD double laot_floor (double x);
+LUAI_COLD double laot_ceil (double x);
+LUAI_COLD double laot_fmod (double x, double y);
+LUAI_COLD double laot_frexp (double x, int *e);
+LUAI_COLD double laot_ldexp (double x, int e);
+LUAI_COLD double laot_sin (double x);
+LUAI_COLD double laot_cos (double x);
+LUAI_COLD double laot_tan (double x);
+LUAI_COLD double laot_asin (double x);
+LUAI_COLD double laot_acos (double x);
+LUAI_COLD double laot_atan2 (double y, double x);
+LUAI_COLD double laot_exp (double x);
+LUAI_COLD double laot_log (double x);
+LUAI_COLD double laot_log2 (double x);
+LUAI_COLD double laot_log10 (double x);
+LUAI_COLD double laot_pow (double x, double y);
+LUAI_COLD double laot_sinh (double x);
+LUAI_COLD double laot_cosh (double x);
+LUAI_COLD double laot_tanh (double x);
 
 /* a decimal numeral (Lua reads hexadecimal ones itself) */
-double laot_strtod (const char *s, char **end);
+LUAI_COLD double laot_strtod (const char *s, char **end);
 
 /* one format item, with what's around it (all Lua asks: 'l_sprintf') */
-int laot_sprintf (char *s, size_t size, const char *format, ...);
+LUAI_COLD int laot_sprintf (char *s, size_t size, const char *format, ...);
 
 /* 'math.random's numbers: 31 bits */
-int laot_rand (void);
-void laot_srand (unsigned int seed);
+LUAI_COLD int laot_rand (void);
+LUAI_COLD void laot_srand (unsigned int seed);
 
 #endif

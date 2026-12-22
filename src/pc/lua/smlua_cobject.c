@@ -555,7 +555,12 @@ static int smlua__get_field(lua_State* L) {
         }
     }
 
+#ifdef TARGET_N64
+    struct LuaObjectField kept; // as it was found before, or by its name (n64/src/lua_fields.c)
+    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : smlua_get_object_field(lot, key);
+#else
     struct LuaObjectField* data = smlua_get_object_field(lot, key);
+#endif
     if (data == NULL) {
         data = smlua_get_custom_field(L, lot, 2);
     }
@@ -648,7 +653,12 @@ static int smlua__set_field(lua_State* L) {
         return 0;
     }
 
+#ifdef TARGET_N64
+    struct LuaObjectField kept; // as it was found before, or by its name (n64/src/lua_fields.c)
+    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : smlua_get_object_field(lot, key);
+#else
     struct LuaObjectField* data = smlua_get_object_field(lot, key);
+#endif
     if (data == NULL) {
         data = smlua_get_custom_field(L, lot, 2);
     }

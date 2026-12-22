@@ -19,6 +19,7 @@
 #include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
+#include "lvm.h"
 
 
 
@@ -120,12 +121,18 @@ Proto *luaF_newproto (lua_State *L) {
   f->source = NULL;
 #if defined(LUA_AOT)
   f->aot = NULL;
+  f->aotsize = 0;
+  f->aotframe = f->aotkept = 0;
+  f->aotheat = 0;
 #endif
   return f;
 }
 
 
 void luaF_freeproto (lua_State *L, Proto *f) {
+#if defined(LUA_AOT)
+  n64_lua_code_forget(f);
+#endif
   luaM_freearray(L, f->code, f->sizecode);
   luaM_freearray(L, f->p, f->sizep);
 #if !defined(LUA_AOT)  /* (its script's strings, luaV_aotload) */

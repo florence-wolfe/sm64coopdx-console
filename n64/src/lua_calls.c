@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "types.h"
 #include "macros.h"
+#include "behavior_table.h"
 #include "game/camera.h"
 #include "game/envfx_snow.h"
 #include "game/hud.h"
@@ -32,6 +33,8 @@
 struct Mods gActiveMods = { 0 };
 static bool sOn; /* Lua has its mods (or is getting them) */
 u32 gN64LuaHooked[(HOOK_MAX + 31) / 32];
+u32 gN64LuaBehaviors[32];
+STATIC_ASSERT(id_bhv_max_count <= 32 * 32, "a bit each in gN64LuaBehaviors");
 u32 gN64LuaLoadErrors; /* those of its mods' scripts as they loaded, for the tests */
 
 #define PAGED(type, name, ...) extern type n64##name(__VA_ARGS__) __attribute__((long_call))
@@ -45,10 +48,18 @@ CALL(int, smlua_call_hook, (lua_State *L, int nargs, int nresults, int errfunc, 
 CALL(bool, smlua_call_action_hook, (enum LuaActionHookType hookType, struct MarioState *m, s32 *cancel),
      (hookType, m, cancel), false)
 CALL(u32, smlua_get_action_interaction_type, (struct MarioState *m), (m), 0)
-CALL(const BehaviorScript *, smlua_override_behavior, (const BehaviorScript *behavior), (behavior), behavior)
-CALL(const BehaviorScript *, smlua_get_original_behavior_from_id, (enum BehaviorId id), (id), NULL)
-CALL(const BehaviorScript *, smlua_get_behavior_command, (const BehaviorScript *behavior), (behavior), behavior)
-CALL(const char *, smlua_get_behavior_name_from_id, (enum BehaviorId id), (id), NULL)
+
+/* These are asked of every object, each frame, and coopdx looks through all those hooked: only for one that is */
+#define CALL_HOOKED(type, name, param, arg, id, none)    \
+    extern type n64##name param __attribute__((long_call)); \
+    type name param { return sOn && hooked(id) ? n64##name(arg) : (none); }
+static inline bool hooked(u32 id) {
+    return id >= 32 * 32 || ((gN64LuaBehaviors[id / 32] >> id % 32) & 1);
+}
+CALL_HOOKED(const BehaviorScript *, smlua_override_behavior, (const BehaviorScript *behavior), behavior, get_id_from_behavior(behavior), behavior)
+CALL_HOOKED(const BehaviorScript *, smlua_get_original_behavior_from_id, (enum BehaviorId id), id, id, NULL)
+CALL_HOOKED(const BehaviorScript *, smlua_get_behavior_command, (const BehaviorScript *behavior), behavior, get_id_from_behavior(behavior), behavior)
+CALL_HOOKED(const char *, smlua_get_behavior_name_from_id, (enum BehaviorId id), id, id, NULL)
 CALL(CObject *, smlua_push_object, (lua_State *L, u16 lot, void *p, void *extraInfo), (L, lot, p, extraInfo), NULL)
 CALL(s64, smlua_get_integer_mod_variable, (u16 modIndex, const char *variable), (modIndex, variable), 0)
 CALL(s64, smlua_get_any_integer_mod_variable, (const char *variable), (variable), 0)
@@ -59,7 +70,7 @@ CALL(f32 *, smlua_get_vec3f_for_play_sound, (f32 *pos), (pos), pos)
 
 PAGED(void, smlua_call_behavior_hook, struct Object *object);
 void smlua_call_behavior_hook(struct Object *object) {
-    if (sOn) { n64smlua_call_behavior_hook(object); }
+    if (sOn && hooked(get_id_from_behavior(object->behavior))) { n64smlua_call_behavior_hook(object); }
 }
 PAGED(void, smlua_mod_error, void);
 void smlua_mod_error(void) {
@@ -188,8 +199,13 @@ void smlua_init(void) {
            (loaded - start) / 46875, heap, gN64LuaHeap, (osGetCount() - loaded) / 46875);
 }
 
-/* each frame (n64/src/mods.c) */
+/* each frame (n64/src/mods.c), before its hooks */
 void n64_lua_mods_update(void) {
+    void n64_lua_code_update(void); /* n64/src/lua_code.c */
+    static s16 sLevel; /* what the last one left, as the next has loaded: 40 ms, after its second */
+    if (sOn && sLevel != gCurrLevelNum) { n64_lua_collect(); }
+    sLevel = gCurrLevelNum;
+    if (sOn) { n64_lua_code_update(); }
     const struct laot_Mod *on[MAX_LUA_MODS];
     u32 count = mods_on(on);
     bool same = count == sLoadedCount;

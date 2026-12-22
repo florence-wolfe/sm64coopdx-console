@@ -280,6 +280,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_luarun)
+#define COURSE_FRAMES (240 + 540) /* its frames */
 #elif defined(N64_AUTOPLAY_DO_luamod)
 #define COURSE_FRAMES (240 + LUAMOD_FRAMES) /* its steps */
 #else
@@ -823,6 +825,59 @@ static void lua_steps(OSContPad *pad, u32 t) {
 }
 #endif
 
+static u32 sTestHeap; /* what a test itself has of the heap, to fill it */
+
+/* N64_AUTOPLAY_DO=luarun (one console, in BOB): the ROM's packs' first Lua mod left on, for what its frames cost (the
+ * log's `frames:` and `paging:` lines, and what Lua has made each second). Then the heap is filled until 24 KB are left or
+ * something finds no room: copies of the mod's code (n64/src/lua_code.c) are given back, the mod still running, and made
+ * again once there's room. */
+#ifdef N64_AUTOPLAY_DO_luarun
+#include "laotmod.h"
+#include "lua_host.h"
+static void luarun_steps(OSContPad *pad, u32 t) {
+    extern u32 gN64LuaMade; /* n64/src/lua_host.c */
+    static u32 sMade;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) {
+        u32 i = 0;
+        while (strcmp(gBuiltinMods[i]->name, n64_lua_mod(0)->name) != 0) { i++; }
+        gBuiltinModsEnabled |= 1u << i;
+    }
+    if (t % 60 == 10) {
+        void n64_lua_code_log(void); /* n64/src/lua_code.c */
+        n64_lua_code_log();
+        printf("lua: %u bytes of the heap, %u made a frame; the game's heap %u\n", gN64LuaHeap, (gN64LuaMade - sMade) / 60, gHeapUsed);
+        sMade = gN64LuaMade;
+    }
+    extern u8 _heapStart[], _heapEnd[];
+    extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c */
+    static u32 sCopies;
+    static void **sFill; /* each the one before */
+    if (t == 340) {
+        sCopies = gN64LuaCodeHeap;
+        for (void **p; _heapEnd - _heapStart - gHeapUsed > 0x6000 && gN64LuaCodeHeap == sCopies && (p = malloc(0x300)) != NULL; sFill = p) {
+            *p = sFill;
+            sTestHeap += 0x300 + 16;
+        }
+    }
+    if (t == 380) {
+        u32 left = _heapEnd - _heapStart - gHeapUsed;
+        check(sCopies != 0 && gN64LuaCodeHeap < sCopies && left >= 0x8000, "the heap full, copies of the mod's code given back", left);
+        while (sFill != NULL) {
+            void **p = sFill;
+            sFill = *p;
+            free(p);
+        }
+        sTestHeap = 0;
+        gHeapPeak = 0;
+    }
+    if (t == 530) {
+        check(gN64LuaCodeHeap >= sCopies && gLuaState != NULL, "made again with room, the mod on all along", gN64LuaCodeHeap);
+    }
+}
+#endif
+
 /* N64_AUTOPLAY_DO=luamod (one console, in BOB): the ROM's packs' first Lua mod (the app's convert-lua) switched on: Lua
  * starts with it, each of its scripts loaded and run once, the game going on; then off, its memory given back; and on and
  * off again, which keeps no more than the first time did. The player's own save stays as it was, in the game's memory and
@@ -914,6 +969,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
         printf("autoplay: luamod: %u errors in all\n", gN64LuaErrors);
         if (strstr(mod->name, " Test") != NULL) { check(gN64LuaErrors == 0, "its hooks ran, no errors", gN64LuaErrors); }
+        check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack, a hook that failed's either", lua_gettop(gLuaState));
     }
     if (t == LUAMOD_LOOK) {
         sOff = gHeapUsed;
@@ -937,7 +993,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
 
 /* N64_AUTOPLAY_DO=paging (one console, in BOB, its music playing): code paged in from the cartridge as it's run
  * (n64/src/paging.c, n64/src/paging_test.c): four functions, each in a page pair of its own reading a table in another,
- * through two TLB entries (four 4 KB frames), so that a call copies its pages in again into frames that had other code.
+ * into four frames of 4 KB, so that a call copies its pages in again into frames that had other code.
  * Each gives what it should (the cartridge's code, not a frame's from before), what's mapped isn't copied again, and
  * with a call a frame for 300 frames, each copying, the game and its music go on; and what a copy costs. Last, a read
  * past the code paged, which is a fault as any other (the log's FAULT, its address that read's). */
@@ -951,8 +1007,8 @@ static void paging_steps(OSContPad *pad, u32 t) {
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     if (t == 0) {
-        n64_paging_init((u32) _pagedSegmentRomStart, _pagedSegmentRomEnd - _pagedSegmentRomStart, 2);
-        printf("autoplay: paging: %u bytes at %08x of the cartridge, two TLB entries, frame %u\n",
+        n64_paging_init((u32) _pagedSegmentRomStart, _pagedSegmentRomEnd - _pagedSegmentRomStart, 4);
+        printf("autoplay: paging: %u bytes at %08x of the cartridge, four frames of 4 KB, frame %u\n",
                (u32) (_pagedSegmentRomEnd - _pagedSegmentRomStart), (u32) _pagedSegmentRomStart, gGlobalTimer);
     }
     if (t == 10) {
@@ -960,9 +1016,16 @@ static void paging_steps(OSContPad *pad, u32 t) {
         sFaults = gN64PagingFaults;
         check(got == n64_paged_test_expected(0, 7) && sFaults != 0, "paged code runs, its pages and its table's copied in",
               sFaults);
-        got = gN64PagedTest[0](8);
-        check(got == n64_paged_test_expected(0, 8) && gN64PagingFaults == sFaults, "called again, nothing copied",
-              gN64PagingFaults);
+        /* again: a page of its own may have been put out for another (any of the four frames is taken), which had one of
+         * Mario's animations; but not for long, and then nothing's copied, however often */
+        u32 calls = 0, still = 0;
+        bool right = TRUE;
+        while (still < 20 && calls < 200) {
+            sFaults = gN64PagingFaults;
+            right &= gN64PagedTest[0](++calls) == n64_paged_test_expected(0, calls);
+            still = gN64PagingFaults == sFaults ? still + 1 : 0;
+        }
+        check(right && still == 20, "called again, each right, soon nothing copied (its calls)", calls);
     }
     if (t == 20) {
         bool right = TRUE;
@@ -3156,7 +3219,7 @@ static void tour_courses(OSContPad *pad) {
     static s32 sCourse = -1;
     static u32 sWarped, sObjectsPeak, sHeapFullest, sDoneFor;
     static u32 sFrames; /* the tour's own: gGlobalTimer starts again at the Mario head (src/engine/level_script.c) */
-    if (gHeapPeak > sHeapFullest) { sHeapFullest = gHeapPeak; }
+    if ((s32) (gHeapPeak - sTestHeap) > (s32) sHeapFullest) { sHeapFullest = gHeapPeak - sTestHeap; }
     /* Back in the castle: a level's arrival is the heap's fullest, the level before's sync objects not freed
      * yet (src/pc/network/sync_object.c), and the castle is the biggest. A game needs room past the tests'. */
     if (sCoursesDone && ++sDoneFor == 150) {
@@ -3286,6 +3349,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_lua
     if (t >= 240) { lua_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_luarun
+    if (t >= 240) { luarun_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_luamod
     if (t >= 240) { luamod_steps(pad, t - 240); return; }

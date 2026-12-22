@@ -19,7 +19,8 @@
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
-#define SMALL 256   /* bytes: the biggest small block's */
+#define SMALL 1024  /* bytes: the biggest small block's: a table's 32 nodes (with 256, those that tables outgrew left the
+                       * heap 80 holes of less than 1 KB between the chunks) */
 #define CHUNK 0xFF0 /* what small blocks are taken from: 4 KB with the heap's header */
 #define CLASS(size) (((size) + 7) / 8) /* sizes by 8 bytes, a double's alignment */
 
@@ -29,6 +30,7 @@ struct Chunk { struct Chunk *next; u32 pad; };
 static struct Chunk *sChunks;
 static u8 *sRest, *sRestEnd; /* the newest chunk's, not yet taken */
 u32 gN64LuaHeap;
+u32 gN64LuaMade; /* the bytes it has ever asked for, for the tests */
 
 static void small_free(void *p, u32 class) {
     ((struct Free *) p)->next = sFree[class];
@@ -72,6 +74,7 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
     void *block = size <= SMALL ? small_alloc(CLASS(size)) : malloc(size);
     if (block == NULL) { return size <= old ? p : NULL; } /* (Lua takes a block made smaller as always done) */
     if (size > SMALL) { gN64LuaHeap += size; }
+    gN64LuaMade += size;
     if (old != 0) {
         memcpy(block, p, MIN(old, size));
         lua_alloc(NULL, p, old, 0);
@@ -108,6 +111,13 @@ static int lua_panic(lua_State *L) {
     return 0;
 }
 
+/* How its collector goes, in percents: how much there is when it starts again, of what the last time left, and how fast
+ * it is. While scripts load, soon: what they leave would take as much of the heap as they do, in chunks they share. */
+#define PAUSE_LOADING 105
+#define SPEED_LOADING 1000
+#define PAUSE 110
+#define SPEED 800
+
 lua_State *n64_lua_open(void) {
     sSaidCount = 0;
     extern u8 laot_table[]; /* n64/lua/laottable.c: where the link should have it */
@@ -122,6 +132,8 @@ lua_State *n64_lua_open(void) {
     lua_State *L = lua_newstate(lua_alloc, NULL);
     if (L == NULL) { return NULL; }
     lua_atpanic(L, lua_panic);
+    lua_gc(L, LUA_GCSETPAUSE, PAUSE_LOADING);
+    lua_gc(L, LUA_GCSETSTEPMUL, SPEED_LOADING);
     for (u32 i = 0; i < ARRAY_COUNT(sLibraries); i++) {
         luaL_requiref(L, sLibraries[i].name, sLibraries[i].func, 1);
         lua_pop(L, 1);
@@ -129,9 +141,56 @@ lua_State *n64_lua_open(void) {
     return L;
 }
 
+/* The chunks none of whose blocks is Lua's any more given back to the heap */
+static void trim(void) {
+    u32 count = 0;
+    for (struct Chunk *c = sChunks; c != NULL; c = c->next) { count++; }
+    struct Count { struct Chunk *chunk; u32 free; } *chunks = malloc(count * sizeof(*chunks));
+    if (chunks == NULL) { return; }
+    u32 n = 0;
+    for (struct Chunk *c = sChunks; c != NULL; c = c->next) { /* by their addresses */
+        u32 i = n++;
+        for (; i > 0 && chunks[i - 1].chunk > c; i--) { chunks[i] = chunks[i - 1]; }
+        chunks[i].chunk = c;
+        chunks[i].free = 0;
+    }
+#define CHUNK_OF(p) ({                                                                  \
+        u32 low = 0, high = n;                                                          \
+        while (high - low > 1) {                                                        \
+            u32 middle = (low + high) / 2;                                              \
+            if ((void *) chunks[middle].chunk <= (void *) (p)) { low = middle; } else { high = middle; } \
+        }                                                                               \
+        &chunks[low];                                                                   \
+    })
+#define EMPTY(c) ((c)->free == CHUNK - sizeof(struct Chunk))
+    for (u32 class = 1; class < ARRAY_COUNT(sFree); class++) {
+        for (struct Free *p = sFree[class]; p != NULL; p = p->next) { CHUNK_OF(p)->free += class * 8; }
+    }
+    for (u32 class = 1; class < ARRAY_COUNT(sFree); class++) {
+        for (struct Free **p = &sFree[class]; *p != NULL;) {
+            if (EMPTY(CHUNK_OF(*p))) { *p = (*p)->next; } else { p = &(*p)->next; }
+        }
+    }
+    for (struct Chunk **c = &sChunks; *c != NULL;) {
+        struct Chunk *chunk = *c;
+        if (!EMPTY(CHUNK_OF(chunk))) {
+            c = &chunk->next;
+            continue;
+        }
+        *c = chunk->next;
+        free(chunk);
+        gN64LuaHeap -= CHUNK;
+    }
+    free(chunks);
+}
+
 void n64_lua_collect(void) {
     extern lua_State *gLuaState; /* src/pc/lua/smlua.c */
-    if (gLuaState != NULL) { lua_gc(gLuaState, LUA_GCCOLLECT, 0); }
+    if (gLuaState == NULL) { return; }
+    lua_gc(gLuaState, LUA_GCSETPAUSE, PAUSE);
+    lua_gc(gLuaState, LUA_GCSETSTEPMUL, SPEED);
+    lua_gc(gLuaState, LUA_GCCOLLECT, 0);
+    trim();
 }
 
 static const struct laot_Mod *const *sActive; /* gActiveMods' mods' */
@@ -191,6 +250,8 @@ void n64_lua_prelude(lua_State *L) {
 void n64_lua_close(lua_State *L) {
     n64_lua_fields_start(NULL);
     lua_close(L);
+    void n64_lua_code_stop(void); /* n64/src/lua_code.c */
+    n64_lua_code_stop();
     while (sChunks != NULL) {
         struct Chunk *next = sChunks->next;
         free(sChunks);

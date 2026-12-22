@@ -270,8 +270,17 @@
 #endif				/* } */
 
 
+/* the console has what isn't called often (its libraries, the errors, what
+   loads a script) paged in from the cartridge, called long (n64/sm64.ld's
+   LUA_COLD) */
+#if defined(TARGET_N64)
+#define LUAI_COLD	__attribute__((long_call))
+#else
+#define LUAI_COLD
+#endif
+
 /* more often than not the libs go together with the core */
-#define LUALIB_API	LUA_API
+#define LUALIB_API	LUAI_COLD LUA_API
 #define LUAMOD_API	LUALIB_API
 
 

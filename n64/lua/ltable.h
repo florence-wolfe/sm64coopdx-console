@@ -12,6 +12,27 @@
 
 #define gnode(t,i)	(&(t)->node[i])
 #define gval(n)		(&(n)->i_val)
+#if defined(LUA_AOT)
+
+#define gnext(n)	((n)->u.next)
+
+/* a node's key, as a value in 'aux' */
+static inline const TValue *nodekey (const Node *n, TValue *aux) {
+  aux->value_ = n->u.key_val;
+  aux->tt_ = n->u.key_tt;
+  return aux;
+}
+#define keyisshrstr(n,s) \
+  ((n)->u.key_tt == ctb(LUA_TSHRSTR) && (n)->u.key_val.gc == obj2gco(s))
+#define keyisint(n,k)	((n)->u.key_tt == LUA_TNUMINT && (n)->u.key_val.i == (k))
+#define keyisnil(n)	((n)->u.key_tt == LUA_TNIL)
+#define setkeynil(n)	((n)->u.key_tt = LUA_TNIL)
+#define keyiswhite(n) \
+  (((n)->u.key_tt & BIT_ISCOLLECTABLE) && iswhite((n)->u.key_val.gc))
+#define setkeydead(n)	((n)->u.key_tt = LUA_TDEADKEY)
+
+#else
+
 #define gnext(n)	((n)->i_key.nk.next)
 
 
@@ -23,6 +44,16 @@
 ** but not to the whole (which has incompatible type)
 */
 #define wgkey(n)		(&(n)->i_key.nk)
+
+#define nodekey(n,aux)	((void)(aux), gkey(n))
+#define keyisshrstr(n,s)	(ttisshrstring(gkey(n)) && eqshrstr(tsvalue(gkey(n)), s))
+#define keyisint(n,k)	(ttisinteger(gkey(n)) && ivalue(gkey(n)) == (k))
+#define keyisnil(n)	ttisnil(gkey(n))
+#define setkeynil(n)	setnilvalue(wgkey(n))
+#define keyiswhite(n)	valiswhite(gkey(n))
+#define setkeydead(n)	setdeadvalue(wgkey(n))
+
+#endif
 
 #define invalidateTMcache(t)	((t)->flags = 0)
 

@@ -16,9 +16,12 @@ extern u32 gN64LuaHeap; /* what it has of the heap */
 struct LuaObjectField;
 void n64_lua_fields_start(lua_State *L);
 void n64_lua_field_keep(lua_State *L, u16 lot, const struct LuaObjectField *found);
+bool n64_lua_field_kept(lua_State *L, struct LuaObjectField *f);
 CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p);
 void n64_lua_object_keep(lua_State *L);
 void n64_lua_object_forget(const void *p, u16 lot);
+int n64_lua_global(lua_State *L);
+int n64_lua_global_find(lua_State *L);
 
 /* What coopdx's Lua (src/pc/lua/smlua.c) does otherwise here: a mod's script pushed (or its error), and its own Lua run */
 struct Mod;

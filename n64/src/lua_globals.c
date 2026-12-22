@@ -41,8 +41,8 @@ static const struct Record *find(const char *name) {
     return NULL;
 }
 
-/* __index(_G, key) */
-static int global(lua_State *L) {
+/* __index(_G, key), from n64_lua_global (n64/src/lua_fields.c) */
+int n64_lua_global_find(lua_State *L) {
     const struct Record *r = lua_type(L, 2) == LUA_TSTRING ? find(lua_tostring(L, 2)) : NULL;
     if (r == NULL) { return 0; }
     switch (r->kind) {
@@ -70,7 +70,7 @@ static int global(lua_State *L) {
 void n64_lua_globals(lua_State *L) {
     lua_pushglobaltable(L);
     lua_createtable(L, 0, 1);
-    lua_pushcfunction(L, global);
+    lua_pushcfunction(L, n64_lua_global);
     lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
     lua_pop(L, 1);

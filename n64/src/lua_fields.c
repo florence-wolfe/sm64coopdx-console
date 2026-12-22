@@ -30,11 +30,14 @@ struct Field {
     u16 of; /* an object's type (its lot), what the field holds or points to */
     u32 mod;
 };
-#define FIELDS 256 /* each in its place or the one beside it */
-#define OBJECTS 256
+#define FIELDS 256
+#define OBJECTS 512
+#define WAYS 4 /* the places each can be in: with one or two, some a frame uses put each other out */
+#define UNKNOWN 64
 struct Kept {
     struct Field fields[FIELDS];
     Udata *objects[OBJECTS];
+    const TString *unknown[UNKNOWN]; /* names looked for among coopdx's that aren't */
 };
 static struct Kept *sKept;
 static void *sBlock; /* (sKept in it, at a cache line's start) */
@@ -42,14 +45,20 @@ static const Table *sObjects; /* coopdx's objects' metatable: NULL while Lua's o
 
 #define OBJECT(u) ((CObject *) getudatamem(u))
 
+/* the first of a field's places */
 static struct Field *field_place(const TString *key, u32 lot) {
-    return &sKept->fields[(((u32) key >> 3) ^ ((u32) key >> 11) ^ lot * 29) % FIELDS];
+    return &sKept->fields[(((u32) key >> 3) ^ ((u32) key >> 11) ^ lot * 29) % (FIELDS / WAYS) * WAYS];
 }
-static struct Field *beside(struct Field *f) {
-    return &sKept->fields[(f - sKept->fields) ^ 1];
+static u32 object_place(const void *p, u32 lot) {
+    return (((u32) p >> 2) ^ ((u32) p >> 10) ^ lot * 29) % (OBJECTS / WAYS) * WAYS;
 }
-static Udata **object_place(const void *p, u32 lot) {
-    return &sKept->objects[(((u32) p >> 2) ^ ((u32) p >> 10) ^ lot * 29) % OBJECTS];
+/* where the object of the game's `p` is; or NULL */
+static Udata **object_find(const void *p, u32 lot) {
+    Udata **u = &sKept->objects[object_place(p, lot)];
+    for (u32 i = 0; i < WAYS; i++, u++) {
+        if (*u != NULL && OBJECT(*u)->pointer == p && OBJECT(*u)->lot == lot) { return u; }
+    }
+    return NULL;
 }
 
 /* `t`'s object and its field `key`'s, if it's one of coopdx's and it's kept; else NULL */
@@ -58,9 +67,8 @@ static inline struct Field *find(const TValue *t, const TString *key, const CObj
     if (u->metatable != sObjects) { return NULL; }
     const CObject *o = *object = OBJECT(u);
     struct Field *f = field_place(key, o->lot);
-    if (f->key != key || f->lot != o->lot) {
-        f = beside(f);
-        if (f->key != key || f->lot != o->lot) { return NULL; }
+    for (u32 i = 0; f->key != key || f->lot != o->lot; f++) {
+        if (++i == WAYS) { return NULL; }
     }
     if (o->freed || (f->mod != 0 && (gLuaActiveMod == NULL || f->mod != gLuaActiveMod->index + 1u))) { return NULL; }
     return f;
@@ -91,9 +99,9 @@ int n64_lua_field_get(const TValue *t, const TString *key, TValue *val) {
             }
             /* fall through */
         case LVT_COBJECT: {
-            Udata *u = *object_place(to, f->of);
-            if (u == NULL || OBJECT(u)->pointer != to || OBJECT(u)->lot != f->of) { return 0; }
-            setuvalue(NULL, val, u);
+            Udata **u = object_find(to, f->of);
+            if (u == NULL) { return 0; }
+            setuvalue(NULL, val, *u);
             return 1;
         }
         default: return 0;
@@ -163,36 +171,67 @@ void n64_lua_field_keep(lua_State *L, u16 lot, const struct LuaObjectField *foun
                        .immutable = found->immutable, .of = found->lot };
     if (found->count > 1 || found->valueType == LVT_FUNCTION || found->valueType == LVT_PROPERTY) { return; }
     if (found->key == NULL) { f.mod = gLuaActiveMod->index + 1; } /* (only a mod's own hasn't its name) */
-    struct Field *place = field_place(f.key, lot), *other = beside(place);
-    if (place->key == f.key && place->lot == lot) {
-        *place = f; /* (another mod's of the name) */
-    } else if (other->key == f.key && other->lot == lot) {
-        *other = f;
-    } else {
-        *other = *place;
-        *place = f;
-    }
+    struct Field *place = field_place(f.key, lot);
+    u32 at = 0; /* its own (another mod's of the name), or the last, the longest there */
+    while (at < WAYS - 1 && (place[at].key != f.key || place[at].lot != lot)) { at++; }
+    for (; at > 0; at--) { place[at] = place[at - 1]; }
+    *place = f;
+}
+
+/* From the same, before they look it up (some seven pages: the tables, their names): the field, if it's kept (what it
+ * holds isn't as plain as this file reads, or is an object that isn't kept) */
+bool n64_lua_field_kept(lua_State *L, struct LuaObjectField *f) {
+    const TValue *t = L->ci->func + 1, *key = t + 1;
+    const CObject *o;
+    if (sObjects == NULL || !ttisshrstring(key)) { return false; }
+    const struct Field *k = find(t, tsvalue(key), &o);
+    if (k == NULL) { return false; }
+    *f = (struct LuaObjectField) { .key = k->mod == 0 ? getstr(tsvalue(key)) : NULL, .valueType = k->type,
+                                   .valueOffset = k->offset, .immutable = k->immutable, .lot = k->of };
+    return true;
+}
+
+/* _G's __index: a name coopdx has in the cartridge (n64/src/lua_globals.c, paged), unless it was looked for lately and
+ * isn't one: a script can ask for the same global that's nil each frame */
+int n64_lua_global(lua_State *L) {
+    int n64_lua_global_find(lua_State *L) __attribute__((long_call));
+    const TValue *key = L->ci->func + 2;
+    if (sObjects == NULL || !ttisshrstring(key)) { return n64_lua_global_find(L); }
+    const TString **unknown = &sKept->unknown[(((u32) tsvalue(key) >> 3) ^ ((u32) tsvalue(key) >> 9)) % UNKNOWN];
+    if (*unknown == tsvalue(key)) { return 0; }
+    const TString *name = tsvalue(key);
+    int results = n64_lua_global_find(L);
+    if (results == 0) { *unknown = name; }
+    return results;
 }
 
 /* From smlua_push_object: the object of the game's `p` pushed, if it's kept; and the one on the stack's top, to keep */
 CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p) {
     if (sObjects == NULL) { return NULL; }
-    Udata *u = *object_place(p, lot);
-    if (u == NULL || OBJECT(u)->pointer != p || OBJECT(u)->lot != lot) { return NULL; }
-    setuvalue(L, L->top, u);
+    Udata **u = object_find(p, lot);
+    if (u == NULL) { return NULL; }
+    setuvalue(L, L->top, *u);
     L->top++;
-    return OBJECT(u);
+    return OBJECT(*u);
 }
 void n64_lua_object_keep(lua_State *L) {
     if (sObjects == NULL) { return; }
     Udata *u = uvalue(L->top - 1);
-    *object_place(OBJECT(u)->pointer, OBJECT(u)->lot) = u;
+    const CObject *o = OBJECT(u);
+    Udata **kept = object_find(o->pointer, o->lot);
+    if (kept != NULL) {
+        *kept = u;
+        return;
+    }
+    Udata **place = &sKept->objects[object_place(o->pointer, o->lot)];
+    for (u32 i = WAYS - 1; i > 0; i--) { place[i] = place[i - 1]; }
+    *place = u;
 }
 /* one that's freed (smlua_cobject_invalidate): a new object of the game's there has another */
 void n64_lua_object_forget(const void *p, u16 lot) {
     if (sObjects == NULL) { return; }
-    Udata **u = object_place(p, lot);
-    if (*u != NULL && OBJECT(*u)->pointer == p && OBJECT(*u)->lot == lot) { *u = NULL; }
+    Udata **u = object_find(p, lot);
+    if (u != NULL) { *u = NULL; }
 }
 
 /* A C function's arguments as coopdx's functions take them (src/pc/lua/smlua_utils.c, whose own do the rest: another
@@ -245,6 +284,9 @@ void n64_lua_fields_clear(void) {
     for (u32 i = 0; i < FIELDS; i++) {
         struct Field *f = &sKept->fields[i];
         if (f->key != NULL && iswhite(f->key)) { f->key = NULL; }
+    }
+    for (u32 i = 0; i < UNKNOWN; i++) {
+        if (sKept->unknown[i] != NULL && iswhite(sKept->unknown[i])) { sKept->unknown[i] = NULL; }
     }
     for (u32 i = 0; i < OBJECTS; i++) {
         if (sKept->objects[i] != NULL && iswhite(sKept->objects[i])) { sKept->objects[i] = NULL; }

@@ -105,6 +105,17 @@ void n64_lua_fields_clear (void);
 #define luai_objectfield(f,t,key,v)	0
 #define n64_lua_fields_clear()	((void)0)
 #endif
+/* compiled functions run often are kept in RAM (n64/src/lua_code.c), from
+   the code of 'aot': each one's first run in a frame, and one freed */
+#if defined(LUA_AOT) && defined(TARGET_N64)
+extern unsigned short gN64LuaFrame;
+void n64_lua_code_ran (Proto *p);
+void n64_lua_code_forget (Proto *p);
+#define luai_ran(p)	{ if ((p)->aotframe != gN64LuaFrame) n64_lua_code_ran(p); }
+#else
+#define n64_lua_code_forget(p)	((void)0)
+#define luai_ran(p)	((void)0)
+#endif
 #if defined(N64_PAGES)  /* n64/src/paging.c */
 void n64_pages_called (const void *function);
 #else

@@ -1,5 +1,5 @@
 /* What a mod's compiled Lua calls most of Lua's runtime (n64/lua, n64/src/lua_fields.c), side by side: n64/sm64.ld places
- * these after the game's hot functions (n64/hot_functions.ld). They're 14 KB, which the instruction cache holds whole
+ * these after the table of jumps to them (n64/lua/laottable.c). They're 14 KB, which the instruction cache holds whole
  * (16 KB, each 32 bytes of code in the one place it shares with the code 16 KB before and after): where the linker had
  * them, one replaced another in most calls. A name that isn't there places nothing. */
         *(.text.luaV_aotgetstr);

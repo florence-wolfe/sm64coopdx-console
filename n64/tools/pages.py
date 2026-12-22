@@ -19,11 +19,23 @@ at = [a for a, _ in syms]
 game_end = next(a for a, n in syms if n == "_pagedSegmentEnd")
 started = len(sys.argv) < 4
 frames = []
+first = collections.defaultdict(collections.Counter)  # what read or ran a page first in a frame
+every = sorted((int(p[0], 16) & 0xFFFFFFFF, p[2]) for p in map(str.split, open(sys.argv[1])) if len(p) == 3 and p[1] in "tTwW")
+
+
+def name(pc):
+    i = bisect.bisect_right(every, (pc, "~")) - 1
+    return every[i][1] if pc < BASE + PAGE * 0x1000 or pc >= 0x80000000 else "?"
+
+
 for line in open(sys.argv[2], errors="replace"):
     started = started or re.search(sys.argv[3], line) is not None
-    m = re.match(r"pages: \d+:((?: [0-9a-f]+)+)$", line.strip())
+    m = re.match(r"pages: \d+:((?: [0-9a-f]+/[0-9a-f]+)+)$", line.strip())
     if m and started:
-        frames.append([int(x, 16) for x in m[1].split()])
+        frames.append([int(x.split("/")[0], 16) for x in m[1].split()])
+        for x in m[1].split():
+            page, pc = (int(v, 16) for v in x.split("/"))
+            first[page][name(pc)] += 1
 print(f"{len(frames)} frames that used any")
 if not frames:
     sys.exit()
@@ -58,5 +70,5 @@ for p, n in sorted(count.items(), key=lambda x: (-x[1], x[0])):
         continue
     i = max(bisect.bisect_right(at, p * PAGE) - 1, 0)
     inside = [s for a, s in syms[i:bisect.bisect_left(at, (p + 1) * PAGE)]]
-    print(f"  {100 * n // len(frames):3}% {p:4x} {', '.join(inside)[:150]}")
+    print(f"  {100 * n // len(frames):3}% {p:4x} {', '.join(f'{f} {c}' for f, c in first[p].most_common(2))}: {', '.join(inside)[:110]}")
 print("mods' pages:", " ".join(f"{p:x}:{100 * n // len(frames)}%" for p, n in sorted(count.items()) if p > last_game))

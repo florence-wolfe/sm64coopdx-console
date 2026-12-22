@@ -33,18 +33,21 @@
 extern void smlua_new_vec3f(Vec3f src);
 extern void smlua_get_vec3f(Vec3f dest, int index);
 
-#ifdef TARGET_N64
-#define MAX_HOOKED_REFERENCES 24
-#else
 #define MAX_HOOKED_REFERENCES 64
-#endif
 
 u64* gBehaviorOffset = &gPcDebug.bhvOffset;
 
 struct LuaHookedEvent {
+#ifdef TARGET_N64
+    // as many as there are, not 55 KB for them all (smlua_hook_event, smlua_clear_hooks)
+    int* reference;
+    struct Mod** mod;
+    struct ModFile** modFile;
+#else
     int reference[MAX_HOOKED_REFERENCES];
     struct Mod* mod[MAX_HOOKED_REFERENCES];
     struct ModFile* modFile[MAX_HOOKED_REFERENCES];
+#endif
     int count;
 };
 
@@ -75,6 +78,9 @@ int smlua_call_hook(lua_State* L, int nargs, int nresults, int errfunc, struct M
     CTX_END(CTX_HOOK);
 
     lua_profiler_stop_counter(activeMod);
+
+    // the error's value: none of this function's callers takes it, and one left each frame ran past the stack's end
+    if (rc != LUA_OK) { lua_pop(L, 1); }
 
     gLuaActiveMod = prevActiveMod;
     gLuaActiveModFile = prevActiveModFile;
@@ -108,6 +114,22 @@ int smlua_hook_event(lua_State* L) {
         return 0;
     }
 
+#ifdef TARGET_N64
+    if (hook->count % 4 == 0) {
+        size_t size = (hook->count + 4) * sizeof(void*);
+        int* reference = realloc(hook->reference, size);
+        if (reference) { hook->reference = reference; }
+        struct Mod** mod = realloc(hook->mod, size);
+        if (mod) { hook->mod = mod; }
+        struct ModFile** modFile = realloc(hook->modFile, size);
+        if (modFile) { hook->modFile = modFile; }
+        if (!reference || !mod || !modFile) {
+            LOG_LUA_LINE("No room for a hook to '%s'", sLuaHookedEventTypeName[hookType]);
+            luaL_unref(L, LUA_REGISTRYINDEX, ref);
+            return 0;
+        }
+    }
+#endif
     hook->reference[hook->count] = ref;
     hook->mod[hook->count] = gLuaActiveMod;
     hook->modFile[hook->count] = gLuaActiveModFile;
@@ -809,6 +831,9 @@ int smlua_hook_custom_bhv(BehaviorScript *bhvScript, const char *bhvName) {
 
         hooked = smlua_create_hooked_behavior();
         hooked->behaviorId = isVanillaId ? id : customId;
+#ifdef TARGET_N64
+        n64_lua_behavior_hooked(hooked->behaviorId);
+#endif
         hooked->customId = customId;
         hooked->type = LUA_BEHAVIOR_TYPE_CUSTOM;
         hooked->script = bhvScript;
@@ -962,6 +987,9 @@ int smlua_hook_behavior(lua_State *L) {
 
         hooked = smlua_create_hooked_behavior();
         hooked->behaviorId = id != LUA_BEHAVIOR_NEW_ID ? id : customId;
+#ifdef TARGET_N64
+        n64_lua_behavior_hooked(hooked->behaviorId);
+#endif
         hooked->customId = customId;
         hooked->type = replaceBehavior ? LUA_BEHAVIOR_TYPE_LUA : LUA_BEHAVIOR_TYPE_CALLBACKS;
         hooked->script = calloc(4, sizeof(BehaviorScript));
@@ -1910,6 +1938,7 @@ void smlua_hook_replace_function_references(lua_State* L, int oldReference, int 
 void smlua_clear_hooks(void) {
 #ifdef TARGET_N64
     memset(gN64LuaHooked, 0, sizeof(gN64LuaHooked));
+    memset(gN64LuaBehaviors, 0, sizeof(gN64LuaBehaviors));
 #endif
     for (int i = 0; i < HOOK_MAX; i++) {
         struct LuaHookedEvent* hooked = &sHookedEvents[i];
@@ -1918,6 +1947,12 @@ void smlua_clear_hooks(void) {
             hooked->mod[j] = NULL;
         }
         hooked->count = 0;
+#ifdef TARGET_N64
+        free(hooked->reference);
+        free(hooked->mod);
+        free(hooked->modFile);
+        memset(hooked, 0, sizeof(*hooked));
+#endif
     }
 
     for (int i = 0; i < sHookedMarioActionsCount; i++) {

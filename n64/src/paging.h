@@ -6,9 +6,9 @@
 #define N64_PAGED_BASE 0x7F000000
 #define N64_PAGED_SIZE 0x01000000
 
-/* Paged from now: `size` bytes of code from `rom` (its place in the cartridge) at N64_PAGED_BASE, through `entries` TLB
- * entries (at most 32, the TLB's), each two pages' frames of 4 KB of the heap's. */
-void n64_paging_init(u32 rom, u32 size, u32 entries);
+/* Paged from now: `size` bytes of code from `rom` (its place in the cartridge) at N64_PAGED_BASE, into `frames` of 4 KB
+ * of the heap's (at most 64, the TLB's). */
+void n64_paging_init(u32 rom, u32 size, u32 frames);
 
 /* `size` bytes of a mod's code from `rom` paged too, after what is already, at a multiple of 64 KB, its address given
  * (0: no room). Linked at 0, its addresses' high halves are made right as each page is copied in: `fixes` (the heap's,

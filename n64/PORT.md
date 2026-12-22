@@ -307,28 +307,30 @@ near a player would need coopdx's network spawning, so their ids agree between c
 - **Code and data paged from the cartridge** (`n64/src/paging.c`, `n64/asm/paging.s`; as GoldenEye's were, from
   boot: Mario's animations, 569 KB, and the title screen's Mario head's code and the data it only reads, 290 KB, which
   the heap has now; and mods' compiled Lua, below): linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged`
-  segment), which the CPU's TLB maps, read-only, through 20 entries (`n64/src/n64_main.c`, 160 KB of the heap's),
-  each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run or read (a TLB
+  segment), which the CPU's TLB maps, read-only, each 4 KB page of it copied from the cartridge into one of
+  40 frames of RAM (`n64/src/n64_main.c`, 160 KB of the heap's) when it's first run or read (a TLB
   miss there, or its entry's other page not yet valid: libultra's refill vector and general one's first ours, anything
-  else its exception as before), a TLB entry (a pair of pages) taken from any, by the CPU's counter, when the page's
-  pair has none. The copy waits for the PI's DMA going on, polls its own with interrupts off, and clears the PI's
-  interrupt only if no DMA of libultra's PI manager left one first; the caches are written back and invalidated whole
-  first, as they're indexed by the address a line was read at. Paged code calls the game's long (`-mlong-calls`), and
+  else its exception as before), a frame taken from any page, by the CPU's counter, when all have one. (An entry had a
+  pair of frames of its own at first, 20 of them: what a frame uses lies on pairs with one page wanted, so a quarter of
+  them held nothing.) The copy waits for the PI's DMA going on, polls its own with interrupts off, and clears the PI's
+  interrupt only if no DMA of libultra's PI manager left one first; the caches' lines the frame's last page was read
+  through are invalidated first, as they're indexed by the address a line was read at (the caches whole at first, all
+  the game's lines with them). Paged code calls the game's long (`-mlong-calls`), and
   the game calls the head's long (`src/goddard/renderer.h`'s `long_call`s). Mario's animations have their pointers
   made by the build (`tools/mario_anims_converter.py --absolute`), not in place by `load_patchable_table`. The tour
   copies 114 pages in all, at most 5 a second (0.93 ms each); the head some 150 as it comes up (`N64_AUTOPLAY_DO=lobby`),
   then none; the test builds log them each second (`paging:`), and the tour's state sums take the paged
   segment's addresses for addresses too.
-  What the title screen's frames draw takes 15 or 16 entries. Put in the segment before the head's code, coopdx's names
-  for Lua (below) moved it by part of a page, and it took a few more than the 16 there were then, the one filled longest
-  ago always the next wanted: 840 copies a second, 37 ms of each frame. So there are 20 now, an entry is taken from any
+  What the title screen's frames draw takes some 30 frames. Put in the segment before the head's code, coopdx's names
+  for Lua (below) moved it by part of a page, and it took a few more than the 32 there were then, the one filled longest
+  ago always the next wanted: 840 copies a second, 37 ms of each frame. So there are 40 now, one is taken from any
   (half the copies, in the same place), what's new goes after the head's, and the lobby test checks that the title's
   pages stay in memory. In Ares with a debugger (the linked tests' relay, the app's link) each page's TLB miss also
   halts the console until it's told to go on (S0b, as the FPU's S08): the relay and the app do so at once
   (`relay.py`'s `HANDLED`, `gdb.rs`'s `STOPS_HANDLED`), where the relay waited 0.3 s each time and the app took it for a
   reset.
   `N64_AUTOPLAY_DO=paging` (BOB, its music playing): four functions in page pairs of their own, each reading a table
-  in another, through two entries; each right, frames that had others' code running the new, nothing copied for
+  in another, through four frames; each right, frames that had others' code running the new, nothing copied for
   what's mapped, 300 frames of calls each copying with the music on, and last a read past the code paged, the log's
   FAULT with its address (the crash screen). In Ares 0.80 ms a page (0.90 at most); on a console (SummerCart64) 0.85 ms
   (0.94; 1.51 for a pair, as it first copied), its audio never dry, late or dropped meanwhile.
@@ -365,7 +367,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   neither can change (the game's state is exact). Its maths is msun's (within an ulp of glibc's but for tan, sinh, cosh
   and tanh, 7 at most), its formatting exact (3.5 million random formats the same as glibc's), its reading of numbers
   exact to 15 digits; `math.random` starts the same on every console, as `pairs`' order is (no seed of the time's).
-  `n64/src/lua_host.c` makes its states: the heap's memory, its blocks of 256 bytes or less from 4 KB ones without the
+  `n64/src/lua_host.c` makes its states: the heap's memory, its blocks of 1 KB or less from 4 KB ones without the
   heap's 16 bytes each. Lua's calls nest on the game thread's stack, 32 KB now (8 KB before; the deepest Lua test takes
   22 KB): `luaD_call` raises "C stack overflow" with 6 KB left (`LUAI_CSTACKLOW`). The compiler's conversions between
   doubles and 64-bit integers are `n64/src/libc.c`'s, and libultra's `__moddi3` divides signed now (it was wrong for a
@@ -403,7 +405,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   against the compiler's as it's built. coopdx's way, a call for each read or write that looks the name up and finds the
   Lua object of what it gives, was 25 to 33 us; so Lua's runtime does them itself (`n64/src/lua_fields.c`): where each
   field is and its type, by the name's string and the object's type, and the Lua objects lately pushed, are kept as
-  coopdx's functions find them (5 KB of heap while Lua's on), and what isn't kept or isn't a number, a boolean or an
+  coopdx's functions find them (6 KB of heap while Lua's on), and what isn't kept or isn't a number, a boolean or an
   object goes coopdx's way. The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
   and writes, the same. An object no script has is freed (coopdx keeps each it ever gave a script).
   In Ares (`n64/tools/lua_tests/speed`): a table's field 1 us, `m.action` 3 (27 before), an object's field 3 (33),
@@ -417,19 +419,32 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
   The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48
-  scripts all load and run with no error, in 1.36 s, 568 KB of the heap once what loading left is collected (469 KB its
-  live values), some 390 KB left in BOB; off, all of it back. Nothing's sent to other consoles yet.
+  scripts all load and run with no error, in 1.6 s, 509 KB of the heap once what loading left is collected; off, all of it back. Nothing's sent to other consoles yet.
   Hooks: the game's dispatchers (`n64/tools/mod_hooks.py`'s, and those written by hand in `n64/src/mods.c`) call the
   built-in mods', then coopdx's own for Lua's, if a mod has hooked the event (`gN64LuaHooked`'s bit, all one costs
   otherwise). `n64/tools/lua_tests/hooks` has each that Flood uses but `HOOK_ON_PACKET_RECEIVE`, a behavior and an action of
   its own and a function on one of the game's: most as BOB and a warp to PSS call them, the rest called by the test, with
   what they give back. An error or warning is in the log once, not each frame (`n64/src/lua_log.h`), which took 42 KB of
   coopdx's 109 KB of bindings too.
-  Flood's hooks run each frame (its HUD's fail for want of its textures), but a frame takes 145-280 ms: some 100 pages of
-  4 KB used in each, 160 KB kept, so nearly all are copied again each frame. The functions run in one are 51 of Flood's,
-  90 KB on 53 pages, and 25 of coopdx's, 11 KB on 17 (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each
-  frame uses). The runtime and the hooks' tables take 176 KB of every
-  ROM's RAM now, to be loaded only for a Lua mod.
+  A frame with Flood on took 145-280 ms at first: some 100 pages of 4 KB used in each, 160 KB kept, so nearly all were
+  copied again each frame, 0.85 ms each (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each frame uses).
+  What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.
+  So a mod's functions that run often are copied into RAM side by side (`n64/src/lua_code.c`: blocks of 16 KB, as many as
+  the heap has room for with 32 KB left, one given back when there's less, all when something finds no room), and coopdx's
+  are together in the paged segment, with their strings (`n64/lua_paged_functions.ld`, by a profile's; the generated
+  bindings' strings aren't merged with others', `n64/Makefile`: "texture" was the end of `djui_hud_render_texture`'s name,
+  a page of its own). Lua's libraries and what loads a script and tells its errors are paged too (`n64/sm64.ld`'s
+  `LUA_COLD`), 30 KB of every ROM's RAM, with the hooks' tables, as long as what's hooked.
+  Lua's own data: a table's node is 24 bytes (32 in Lua's, its key's tag and next in what pads its value,
+  `n64/lua/lobject.h`), 57 KB of Flood's 494; its collector starts again at 110% of what was left (Lua's own 200%), and
+  each new course has it all collected and the empty 4 KB blocks given back (`n64_lua_collect`). Lua's blocks of up to 1 KB
+  are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else.
+  A hook that fails (coopdx's too: a script's error each frame) left the error on Lua's stack, until it ran past its end
+  into the heap: some 100 frames of Flood's HUD. It's popped now, on PC too.
+  With all that a frame of Flood's is 37-40 ms in BOB and 35 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
+  want of its textures; with stand-ins for them, so that it draws, 44 and 42, nothing copied in most: 37 of the CPU's, 19
+  of them the game's own, some 20 the 30 or so functions Flood has hooked, 12 of those its HUD's. (The profiler's samples in
+  Ares fall at the starts of blocks of code, so that short ones, as the table of jumps, seem more than they are.)
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until

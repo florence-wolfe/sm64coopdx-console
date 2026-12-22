@@ -32,12 +32,14 @@ djui_attempting_to_open_playerlist
 djui_chat_message_create
 djui_hud_get_color
 djui_hud_get_filter
+djui_hud_get_font
 djui_hud_get_raw_mouse_x
 djui_hud_get_raw_mouse_y
 djui_hud_get_resolution
 djui_hud_get_rotation
 djui_hud_get_screen_height
 djui_hud_get_screen_width
+djui_hud_measure_text
 djui_hud_print_text
 djui_hud_render_rect
 djui_hud_render_rect_interpolated
@@ -49,6 +51,7 @@ djui_hud_reset_color
 djui_hud_reset_scissor
 djui_hud_set_color
 djui_hud_set_filter
+djui_hud_set_font
 djui_hud_set_mouse_locked
 djui_hud_set_resolution
 djui_hud_set_rotation

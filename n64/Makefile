@@ -213,6 +213,8 @@ MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
 # refers to it (--gc-sections, below; n64/sm64.ld keeps what it places by file): coopdx's for its PC menus
 # and Lua mods, vanilla's unused ones.
 $(MAIN_O_FILES): GAME_CFLAGS += -ffunction-sections -fdata-sections
+# Lua's that aren't called often: paged (n64/sm64.ld's LUA_COLD), so what they call is long.
+$(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib lutf8lib lundump ldump ldebug): GAME_CFLAGS += -mlong-calls
 # Lua's (n64/lua): its square roots the FPU's alone, with no C library's errno for a negative one's.
 $(filter $(BUILD_DIR)/$(N64)/lua/%,$(MAIN_O_FILES)): GAME_CFLAGS += -fno-math-errno
 # What the Lua test's programs print (N64_AUTOPLAY_DO=lua); they're a pack's, put after the ROM (characters.py append).
@@ -639,6 +641,9 @@ LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA
 $(LUA_PAGED_O_FILES): GAME_CFLAGS += -mlong-calls -include $(N64)/src/lua_names.h
 $(LUA_PAGED_O_FILES): $(BUILD_DIR)/n64gen/mod_hooks.c
 $(BUILD_DIR)/n64gen/smlua_cobject_autogen.o: GAME_CFLAGS += -Isrc/pc/lua
+# These' strings (names, mostly) not merged with the others paged (n64/sm64.ld): a frame's "texture" was the end of
+# one's "djui_hud_render_texture", on a page of its own.
+$(BUILD_DIR)/n64gen/smlua_cobject_autogen.o $(patsubst %,$(BUILD_DIR)/src/pc/lua/smlua_%.o,functions_autogen hooks): GAME_CFLAGS += -fno-merge-constants
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

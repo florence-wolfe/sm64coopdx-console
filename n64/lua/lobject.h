@@ -288,7 +288,14 @@ typedef struct lua_TValue {
 #define setsvalue2n	setsvalue
 
 /* to table (define it as an expression to be used in macros) */
+#if defined(LUA_AOT)
+/* (its two fields: a node's 'next' and key are in the rest) */
+#define setobj2t(L,o1,o2) \
+	((void)L, (o1)->value_.n = (o2)->value_.n, (o1)->tt_ = (o2)->tt_, \
+	 checkliveness(L,(o1)))
+#else
 #define setobj2t(L,o1,o2)  ((void)L, *(o1)=*(o2), checkliveness(L,(o1)))
+#endif
 
 
 
@@ -442,6 +449,12 @@ typedef struct Proto {
   GCObject *gclist;
 #if defined(LUA_AOT)
   lua_AotFunction aot;  /* its compiled code */
+  unsigned int aotsize;  /* its bytes (0: not known) */
+  unsigned short aotframe;  /* the last frame it ran in, where it's kept in
+     RAM (0: it isn't), and how often it has run since it wasn't
+     (n64/src/lua_code.c) */
+  unsigned short aotkept;
+  lu_byte aotheat;
 #endif
 } Proto;
 
@@ -489,6 +502,29 @@ typedef union Closure {
 ** Tables
 */
 
+#if defined(LUA_AOT)
+
+/* a node of 24 bytes, not 32: its key's type and 'next' are where its
+   value's padding was (a value is set by its two fields: 'setobj') */
+typedef union Node {
+  struct {
+    TValuefields;  /* its value's */
+    short next;  /* for chaining (offset for next node) */
+    lu_byte key_tt;
+    Value key_val;
+  } u;
+  TValue i_val;
+} Node;
+
+
+/* copy a value into a key */
+#define setnodekey(L,n,obj) \
+	{ Node *n_=(n); const TValue *io_=(obj); \
+	  n_->u.key_val = io_->value_; n_->u.key_tt = cast_byte(io_->tt_); \
+	  (void)L; checkliveness(L,io_); }
+
+#else
+
 typedef union TKey {
   struct {
     TValuefields;
@@ -499,8 +535,8 @@ typedef union TKey {
 
 
 /* copy a value into a key without messing up field 'next' */
-#define setnodekey(L,key,obj) \
-	{ TKey *k_=(key); const TValue *io_=(obj); \
+#define setnodekey(L,n,obj) \
+	{ TKey *k_=&(n)->i_key; const TValue *io_=(obj); \
 	  k_->nk.value_ = io_->value_; k_->nk.tt_ = io_->tt_; \
 	  (void)L; checkliveness(L,io_); }
 
@@ -509,6 +545,8 @@ typedef struct Node {
   TValue i_val;
   TKey i_key;
 } Node;
+
+#endif
 
 
 typedef struct Table {

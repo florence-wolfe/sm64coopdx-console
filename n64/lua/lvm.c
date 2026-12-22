@@ -734,6 +734,7 @@ void luaV_execute (lua_State *L) {
   if (p->aot == NULL)
     luaG_runerror(L, "attempt to call a function not compiled");
   n64_pages_called(p->aot);
+  luai_ran(p);
   p->aot(L, ci);
 }
 
@@ -1033,13 +1034,20 @@ static const char *aotreader (lua_State *L, void *ud, size_t *size) {
    their code, from functions[n] on, and their script's strings (as their
    constants, which they have none of); how many there were */
 static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
-                      int n, TString **strings) {
+                      int n, TString **strings, const char *end) {
   int i;
-  if (n < count) p->aot = functions[n];
+  if (n < count) {
+    /* its code goes to the next one's, the last's to 'end', if the
+       compiler has them in their order */
+    const char *code = (const char *)functions[n];
+    const char *next = (n + 1 < count) ? (const char *)functions[n + 1] : end;
+    p->aot = functions[n];
+    p->aotsize = (next > code) ? (unsigned int)(next - code) : 0;
+  }
   p->k = (TValue *)strings;
   n++;
   for (i = 0; i < p->sizep; i++)
-    n = aotattach(p->p[i], functions, count, n, strings);
+    n = aotattach(p->p[i], functions, count, n, strings, end);
   return n;
 }
 
@@ -1094,8 +1102,8 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
   b.size = size;
   status = lua_load(L, aotreader, &b, name, "b");
   if (status == LUA_OK &&
-      aotattach(clLvalue(L->top - 1)->p, functions, count, 0, strings)
-        != count) {
+      aotattach(clLvalue(L->top - 1)->p, functions, count, 0, strings,
+                (const char *)__builtin_return_address(0)) != count) {
     lua_pop(L, 1);
     lua_pushfstring(L, "%s: its functions and their code don't match", name);
     status = LUA_ERRSYNTAX;

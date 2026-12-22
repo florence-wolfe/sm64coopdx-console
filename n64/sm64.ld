@@ -71,8 +71,11 @@ OUTPUT_ARCH (mips)
                       *libgoddard.a:dynlist_test_cube.o *libgoddard.a:dynlist_unused.o
 
 /* coopdx's Lua (src/pc/lua, but its utils), its names' table's lookup, and what it only reads (its objects' fields are
- * a table C lets it write): paged too. What it writes is the game's. */
-#define LUA_PAGED *src/pc/lua/smlua*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o
+ * a table C lets it write): paged too, with what Lua's runtime has that isn't called often (LUA_COLD: its libraries, its
+ * errors, what loads a script; called long, n64/lua/luaconf.h's LUAI_COLD). What it writes is the game's. */
+#define LUA_COLD *n64/lua/lstrlib.o *n64/lua/laotlib.o *n64/lua/lauxlib.o *n64/lua/lbaselib.o *n64/lua/ltablib.o \
+                 *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o
+#define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
@@ -96,10 +99,11 @@ SECTIONS
         /* Lua's functions for mods' compiled code (n64/lua/laottable.c), at the address packs' has (LAOT_TABLE) */
         . = LAOT_TABLE - 0x80000400;
         *(.laot_table)
+        /* and what they jump to, right after: none of it in the table's cache lines */
+#include "n64/lua_hot_functions.ld"
 #ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
 #include "n64/hot_functions.ld"
 #endif
-#include "n64/lua_hot_functions.ld"
         EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         EXCLUDE_FILE(NOT_MAIN *smlua_cobject_autogen.o) *(.data*);
@@ -162,6 +166,7 @@ SECTIONS
         *libgoddard.a:dynlists_*.o(.data* .rodata*);
         *libgoddard.a:dynlist_test_cube.o(.data* .rodata*);
         *libgoddard.a:dynlist_unused.o(.data* .rodata*);
+#include "n64/lua_paged_functions.ld"
         LUA_PAGED(.text* .rodata*);
         *smlua_cobject_autogen.o(.data*);
         *(.lua_globals);
