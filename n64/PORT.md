@@ -101,8 +101,8 @@ part of the test build's tour, with their callers and, for one function, its hot
 build has line numbers for `mips-linux-gnu-addr2line`); `PROFILE_TAG=d` counts only the game's drawing,
 `PROFILE_TAG=g` the rest of its thread (the logic). When the game stops,
 it says why on the screen as well as in the log (`n64/src/report.c`), so a photo of a freeze is enough to
-find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds: the
-RSP's and RDP's status, every thread's place and, in the log, the RDP's commands where it stopped) or a fatal error (`n64_fatal`, with the heap's map and
+find its cause: a fault (the thread, where, the address it read), a hang (no frame for 3 seconds, nor a mod's script
+loaded: the RSP's and RDP's status, every thread's place and, in the log, the RDP's commands where it stopped) or a fatal error (`n64_fatal`, with the heap's map and
 its big blocks). Each gives the return addresses found on the stack, innermost first (stale ones
 included); `mips-linux-gnu-nm -n` of the ELF names them.
 
@@ -432,7 +432,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   its id and the number of the game of Lua's it's of (`n64_lua_mod_key`), not its place in a list, each console's own; the
   host's number goes with its mods that are on (the join, `PACKET_N64_HOST_SETTINGS`), one more each time its Lua starts
   again, and its players' start again with it, then ask for the tables as one that joins does: here mods can be switched in
-  a game, and what a console still sends of the last one is no one's. (A table's fields are numbered from its start: one
+  a game, and what a console still sends of the last one is no one's. One that joins in the very frame the host's mods are
+  switched on is told the number they're about to have: told the last, it started them for the join and again for the new
+  one, Flood's 1.6 seconds twice in a frame, and the hang's screen came and went. (A table's fields are numbered from its start: one
   from before would keep out all those after.) The host's settings are numbered too: an older one sent again came last. A
   frame's fields go in one packet, not one each: a reliable packet is 1 KB of the heap for each player until it's had, and a
   player that joins gets every field. A message is 1 KB at most (3 on PC), an error past it. A packet's read in a protected
@@ -533,7 +535,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   then; `src/engine/level_script.c`), not from the heap of 1.1 MB, and its display list comes as a
   physical address, which `PHYSICAL_TO_VIRTUAL` takes back as vanilla's does (`include/macros.h`). The
   head's skin, hair and cap are the player's palette's, as coopdx has them, but a part with Mario's default
-  color keeps the head's own, vanilla's (his model's are lighter and yellower). No demo
+  color keeps the head's own, vanilla's (his model's are lighter and yellower). A console that joins a game has its own
+  palette until the host answers, as coopdx's PC clients do: a title that came up meanwhile had a black head. No demo
   on the title (it would take a room into a course); the file select's cursor starts on the file being
   played, as vanilla's (coopdx centers it).
 - **Lobby** (`n64/src/lobby.c`): a game's host uses the menus as it would alone, and its players watch.
@@ -896,7 +899,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   12 ms, of 1024 at 4.6). Flood Expanded's 11 in Ares (`N64_AUTOPLAY_LEVELS="50 ... 60"
   N64_AUTOPLAY_DO=level`, its levels in one pack, Flood's floor limits and collision fixes set as its scripts set them):
   every one loaded (7-96 ms), Mario on its floor (CTT's at y -12534) and staying, 30 fps (logic 2.4-7.3 ms, RSP and
-  RDP 4-14).
+  RDP 4-14), and whole in its pictures, counted by his red. Competition's far plane is at 37856, less than 0 in the 16 bits
+  a frustum has it in (on PC, with coopdx's "infinite" draw distance, it's not what's drawn to): the projection's
+  normalization was then the highest there is, and its far ground was drawn over Mario, with holes. It's read as more than
+  0 on the console (`geo_process_perspective`).
   A level's lists are put in order once its surfaces are all there, each one first at its list's head: one surface
   at a time, add_surface walking each list, CO's (a thousand floors in a cell) took 3.7 s, past the watchdog's 3 (the
   crash screen came and went); now 1.0. Its pools are as long as its surfaces and nodes (the row's counts), not

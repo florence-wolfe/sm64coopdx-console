@@ -96,7 +96,11 @@ bool n64_mod_enabled(const struct BuiltinMod *mod) {
 void n64_mods_write_enabled(struct Packet *p) {
     u8 count = 0;
     for (u8 i = 0; i < gBuiltinModCount; i++) { count += (gBuiltinModsEnabled >> i) & 1; }
-    packet_write(p, &gN64LuaGame, sizeof(u16)); /* n64/src/lua_calls.c */
+    /* (n64/src/lua_calls.c) with them just switched on, Lua's to start again this frame, the number it will have: told the
+     * last one's, a player that joins in that frame started it for the join and again for the new number, 3.4 seconds of
+     * Flood's in one frame, past the watchdog's 3 */
+    u16 game = gN64LuaGame + n64_lua_mods_stale();
+    packet_write(p, &game, sizeof(u16));
     packet_write(p, &count, sizeof(u8));
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         if ((gBuiltinModsEnabled >> i) & 1) { packet_write(p, &sIds[i], sizeof(u32)); }

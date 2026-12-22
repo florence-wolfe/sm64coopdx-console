@@ -58,7 +58,7 @@ start_ares() {
     local dir=$1 port=$2
     shift 2
     cp "$rom" "$out/$dir/rom.z64"
-    ARES_SETTINGS="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true --setting DebugServer/Port=$port" \
+    ARES_SETTINGS="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true --setting Hotkey/ResetSystem=;; --setting DebugServer/Port=$port" \
         ARES_WINDOW_SLOT=${#ares[@]} "$run" "$out/$dir/rom.z64" "$seconds" "$out/$dir" "$@" > /dev/null 2>&1 &
     ares+=($!)
     pids+=($!)

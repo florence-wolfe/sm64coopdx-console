@@ -22,7 +22,8 @@ port=${LINK_PORT:-9301}
 rm -rf "$out"
 # Audio/Blocking: real time, as consoles play (unthrottled, Ares runs each as fast as it can); Input/Defocus:
 # the instances in the background keep running.
-debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true"
+# Hotkey/ResetSystem: a key the user has it on, pressed in any app, restarted every console running.
+debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true --setting Hotkey/ResetSystem=;;"
 caffeinate -u -t 2
 caffeinate -d -t $((seconds + 30)) &
 pids=() ports=()

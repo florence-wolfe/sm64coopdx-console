@@ -767,10 +767,14 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
     // renderer remapping depth (gfx_pc.c's sDepthZAdd); in the RDP's depth buffer it leaves too little
     // precision for decals on walls, which flicker through them
     f32 near = get_first_person_enabled() ? 1.f : replace_value_if_not_zero(node->near, gOverrideNear);
+    // a mod's level can have it past 32767 (37856 in Flood's Competition), which is less than 0 in its 16 bits: the
+    // projection's normalization was then for the nearest of planes, and what's far was drawn anywhere. On PC it's as
+    // far as can be, whatever the level has
+    f32 far = replace_value_if_not_zero((u16) node->far, gOverrideFar);
 #else
     f32 near = get_first_person_enabled() ? 1.f : replace_value_if_not_zero(MIN(node->near, gProjectionMaxNearValue), gOverrideNear);
-#endif
     f32 far = replace_value_if_not_zero(node->far, gOverrideFar);
+#endif
 
     // "infinite" draw distance
     if (gOverrideFar == 0 && configDrawDistance == 6) { far = max(far, MAX_FAR_PLANE_DIST); }

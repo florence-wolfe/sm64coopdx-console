@@ -236,6 +236,8 @@ bool n64_lua_activate(const struct laot_Mod *const *mods, u32 count) {
 }
 
 int n64_lua_load_file(lua_State *L, struct Mod *mod, struct ModFile *file) {
+    extern u32 gN64Scripts; /* n64/src/n64_main.c's watchdog's */
+    gN64Scripts++;
     return sActive[mod->index]->scripts[file - mod->files].load(L);
 }
 

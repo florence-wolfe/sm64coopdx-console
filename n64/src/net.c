@@ -139,6 +139,8 @@ void n64_network_host(void) {
 static void join(void) {
     network_forget_all_reliable();
     network_player_shutdown(false);
+    network_player_init(); /* its own colors and character again, as coopdx's network_shutdown has them: the title's Mario
+                            * head is colored with them, and one made before the host's answer was black */
     sPeers[0] = 0; /* the host, as coopdx's socket client starts with the host's address */
     gNetworkType = NT_CLIENT;
     network_send_join_request();

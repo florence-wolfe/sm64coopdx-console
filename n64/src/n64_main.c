@@ -22,8 +22,9 @@ extern s16 gCurrSaveFileNum;
 /* A thread that handles the threads libultra stops when they fault: an FPU operation the VR4300 leaves
  * to software (n64/src/fpu.c) it does, and resumes the thread; anything else it reports (on the screen
  * and in the log, n64/src/report.c) and leaves the thread stopped. It's also a watchdog: woken every
- * second, if the game hasn't begun a frame for three, it reports where every thread is and what the RSP
- * and RDP are doing, once. */
+ * second, if the game hasn't begun a frame for three, nor one of a mod's scripts (gN64Scripts: a few big
+ * mods' take longer to load), it reports where every thread is and what the RSP and RDP are doing, once. */
+u32 gN64Scripts;
 /* libultra's list of threads: its head is a field of the list's tail (n64/lib/src/libultra_internal.h,
  * AVOID_UB), whose priority is -1. */
 extern struct { OSThread *next; OSPri priority; OSThread *queue; OSThread *tlnext; } __osThreadTail_fix;
@@ -111,8 +112,8 @@ static void report_hang(void) {
 static void watchdog(void) {
     extern u32 gN64Frame; /* n64/src/frame.c */
     static u32 sLastFrame, sStillSeconds;
-    if (gN64Frame != sLastFrame) {
-        sLastFrame = gN64Frame;
+    if (gN64Frame + gN64Scripts != sLastFrame) {
+        sLastFrame = gN64Frame + gN64Scripts;
         sStillSeconds = 0;
     } else if (++sStillSeconds == 3) {
         report_hang();

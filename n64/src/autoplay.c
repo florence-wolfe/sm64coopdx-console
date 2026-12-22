@@ -1546,8 +1546,21 @@ static void packs_steps(OSContPad *pad, u32 t) {
 /* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50 and on: a pack's levels, n64/src/levels.c): in each, the warp has taken
  * Mario to where the level puts him (its spawn object, or its MARIO_POS); he's dropped from 300 above there and lands
  * on its floor or in its water, and stays (its collision the level's); then pictures from where the camera is and
- * turned (SHOT_ON='autoplay: level: shot'), the game held 2.5 seconds each. */
+ * turned (SHOT_ON='autoplay: level: shot'), the game held 2.5 seconds each, with him whole in them. */
 #define LEVEL_FRAMES 360
+/* the red pixels in the middle of the picture shown, under the HUD: some 200 and more of Mario's cap and arms in Flood's
+ * levels, 7 and 18 where Competition's ground was drawn over him */
+static u32 level_red(void) {
+    const u16 *fb = (const u16 *) (gPhysicalFrameBuffers[(frameBufferIndex + 2) % 3] | 0xA0000000);
+    u32 red = 0;
+    for (u32 y = 40; y < 170; y++) {
+        for (u32 x = 40; x < 280; x++) {
+            u16 c = fb[y * SCREEN_WIDTH + x];
+            red += (c >> 11) >= 19 && (c >> 6 & 0x1F) <= 4 && (c >> 1 & 0x1F) <= 4;
+        }
+    }
+    return red;
+}
 static bool level_landed(const struct MarioState *m) {
     return m->floor != NULL && (m->action & ACT_FLAG_SWIMMING || (m->pos[1] == m->floorHeight && !(m->action & ACT_FLAG_AIR)));
 }
@@ -1587,6 +1600,8 @@ static void level_steps(OSContPad *pad, u32 t) {
     if (t == 100 || t == 220) {
         printf("autoplay: level: shot %d %u, frame %u\n", gCurrLevelNum, t, gGlobalTimer);
         for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 2 * 5;) {}
+        u32 red = level_red(); /* (drawn whole by now) */
+        check(red >= 100, "Mario whole in the picture", red);
     }
     if (t >= 120 && t < 200 && t % 20 < 2) { pad->button |= R_CBUTTONS; } /* the camera turned around him */
     if (t == LEVEL_FRAMES - 1) {
@@ -1642,7 +1657,14 @@ static void luasync_steps(OSContPad *pad, u32 t) {
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
     u8 mod = last_mod_named(n64_lua_mod(0)->name);
-    if (t == 240) { check(sFramesInMenus == 0, "the mod had no frames in the menus", sFramesInMenus); }
+    extern u32 gN64LuaStarts; /* n64/src/lua_calls.c */
+    static u16 sTold; /* the number a join has, sent in the frame the mod's switched on */
+    static u32 sToldAt;
+    if (sToldAt != 0 && t == sToldAt + 1) { check(sTold == gN64LuaGame, "one that joins as the mod's switched on has its game's number", sTold); }
+    if (t == 240) {
+        check(sFramesInMenus == 0, "the mod had no frames in the menus", sFramesInMenus);
+        check(gN64LuaStarts == 1, "Lua started once, joining too", gN64LuaStarts); /* (twice is 3 seconds of Flood's) */
+    }
     if (gN64LuaGame != sIn && gLuaState != NULL && smlua_get_any_integer_mod_variable("syncDone") == 1) {
         sIn = gN64LuaGame;
         sGoes++;
@@ -1658,6 +1680,16 @@ static void luasync_steps(OSContPad *pad, u32 t) {
     if (sGoes == 1 && gNetworkType == NT_SERVER && (t == sDoneAt + 90 || t == sDoneAt + 120)) {
         gBuiltinModsEnabled ^= 1u << mod;
         n64_host_settings_keep();
+        if ((gBuiltinModsEnabled >> mod) & 1) {
+            void n64_mods_write_enabled(struct Packet *p); /* n64/src/mods.c: as a join has it (packet_join.c) */
+            static struct Packet sJoin;
+            packet_init(&sJoin, PACKET_JOIN, true, PLMT_NONE);
+            u16 at = sJoin.cursor;
+            n64_mods_write_enabled(&sJoin);
+            sJoin.cursor = at;
+            packet_read(&sJoin, &sTold, sizeof(sTold));
+            sToldAt = t;
+        }
         printf("autoplay: luasync: the host's mod %s, frame %u\n", (gBuiltinModsEnabled >> mod) & 1 ? "on" : "off", gGlobalTimer);
     }
     static bool sSaid;
@@ -3821,6 +3853,10 @@ static bool lobby_phase(OSContPad *pad) {
         u8 players = network_player_connected_count(), listed;
         if (players != sPlayers) {
             printf("autoplay: lobby: %u players, frame %u\n", players, sFrames);
+            if (players == 0) { /* joining: the title's Mario head may be made now, with this player's colors, or was all black */
+                check(memcmp(&gNetworkPlayers[0].overridePalette, &configPlayerPalette, sizeof(configPlayerPalette)) == 0,
+                      "its own colors as it joins", gNetworkPlayers[0].overridePalette.parts[SKIN][0]);
+            }
             sPlayers = players;
             sLastChange = sFrames;
         }

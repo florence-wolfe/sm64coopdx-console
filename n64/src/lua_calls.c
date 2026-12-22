@@ -42,6 +42,7 @@ u32 gN64LuaHooked[(HOOK_MAX + 31) / 32];
 u32 gN64LuaBehaviors[32];
 STATIC_ASSERT(id_bhv_max_count <= 32 * 32, "a bit each in gN64LuaBehaviors");
 u32 gN64LuaLoadErrors; /* those of its mods' scripts as they loaded, for the tests */
+u32 gN64LuaStarts;     /* and how often it has started with some */
 
 /* The title screen and file select are the console's, before a game: on PC mods are only ever in one. So what they do each
  * frame and draw waits for it (Flood's, with the Mario head's, was 18 pages more than the 40 kept: 86 ms a frame), but what
@@ -288,6 +289,7 @@ void smlua_init(void) {
         printf("lua: no room for it\n");
         return;
     }
+    gN64LuaStarts++;
     u32 heap = gN64LuaHeap, loaded = osGetCount();
     gN64LuaLoadErrors = gN64LuaErrors - errors;
     n64_lua_collect(); /* what loading left */
