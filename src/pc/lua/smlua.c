@@ -452,8 +452,8 @@ void smlua_shutdown(void) {
 #ifndef TARGET_N64 // what the console hasn't yet
     smlua_text_utils_reset_all();
     smlua_audio_utils_reset_all();
-    smlua_audio_custom_deinit();
 #endif
+    smlua_audio_custom_deinit();
     smlua_clear_hooks();
     smlua_model_util_clear();
     smlua_level_util_reset();

@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 /// CharacterSounds the game plays as a random one of the next few sound ids (characters.py's VOICE_VARIANTS).
 const VARIANTS: [(&str, usize); 3] = [("YAH_WAH_HOO", 3), ("PANTING", 3), ("YAHOO_WAHA_YIPPEE", 5)];
-/// The highest rate a clip is kept at (characters.py's VOICE_RATE_MAX: a pack's clips are 16 kHz but for a few).
-const RATE_MOST: f64 = 22050.0;
+/// The highest rate a voice's clip is kept at (characters.py's VOICE_RATE_MAX: a pack's clips are 16 kHz but for a few).
+pub const RATE_MOST: f64 = 22050.0;
 /// The sound player's: 120 beats a minute, 48 ticks a beat.
 const TICKS_PER_SECOND: f64 = 96.0;
 /// A codebook's order and how many predictors it has (tabledesign -s 1).
@@ -87,8 +87,8 @@ pub fn read_aiff(bytes: &[u8]) -> Result<Clip, String> {
 }
 
 /// An Ogg Vorbis clip as the build has ffmpeg decode it (characters.py's voices): its channels mixed into one, at
-/// its rate up to RATE_MOST (resampled above it), 16-bit.
-pub fn read_ogg(bytes: &[u8]) -> Result<Clip, String> {
+/// its rate up to `most` (resampled above it), 16-bit.
+pub fn read_ogg(bytes: &[u8], most: f64) -> Result<Clip, String> {
     let mut r = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not an Ogg Vorbis clip ({e})"))?;
     let rate = f64::from(r.ident_hdr.audio_sample_rate);
     let mut mixed: Vec<f32> = vec![];
@@ -100,7 +100,7 @@ pub fn read_ogg(bytes: &[u8]) -> Result<Clip, String> {
     if let Some(end) = r.get_last_absgp() {
         mixed.truncate(usize::try_from(end).unwrap_or(usize::MAX));
     }
-    let (rate, mixed) = if rate > RATE_MOST { (RATE_MOST, resample(&mixed, rate as u64, RATE_MOST as u64)) } else { (rate, mixed) };
+    let (rate, mixed) = if rate > most { (most, resample(&mixed, rate as u64, most as u64)) } else { (rate, mixed) };
     let samples = mixed.iter().map(|x| (x * 32768.0).round_ties_even().clamp(-32768.0, 32767.0) as i16).collect();
     Ok(Clip { rate, samples })
 }
@@ -622,6 +622,27 @@ pub fn vadpcm(samples: &[i16], book: &[i32]) -> Vec<u8> {
     }
     if out.len() % 2 != 0 {
         out.push(0);
+    }
+    out
+}
+
+/// A clip as the console's microcode plays it back (n64/rsp/audio.s): 16 samples of each 9 bytes.
+#[cfg(test)]
+pub fn decode(clip: &Encoded) -> Vec<i16> {
+    let (mut out, mut last) = (vec![], [0i32; 2]);
+    for frame in clip.data.chunks_exact(9) {
+        let (scale, book) = (frame[0] >> 4, &clip.book[usize::from(frame[0] & 15) * 16..]);
+        let e: Vec<i32> = frame[1..].iter().flat_map(|b| [*b as i8 >> 4, (*b << 4) as i8 >> 4]).map(|x| i32::from(x) << scale).collect();
+        for e in e.chunks(8) {
+            let eight: Vec<i32> = (0..8)
+                .map(|i| {
+                    let before = book[i] * last[0] + book[8 + i] * last[1] + (0..i).map(|j| book[8 + i - 1 - j] * e[j]).sum::<i32>();
+                    ((before + (e[i] << 11)) >> 11).clamp(-32768, 32767)
+                })
+                .collect();
+            last = [eight[6], eight[7]];
+            out.extend(eight.iter().map(|&x| x as i16));
+        }
     }
     out
 }

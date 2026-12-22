@@ -3,6 +3,10 @@
  * what Lua calls of the game's that's otherwise for it here. */
 #pragma once
 #include "n64gen/lua_event_names.h"
+/* (GCC merges the strings of a file that has a function with this, whatever its options say: n64/Makefile's for these) */
+#include "macros.h"
+#undef OPTIMIZE_O3
+#define OPTIMIZE_O3
 #define smlua_init n64smlua_init
 #define smlua_shutdown n64smlua_shutdown
 #define smlua_call_action_hook n64smlua_call_action_hook

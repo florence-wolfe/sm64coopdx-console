@@ -835,6 +835,8 @@ static u32 sTestHeap; /* what a test itself has of the heap, to fill it */
  * something finds no room: copies of the mod's code (n64/src/lua_code.c) are given back, the mod still running, and made
  * again once there's room. */
 #ifdef N64_AUTOPLAY_DO_luarun
+#include "lprefix.h"
+#include "lstate.h"
 #include "laotmod.h"
 #include "lua_host.h"
 static void luarun_steps(OSContPad *pad, u32 t) {
@@ -864,6 +866,9 @@ static void luarun_steps(OSContPad *pad, u32 t) {
             sTestHeap += 0x300 + 16;
         }
     }
+    extern u32 gN64LuaCodeAsk;
+    if (t == 376) { gN64LuaCodeAsk = 0x6000; }
+    if (t == 378) { check(gN64LuaCodeAsk == 1, "the heap full, 24 KB at once for a script as it runs", _heapEnd - _heapStart - gHeapUsed); }
     if (t == 380) {
         u32 left = _heapEnd - _heapStart - gHeapUsed;
         check(sCopies != 0 && gN64LuaCodeHeap < sCopies && left >= 0x8000, "the heap full, copies of the mod's code given back", left);
@@ -926,6 +931,54 @@ static void hook_steps(OSContPad *pad, u32 t) {
     if (t > LUAMOD_OFF + 2 && t % 20 < 3) { pad->button = A_BUTTON; } /* its act select */
 }
 
+/* The sound test's tones (n64/tools/lua_tests/sounds), as loud as they are in the buffer the sound chip has now: each
+ * side's part of each of five frequencies, whole periods of which fill 512 samples at 32 kHz. */
+#include "audio/data.h"
+#include "mod_sounds.h"
+static const u8 sPeriods[] = { 16, 24, 32, 40, 48 }; /* 1000 Hz, 1500, 2000, 2500, 3000 */
+static void listen(u32 loud[ARRAY_COUNT(sPeriods)][2]) {
+    u32 now = (gCurrAiBufferIndex + NUMAIBUFFERS - 2) % NUMAIBUFFERS;
+    const s16 *samples = (const s16 *) ((u32) gAiBuffers[now] | 0xA0000000); /* (the RSP wrote it) */
+    for (u32 i = 0; i < ARRAY_COUNT(sPeriods); i++) {
+        f32 turn = 2.0f * coss(sPeriods[i] * 128);
+        for (u32 side = 0; side < 2; side++) {
+            f32 a = 0, b = 0;
+            for (u32 k = 0; k < 512; k++) {
+                f32 c = samples[2 * k + side] + turn * a - b;
+                b = a;
+                a = c;
+            }
+            loud[i][side] = sqrtf(a * a + b * b - turn * a * b) / 256.0f;
+        }
+    }
+}
+
+static void sound_steps(u32 t) {
+    static const struct { u8 at, tone; u16 left, right; const char *what; } sHeard[] = {
+        /* 1.0 is 32767; the fourth's .2 is .17, at half the sound chip's rate, as the RSP makes its samples twice as many */
+        { 38, 0, 16383, 16383, "a sound as loud as its file" }, { 47, 0, 0, 0, "stopped" },
+        { 58, 0, 1, 8191, "to the right, half as loud" }, { 73, 3, 6553, 6553, "a stream, once though played twice" },
+        { 82, 3, 3277, 3277, "made softer as it plays" }, { 97, 0, 0, 0, "the first of four gives way" }, { 97, 1, 6553, 6553, "the second" },
+        { 97, 2, 6553, 6553, "the third" }, { 97, 4, 5450, 5450, "the fourth" }, { 108, 0, 16383, 16383, "on as the mod's turned off" },
+        { LUAMOD_OFF + 8, 0, 0, 0, "and silent once it is" },
+    };
+    if (t == 3) { set_sequence_player_volume(SEQ_PLAYER_LEVEL, 0); } /* no music, whose notes have these too */
+    if (t == LUAMOD_OFF + 9) { set_sequence_player_volume(SEQ_PLAYER_LEVEL, 1); }
+    for (u32 i = 0; i < ARRAY_COUNT(sHeard); i++) {
+        if (t != sHeard[i].at) { continue; }
+        u32 loud[ARRAY_COUNT(sPeriods)][2];
+        listen(loud);
+        u32 left = loud[sHeard[i].tone][0], right = loud[sHeard[i].tone][1], wanted = sHeard[i].right;
+        bool as = wanted == 0 ? left < 300 && right < 300 : right > wanted * 9 / 10 && right < wanted * 11 / 10
+                  && (sHeard[i].left == 1 ? left < right * 3 / 4 : left > wanted * 9 / 10 && left < wanted * 11 / 10);
+        printf("autoplay: sounds: %s: %u left, %u right\n", sHeard[i].what, left, right);
+        check(as, sHeard[i].what, right);
+    }
+    if (t == LUAMOD_OFF + 9) { check(!gN64ModSoundsOn, "none of its sounds left", 0); }
+    extern struct SoundAllocPool gAudioInitPool;
+    if (t == 4) { check(gAudioInitPool.cur <= gAudioInitPool.start + gAudioInitPool.size, "the bank table's room", gAudioInitPool.start + gAudioInitPool.size - gAudioInitPool.cur); }
+}
+
 static void luamod_steps(OSContPad *pad, u32 t) {
     static u32 sHeap, sBefore, sOff;
     static u8 sIndex;
@@ -957,7 +1010,9 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     bool hooks = strcmp(mod->name, "Hook Test") == 0; /* (its levels' loads leave some 32 bytes more, a mod's with no hooks too) */
     if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
-    if (!hooks && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
+    bool sounds = strcmp(mod->name, "Sound Test") == 0; /* (whose tones last as many frames as they do only if none is long) */
+    if (sounds) { sound_steps(t % LUAMOD_AGAIN); }
+    if (!hooks && !sounds && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
         bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
         static u32 sWrong, sDirect;
         static bool sDone;
@@ -3404,6 +3459,8 @@ static void tour_courses(OSContPad *pad) {
     if (t >= 240) { lua_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_luarun
+#include "lprefix.h"
+#include "lstate.h"
     if (t >= 240) { luarun_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_luamod

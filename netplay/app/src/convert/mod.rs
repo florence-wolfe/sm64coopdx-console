@@ -13,6 +13,7 @@ mod lua_c;
 mod model;
 mod models;
 mod pack;
+mod sounds;
 mod source;
 mod textures;
 mod voice;
@@ -82,15 +83,15 @@ fn clip_name(file: &str) -> &str {
     file.rsplit_once('.').map_or(file, |(name, _)| name)
 }
 
-/// A voice clip (its mod's sound/FILE), decoded; None if there's none.
-fn clip(source: &Source, file: &str) -> Option<Result<voice::Clip, String>> {
+/// A clip (its mod's sound/FILE), decoded, at a rate up to `most`; None if there's none.
+fn clip(source: &Source, file: &str, most: f64) -> Option<Result<voice::Clip, String>> {
     let data = match source.read(&format!("sound/{file}"))? {
         Ok(data) => data,
         Err(e) => return Some(Err(e)),
     };
     let lower = file.to_lowercase();
     let clip = if lower.ends_with(".ogg") {
-        voice::read_ogg(&data)
+        voice::read_ogg(&data, most)
     } else if lower.ends_with(".aiff") || lower.ends_with(".aif") {
         voice::read_aiff(&data)
     } else {
@@ -141,7 +142,7 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
     let mut issues = vec![];
     let mut clips = BTreeMap::new();
     for file in c.voices.iter().flat_map(|(_, files)| files) {
-        let made = cache.0.entry(file.clone()).or_insert_with(|| clip(source, file).map(|clip| clip.map(|clip| voice::encode(&clip))));
+        let made = cache.0.entry(file.clone()).or_insert_with(|| clip(source, file, voice::RATE_MOST).map(|clip| clip.map(|clip| voice::encode(&clip))));
         match made {
             Some(Ok(encoded)) => {
                 clips.entry(clip_name(file).to_string()).or_insert_with(|| encoded.clone());
@@ -623,7 +624,7 @@ mod tests {
         let mut wrong = vec![];
         for name in &names {
             let name = name.strip_suffix(".aiff").unwrap();
-            let mine = voice::read_ogg(&std::fs::read(pack.join("sound").join(format!("{name}.ogg"))).unwrap()).unwrap();
+            let mine = voice::read_ogg(&std::fs::read(pack.join("sound").join(format!("{name}.ogg"))).unwrap(), voice::RATE_MOST).unwrap();
             let theirs = voice::read_aiff(&std::fs::read(pack.join("voices").join(format!("{name}.aiff"))).unwrap()).unwrap();
             let k = mine.samples.len().min(theirs.samples.len());
             let signal: f64 = theirs.samples[..k].iter().map(|&s| f64::from(s).powi(2)).sum();

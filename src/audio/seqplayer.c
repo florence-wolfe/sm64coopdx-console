@@ -1600,7 +1600,9 @@ u8 get_instrument(struct SequenceChannel *seqChannel, u8 instId, struct Instrume
 
 #ifdef TARGET_N64
     // or in the character pool: a pack character's voices (n64/src/characters.c, src/audio/external.c)
+    // or a Lua mod's sound (n64/src/mod_sounds.c)
     bool n64_character_memory(const void *p);
+    bool n64_mod_sound_memory(const void *p);
 #endif
     if (((uintptr_t) gBankLoadedPool.persistent.pool.start <= (uintptr_t) inst
          && (uintptr_t) inst <= (uintptr_t)(gBankLoadedPool.persistent.pool.start
@@ -1609,7 +1611,7 @@ u8 get_instrument(struct SequenceChannel *seqChannel, u8 instId, struct Instrume
             && (uintptr_t) inst <= (uintptr_t)(gBankLoadedPool.temporary.pool.start
                                    + gBankLoadedPool.temporary.pool.size))
 #ifdef TARGET_N64
-        || n64_character_memory(inst)
+        || n64_character_memory(inst) || n64_mod_sound_memory(inst)
 #endif
         ) {
         if (inst != NULL) {

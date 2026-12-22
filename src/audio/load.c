@@ -13,6 +13,9 @@
 #include "pc/fs/fs.h"
 #include "pc/lua/utils/smlua_audio_utils.h"
 #include "pc/lua/smlua_hooks.h"
+#ifdef TARGET_N64
+#include "n64/src/mod_sounds.h"
+#endif
 
 #define ALIGN16(val) (((val) + 0xF) & ~0xF)
 
@@ -1949,13 +1952,7 @@ void audio_init() {
     patch_seq_file(gAlCtlHeader, gSoundDataADSR, D_SH_80315EF8);
     patch_seq_file(gAlTbl, gSoundDataRaw, D_SH_80315EFC);
     seqCount = gAlCtlHeader->seqCount;
-#ifdef TARGET_N64
-    // and one past them: the bank of the pack character whose voice the voices' channel plays (src/audio/external.c)
-    gCtlEntries = sound_alloc_uninitialized(&gAudioInitPool, (seqCount + 1) * sizeof(struct CtlEntry));
-    gCtlEntries[seqCount].numInstruments = gCtlEntries[seqCount].numDrums = 0;
-#else
     gCtlEntries = sound_alloc_uninitialized(&gAudioInitPool, seqCount * sizeof(struct CtlEntry));
-#endif
     for (i = 0; i < seqCount; i++) {
         gCtlEntries[i].bankId1 = (u8) ((gAlCtlHeader->seqArray[i].ctl.as_s16.bankAndFf >> 8) & 0xff);
         gCtlEntries[i].bankId2 = (u8) (gAlCtlHeader->seqArray[i].ctl.as_s16.bankAndFf & 0xff);
@@ -1989,7 +1986,13 @@ void audio_init() {
     audio_dma_copy_immediate((uintptr_t) data, gAlCtlHeader, 0x10);
     size = gAlCtlHeader->seqCount * sizeof(ALSeqData) + 4;
     size = ALIGN16(size);
+#ifdef TARGET_N64
+    // and past them: the bank of the pack character whose voice the voices' channel plays (src/audio/external.c), and
+    // one for each channel of a Lua mod's sounds (n64/src/mod_sounds.c)
+    gCtlEntries = soundAlloc(&gAudioInitPool, (gAlCtlHeader->seqCount + 1 + MOD_SOUND_CHANNELS) * sizeof(struct CtlEntry));
+#else
     gCtlEntries = soundAlloc(&gAudioInitPool, gAlCtlHeader->seqCount * sizeof(struct CtlEntry));
+#endif
     gAlCtlHeader = soundAlloc(&gAudioInitPool, size);
     audio_dma_copy_immediate((uintptr_t) data, gAlCtlHeader, size);
     alSeqFileNew(gAlCtlHeader, data);

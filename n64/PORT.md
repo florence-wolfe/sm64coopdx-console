@@ -390,7 +390,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (181: what Flood uses but for sound files,
+  (191: what Flood uses but for its music,
   lighting and shaders, and a mod's files), each coopdx's own by its generated binding, paged, so they take
   9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
   once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
@@ -453,11 +453,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   copied again each frame, 0.85 ms each (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each frame uses).
   What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.
   So a mod's functions that run often are copied into RAM side by side (`n64/src/lua_code.c`: blocks of 16 KB, as many as
-  the heap has room for with 32 KB left, one given back when there's less, all when something finds no room), and coopdx's
-  are together in the paged segment, with their strings (`n64/lua_paged_functions.ld`, by a profile's; coopdx's Lua's
-  strings and its libraries' aren't merged with others', `n64/Makefile`, which doesn't make a file again as that option
-  changes: "texture" was the end of `djui_hud_render_texture`'s name,
-  a page of its own). Lua's libraries and what loads a script and tells its errors are paged too (`n64/sm64.ld`'s
+  the heap has room for with 32 KB left, one given back when there's less, and one after another when something finds no
+  room, a script too as it runs: but those that its own functions are in), and coopdx's are together in the paged
+  segment, with their strings (`n64/lua_paged_functions.ld`, by a profile's; coopdx's Lua's strings and its libraries'
+  aren't merged with others', `n64/Makefile`, which doesn't make a file again as that option changes: "texture" was the
+  end of `djui_hud_render_texture`'s name, a page of its own; nor may such a file have a function with an `optimize`
+  attribute, with which GCC merges them all the same: `n64/src/lua_names.h`). Lua's libraries and what loads a script and tells its errors are paged too (`n64/sm64.ld`'s
   `LUA_COLD`), 30 KB of every ROM's RAM, with the hooks' tables, as long as what's hooked.
   Lua's own data: a table's node is 24 bytes (32 in Lua's, its key's tag and next in what pads its value,
   `n64/lua/lobject.h`), 57 KB of Flood's 494; its collector starts again at 110% of what was left (Lua's own 200%), and
@@ -497,6 +498,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   coopdx's (`src/pc/lua/utils/smlua_anim_utils.c`, paged). As a mod can be turned off in a level here, what has one of its
   animations then has none, and Mario his own again before he's next drawn. A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
+  A mod's own sounds (its `sound/` files, Ogg Vorbis and AIFF; an MP3 or one of more than 20 seconds is silent, and the
+  app says so): the app makes each ADPCM as a character's voices are, at up to 32 kHz, one channel
+  (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. They play as the voices do, by the same script, on
+  three of the sound player's channels that vanilla's leaves unused (`n64/src/mod_sounds.c`): three at once, another
+  taking the channel of the one started first, each with a bank of its one instrument. They're as loud as on PC, where a
+  sound's samples play as they are and the game's own sounds at .7 of theirs at most. A stream (Flood's menus' sounds)
+  plays as a sample, but once at a time and in no place; it doesn't loop (`n64/src/mod_audio.c`, paged: coopdx's functions).
+  Flood's 20 are 518 KB, and with them loaded 13 KB more of the heap are taken; its frames are as long as before them, and
+  51-55 ms on the host of three linked consoles. `n64/tools/lua_tests/sounds` plays tones,
+  and the console's side of the test measures each in the buffers that the sound chip is sent.
   Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
   want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
   of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the

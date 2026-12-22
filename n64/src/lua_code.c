@@ -37,8 +37,19 @@ static u32 sRanCount;
 static bool sTaking; /* a block's being asked for: none is given back for it */
 static u16 sTryAgain; /* frames until one is again, the heap having had the bytes but not side by side */
 
+#ifdef N64_AUTOPLAY
+u32 gN64LuaCodeAsk; /* a test's (n64/src/autoplay.c): the bytes the next one kept here asks the heap for, as it runs; 1: it had */
+#endif
+
 /* From luaV_execute, a function's first run in a frame */
 void n64_lua_code_ran(Proto *p) {
+#ifdef N64_AUTOPLAY
+    if (gN64LuaCodeAsk > 1 && p->aotkept != 0) {
+        void *asked = malloc(gN64LuaCodeAsk);
+        gN64LuaCodeAsk = asked != NULL && p->aotkept != 0;
+        free(asked);
+    }
+#endif
     p->aotframe = gN64LuaFrame;
     if (p->aotkept == 0 && p->aotsize != 0 && p->aotsize <= MOST && sRanCount < ARRAY_COUNT(sRan)) { sRan[sRanCount++] = p; }
 }
@@ -176,17 +187,29 @@ void n64_lua_code_update(void) {
     if (++gN64LuaFrame == 0) { gN64LuaFrame = 1; }
 }
 
-/* The game has no room for something (n64/src/libc.c's malloc): these are only copies. FALSE: none, or one may be
- * running (or it's another thread's asking). They're made again as they run, once there's room */
-int n64_lua_code_release(void) {
-    u32 blocks = 0;
-    for (u32 b = 0; b < BLOCKS; b++) { blocks += sBlocks[b] != NULL; }
-    if (sTaking || blocks == 0 || gLuaState == NULL || gLuaState->nCcalls != 0 || osGetThreadPri(NULL) != osGetThreadPri(&gGameLoopThread)) { return false; }
-    for (u32 b = 0; b < BLOCKS; b++) {
-        if (sBlocks[b] != NULL) { give_back(b); }
+/* Whether one of block `b`'s functions is running: each that is has its call in Lua's list of them (one that calls
+ * another last too: n64/lua/lvm.c's luaV_execute) */
+static bool running(u32 b) {
+    for (CallInfo *ci = gLuaState->ci; ci != NULL; ci = ci->previous) {
+        if (!isLua(ci)) { continue; }
+        u16 kept = clLvalue(ci->func)->p->aotkept;
+        if (kept != 0 && sKept[kept - 1].block == b) { return true; }
     }
-    printf("lua: its functions' copies given up, %u blocks\n", blocks);
-    return true;
+    return false;
+}
+
+/* The game or Lua has no room for something (n64/src/libc.c's malloc, which asks until there is or this has none): these
+ * are only copies, a block given back at a time. FALSE: none but those that are running (or it's another thread's
+ * asking). They're made again as they run, once there's room */
+int n64_lua_code_release(void) {
+    if (sTaking || gLuaState == NULL || osGetThreadPri(NULL) != osGetThreadPri(&gGameLoopThread)) { return false; }
+    for (u32 b = 0; b < BLOCKS; b++) {
+        if (sBlocks[b] == NULL || running(b)) { continue; }
+        give_back(b);
+        printf("lua: a block of its functions' copies given up\n");
+        return true;
+    }
+    return false;
 }
 
 /* Lua's closed, and its prototypes with it */

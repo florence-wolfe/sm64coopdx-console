@@ -284,6 +284,19 @@ Collision *dynos_collision_get(const char *name) {
     return NULL;
 }
 
+const struct laot_Sound *n64_mod_sound(const char *name, u32 *rom) {
+    for (u32 i = 0; i < sCount; i++) {
+        for (u32 k = 0; k < sMods[i].mod->sound_count; k++) {
+            const struct laot_Sound *s = &sMods[i].mod->sounds[k];
+            u32 path = strlen(s->name), end = strlen(name);
+            if (end > path || strcmp(s->name + path - end, name) != 0) { continue; }
+            *rom = sMods[i].rom + s->at;
+            return s;
+        }
+    }
+    return NULL;
+}
+
 static void info_of(const struct laot_Texture *t, struct TextureInfo *info) {
     *info = (struct TextureInfo) { .texture = (const Texture *) t, .name = t->name, .width = t->width, .height = t->height,
                                    .format = G_IM_FMT_RGBA, .size = G_IM_SIZ_32b };

@@ -103,7 +103,7 @@ static void *heap_take(size_t size, void *caller) {
 static void *heap_alloc(size_t size, void *caller) {
     int n64_lua_code_release(void); /* n64/src/lua_code.c: what it has only copies in */
     void *p = heap_take(size, caller);
-    if (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller); }
+    while (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller); }
     if (p == NULL) { printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller); }
     return p;
 }

@@ -22,6 +22,7 @@
 #include "dialog_ids.h"
 #ifdef TARGET_N64
 #include "n64/src/characters.h"
+#include "n64/src/mod_sounds.h"
 #endif
 
 #if defined(VERSION_EU) || defined(VERSION_SH)
@@ -1529,6 +1530,7 @@ static void update_game_sound(void) {
         sequence_player_init_channels(sfx, 1 << SOUND_BANK_LUIGI_VOICE);
         sequence_channel_enable(sfx, SOUND_BANK_LUIGI_VOICE, sfx->seqData + gN64VoiceScript);
     }
+    if (gN64ModSoundsOn) { n64_mod_sounds_update(); }
 #endif
 
     for (bank = 0; bank < SOUND_BANK_COUNT; bank++) {

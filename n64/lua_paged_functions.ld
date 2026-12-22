@@ -218,6 +218,10 @@
         *(.text.n64network_send_lua_sync_table_fields);
         *(.text.smlua_set_sync_table_field_from_network);
         *(.text.packet_read_lnt);
+        *(.text.packet_write_lnt);
+        *(.text.behind);
+        *(.text.n64smlua_cobject_invalidate);
+        *(.text.n64smlua_call_event_hooks_HOOK_ON_INTERACT);
         /* and with its flag in the course, and as one watches */
         *(.text.smlua_func_bhv_pole_base_loop);
         *(.text.smlua_func_mario_drop_held_object);
@@ -229,10 +233,15 @@
         *(.text.smlua_func_camera_freeze);
         *(.text.smlua_func_camera_config_is_free_cam_enabled);
         *(.text.smlua_func_set_override_near);
+        /* and the sounds it stops each frame that they aren't to play in */
+        *(.text.smlua_func_audio_stream_stop);
+        *(.text.audio_stream_stop);
+        *(.text.audio_sanity_check);
+        *(.text.mod_sound_stop);
         /* and the strings and tables of theirs (those of coopdx's generated bindings are their errors') */
         *src/pc/lua/smlua_cobject.o(.rodata*);
         *src/pc/lua/smlua_utils.o(.rodata*);
-        *src/pc/lua/smlua_functions.o(.rodata.smlua_func_get_texture_info*);
+        *src/pc/lua/smlua_functions.o(.rodata);
         *n64/lua/laotlib.o(.rodata*);
         *n64/lua/lauxlib.o(.rodata*);
         *n64/lua/ltablib.o(.rodata*);

@@ -6,6 +6,16 @@ approach_f32_asymptotic
 approach_f32_symmetric
 approach_s16_asymptotic
 atan2s
+audio_sample_load
+audio_sample_play
+audio_sample_stop
+audio_stream_load
+audio_stream_play
+audio_stream_set_loop_points
+audio_stream_set_looping
+audio_stream_set_volume
+audio_stream_set_volume_channel
+audio_stream_stop
 bhv_pole_base_loop
 calculate_pitch
 calculate_yaw

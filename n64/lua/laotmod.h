@@ -6,7 +6,8 @@
 ** each script's file, in the order coopdx loads them, and the function
 ** that loads it, as lua_load does. And its textures (the app's
 ** convert/textures.rs), by their names in strcmp's order; their texels
-** are in the cartridge among the mod's assets (n64/src/mod_assets.c).
+** are in the cartridge among the mod's assets (n64/src/mod_assets.c), as
+** its models and its sounds' samples are.
 */
 #ifndef laotmod_h
 #define laotmod_h
@@ -51,6 +52,14 @@ struct laot_Collision {
   const short *words;
 };
 
+/* a sound file, ADPCM: its bytes (none: it's silent here), its samples and rate, and its
+** codebook (two predictors of order 2) */
+struct laot_Sound {
+  const char *name;
+  unsigned int at, size, samples, rate;
+  short book[32];
+};
+
 struct laot_Mod {
   const char *name;
   const char *description;
@@ -68,6 +77,8 @@ struct laot_Mod {
   unsigned int list_count;
   const struct laot_Collision *collisions;
   unsigned int collision_count;
+  const struct laot_Sound *sounds;
+  unsigned int sound_count;
   unsigned int count;
   struct laot_Script scripts[];
 };

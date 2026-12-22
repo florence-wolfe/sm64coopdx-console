@@ -6,6 +6,7 @@
 
 struct laot_Mod;
 struct laot_Texture;
+struct laot_Sound;
 
 /* A mod, where its assets are in the ROM, and its pack's first name of the game's (n64/src/characters.c's sImports) */
 struct N64ModAssets {
@@ -37,6 +38,8 @@ void n64_mod_models_free(void);
 Gfx *n64_mod_list(const char *name, u32 *length);
 u32 n64_mod_list_rest(const Gfx *gfx);
 u32 n64_mod_model_rest(const void *p);
+/* a sound of a mod's, its file's name ending as `name` does, and its samples' place in the ROM; NULL: none */
+const struct laot_Sound *n64_mod_sound(const char *name, u32 *rom);
 /* a texture's texel, RGBA16; less than 0: no room to read it */
 s32 n64_mod_texel(const struct laot_Texture *t, u32 x, u32 y);
 
