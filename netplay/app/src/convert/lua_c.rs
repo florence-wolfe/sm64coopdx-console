@@ -147,13 +147,14 @@ fn strings(f: &luac::Function, names: &mut HashSet<String>) {
 }
 
 /// What a mod has besides its scripts, as its list says it: its textures, its models (each with its block's place) and
-/// its collisions, and its sounds.
+/// its collisions, its sounds and its music.
 #[derive(Default)]
 struct Assets {
     textures: Vec<super::textures::Texture>,
     models: Vec<(super::models::Model, usize)>,
     collisions: Vec<super::models::Collision>,
     sounds: Vec<super::sounds::Sound>,
+    music: Vec<super::sounds::Music>,
 }
 
 fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], assets: &Assets) -> String {
@@ -200,9 +201,14 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         writeln!(out, "  {{ {}, {}, {size}, {}, {rate}, {{ {book} }} }},", string(&s.path), s.at, s.samples).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    writeln!(out, "\nstatic const struct laot_Music music[] = {{").unwrap();
+    for m in &assets.music {
+        writeln!(out, "  {{ {}, {}, {} }},", string(&m.path), m.at, m.size).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
     write!(
         out,
-        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, sounds, {}, {}, {{\n",
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, sounds, {},\n  music, {}, {}, {{\n",
         string(header.name.as_deref().unwrap_or(folder)),
         or_null(&header.description),
         or_null(&header.category),
@@ -215,6 +221,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         lists.len(),
         assets.collisions.len(),
         assets.sounds.len(),
+        assets.music.len(),
         scripts.len()
     )
     .unwrap();
@@ -333,7 +340,9 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     let models = models.into_iter().map(|m| (m.put(&mut assets, &mut asset_imports), m)).map(|(at, m)| (m, at)).collect();
     let (sounds, silent) = super::sounds::sounds(source, &mut assets);
     issues.extend(silent);
-    let has = Assets { textures, models, collisions, sounds };
+    let (music, unread) = super::sounds::music(source, &mut assets);
+    issues.extend(unread);
+    let has = Assets { textures, models, collisions, sounds, music };
     sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has)));
     let objects = compiled(&sources, gcc)?;
     Ok((Paged { assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))

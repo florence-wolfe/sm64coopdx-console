@@ -508,6 +508,18 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Flood's 23 are 639 KB, and with them loaded 13 KB more of the heap are taken; its frames are as long as before them, and
   51-55 ms on the host of three linked consoles. `n64/tools/lua_tests/sounds` plays tones,
   and the console's side of the test measures each in the buffers that the sound chip is sent.
+  A mod's own music (`smlua_audio_utils_replace_sequence`, `n64/src/mod_audio.c`; Flood's 140 sequences, 761 KB) is in the
+  cartridge as its `.m64` files are, read into the heap as a player starts one and given back as it starts another, coopdx's
+  or the game's. With it are the instruments it uses of the bank it's given, put together in one block, 6 KB in the middle
+  of Flood's and 10 the most: the sound engine's own memory, which vanilla's music fits, hasn't room for coopdx's bank 42,
+  which most mods' music is for. What counts as used is what follows any byte that may be one of the two commands that
+  set an instrument, which finds some it doesn't use and none too few (Flood's 140 read by all that their scripts can
+  reach). That bank's samples are all vanilla's: only its table is in the ROM, 20 KB, paged (`n64/tools/extended_bank.py`,
+  from coopdx's sound data; the same as vanilla's own banks for each of its 193 instruments). coopdx starts its whole sound
+  again when a sequence that's been replaced is again: here only what plays it stops. As a mod can be turned off in a level
+  here, the level then has its own music. At most 16 notes are played at once, as vanilla does (128 on PC), so some of a
+  busy piece's may be missing. With a piece of Flood's lobby playing, the castle, silent before, has 47-49 ms a frame, 5
+  of them the sound thread's. `n64/tools/lua_tests/music`: the notes' samples and pitches, and each bank put together as it is.
   Before its textures a frame of Flood's was 35-36 ms in BOB and 33-34 in the castle (`N64_AUTOPLAY_DO=luarun`), its HUD failing for
   want of its textures; with stand-ins for them, so that it draws, 42-43 in BOB, nothing copied in most: 35 of the CPU's, 19
   of them the game's own, some 18 the 30 or so functions Flood has hooked, a dozen of those its HUD's. The castle, the
@@ -878,7 +890,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   within vanilla's bounds). A surface is a node in each cell it touches: coopdx's 64 cells of 1024 made Competition's
   347 big floors 17,000 nodes, and each of the heap's allocations costs about twice a node's 16 bytes, so a pack's
   level's static surfaces and nodes come from the memory it doesn't use (the level region's rest, the regions of the
-  segments it doesn't load: up to 1.3 MB), then the heap (`n64_surface_arena`), and the app picks its cells, of those
+  segments it doesn't load: up to 1.3 MB), then the heap (`n64_surface_arena`; a vanilla level's too, from what its segments leave of their
+  regions, `n64_vanilla_arena`), and the app picks its cells, of those
   that reach its farthest x or z, for the shortest longest list of floors that fits (cells of 4096 had AP's logic at
   12 ms, of 1024 at 4.6). Flood Expanded's 11 in Ares (`N64_AUTOPLAY_LEVELS="50 ... 60"
   N64_AUTOPLAY_DO=level`, its levels in one pack, Flood's floor limits and collision fixes set as its scripts set them):
@@ -948,7 +961,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   layouts) load at boot: the boot code copies the first megabyte, `n64/asm/entry.s` the rest; Mario's animations and
   the Mario head are paged in from the cartridge as they're read (above). Between them and the regions, a 1.85 MB
   heap (`n64/src/libc.c`). From the bottom: code and data 1.6 MB, bss 0.7 MB, buffers 0.9 MB, heap, regions 2.5 MB,
-  frame buffers.
+  frame buffers. A region is as big as its biggest segment, which few levels have: what a level's leave of theirs (640 KB
+  in the castle, 390 in BOB) has its static surfaces and their nodes (`n64/src/levels.c`'s `n64_vanilla_arena`), 250 KB of
+  the heap at its fullest, in every game; without it Flood's music left no room in the castle for all of the copies of its
+  code. Not the level region's: the act select loads its own there while the last level's surfaces are still listed.
 - **Rendering**. The console's `gbi.h` is the decomp's, for Fast3D: coopdx's is its PC renderer's.
   Matrices stay floats for the game's math; `gSPMatrix` hands the RSP a fixed-point copy
   (`n64/src/gu.c`). coopdx draws each frame as the frame before and patches it toward this one for every

@@ -25,6 +25,9 @@ static const struct { u32 start, end; } sRegions[32] = {
     [0x1B] = { REGION_1B, REGIONS_END },
 };
 
+/* Where each segment that the level has loaded ends (n64/src/levels.c, which has them 0 as one starts) */
+u32 gN64SegmentEnds[32];
+
 /* A sequential reader of the ROM, STREAM_BUFFER bytes a DMA, in two buffers: the next part is read into one
  * while the other is used. */
 #define STREAM_BUFFER 0x400
@@ -97,6 +100,7 @@ void load_segment_decompress(s32 segment, u8 *srcStart, UNUSED u8 *srcEnd) {
     if (sRegions[segment].start + size > sRegions[segment].end) {
         n64_fatal("load_segment_decompress: segment bigger than its region", segment, size);
     }
+    gN64SegmentEnds[segment] = sRegions[segment].start + size;
     stream_init(&copies, sBuffers[1], (u32) srcStart + copiesOffset);
     stream_init(&literals, sBuffers[2], (u32) srcStart + literalsOffset);
     u8 *out = (u8 *) sRegions[segment].start, *end = out + size;

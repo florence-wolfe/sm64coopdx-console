@@ -189,7 +189,7 @@ static void clear_spatial_partition(SpatialPartitionCell *cells) {
 }
 
 #ifdef TARGET_N64
-/* A pack's level's static surfaces and nodes, one after another in the memory it lends (n64_surface_arena), then
+/* A level's static surfaces and nodes, one after another in the memory it lends (n64_surface_arena), then
  * the heap's: each its own allocation from the heap, as vanilla has them, cost a node twice its bytes. The current
  * level's spans, and the next's, which the current's become once its pools have been freed with the current's. */
 #define ARENA_SPANS 8
@@ -237,7 +237,7 @@ static void arena_free_surface(void *p) {
     arena_free(p);
 }
 
-/* While a pack's level (one with an arena) loads its static surfaces, each goes at the head of its lists, and the lists
+/* While a pack's level (one that says how many it has) loads its static surfaces, each goes at the head of its lists, and the lists
  * are put in order once they're all there (sort_static_cells): coopdx's levels' lists, a thousand floors long in CO's
  * cells, took seconds put in order one surface at a time, add_surface walking each list (the watchdog's 3 s passed).
  * The order is add_surface's: a floor's or ceiling's priority, highest first, then the order they came in; a wall's
@@ -923,13 +923,15 @@ void alloc_surface_pools(void) {
     clear_dynamic_surfaces();
 
 #ifdef TARGET_N64
-    // a pack's level's from its arena (n64_surface_arena): the last level's freed first, as its arena had them
+    // from the level's arena (n64_surface_arena): the last level's freed first, as its arena had them
+    n64_vanilla_arena();
     bool arena = sNextArena.count != 0;
     sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, arena ? MAX(sNextArena.nodes, 0x1000) : 0x1000,
                                                  arena ? arena_alloc : NULL, arena ? arena_free : NULL);
     sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, arena ? MAX(sNextArena.surfaces, 0x400) : 0x400,
                                                  arena ? arena_alloc : NULL, arena ? arena_free_surface : smlua_invalidate_surface);
     sArena = sNextArena;
+    sNextArena.count = sNextArena.surfaces = sNextArena.nodes = 0;
     sArenaSpan = 0;
     sArenaAt = sArena.count != 0 ? sArena.spans[0][0] : NULL;
 
@@ -1025,7 +1027,7 @@ void load_area_terrain(s16 index, s16 *data, s8 *surfaceRooms, s16 *macroObjects
 
     clear_static_surfaces();
 #ifdef TARGET_N64
-    sDeferOrder = sArena.count != 0; /* a pack's level */
+    sDeferOrder = sArena.surfaces != 0; /* a pack's level */
 #endif
 
     // A while loop iterating through each section of the level data. Sections of data

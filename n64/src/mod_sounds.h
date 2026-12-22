@@ -1,4 +1,4 @@
-/* A Lua mod's sounds, played (n64/src/mod_sounds.c) as coopdx's functions for them ask (n64/src/mod_audio.c). */
+/* A Lua mod's sounds and music, played (n64/src/mod_sounds.c) as coopdx's functions for them ask (n64/src/mod_audio.c). */
 #pragma once
 #include <ultra64.h>
 #include <stdbool.h>
@@ -31,5 +31,17 @@ extern volatile bool gN64ModSoundsOn; /* any that isn't free */
 
 /* On the sound thread, each of the game's frames that has one (src/audio/external.c) */
 void n64_mod_sounds_update(void);
-/* Whether p is in one of them (its instrument, src/audio/seqplayer.c) */
+
+/* What each sequence player plays of a mod's music, in the heap: its sequence, and what that uses of its bank (none: it
+ * plays the game's own). The game's thread changes it, the sound thread waiting (n64/src/mod_audio.c). */
+struct N64ModMusic { u8 *sequence, *bank; u32 bankSize; };
+extern struct N64ModMusic gN64ModMusic[SEQUENCE_PLAYERS];
+extern bool gN64ModMusicOn; /* a mod has given some, or some plays */
+/* its bank's place in the bank table, past the sounds' (src/audio/load.c) */
+#define MOD_MUSIC_BANK(player) (gAlCtlHeader->seqCount + 1 + MOD_SOUND_CHANNELS + (player))
+/* A sequence for a player to start, as a mod has given it (src/audio/load.c); false: the game's own. What the player
+ * played of a mod's is gone. (Paged: called long.) */
+bool n64_mod_music_load(u32 player, u32 seqId) __attribute__((long_call));
+
+/* Whether p is in one of a mod's sounds or its music's bank (its instrument, src/audio/seqplayer.c) */
 bool n64_mod_sound_memory(const void *p);

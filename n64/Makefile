@@ -190,7 +190,7 @@ PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/
                      gfx_utils.c)
 C_FILES         := $(filter-out src/menu/ingame_text.c $(N64)/src/link_$(LINK_OUT).c actors/zcustom0.c actors/zcustom0_geo.c,$(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.c))) \
                    $(LEVEL_C_FILES) $(PC_C_FILES) data/behavior_data.c data/behavior_table.c $(BUILD_DIR)/n64gen/ingame_text.c $(BUILD_DIR)/n64gen/djui_lang.c $(BUILD_DIR)/n64gen/mod_hooks.c \
-                   $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c $(BUILD_DIR)/n64gen/character_table.c
+                   $(BUILD_DIR)/n64gen/extended_bank.c $(BUILD_DIR)/assets/mario_anim_data.c $(BUILD_DIR)/assets/demo_data.c $(BUILD_DIR)/n64gen/character_table.c
 S_FILES         := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.s)) $(BUILD_DIR)/n64gen/lua_globals.s
 ULTRA_C_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.c))
 ULTRA_S_FILES   := $(foreach dir,$(ULTRA_SRC_DIRS),$(wildcard $(dir)/*.s))
@@ -350,6 +350,9 @@ $(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJ
 # coopdx's hooks' dispatchers, calling the built-in mods' (n64/tools/mod_hooks.py, n64/src/mods.h).
 $(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/mod_hooks.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/mod_hooks.py $< $@ $(BUILD_DIR)/n64gen/lua_event_names.h
+# coopdx's bank of instruments for mods' music (n64/src/mod_audio.c)
+$(BUILD_DIR)/n64gen/extended_bank.c: $(TOOLS_DIR)/extended_bank.py $(wildcard sound/sound_data_compressed.*) sound/samples_offsets.h sound/samples_assets.c
+	$(V)$(PYTHON) $(TOOLS_DIR)/extended_bank.py $@
 # coopdx's objects' fields for Lua, as the console's structures have them, each checked.
 $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c: src/pc/lua/smlua_cobject_autogen.c $(TOOLS_DIR)/lua_fields.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/lua_fields.py $< $@

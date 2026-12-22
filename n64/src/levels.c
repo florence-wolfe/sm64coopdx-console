@@ -5,11 +5,13 @@
  * its pointers made to point there, and its level script run. Its collision has the cells it needs (coopdx's extended
  * bounds, src/engine/surface_load.h), more than vanilla's in the level region after its block, and its surfaces and
  * their nodes are in the memory it doesn't use (the rest of the level region, the regions of the segments it doesn't
- * load), then the heap's; a vanilla level's are vanilla's again (lvl_n64_vanilla_cells, the level table's first).
+ * load), then the heap's; a vanilla level's cells are vanilla's again (lvl_n64_vanilla_cells, the level table's first),
+ * and its surfaces in what its segments leave of their regions, then the heap's (n64_vanilla_arena).
  * A level that loads the copies of the vanilla objects whose data is another level's (n64/segments/vanilla_objects.c,
  * segment 9) has them stand in for the originals (n64_vanilla_copy): its objects' models, and their collision. */
 #include <ultra64.h>
 #include <stdio.h>
+#include <string.h>
 #include "sm64.h"
 #include "level_commands.h"
 #include "game/area.h"
@@ -36,6 +38,8 @@ COPIES(COPY)
 static const struct { const void *original, *copy; } sCopies[] = { COPIES(COPY) };
 #undef COPY
 static bool sCopiesLoaded; /* the level loaded loads them */
+extern u32 gN64SegmentEnds[32]; /* n64/src/segments.c */
+static bool sVanillaStarts; /* a vanilla level from the level table loads, its surfaces' memory not yet taken up */
 
 const void *n64_vanilla_copy(const void *original) {
     for (u32 i = 0; sCopiesLoaded && i < ARRAY_COUNT(sCopies); i++) {
@@ -66,6 +70,7 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
     n64_block_load((u8 *) REGION_07, a->rom, a->size, a->relocs, a->imports, a->firstImport);
     osWritebackDCache((void *) REGION_07, a->size); /* for the RSP, which reads its display lists and textures */
     gN64CustomLevelScript[ENTRY_WORD] = (LevelScript) (REGION_07 + a->script);
+    sVanillaStarts = false;
     sCopiesLoaded = a->segments >> 0x09 & 1;
     SpatialPartitionCell *cellsAt = cells > 16 ? (SpatialPartitionCell *) (REGION_07 + need) : NULL;
     n64_surface_cells(cells, shift, cellsAt, cells > 16 ? cellsAt + cells * cells : NULL);
@@ -91,11 +96,31 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
 
 s32 lvl_n64_vanilla_cells(UNUSED s16 arg, UNUSED s32 unused) {
     if (gN64Cells != 16 || gN64CellShift != 10) { n64_surface_cells(16, 10, NULL, NULL); }
-    n64_surface_arena(NULL, 0, 0, 0); /* its surfaces each from the heap, as vanilla's */
+    n64_surface_arena(NULL, 0, 0, 0);
+    memset(gN64SegmentEnds, 0, sizeof(gN64SegmentEnds));
+    sVanillaStarts = true;
     /* the copies' models forgotten as their segment goes (a texture bin, or the next level's surfaces, in its place) */
     if (sCopiesLoaded) {
         n64_models_forget((void *) REGION_09, (void *) REGION_0A);
         sCopiesLoaded = FALSE;
     }
     return 0;
+}
+
+/* As a level's surfaces' pools are made, its segments loaded: a vanilla level's from what they leave of their regions, 640
+ * KB in the castle, 390 in BOB. Not the level region's: the act select, between levels,
+ * loads its own there, the last level's surfaces still in the game's lists. */
+void n64_vanilla_arena(void) {
+    if (!sVanillaStarts) { return; } /* (a pack's level, which has said; the title screen's and file select's: the heap's) */
+    sVanillaStarts = false;
+    static const struct { u8 segment; u32 start, end; } sLeft[] = {
+        { 0x06, REGION_06, REGION_07 }, { 0x05, REGION_05, REGION_06 }, { 0x0A, REGION_0A, REGION_0B }, { 0x09, REGION_09, REGION_0A },
+    };
+    u8 *spans[ARRAY_COUNT(sLeft)][2];
+    for (u32 i = 0; i < ARRAY_COUNT(sLeft); i++) {
+        u32 end = gN64SegmentEnds[sLeft[i].segment];
+        spans[i][0] = (u8 *) ALIGN16(end != 0 ? end : sLeft[i].start);
+        spans[i][1] = (u8 *) sLeft[i].end;
+    }
+    n64_surface_arena(spans, ARRAY_COUNT(sLeft), 0, 0);
 }

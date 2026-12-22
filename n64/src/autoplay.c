@@ -986,6 +986,54 @@ static void sound_steps(u32 t) {
     if (t == 4) { check(gAudioInitPool.cur <= gAudioInitPool.start + gAudioInitPool.size, "the bank table's room", gAudioInitPool.start + gAudioInitPool.size - gAudioInitPool.cur); }
 }
 
+/* The music test's notes (n64/tools/lua_tests/music) as they play: each one's sample, by its place in vanilla's, and how
+ * fast it's read, which its bank's and its semitone make it (worked out from vanilla's banks and coopdx's JSON of its own). */
+#include "audio/load.h"
+struct MusicNote { u32 sample; f32 pitch; };
+static bool notes_are(u32 player, const struct MusicNote *notes, u32 count) {
+    extern u8 gSoundDataRaw[];
+    u32 playing = 0, right = 0;
+    for (s32 i = 0; i < gMaxSimultaneousNotes; i++) {
+        const struct Note *note = &gNotes[i];
+        if (!note->enabled || note->bankId != MOD_MUSIC_BANK(player)) { continue; }
+        u32 sample = note->sound != NULL ? (u32) note->sound->sample->sampleAddr - (u32) gSoundDataRaw : 0;
+        playing++;
+        for (u32 k = 0; k < count; k++) {
+            if (notes[k].sample == sample && absf(note->frequency / notes[k].pitch - 1.0f) < 0.002f) { right |= 1 << k; }
+        }
+        if (count != 0) { printf("autoplay: music: player %u's note of sample %u at %d thousandths\n", player, sample, (s32) (note->frequency * 1000)); }
+    }
+    return playing == count && right == (1u << count) - 1;
+}
+
+static void music_steps(u32 t) {
+    static const struct MusicNote sSong[] = { { 1926368, 0.7937f }, { 1949520, 0.8409f }, { 1534720, 0.21704f }, { 1690288, 1.0f }, { 1267936, 0.210224f } },
+                                  sOther[] = { { 1546256, 0.561865f }, { 1534720, 0.21704f }, { 1267936, 0.210224f } },
+                                  sLarge[] = { { 1851856, 0.2973f }, { 1797120, 0.56123f } };
+    const struct SequencePlayer *level = &gSequencePlayers[SEQ_PLAYER_LEVEL];
+    const struct N64ModMusic *own = gN64ModMusic;
+    if (t == 5) {
+        u32 n64_mod_music_bank_test(u32 bankId, u32 *size) __attribute__((long_call)); /* n64/src/mod_audio.c */
+        u32 wrong = 0, most = 0, size;
+        for (u32 i = 0; i < gAlCtlHeader->seqCount; i++) {
+            wrong += n64_mod_music_bank_test(i, &size) == 0;
+            most = MAX(most, size);
+        }
+        check(wrong == 0, "each of the game's banks put together as it is", most);
+        check(n64_mod_music_bank_test(42, &size) == 193 + 64 * 1000, "and coopdx's own", size);
+    }
+    if (t == 24) { check(notes_are(SEQ_PLAYER_LEVEL, sSong, ARRAY_COUNT(sSong)), "a sequence's notes, by coopdx's own bank", own[0].bankSize); }
+    if (t == 34) { check(own[0].sequence != NULL && notes_are(SEQ_PLAYER_ENV, sLarge, ARRAY_COUNT(sLarge)), "with it one of 27000 bytes, which a hook put for another", own[1].bankSize); }
+    if (t == 46) { check(own[0].sequence == NULL && !level->enabled && notes_are(SEQ_PLAYER_LEVEL, NULL, 0), "another put in its place, it stops", 0); }
+    if (t == 54) { check(notes_are(SEQ_PLAYER_LEVEL, sOther, ARRAY_COUNT(sOther)), "that one's notes, by one of the game's banks", own[0].bankSize); }
+    if (t == 67) { check(own[0].sequence == NULL && level->enabled && level->seqId == SEQ_LEVEL_WATER, "the game's own after it, its memory given back", level->seqId); }
+    if (t == 74) { check(notes_are(SEQ_PLAYER_LEVEL, sOther, ARRAY_COUNT(sOther)), "and the mod's again", own[0].bankSize); }
+    if (t == LUAMOD_OFF + 5) {
+        check(own[0].sequence == NULL && own[1].sequence == NULL && !gN64ModMusicOn, "off, none of its music is kept", 0);
+        check(level->enabled && level->seqId == SEQ_LEVEL_GRASS && sBackgroundMusicDefaultVolume[100] == 75, "and the level has its own", level->seqId);
+    }
+}
+
 static void luamod_steps(OSContPad *pad, u32 t) {
     static u32 sHeap, sBefore, sOff;
     static u8 sIndex;
@@ -1019,6 +1067,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
     bool sounds = strcmp(mod->name, "Sound Test") == 0; /* (whose tones last as many frames as they do only if none is long) */
     if (sounds) { sound_steps(t % LUAMOD_AGAIN); }
+    if (strcmp(mod->name, "Music Test") == 0) { music_steps(t % LUAMOD_AGAIN); }
     if (!hooks && !sounds && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
         bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
         static u32 sWrong, sDirect;

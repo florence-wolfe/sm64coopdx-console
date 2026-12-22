@@ -179,7 +179,6 @@ void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's
     snprintf(sLast, sizeof(sLast), "%s", text);
     djui_popup_create(text, 1);
 }
-bool smlua_audio_utils_override(UNUSED u8 sequenceId, UNUSED s32 *bankId, UNUSED void **seqData) { return false; }
 bool mods_get_all_pausable(void) { return true; }
 /* The vanilla dialog, which the dialog table (src/pc/dialog_table.c) starts from: smlua_text_utils.c's. */
 const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId dialogId) {

@@ -1595,6 +1595,10 @@ void load_sequence_internal(u32 player, u32 seqId, s32 loadAsync) {
     UNUSED u32 padding[2];
 
     // do custom music override
+#ifdef TARGET_N64
+    // (with only the instruments it uses of its bank, which the pools below haven't the room for: n64/src/mod_audio.c)
+    if (gN64ModMusicOn && n64_mod_music_load(player, seqId)) { return; }
+#else
     {
         s32 bankId = 0;
         if (smlua_audio_utils_override(seqId, &bankId, &sequenceData)) {
@@ -1620,6 +1624,7 @@ void load_sequence_internal(u32 player, u32 seqId, s32 loadAsync) {
             return;
         }
     }
+#endif
 
     if (seqId >= gSequenceCount) {
         return;
@@ -1987,9 +1992,9 @@ void audio_init() {
     size = gAlCtlHeader->seqCount * sizeof(ALSeqData) + 4;
     size = ALIGN16(size);
 #ifdef TARGET_N64
-    // and past them: the bank of the pack character whose voice the voices' channel plays (src/audio/external.c), and
-    // one for each channel of a Lua mod's sounds (n64/src/mod_sounds.c)
-    gCtlEntries = soundAlloc(&gAudioInitPool, (gAlCtlHeader->seqCount + 1 + MOD_SOUND_CHANNELS) * sizeof(struct CtlEntry));
+    // and past them: the bank of the pack character whose voice the voices' channel plays (src/audio/external.c), one
+    // for each channel of a Lua mod's sounds and one for its music on each player (n64/src/mod_sounds.h)
+    gCtlEntries = soundAlloc(&gAudioInitPool, MOD_MUSIC_BANK(SEQUENCE_PLAYERS) * sizeof(struct CtlEntry));
 #else
     gCtlEntries = soundAlloc(&gAudioInitPool, gAlCtlHeader->seqCount * sizeof(struct CtlEntry));
 #endif

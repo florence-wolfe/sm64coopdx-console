@@ -16,8 +16,14 @@ struct N64ModSound gN64ModSounds[MOD_SOUNDS];
 volatile bool gN64ModSoundsOn;
 static struct N64ModSound *sOn[MOD_SOUND_CHANNELS]; /* each channel's */
 static u32 sStarted;
+struct N64ModMusic gN64ModMusic[SEQUENCE_PLAYERS];
+bool gN64ModMusicOn;
 
 bool n64_mod_sound_memory(const void *p) {
+    for (u32 i = 0; i < SEQUENCE_PLAYERS; i++) {
+        const u8 *bank = gN64ModMusic[i].bank;
+        if (bank != NULL && (const u8 *) p >= bank && (const u8 *) p < bank + gN64ModMusic[i].bankSize) { return true; }
+    }
     return (const u8 *) p >= (const u8 *) gN64ModSounds && (const u8 *) p < (const u8 *) (gN64ModSounds + MOD_SOUNDS);
 }
 

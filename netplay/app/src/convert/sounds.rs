@@ -1,5 +1,6 @@
 //! A mod's own sounds (its sound/ files that its Lua plays by their names) as the console's sound engine plays them
-//! (n64/src/mod_sounds.c): ADPCM as a character's voices are (voice.rs), which stays in the cartridge.
+//! (n64/src/mod_sounds.c): ADPCM as a character's voices are (voice.rs), which stays in the cartridge. And its music,
+//! sequences (.m64) that are the console's own kind.
 
 use super::source::Source;
 use super::voice::{self, Encoded};
@@ -46,6 +47,30 @@ pub fn sounds(source: &Source, assets: &mut Vec<u8>) -> (Vec<Sound>, Vec<String>
     (found, issues)
 }
 
+pub struct Music {
+    /// its file, as its mod has it
+    pub path: String,
+    /// its place among the mod's assets
+    pub at: usize,
+    pub size: usize,
+}
+
+/// The mod's sequences, put after its other assets as their files are, and those that couldn't be read.
+pub fn music(source: &Source, assets: &mut Vec<u8>) -> (Vec<Music>, Vec<String>) {
+    let (mut found, mut issues) = (vec![], vec![]);
+    for path in source.paths().iter().filter(|p| p.starts_with("sound/") && p.ends_with(".m64")) {
+        match source.read(path).unwrap_or_else(|| Err("it's gone".into())) {
+            Ok(data) => {
+                found.push(Music { path: path.clone(), at: assets.len(), size: data.len() });
+                assets.extend(data);
+                assets.resize(assets.len().next_multiple_of(16), 0);
+            }
+            Err(e) => issues.push(format!("{path}: {e}")),
+        }
+    }
+    (found, issues)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +106,18 @@ mod tests {
         }
         assert_eq!((found[5].samples, found[5].encoded.is_none()), (0, true));
         assert_eq!(issues, ["sound/unread.mp3: not an MP3 clip: silent"]);
+    }
+
+    #[test]
+    fn a_mod_s_music_is_its_files() {
+        let mut assets = vec![0; 16];
+        let mod_ = folder("n64/tools/lua_tests/music");
+        let (found, issues) = music(&mod_, &mut assets);
+        let names: Vec<&str> = found.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!((names, issues), (vec!["sound/large.m64", "sound/other.m64", "sound/song.m64"], vec![]));
+        for m in &found {
+            assert_eq!((m.at % 16, &assets[m.at..m.at + m.size]), (0, &mod_.read(&m.path).unwrap().unwrap()[..]), "{}", m.path);
+        }
     }
 
     /// What each of a mod's sounds takes, and how near its file what's played is (SOUNDS_MOD: the mod's folder); each as

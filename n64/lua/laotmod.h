@@ -7,7 +7,7 @@
 ** that loads it, as lua_load does. And its textures (the app's
 ** convert/textures.rs), by their names in strcmp's order; their texels
 ** are in the cartridge among the mod's assets (n64/src/mod_assets.c), as
-** its models and its sounds' samples are.
+** its models, its sounds' samples and its music are.
 */
 #ifndef laotmod_h
 #define laotmod_h
@@ -60,6 +60,12 @@ struct laot_Sound {
   short book[32];
 };
 
+/* a sequence (.m64), as its file is */
+struct laot_Music {
+  const char *name;
+  unsigned int at, size;
+};
+
 struct laot_Mod {
   const char *name;
   const char *description;
@@ -79,6 +85,8 @@ struct laot_Mod {
   unsigned int collision_count;
   const struct laot_Sound *sounds;
   unsigned int sound_count;
+  const struct laot_Music *music;
+  unsigned int music_count;
   unsigned int count;
   struct laot_Script scripts[];
 };

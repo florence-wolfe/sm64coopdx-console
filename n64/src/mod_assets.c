@@ -284,14 +284,30 @@ Collision *dynos_collision_get(const char *name) {
     return NULL;
 }
 
+static bool ends_as(const char *path, const char *name) {
+    u32 length = strlen(path), end = strlen(name);
+    return end <= length && strcmp(path + length - end, name) == 0;
+}
+
 const struct laot_Sound *n64_mod_sound(const char *name, u32 *rom) {
     for (u32 i = 0; i < sCount; i++) {
         for (u32 k = 0; k < sMods[i].mod->sound_count; k++) {
             const struct laot_Sound *s = &sMods[i].mod->sounds[k];
-            u32 path = strlen(s->name), end = strlen(name);
-            if (end > path || strcmp(s->name + path - end, name) != 0) { continue; }
+            if (!ends_as(s->name, name)) { continue; }
             *rom = sMods[i].rom + s->at;
             return s;
+        }
+    }
+    return NULL;
+}
+
+const struct laot_Music *n64_mod_music(const char *name, u32 *rom) {
+    for (u32 i = 0; i < sCount; i++) {
+        for (u32 k = 0; k < sMods[i].mod->music_count; k++) {
+            const struct laot_Music *m = &sMods[i].mod->music[k];
+            if (!ends_as(m->name, name)) { continue; }
+            *rom = sMods[i].rom + m->at;
+            return m;
         }
     }
     return NULL;
