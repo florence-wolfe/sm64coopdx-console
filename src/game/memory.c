@@ -24,6 +24,7 @@ struct DynamicPool* dynamic_pool_init(void) {
 #ifdef TARGET_N64
     pool->arena = pool->arenaEnd = NULL;
     pool->overflowed = false;
+    pool->next = pool->end = NULL;
 #endif
     return pool;
 }
@@ -40,6 +41,20 @@ void* dynamic_pool_alloc(struct DynamicPool *pool, u32 size) {
         pool->arena = p + size;
         pool->usedSpace += size;
         memset(p, 0, size);
+        return p;
+    }
+    // a level's small ones (1500, its graph nodes mostly) from blocks, where each of its own took the heap's 16 bytes and a
+    // node more; they go with the pool only
+    if (size <= DYNAMIC_POOL_SMALL) {
+        size = ALIGN_UP(size, 8);
+        if (pool->next == NULL || (u32) (pool->end - pool->next) < size) {
+            u8 *block = dynamic_pool_alloc(pool, DYNAMIC_POOL_BLOCK);
+            if (!block) { return NULL; }
+            pool->next = block;
+            pool->end = block + DYNAMIC_POOL_BLOCK;
+        }
+        void *p = pool->next;
+        pool->next += size;
         return p;
     }
 #endif
@@ -111,6 +126,9 @@ void dynamic_pool_free_pool(struct DynamicPool *pool) {
     pool->nextFree = pool->tail;
     pool->tail = NULL;
     pool->usedSpace = 0;
+#ifdef TARGET_N64
+    pool->next = pool->end = NULL;
+#endif
 }
 
   //////////////////

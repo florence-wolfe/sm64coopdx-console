@@ -160,6 +160,19 @@ static struct Object *obj_get_next_internal(struct Object *o, enum ObjectList ob
     return NULL;
 }
 
+#ifdef TARGET_N64
+// The first of a behavior's after `o` in the list. One that's unloaded ends it: obj_get_next_internal, above, goes no
+// further, having looked at it 10,000 times
+static struct Object *obj_with_behavior_after(struct Object *o, const BehaviorScript *behavior, enum ObjectList objList) {
+    struct Object *head = (struct Object *) &gObjectLists[objList];
+    for (o = (struct Object *) o->header.next; o != head; o = (struct Object *) o->header.next) {
+        if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED) { break; }
+        if (o->behavior == behavior) { return o; }
+    }
+    return NULL;
+}
+#endif
+
 struct Object *obj_get_next(struct Object *o) {
     if (gObjectLists && o) {
         enum ObjectList objList = get_object_list_from_behavior(o->behavior);
@@ -174,6 +187,10 @@ struct Object *obj_get_first_with_behavior_id(enum BehaviorId behaviorId) {
     behavior = smlua_override_behavior(behavior);
     if (behavior) {
         enum ObjectList objList = get_object_list_from_behavior(behavior);
+#ifdef TARGET_N64
+        struct Object *first = obj_get_first(objList);
+        return first == NULL || first->behavior == behavior ? first : obj_with_behavior_after(first, behavior, objList);
+#endif
         for (struct Object *obj = obj_get_first(objList); obj != NULL; obj = obj_get_next_internal(obj, objList)) {
             if (++sanityDepth > 10000) { break; }
             if (obj->behavior == behavior && obj->activeFlags != ACTIVE_FLAG_DEACTIVATED) {
@@ -255,6 +272,9 @@ s32 obj_count_objects_with_behavior_id(enum BehaviorId behaviorId) {
 struct Object *obj_get_next_with_same_behavior_id(struct Object *o) {
     if (o) {
         enum ObjectList objList = get_object_list_from_behavior(o->behavior);
+#ifdef TARGET_N64
+        return obj_with_behavior_after(o, o->behavior, objList);
+#endif
         for (struct Object *obj = obj_get_next_internal(o, objList); obj != NULL; obj = obj_get_next_internal(obj, objList)) {
             if (obj->behavior == o->behavior && obj->activeFlags != ACTIVE_FLAG_DEACTIVATED) {
                 return obj;

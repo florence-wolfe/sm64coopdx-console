@@ -733,6 +733,10 @@ static void level_cmd_set_gamma(void) {
 
 static void level_cmd_set_terrain_data(void) {
     if (sCurrAreaIndex != -1) {
+#ifdef TARGET_N64
+        // (each load of a level reads its data anew, as the original's: no copy of it, 100 KB in some)
+        gAreas[sCurrAreaIndex].terrainData = segmented_to_virtual(CMD_GET(void *, 4));
+#else
         Collision *data;
         u32 size;
 
@@ -741,6 +745,7 @@ static void level_cmd_set_terrain_data(void) {
         size = get_area_terrain_size(data) * sizeof(Collision);
         gAreas[sCurrAreaIndex].terrainData = dynamic_pool_alloc(gLevelPool, size);
         memcpy(gAreas[sCurrAreaIndex].terrainData, data, size);
+#endif
     }
     sCurrentCmd = CMD_NEXT;
 }
@@ -946,11 +951,23 @@ static void level_cmd_cleardemoptr(void)
 //
 
 static bool find_lua_param(uintptr_t *param, u32 offset, u32 luaParams, u32 luaParamFlag) {
+#ifdef TARGET_N64
+    // (a PC reads a word from where a byte or a half is, and takes its first)
+    if ((sCurrentCmd->type == 0x3F || sCurrentCmd->type == 0x40) && offset < 16) {
+        *param = offset < 4 ? CMD_GET(u8, offset) : CMD_GET(s16, offset);
+        return true;
+    }
+#endif
     *param = CMD_GET(uintptr_t, offset);
 #ifdef TARGET_N64
-    // the console has no Lua: a pack's level (n64/src/levels.c) has each Lua name's number in its place, the app's
-    // converter's (netplay/app/src/convert/level.rs)
-    return true;
+    // a pack's level (n64/src/levels.c) has a Lua name's number in its place if it's coopdx's, else the name, in its
+    // block (netplay/app/src/convert/level.rs): its mod's, which there is if it's on
+    if (*param < REGION_07 || *param >= REGION_08) { return true; }
+    gSmLuaConvertSuccess = false;
+    *param = smlua_get_any_integer_mod_variable((const char *) *param);
+    bool found = gSmLuaConvertSuccess;
+    gSmLuaConvertSuccess = true;
+    return found;
 #endif
     if (luaParams & luaParamFlag) {
         if (gLevelScriptModIndex == -1) {

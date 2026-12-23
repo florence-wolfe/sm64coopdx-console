@@ -39,6 +39,21 @@ static void to_fixed(Mtx_Fixed *dst, float mf[4][4]) {
     }
 }
 
+/* The same of a node's in the scene, whose last column is always 0, 0, 0, 1 (mtxf_mul leaves it so) */
+static void to_fixed_node(Mtx_Fixed *dst, float mf[4][4]) {
+    s32 *ints = &dst->m[0][0];
+    s32 *fracs = &dst->m[2][0];
+    for (s32 r = 0; r < 4; r++) {
+        s32 a = mf[r][0] * 65536.0f, b = mf[r][1] * 65536.0f, c = mf[r][2] * 65536.0f;
+        ints[0] = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
+        fracs[0] = (a << 16) | (b & 0xFFFF);
+        ints[1] = (c & 0xFFFF0000) | (r == 3);
+        fracs[1] = c << 16;
+        ints += 2;
+        fracs += 2;
+    }
+}
+
 /* A fixed-point copy of the float matrix at mtx (physical or virtual), in the frame's display list
  * memory. Returns its physical address, for the RSP. A matrix loaded again in the same frame gets the
  * copy it got the first time: remembered by its address and a checksum of its floats, so one changed in
@@ -78,7 +93,7 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
  * converted at each load. Typed Mtx, as coopdx's pointers to it are, but nothing reads it as floats. */
 Mtx *n64_mtx_fixed_from(float mf[4][4]) {
     Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
-    to_fixed(dst, mf);
+    to_fixed_node(dst, mf);
     gMtxFixedConverted++;
     return (Mtx *) dst;
 }

@@ -299,7 +299,9 @@ struct Surface* smlua_collision_add_surface(bool dynamic, s16 surfaceType, Vec3s
     vec3s_copy(surface->prevVertex1, vertex1);
     vec3s_copy(surface->prevVertex2, vertex2);
     vec3s_copy(surface->prevVertex3, vertex3);
+#ifndef TARGET_N64 // (types.h)
     surface->modifiedTimestamp = gGlobalTimer;
+#endif
 
     // Set surface properties
     surface->type = surfaceType;
@@ -360,7 +362,9 @@ void smlua_collision_move_surface(struct Surface *surface, Vec3s vertex1, Vec3s 
     vec3s_copy(surface->vertex1, vertex1);
     vec3s_copy(surface->vertex2, vertex2);
     vec3s_copy(surface->vertex3, vertex3);
+#ifndef TARGET_N64 // (types.h)
     surface->modifiedTimestamp = gGlobalTimer;
+#endif
 
     // Clear X_PROJECTION flag so add_surface can re-evaluate it
     surface->flags &= ~SURFACE_FLAG_X_PROJECTION;

@@ -103,7 +103,7 @@ void smlua_logline(void) {
 }
 PAGED(void, smlua_cobject_invalidate, void *ptr, u16 lot);
 void smlua_cobject_invalidate(void *ptr, u16 lot) {
-    if (sOn) { n64smlua_cobject_invalidate(ptr, lot); }
+    if (sOn && n64_lua_object_may(ptr)) { n64smlua_cobject_invalidate(ptr, lot); }
 }
 PAGED(void, smlua_free, void *ptr, u16 lot);
 void smlua_free(void *ptr, u16 lot) {
@@ -148,6 +148,7 @@ void network_receive_lua_custom(struct Packet *p) { receive(n64network_receive_l
 PAGED(void, network_receive_lua_custom_bytestring, struct Packet *p);
 void network_receive_lua_custom_bytestring(struct Packet *p) { receive(n64network_receive_lua_custom_bytestring, p); }
 
+CALL(bool, network_lua_sync_table_behind, (u8 localIndex), (localIndex), false)
 PAGED(void, network_send_lua_sync_table_fields, void);
 PAGED(void, network_send_lua_sync_table_again, struct Packet *p);
 void network_send_lua_sync_table_fields(void) {

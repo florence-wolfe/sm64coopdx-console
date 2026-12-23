@@ -230,7 +230,7 @@ void network_send_player(u8 localIndex) {
     struct PacketPlayerData data = { 0 };
     read_packet_data(&data, &gMarioStates[localIndex]);
 
-    struct Packet p = { 0 };
+    PACKET_NEW(p);
     packet_init(&p, PACKET_PLAYER, false, PLMT_AREA);
     packet_write(&p, &gNetworkPlayers[localIndex].globalIndex, sizeof(u8));
     packet_write(&p, &data, sizeof(struct PacketPlayerData));
@@ -422,7 +422,7 @@ void network_receive_player(struct Packet* p) {
     if (np->currLevelNum == LEVEL_BOWSER_3 && m->action == ACT_JUMBO_STAR_CUTSCENE && gMarioStates[0].action != ACT_JUMBO_STAR_CUTSCENE) {
         set_mario_action(&gMarioStates[0], ACT_JUMBO_STAR_CUTSCENE, 0);
     }
-    m->marioObj->oActiveParticleFlags = oldData.rawData[0x16];
+    m->marioObj->oActiveParticleFlags = oldData.rawData[OBJECT_FIELD_AT(0x16)];
 }
 
 void network_update_player(void) {

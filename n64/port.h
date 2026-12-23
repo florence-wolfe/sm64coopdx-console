@@ -36,6 +36,10 @@
  * (src/game/rendering_graph_node.c). */
 #define N64_BLENDER_CHANGED_MARK 0x424C4E44 /* "BLND" */
 #define gsSPMarkBlenderChanged() {{ _SHIFTL(G_SPNOOP, 24, 8), N64_BLENDER_CHANGED_MARK }}
+/* How far from its origin a mod's list's triangles reach, if some are so long or so far that the RSP hasn't the bits for
+ * where the camera has their corners, in that no-op or one of its own (netplay/app/src/convert/model.rs's reaches); else 0.
+ * The master list has its matrix smaller then. */
+#define N64_LIST_REACH(list) (_SHIFTR((list)->words.w0, 24, 8) == G_SPNOOP ? _SHIFTR((list)->words.w0, 0, 24) : 0)
 #define gsDPSetBlenderPassFirstCycle() \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 30, 2, G_BL_CLR_IN << 30), \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 26, 2, G_BL_0 << 26), \

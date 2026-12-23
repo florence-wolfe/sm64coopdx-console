@@ -15,6 +15,7 @@
 #include "pc/lua/utils/smlua_gfx_utils.h"
 #include "laotmod.h"
 #include "mod_assets.h"
+#include "draws.h"
 
 #define LISTS 24
 #define PICTURES 32
@@ -214,6 +215,85 @@ Vtx *vtx_get_vertex(Vtx *vtx, u32 offset) {
     return offset < vtx_get_count(vtx) ? &vtx[offset] : NULL;
 }
 
+/* ---- the BmFont library's (netplay/app/src/convert/bmfont_private.lua) ----
+ * The HUD's font functions, which take a font of a mod's too: a table, its text laid out by the library's Lua.
+ * bind: smlua_bind_function(L, "n64_font_functions", smlua_func_n64_font_functions);
+ *       smlua_bind_function(L, "n64_font_set", smlua_func_n64_font_set);
+ *       smlua_bind_function(L, "n64_font_get", smlua_func_n64_font_get);
+ *       smlua_bind_function(L, "n64_font_print", smlua_func_n64_font_print);
+ *       smlua_bind_function(L, "n64_font_print_interpolated", smlua_func_n64_font_print_interpolated);
+ *       smlua_bind_function(L, "n64_font_measure", smlua_func_n64_font_measure); (n64/tools/lua_globals.py) */
+int smlua_func_djui_hud_set_font(lua_State *L); /* src/pc/lua/smlua_functions_autogen.c, smlua_functions.c */
+int smlua_func_djui_hud_get_font(lua_State *L);
+int smlua_func_djui_hud_measure_text(lua_State *L);
+int smlua_func_djui_hud_print_text(lua_State *L);
+int smlua_func_djui_hud_print_text_interpolated(lua_State *L);
+#define FONT "n64_font" /* in Lua's registry: the font that's set, while it's a mod's (gN64HudModFont) */
+#define FONT_PRINT "n64_font_print"
+#define FONT_MEASURE "n64_font_measure"
+
+/* n64_font_functions(print, measure): the library's, for a font of a mod's */
+int smlua_func_n64_font_functions(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    lua_settop(L, 2);
+    lua_setfield(L, LUA_REGISTRYINDEX, FONT_MEASURE);
+    lua_setfield(L, LUA_REGISTRYINDEX, FONT_PRINT);
+    gN64HudModFont = false;
+    return 0;
+}
+
+int smlua_func_n64_font_set(lua_State *L) {
+    gN64HudModFont = false;
+    lua_settop(L, 1);
+    if (lua_type(L, 1) == LUA_TNUMBER) { return smlua_func_djui_hud_set_font(L); }
+    if (lua_isnil(L, 1)) { return 0; }
+    lua_getfield(L, 1, "texture");
+    if (!lua_isnil(L, -1)) {
+        lua_pushvalue(L, 1);
+        lua_setfield(L, LUA_REGISTRYINDEX, FONT);
+        gN64HudModFont = true;
+        n64_drew_no_more(); /* (its Lua's to draw with) */
+    }
+    return 0;
+}
+
+int smlua_func_n64_font_get(lua_State *L) {
+    lua_settop(L, 0);
+    if (!gN64HudModFont) { return smlua_func_djui_hud_get_font(L); }
+    lua_getfield(L, LUA_REGISTRYINDEX, FONT);
+    return 1;
+}
+
+/* The library's function called with this one's arguments */
+static int font_call(lua_State *L, const char *function, int results) {
+    lua_getfield(L, LUA_REGISTRYINDEX, function);
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, results);
+    return results;
+}
+
+int smlua_func_n64_font_print(lua_State *L) {
+    lua_settop(L, 4);
+    if (!gN64HudModFont) { return smlua_func_djui_hud_print_text(L); }
+    return lua_type(L, 1) == LUA_TSTRING ? font_call(L, FONT_PRINT, 0) : 0;
+}
+
+int smlua_func_n64_font_print_interpolated(lua_State *L) {
+    lua_settop(L, 7);
+    if (!gN64HudModFont) { return smlua_func_djui_hud_print_text_interpolated(L); }
+    for (u32 i = 0; i < 3; i++) { lua_remove(L, 2); } /* (where it was: the console shows where it is) */
+    return lua_type(L, 1) == LUA_TSTRING ? font_call(L, FONT_PRINT, 0) : 0;
+}
+
+int smlua_func_n64_font_measure(lua_State *L) {
+    lua_settop(L, 1);
+    if (!gN64HudModFont) { return smlua_func_djui_hud_measure_text(L); }
+    if (lua_type(L, 1) == LUA_TSTRING) { return font_call(L, FONT_MEASURE, 1); }
+    lua_pushinteger(L, 0);
+    return 1;
+}
+
 /* ---- the UV scroll library's (netplay/app/src/convert/uv_scroll.lua) ----
  * A list's vertices, in chunks (those that triangles join), each with the texture coordinates it was made with and those
  * it has: the mod's callback changes these each frame, and each chunk's are put back near 0 by whole steps of SHIFT.
@@ -321,8 +401,14 @@ int smlua_func_n64_uv_scroll(lua_State *L) {
             }
         }
     }
-    if (s != NULL) {
-        if (s->callback != 0) { luaL_unref(L, LUA_REGISTRYINDEX, s->callback); }
+    if (s != NULL && s->callback != 0) { /* (Flood gives the same for each object that loads) */
+        lua_rawgeti(L, LUA_REGISTRYINDEX, s->callback);
+        if (!lua_rawequal(L, 2, -1)) {
+            luaL_unref(L, LUA_REGISTRYINDEX, s->callback);
+            s->callback = 0;
+        }
+    }
+    if (s != NULL && s->callback == 0) {
         lua_pushvalue(L, 2);
         s->callback = luaL_ref(L, LUA_REGISTRYINDEX);
     }

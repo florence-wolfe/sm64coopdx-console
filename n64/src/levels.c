@@ -87,16 +87,20 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
         spans[count++][1] = (u8 *) sLent[i].end;
         lent += sLent[i].end - sLent[i].start;
     }
-    n64_surface_arena(spans, count, a->surfaces, a->nodes);
+    n64_surface_arena(spans, count, a->surfaces);
     printf("levels: %s (level %d) loaded, %u KB in %u us; %u cells a side of %u (%u KB); %u KB lent its surfaces\n",
            a->name, gCurrLevelNum, need / 1024, (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */,
            cells, 1u << shift, cellBytes / 1024, lent / 1024);
     return 0;
 }
 
+const LevelScript *n64_custom_level_script(void) {
+    return (const LevelScript *) gN64CustomLevelScript[ENTRY_WORD];
+}
+
 s32 lvl_n64_vanilla_cells(UNUSED s16 arg, UNUSED s32 unused) {
     if (gN64Cells != 16 || gN64CellShift != 10) { n64_surface_cells(16, 10, NULL, NULL); }
-    n64_surface_arena(NULL, 0, 0, 0);
+    n64_surface_arena(NULL, 0, 0);
     memset(gN64SegmentEnds, 0, sizeof(gN64SegmentEnds));
     sVanillaStarts = true;
     /* the copies' models forgotten as their segment goes (a texture bin, or the next level's surfaces, in its place) */
@@ -122,5 +126,5 @@ void n64_vanilla_arena(void) {
         spans[i][0] = (u8 *) ALIGN16(end != 0 ? end : sLeft[i].start);
         spans[i][1] = (u8 *) sLeft[i].end;
     }
-    n64_surface_arena(spans, ARRAY_COUNT(sLeft), 0, 0);
+    n64_surface_arena(spans, ARRAY_COUNT(sLeft), 0);
 }

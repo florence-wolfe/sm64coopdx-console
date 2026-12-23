@@ -23,6 +23,12 @@
 #include "pc/lua/smlua.h"
 
 #include "engine/math_util.h"
+#ifdef TARGET_N64
+#include "n64/src/hud_kept.h"
+#include "n64/src/draws.h"
+#else
+#define N64_DREW(...)
+#endif
 
 #define INTERP_INIT(v) {v, v}
 
@@ -69,6 +75,20 @@ static struct DjuiColor sRefTextColor = { 255, 255, 255, 255 };
 
 f32 gDjuiHudUtilsZ = 0;
 bool gDjuiHudLockMouse = false;
+#ifdef TARGET_N64
+// The video never shows a line's first 4 pixels and its last 3 and a half, so a mod's screen is what's between them, 312
+// wide: what it puts at its edge can be seen, and what it puts 4 from there is 4 from there. 0 for the console's own mods,
+// which are laid out by all 320 (n64/src/mods.c).
+f32 gN64HudHidden = 4.0f;
+// A DJUI unit in the window's pixels, as djui_gfx_get_scale has it, here the screen's. Mods lay out what they draw in them by
+// a PC's screen, most often 1080 units high, and so theirs is: by the console's own scale, 480, a menu ran off it, twice as
+// big, and at 960 one of 13 lines still did.
+static f32 djui_hud_get_scale(void) {
+    return gN64HudHidden != 0.0f ? 0.2222f : djui_gfx_get_scale();
+}
+#else
+#define djui_hud_get_scale djui_gfx_get_scale
+#endif
 
 extern ALIGNED8 const u8 texture_hud_char_camera[];
 extern ALIGNED8 const u8 texture_hud_char_lakitu[];
@@ -102,7 +122,32 @@ struct GlobalTextures gGlobalTextures = {
     .wario_head   = { .texture = texture_hud_char_wario_head,   "texture_hud_char_wario_head",   .width = 16, .height = 16, .format = G_IM_FMT_RGBA, .size = G_IM_SIZ_16b }
 };
 
+#ifdef TARGET_N64
+// Whether an element is drawn already, from the list kept of it, all that its commands come from as it was last frame
+// (n64/src/hud_kept.c). If not, it's drawn after this, and then n64_hud_drawn. The color's its own command, before it.
+enum { HUD_TEXT, HUD_TEXTURE, HUD_TILE, HUD_RECT };
+static bool djui_hud_again(u32 what, u32 texture, f32 x, f32 y, f32 w, f32 h, u32 a, u32 b, u32 c, struct N64TextEnd *end) {
+    struct HudUtilsState *s = &sHudUtilsState;
+    if (s->rotation.degrees.prev != 0 || s->rotation.degrees.curr != 0) { return n64_hud_none(); }
+    const union { f32 f[6]; u32 u[6]; } at = {{ x, y, w, h, s->textAlignment.h.curr, s->textAlignment.v.curr }};
+    const u32 key[N64_HUD_KEY] = {
+        what, at.u[0], at.u[1], at.u[2], at.u[3], at.u[4], at.u[5], texture, a, b, c,
+        s->textColor.r << 24 | s->textColor.g << 16 | s->textColor.b << 8 | s->textColor.a,
+        s->resolution | s->filter << 4 | (u8) s->font << 8 | (gN64HudHidden != 0) << 16 | (s->color.a == 255) << 17,
+    };
+    if (!n64_hud_again(key, texture, end)) { return false; }
+    gDjuiHudUtilsZ += 0.001f; // (those after it where they were)
+    return true;
+}
+#endif
+
 static inline const struct DjuiFont *djui_hud_get_text_font() {
+#ifdef TARGET_N64
+    // the title font as big and as wide as coopdx has it, by which a mod sizes its text (DJUI's own titles are the
+    // normal font's on the console, at its size)
+    extern const struct DjuiFont gN64DjuiFontTitle; // djui_font.c
+    if (sHudUtilsState.font == FONT_MENU) { return &gN64DjuiFontTitle; }
+#endif
     return gDjuiFonts[sHudUtilsState.font < 0 ? FONT_NORMAL : sHudUtilsState.font];
 }
 
@@ -112,16 +157,26 @@ static inline bool djui_hud_text_font_is_legacy() {
 
 static void djui_hud_position_translate(f32* x, f32* y) {
     if (sHudUtilsState.resolution == RESOLUTION_DJUI) {
+#ifdef TARGET_N64
+        *x = GFX_DIMENSIONS_FROM_LEFT_EDGE(0) + *x * djui_hud_get_scale();
+        *y = SCREEN_HEIGHT - *y * djui_hud_get_scale();
+#else
         djui_gfx_position_translate(x, y);
+#endif
     } else {
         *x = GFX_DIMENSIONS_FROM_LEFT_EDGE(0) + *x;
         *y = SCREEN_HEIGHT - *y;
     }
+    *x += gN64HudHidden;
 }
 
 static void djui_hud_size_translate(f32* size) {
     if (sHudUtilsState.resolution == RESOLUTION_DJUI) {
+#ifdef TARGET_N64
+        *size *= djui_hud_get_scale();
+#else
         djui_gfx_size_translate(size);
+#endif
     }
 }
 
@@ -136,8 +191,8 @@ static void djui_hud_translate_positions(f32 *outX, f32 *outY, f32 *outW, f32 *o
     if (sHudUtilsState.resolution == RESOLUTION_DJUI) {
         u32 windowWidth, windowHeight;
         gfx_get_dimensions(&windowWidth, &windowHeight);
-        f32 screenWidth = (f32) windowWidth / djui_gfx_get_scale();
-        f32 screenHeight = (f32) windowHeight / djui_gfx_get_scale();
+        f32 screenWidth = (f32) windowWidth / djui_hud_get_scale();
+        f32 screenHeight = (f32) windowHeight / djui_hud_get_scale();
         *outW = (*outW / screenWidth)  * SCREEN_WIDTH;
         *outH = (*outH / screenHeight) * SCREEN_HEIGHT;
     }
@@ -268,6 +323,7 @@ void patch_djui_hud(f32 delta) {
     gDjuiHudUtilsZ = savedZ;
 }
 
+#ifndef TARGET_N64 // the console shows one picture a frame, the current one: its _interpolated functions draw that
 static struct InterpHud *djui_hud_create_interp() {
     struct InterpHud *interp = (
         sInterpHudCount < sInterpHuds->count ?
@@ -288,6 +344,7 @@ static struct InterpHud *djui_hud_create_interp() {
 
     return interp;
 }
+#endif
 
 static InterpHudGfx *djui_hud_create_interp_gfx(struct InterpHud *interp, enum InterpHudType type) {
     if (!interp) { return NULL; }
@@ -307,12 +364,24 @@ void djui_hud_clear_interp_data() {
  // others //
 ////////////
 
+#ifdef TARGET_N64
+u32 djui_hud_state(void) {
+    u32 sum = 0;
+    for (u32 i = 0; i < sizeof(sHudUtilsState) / 4; i++) { sum = (sum ^ ((const u32 *) &sHudUtilsState)[i]) * 0x01000193; }
+    return sum;
+}
+STATIC_ASSERT(sizeof(sHudUtilsState) <= N64_HUD_STATE * 4, "N64_HUD_STATE");
+void djui_hud_state_get(u32 *to) { memcpy(to, &sHudUtilsState, sizeof(sHudUtilsState)); }
+void djui_hud_state_set(const u32 *from) { memcpy(&sHudUtilsState, from, sizeof(sHudUtilsState)); }
+#endif
+
 u8 djui_hud_get_resolution(void) {
     return sHudUtilsState.resolution;
 }
 
 void djui_hud_set_resolution(enum HudUtilsResolution resolutionType) {
     if (resolutionType >= RESOLUTION_COUNT) { return; }
+    N64_DREW(N64_DREW_RESOLUTION, NULL, resolutionType);
     sHudUtilsState.resolution = resolutionType;
 }
 
@@ -322,6 +391,7 @@ u8 djui_hud_get_filter(void) {
 
 void djui_hud_set_filter(enum HudUtilsFilter filterType) {
     if (filterType >= FILTER_COUNT) { return; }
+    N64_DREW(N64_DREW_FILTER, NULL, filterType);
     sHudUtilsState.filter = filterType;
 }
 
@@ -331,6 +401,7 @@ s8 djui_hud_get_font(void) {
 
 void djui_hud_set_font(s8 fontType) {
     if (fontType >= FONT_COUNT || fontType < -1) { return; }
+    N64_DREW(N64_DREW_FONT, NULL, fontType);
     sHudUtilsState.font = fontType;
 }
 
@@ -343,6 +414,7 @@ struct DjuiColor* djui_hud_get_color(void) {
 }
 
 void djui_hud_set_color(u8 r, u8 g, u8 b, u8 a) {
+    N64_DREW(N64_DREW_COLOR, NULL, r, g, b, a);
     sHudUtilsState.color.r = r;
     sHudUtilsState.color.g = g;
     sHudUtilsState.color.b = b;
@@ -351,6 +423,7 @@ void djui_hud_set_color(u8 r, u8 g, u8 b, u8 a) {
 }
 
 void djui_hud_reset_color(void) {
+    N64_DREW(N64_DREW_COLOR, NULL, 255, 255, 255, 255);
     sHudUtilsState.color.r = 255;
     sHudUtilsState.color.g = 255;
     sHudUtilsState.color.b = 255;
@@ -387,12 +460,14 @@ void djui_hud_get_rotation(RET s16 *rotation, RET f32 *pivotX, RET f32 *pivotY) 
 }
 
 void djui_hud_set_rotation(s16 rotation, f32 pivotX, f32 pivotY) {
+    N64_DREW(N64_DREW_ROTATION, NULL, rotation, pivotX, pivotY, rotation, pivotX, pivotY);
     sHudUtilsState.rotation.degrees.prev = sHudUtilsState.rotation.degrees.curr = sm64_to_degrees(rotation);
     sHudUtilsState.rotation.pivotX.prev = sHudUtilsState.rotation.pivotX.curr = pivotX;
     sHudUtilsState.rotation.pivotY.prev = sHudUtilsState.rotation.pivotY.curr = pivotY;
 }
 
 void djui_hud_set_rotation_interpolated(s16 prevRotation, f32 prevPivotX, f32 prevPivotY, s16 rotation, f32 pivotX, f32 pivotY) {
+    N64_DREW(N64_DREW_ROTATION, NULL, prevRotation, prevPivotX, prevPivotY, rotation, pivotX, pivotY);
     sHudUtilsState.rotation.degrees.prev = sm64_to_degrees(prevRotation);
     sHudUtilsState.rotation.degrees.curr = sm64_to_degrees(rotation);
     sHudUtilsState.rotation.pivotX.prev = prevPivotX;
@@ -423,8 +498,8 @@ u32 djui_hud_get_screen_width(void) {
     gfx_get_dimensions(&windowWidth, &windowHeight);
 
     return (sHudUtilsState.resolution == RESOLUTION_N64)
-        ? GFX_DIMENSIONS_ASPECT_RATIO * SCREEN_HEIGHT
-        : (windowWidth / djui_gfx_get_scale());
+        ? GFX_DIMENSIONS_ASPECT_RATIO * SCREEN_HEIGHT - 2 * gN64HudHidden
+        : ((windowWidth - 2 * gN64HudHidden) / djui_hud_get_scale());
 }
 
 u32 djui_hud_get_screen_height(void) {
@@ -433,17 +508,17 @@ u32 djui_hud_get_screen_height(void) {
 
     return (sHudUtilsState.resolution == RESOLUTION_N64)
         ? SCREEN_HEIGHT
-        : (windowHeight / djui_gfx_get_scale());
+        : (windowHeight / djui_hud_get_scale());
 }
 
 f32 djui_hud_get_mouse_x(void) {
     controller_mouse_read_window();
-    return mouse_window_x / djui_gfx_get_scale();
+    return mouse_window_x / djui_hud_get_scale();
 }
 
 f32 djui_hud_get_mouse_y(void) {
     controller_mouse_read_window();
-    return mouse_window_y / djui_gfx_get_scale();
+    return mouse_window_y / djui_hud_get_scale();
 }
 
 f32 djui_hud_get_raw_mouse_x(void) {
@@ -512,7 +587,7 @@ void djui_hud_set_scissor(f32 x, f32 y, f32 width, f32 height) {
     djui_hud_translate_positions(&translatedX, &translatedY, &translatedW, &translatedH);
 
     // apply the scissor
-    gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE, translatedX, translatedY, translatedW, translatedH);
+    gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE, translatedX, translatedY, translatedW + gN64HudHidden, translatedH);
 }
 
 void djui_hud_reset_scissor(void) {
@@ -596,10 +671,6 @@ static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scale
         || sHudUtilsState.textAlignment.h.curr != 0 || sHudUtilsState.textAlignment.v.curr != 0) {
         return false;
     }
-    gDjuiHudUtilsZ += 0.001f;
-    if (font->textBeginDisplayList != NULL) {
-        gSPDisplayList(gDisplayListHead++, font->textBeginDisplayList);
-    }
 
     // the first glyph's top left, in pixels from the screen's top left, and a unit's pixels
     f32 left = x + (font->xOffset * scaleX);
@@ -608,6 +679,20 @@ static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scale
     top = SCREEN_HEIGHT - top;
     f32 unit = font->defaultFontScale * scaleY;
     djui_hud_size_translate(&unit);
+    bool small = unit < 16.0f; // smaller than its glyphs are
+    u32 text = 0x811C9DC5;
+    for (const char *c = message; *c != '\0'; c++) { text = (text ^ (u8) *c) * 0x01000193; }
+    if (djui_hud_again(HUD_TEXT, (u32) font, left, top, unit, 0, text, small ? n64_djui_goes_on(left, top) : 0, 0, small ? &gN64TextEnd : NULL)) { return true; }
+    gDjuiHudUtilsZ += 0.001f;
+    if (font->textBeginDisplayList != NULL) {
+        gSPDisplayList(gDisplayListHead++, font->textBeginDisplayList);
+    }
+    if (small) {
+        void n64_djui_small_text(const char *text, f32 left, f32 top, f32 unit, const struct DjuiFont *font, const struct DjuiColor *textColor);
+        n64_djui_small_text(message, left, top, unit, font, &sHudUtilsState.textColor);
+        n64_hud_drawn();
+        return true;
+    }
 
     char* c = (char*)message;
     const char *end = message + strlen(message);
@@ -641,6 +726,7 @@ static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scale
     }
     font->render_end();
     n64_djui_pen_end();
+    n64_hud_drawn();
     return true;
 }
 #else
@@ -799,6 +885,7 @@ static void djui_hud_print_text_internal(const char* message, f32 x, f32 y, f32 
 
 void djui_hud_print_text(const char* message, f32 x, f32 y, f32 scaleX, f32 scaleY) {
     if (message == NULL) { return; }
+    N64_DREW(N64_DREW_TEXT, message, x, y, scaleX, scaleY);
 
     if (djui_hud_text_font_is_legacy()) {
         scaleX *= 0.5f;
@@ -809,6 +896,9 @@ void djui_hud_print_text(const char* message, f32 x, f32 y, f32 scaleX, f32 scal
 }
 
 void djui_hud_print_text_interpolated(const char* message, f32 prevX, f32 prevY, f32 prevScaleX, f32 prevScaleY, f32 x, f32 y, f32 scaleX, f32 scaleY) {
+#ifdef TARGET_N64
+    djui_hud_print_text(message, x, y, scaleX, scaleY);
+#else
     if (message == NULL) { return; }
 
     if (djui_hud_text_font_is_legacy()) {
@@ -834,6 +924,7 @@ void djui_hud_print_text_interpolated(const char* message, f32 prevX, f32 prevY,
     }
 
     djui_hud_print_text_internal(message, x, y, scaleX, scaleY, interp);
+#endif
 }
 
 static inline bool is_power_of_two(u32 n) {
@@ -847,6 +938,9 @@ static void djui_hud_render_texture_raw(const Texture* texture, u32 width, u32 h
     }
 
     if (!texture) { return; }
+#ifdef TARGET_N64
+    if (djui_hud_again(HUD_TEXTURE | fmt << 8 | siz << 16, (u32) texture, x, y, scaleW, scaleH, width << 16 | height, 0, 0, NULL)) { return; }
+#endif
 
     gDjuiHudUtilsZ += 0.001f;
 
@@ -880,10 +974,16 @@ static void djui_hud_render_texture_raw(const Texture* texture, u32 width, u32 h
 
     // pop
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+#ifdef TARGET_N64
+    n64_hud_drawn();
+#endif
 }
 
 static void djui_hud_render_texture_tile_raw(const Texture* texture, u32 width, u32 height, u8 fmt, u8 siz, f32 x, f32 y, f32 scaleW, f32 scaleH, u32 tileX, u32 tileY, u32 tileW, u32 tileH, struct InterpHud *interp) {
     if (!texture) { return; }
+#ifdef TARGET_N64
+    if (djui_hud_again(HUD_TILE | fmt << 8 | siz << 16, (u32) texture, x, y, scaleW, scaleH, width << 16 | height, tileX << 16 | tileY, tileW << 16 | tileH, NULL)) { return; }
+#endif
 
     gDjuiHudUtilsZ += 0.001f;
     if (width != 0) { scaleW *= (f32) tileW / (f32) width; }
@@ -920,19 +1020,27 @@ static void djui_hud_render_texture_tile_raw(const Texture* texture, u32 width, 
 
     // pop
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+#ifdef TARGET_N64
+    n64_hud_drawn();
+#endif
 }
 
 void djui_hud_render_texture(struct TextureInfo* texInfo, f32 x, f32 y, f32 scaleW, f32 scaleH) {
     if (!texInfo) { return; }
+    N64_DREW(N64_DREW_TEXTURE, texInfo->texture, x, y, scaleW, scaleH);
     djui_hud_render_texture_raw(texInfo->texture, texInfo->width, texInfo->height, texInfo->format, texInfo->size, x, y, scaleW, scaleH, NULL);
 }
 
 void djui_hud_render_texture_tile(struct TextureInfo* texInfo, f32 x, f32 y, f32 scaleW, f32 scaleH, u32 tileX, u32 tileY, u32 tileW, u32 tileH) {
     if (!texInfo) { return; }
+    N64_DREW(N64_DREW_TILE, texInfo->texture, x, y, scaleW, scaleH, tileX, tileY, tileW, tileH);
     djui_hud_render_texture_tile_raw(texInfo->texture, texInfo->width, texInfo->height, texInfo->format, texInfo->size, x, y, scaleW, scaleH, tileX, tileY, tileW, tileH, NULL);
 }
 
 void djui_hud_render_texture_interpolated(struct TextureInfo* texInfo, f32 prevX, f32 prevY, f32 prevScaleW, f32 prevScaleH, f32 x, f32 y, f32 scaleW, f32 scaleH) {
+#ifdef TARGET_N64
+    djui_hud_render_texture(texInfo, x, y, scaleW, scaleH);
+#else
     if (!texInfo) { return; }
 
     struct InterpHud *interp = djui_hud_create_interp();
@@ -950,9 +1058,13 @@ void djui_hud_render_texture_interpolated(struct TextureInfo* texInfo, f32 prevX
     }
 
     djui_hud_render_texture_raw(texInfo->texture, texInfo->width, texInfo->height, texInfo->format, texInfo->size, prevX, prevY, prevScaleW, prevScaleH, interp);
+#endif
 }
 
 void djui_hud_render_texture_tile_interpolated(struct TextureInfo* texInfo, f32 prevX, f32 prevY, f32 prevScaleW, f32 prevScaleH, f32 x, f32 y, f32 scaleW, f32 scaleH, u32 tileX, u32 tileY, u32 tileW, u32 tileH) {
+#ifdef TARGET_N64
+    djui_hud_render_texture_tile(texInfo, x, y, scaleW, scaleH, tileX, tileY, tileW, tileH);
+#else
     if (!texInfo) { return; }
 
     // apply scale correction for tiles
@@ -980,9 +1092,13 @@ void djui_hud_render_texture_tile_interpolated(struct TextureInfo* texInfo, f32 
     }
 
     djui_hud_render_texture_tile_raw(texInfo->texture, texInfo->width, texInfo->height, texInfo->format, texInfo->size, prevX, prevY, prevScaleW, prevScaleH, tileX, tileY, tileW, tileH, interp);
+#endif
 }
 
 static void djui_hud_render_rect_internal(f32 x, f32 y, f32 width, f32 height, struct InterpHud *interp) {
+#ifdef TARGET_N64
+    if (djui_hud_again(HUD_RECT, 0, x, y, width, height, 0, 0, 0, NULL)) { return; }
+#endif
     gDjuiHudUtilsZ += 0.001f;
 
     // translate position
@@ -997,6 +1113,10 @@ static void djui_hud_render_rect_internal(f32 x, f32 y, f32 width, f32 height, s
     f32 translatedH = height;
     djui_hud_size_translate(&translatedW);
     djui_hud_size_translate(&translatedH);
+#ifdef TARGET_N64
+    // one to the screen's right edge has the half a pixel past it too, which can be seen
+    if (sHudUtilsState.rotation.degrees.curr == 0 && x + width >= djui_hud_get_screen_width()) { translatedW += gN64HudHidden; }
+#endif
     if (sHudUtilsState.rotation.degrees.prev != 0 || sHudUtilsState.rotation.degrees.curr != 0) {
         djui_hud_create_interp_gfx(interp, INTERP_HUD_ROTATION);
         f32 pivotTranslationX = translatedW * sHudUtilsState.rotation.pivotX.curr;
@@ -1021,13 +1141,20 @@ static void djui_hud_render_rect_internal(f32 x, f32 y, f32 width, f32 height, s
 
     // pop
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+#ifdef TARGET_N64
+    n64_hud_drawn();
+#endif
 }
 
 void djui_hud_render_rect(f32 x, f32 y, f32 width, f32 height) {
+    N64_DREW(N64_DREW_RECT, NULL, x, y, width, height);
     djui_hud_render_rect_internal(x, y, width, height, NULL);
 }
 
 void djui_hud_render_rect_interpolated(f32 prevX, f32 prevY, f32 prevWidth, f32 prevHeight, f32 x, f32 y, f32 width, f32 height) {
+#ifdef TARGET_N64
+    djui_hud_render_rect(x, y, width, height);
+#else
     struct InterpHud *interp = djui_hud_create_interp();
     if (interp) {
         interp->posX.prev = prevX;
@@ -1043,6 +1170,7 @@ void djui_hud_render_rect_interpolated(f32 prevX, f32 prevY, f32 prevWidth, f32 
     }
 
     djui_hud_render_rect_internal(prevX, prevY, prevWidth, prevHeight, interp);
+#endif
 }
 
 void djui_hud_render_line(f32 p1X, f32 p1Y, f32 p2X, f32 p2Y, f32 size) {
@@ -1092,9 +1220,12 @@ bool djui_hud_world_pos_to_screen_pos(Vec3f pos, VEC_OUT Vec3f out) {
     } else {
         u32 windowWidth, windowHeight;
         gfx_get_dimensions(&windowWidth, &windowHeight);
-        screenWidth = (f32) windowWidth / djui_gfx_get_scale();
-        screenHeight = (f32) windowHeight / djui_gfx_get_scale();
+        screenWidth = (f32) windowWidth / djui_hud_get_scale();
+        screenHeight = (f32) windowHeight / djui_hud_get_scale();
     }
+#ifdef TARGET_N64
+    screenWidth = djui_hud_get_screen_width();
+#endif
 
     float scale = 256.0f * (screenHeight / 240.0f);
     out[0] *= scale / -out[2];

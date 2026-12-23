@@ -11,7 +11,7 @@
 
 void network_send_lua_sync_table_request(void) {
     SOFT_ASSERT(gNetworkType == NT_CLIENT);
-    struct Packet p = { 0 };
+    PACKET_NEW(p);
     packet_init(&p, PACKET_LUA_SYNC_TABLE_REQUEST, true, PLMT_NONE);
     network_send_to((gNetworkPlayerServer != NULL) ? gNetworkPlayerServer->localIndex : 0, &p);
     LOG_INFO("sending lua sync table request");
@@ -25,7 +25,7 @@ void network_receive_lua_sync_table_request(struct Packet* p) {
 }
 
 #ifdef TARGET_N64
-// The console sends a frame's fields in one packet, not each in its own: a reliable one is 1 KB of its heap until each
+// The console sends a frame's fields in one packet, not each in its own: a reliable one is some of its heap until each
 // player has it, and a joining player gets every field. Its count of fields, then each: as coopdx's packet, but the mod
 // by its key (n64/src/lua_calls.c).
 void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count); // src/pc/network/network.c
@@ -34,12 +34,13 @@ static u8 sFieldCount;
 static u16 sFieldCountAt; // its place in the packet
 static u8 sFieldsTo;
 // The players (a bit each, by their local indices) that have MOST_WAITING of these not acknowledged: a mod can change a
-// field each frame, and coopdx keeps a player that's gone quiet 15 seconds, 500 KB of them. So they're sent none, then,
-// once they've had those, every field as it is.
-#define MOST_WAITING 16
+// field each frame, and coopdx keeps a player that's gone quiet 15 seconds, all of them waiting. So they're sent none, nor
+// is what the others' packets change passed on to them (packet.c: with another player changing a field each frame they'd
+// never have had them all), then, once they've had those, every field as it is.
+#define MOST_WAITING 64
 u32 gN64LuaBehind = 0;
 
-static bool behind(u8 localIndex) {
+bool network_lua_sync_table_behind(u8 localIndex) {
     if (network_reliable_waiting(localIndex, PACKET_LUA_SYNC_TABLE) >= MOST_WAITING) { gN64LuaBehind |= 1u << localIndex; }
     return (gN64LuaBehind >> localIndex) & 1;
 }
@@ -53,10 +54,10 @@ void network_send_lua_sync_table_fields(void) {
     } else if (gNetworkType == NT_SERVER) {
         u8 to[MAX_PLAYERS], count = 0;
         for (u8 i = 1; i < MAX_PLAYERS; i++) {
-            if (gNetworkPlayers[i].connected && !behind(i)) { to[count++] = i; }
+            if (gNetworkPlayers[i].connected && !network_lua_sync_table_behind(i)) { to[count++] = i; }
         }
         network_send_to_many(&sFields, to, count);
-    } else if (gNetworkPlayerServer != NULL && !behind(gNetworkPlayerServer->localIndex)) {
+    } else if (gNetworkPlayerServer != NULL && !network_lua_sync_table_behind(gNetworkPlayerServer->localIndex)) {
         network_send(&sFields); // (to the host, which sends it on)
     }
 }
@@ -111,7 +112,7 @@ void network_send_lua_sync_table(u8 toLocalIndex, u64 seq, u16 modRemoteIndex, u
     if (gLuaState == NULL) { return; }
     if (lntKeyCount >= MAX_UNWOUND_LNT) { LOG_ERROR("Tried to send too many lnt keys"); return; }
 
-    struct Packet p = { 0 };
+    PACKET_NEW(p);
     packet_init(&p, PACKET_LUA_SYNC_TABLE, true, PLMT_NONE);
     packet_write(&p, &seq, sizeof(u64));
     packet_write(&p, &modRemoteIndex, sizeof(u16));

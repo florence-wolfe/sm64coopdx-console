@@ -14,6 +14,7 @@ local COUNTS, BURST = 200, 100
 local t, done_at = 0, nil
 local late = false       -- joined with the test under way: the others' messages gone by, and not waited for
 local hooked, last_clock, order = 0, 0, true
+local clock_at, still = 0, 0 -- the frame the host's clock last changed in here, and the most it hasn't as it went
 local heard, told, bytes = {}, {}, {}
 syncDone = 0             -- read by the test (n64/src/autoplay.c's luasync_steps)
 testErrors = 0
@@ -43,7 +44,7 @@ hook_on_sync_table_change(g, "clock", "a tag", function(tag, old, new)
         order = false
         print("lua: the hook out of turn: " .. tostring(tag) .. ", " .. tostring(old) .. " to " .. tostring(new) .. ", last " .. last_clock)
     end
-    if new ~= old then hooked = hooked + 1 end -- (coopdx's is called with what's there too, as a player asks for them all)
+    if new ~= old then hooked, clock_at = hooked + 1, t end -- (coopdx's is called with what's there too, as a player asks for them all)
     last_clock = new
 end)
 
@@ -156,7 +157,11 @@ local function look()
         end
     end
     if not late then
-        if not network_is_server() then is("the host's message to one", told[0], 1) end
+        if not network_is_server() then
+            is("the host's message to one", told[0], 1)
+            -- (a second away, with RELAY_DELAY_MS=600: more on the way than it's sent, and the others' too)
+            check("the host's clock seen as it goes, all of theirs going each frame", still < 90, still)
+        end
         check("the changes' hook: each after the last", order and last_clock == COUNTS, last_clock)
         if network_is_server() then is("and every one", hooked, COUNTS) end
     end
@@ -178,6 +183,7 @@ hook_event(HOOK_UPDATE, function()
         gPlayerSyncTable[0].mine = 100 + global(0)
         gPlayerSyncTable[0].name = "p" .. global(0)
     end
+    if g.clock > 0 and g.clock < COUNTS then still = math.max(still, t - clock_at) end
     if not late then
         if t >= 50 and t < 50 + COUNTS then gPlayerSyncTable[0].count = gPlayerSyncTable[0].count + 1 end
         if t == 100 then

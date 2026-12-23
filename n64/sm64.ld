@@ -76,7 +76,7 @@ OUTPUT_ARCH (mips)
  * is the game's. */
 #define LUA_COLD *n64/lua/lstrlib.o *n64/lua/laotlib.o *n64/lua/lauxlib.o *n64/lua/lbaselib.o *n64/lua/ltablib.o \
                  *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o
-#define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o *mod_gfx.o *mod_audio.o *extended_bank.o *smlua_anim_utils.o
+#define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_globals.o *mods_utils.o *mod_gfx.o *mod_audio.o *mod_files.o *extended_bank.o *smlua_anim_utils.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
@@ -100,18 +100,28 @@ SECTIONS
         /* Lua's functions for mods' compiled code (n64/lua/laottable.c), at the address packs' has (LAOT_TABLE) */
         . = LAOT_TABLE - 0x80000400;
         *(.laot_table)
-        /* and what they jump to, right after: none of it in the table's cache lines */
-#include "n64/lua_hot_functions.ld"
-#ifndef N64_NO_HOT /* N64_HOT=0, n64/Makefile */
-#include "n64/hot_functions.ld"
-#endif
+        /* the code frames run, each function at its place in the instruction cache (n64/code_places.txt), and between them
+           what they don't: in the order n64/tools/icache/order.py makes, none in the link it makes it from (n64/Makefile) */
+        INCLUDE code_order.ld
         EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
+        /* The strings first, which the linker merges: as big in both links. */
+        EXCLUDE_FILE(NOT_MAIN LUA_PAGED) *(.rodata*.str* .rodata*.cst*);
+        /* and the variables frames use, each at its place in the data cache (n64/data_places.txt), as in the parts after */
+        INCLUDE data_order.ld
         EXCLUDE_FILE(NOT_MAIN *smlua_cobject_autogen.o) *(.data*);
         EXCLUDE_FILE(NOT_MAIN LUA_PAGED) *(.rodata*);
-        /* small data (n64/Makefile's -G 8), here and the noload's .sbss right after: $gp (entry.s, each thread's
-           context, osCreateThread) points into the middle of 64 KB from its start, which each reaches */
+        . = ALIGN(0x10);
+    }
+    END_SEG(main)
+    /* Small data (n64/Makefile's -G 8), here and the noload's .sbss right after: $gp (entry.s, each thread's context,
+       osCreateThread) points into the middle of 64 KB from its start, which each reaches. In a section of its own, as
+       main's puts each variable 16 bytes from the last (SUBALIGN): those used together are in the same 16 bytes, which
+       the data cache has as one line. */
+    BEGIN_SEG(small, ADDR(.main) + SIZEOF(.main))
+    {
         _gp = . + 0x7FF0;
+        INCLUDE small_order.ld
         EXCLUDE_FILE(NOT_MAIN) *(.sdata*);
         /* C constructors (coopdx's AT_STARTUP), which n64/src/n64_main.c runs: no C runtime does here */
         . = ALIGN(4);
@@ -121,10 +131,12 @@ SECTIONS
         __init_array_end = .;
         . = ALIGN(0x10);
     }
-    END_SEG(main)
+    END_SEG(small)
     BEGIN_NOLOAD(main)
     {
+        INCLUDE sbss_order.ld
         EXCLUDE_FILE(NOT_MAIN) *(.sbss*);
+        INCLUDE bss_order.ld
         EXCLUDE_FILE(NOT_MAIN) *(.bss*);
         EXCLUDE_FILE(NOT_MAIN) *(COMMON);
         EXCLUDE_FILE(NOT_MAIN) *(.scommon);

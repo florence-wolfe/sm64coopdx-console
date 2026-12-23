@@ -1915,6 +1915,34 @@ impl Converter {
         Ok(order)
     }
 
+    /// The lists with triangles so long, or so far from the origin, that the RSP hasn't the bits for where the camera has
+    /// their corners (a flood's, 32768 from its middle), and how far they reach, those of the lists they call too: the
+    /// console's to make smaller (n64/port.h's N64_LIST_REACH). Not those whose commands have to stay in coopdx's places.
+    fn reaches(&self) -> Result<HashMap<String, i64>, String> {
+        const LONG: i64 = 12000; // the RSP's room for y is 32767 at 2.4 a unit, and a model may be made half as big again
+        const FAR: i64 = 20000; // past any level's far plane, but for one's
+        let (mut cache, mut all): (_, HashMap<String, (i64, i64)>) = Default::default();
+        for name in self.dl_order()? {
+            let (mut long, mut far) = (0, 0);
+            if self.triangles(&name, &mut cache).is_ok() {
+                for (t, k) in cache[&name].iter().flat_map(|t| (0..3).map(move |k| (t, k))) {
+                    let (low, high) = (t[0][k].min(t[1][k]).min(t[2][k]), t[0][k].max(t[1][k]).max(t[2][k]));
+                    (long, far) = (long.max(high - low), far.max(high.max(-low)));
+                }
+            }
+            for c in &self.cmds[&name] {
+                if let Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(t, _))), .. } = c
+                    && let Some(&(l, f)) = all.get(t)
+                {
+                    (long, far) = (long.max(l), far.max(f));
+                }
+            }
+            all.insert(name, (long, far));
+        }
+        all.retain(|name, &mut (long, far)| (long > LONG || far > FAR) && !self.kept.contains(name));
+        Ok(all.into_iter().map(|(name, (_, far))| (name, far.min(0xFFFF))).collect())
+    }
+
     /// The geo layouts, each after those it points to.
     fn geo_order(&self) -> Vec<String> {
         fn visit(c: &Converter, name: &str, done: &mut HashSet<String>, order: &mut Vec<String>) {
@@ -1997,7 +2025,7 @@ impl Converter {
         }
         for (name, lines) in result.iter_mut() {
             if marked.contains(name) {
-                lines.insert(0, Cmd::MarkBlenderChanged);
+                lines.insert(0, Cmd::Mark { changed: true, reach: 0 });
                 places.entry(name.clone()).and_modify(|p| p.iter_mut().skip(1).for_each(|at| *at += 1));
             }
         }
@@ -2119,7 +2147,14 @@ impl Converter {
             }
             emitted.push((name, lines));
         }
-        for (name, lines) in self.rdp_models(emitted)? {
+        let reaches = self.reaches()?;
+        for (name, mut lines) in self.rdp_models(emitted)? {
+            if let Some(&reach) = reaches.get(&name) {
+                match lines.first_mut() {
+                    Some(Cmd::Mark { reach: r, .. }) => *r = reach,
+                    _ => lines.insert(0, Cmd::Mark { changed: false, reach }),
+                }
+            }
             let mut o = object(&name, false, 8, vec![]);
             for c in &lines {
                 gbi::encode(c, &mut o).map_err(|e| format!("{name}: {e}"))?;
@@ -2372,6 +2407,27 @@ mod tests {
         let decal = Cmd::OtherMode { high: false, shift: 10, n: 2, data: 0xC00 };
         assert_eq!(c.cmds["eyes_mesh"], [decal, call("eyes"), Cmd::LayerMode, Cmd::End]);
         assert_eq!(c.cmds["dome_mesh"], [call("dome"), Cmd::End]);
+    }
+
+    #[test]
+    fn a_list_the_rsp_has_no_room_for_says_how_far_it_reaches() {
+        let mut c = Converter::default();
+        let list = |array: &str| vec![Cmd::Vtx { ptr: Pointer::Read(Some(Ptr::To(array.into(), 0))), n: 3, v0: 0 }, Cmd::Tri(vec![[0, 1, 2]]), Cmd::End];
+        // a triangle across a room, one from a flood's middle to near its edge, one of a cloud far off, and lists that draw them
+        for (name, x) in [("room", [-4000, 4000, 0]), ("flood", [0, 14537, 9000]), ("cloud", [-33367, -32000, -31000])] {
+            c.vertices.insert(format!("{name}_vtx"), x.iter().map(|&x| Vertex { pos: [x, 0, 100], flag: 0, st: [0, 0], color: [0; 4] }).collect());
+            c.cmds.insert(format!("{name}_tri"), list(&format!("{name}_vtx")));
+            let call = Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(format!("{name}_tri"), 0))), raw: 0, branch: false };
+            c.cmds.insert(name.into(), vec![call, Cmd::End]);
+        }
+        c.kept.insert("cloud_tri".into()); // (whose commands its Lua counts)
+        let mut reaches: Vec<_> = c.reaches().unwrap().into_iter().collect();
+        reaches.sort();
+        assert_eq!(reaches, [("cloud".to_string(), 33367), ("flood".into(), 14537), ("flood_tri".into(), 14537)]);
+        let first = |o: &[Object], name: &str| o.iter().find(|o| o.name == name).map(|o| o.bytes[..8].to_vec()).unwrap();
+        let written = c.write().unwrap();
+        assert_eq!(first(&written, "flood"), [0xE0, 0, 0x38, 0xC9, 0, 0, 0, 0]);
+        assert_eq!(first(&written, "room")[0], 0xDE);
     }
 
     #[test]

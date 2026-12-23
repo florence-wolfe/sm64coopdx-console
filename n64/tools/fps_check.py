@@ -14,6 +14,10 @@ NAMES = {4: "BBH", 5: "CCM", 6: "Castle", 7: "HMC", 8: "SSL", 9: "BOB", 10: "SL"
          14: "TTC", 15: "RR", 16: "Grounds", 17: "BITDW", 18: "VCUTM", 19: "BITFS", 20: "SA", 21: "BITS", 22: "LLL",
          23: "DDD", 24: "WF", 26: "Courtyard", 27: "PSS", 28: "COTMC", 29: "TOTWC", 30: "Bowser 1", 31: "WMOTR",
          33: "Bowser 2", 34: "Bowser 3", 36: "TTM"}
+# Flood's rounds (N64_AUTOPLAY_DO=flood), by their levels' places in its list
+NAMES.update({101 + i: "F " + n for i, n in enumerate(
+    "BOB WF CCM BITDW BBH HMC LLL2 SSL2 WDW TTM THI TTC BITS SL RR Grounds JRB LLL SSL BITFS COTMC VCUTM CCM2 PSS "
+    "UP FCS CO AP MC CS Casino CTT".split())})
 TO_COURSE = re.compile(r"^autoplay: to course level (\d+),")
 FPS = re.compile(r"^autoplay: fps level (\d+): (\d+) frames, average ([\d.]+) fps, slowest second ([\d.]+) fps, "
                  r"(\d+)% late")
@@ -51,7 +55,7 @@ def main():
     for name, (went, _, _) in runs.items():
         courses += [c for c in went if c not in courses]
     print(f"average / slowest second fps (frames late), minimums {args.min_average} / {args.min_slowest}")
-    print("course " + "".join(f"{name:>22}" for name, _ in consoles))
+    print("course    " + "".join(f"{name:>22}" for name, _ in consoles))
     for level in courses:
         cells = []
         for name, _ in consoles:
@@ -67,7 +71,7 @@ def main():
             if bad:
                 failures.append(f"{name}: {NAMES.get(level, level)} {average:.1f} fps on average, "
                                 f"{slowest:.1f} its slowest second")
-        print(f"{NAMES.get(level, str(level)):6} " + "".join(f"{c:>22}" for c in cells))
+        print(f"{NAMES.get(level, str(level)):9} " + "".join(f"{c:>22}" for c in cells))
     for name, (went, results, stopped) in runs.items():
         if stopped:
             failures.append(f"{name}: stopped: {stopped}")

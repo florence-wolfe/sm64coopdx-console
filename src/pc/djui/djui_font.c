@@ -328,6 +328,22 @@ static const struct DjuiFont sDjuiFontSpecial = {
     .char_width           = djui_font_special_char_width,
 };
 
+#ifdef TARGET_N64 // for mods' HUDs (djui_hud_utils.c): the title font's size and widths, the special one's bold glyphs
+const struct DjuiFont gN64DjuiFontTitle = {
+    .charWidth            = 1.0f,
+    .charHeight           = 0.95f,
+    .lineHeight           = 0.7f,
+    .xOffset              = 0.0f,
+    .yOffset              = 0.0f,
+    .defaultFontScale     = 64.0f,
+    .textBeginDisplayList = NULL,
+    .render_begin         = djui_gfx_render_texture_tile_font_begin,
+    .render_char          = djui_font_special_render_char,
+    .render_end           = djui_gfx_render_texture_tile_font_end,
+    .char_width           = djui_font_title_char_width,
+};
+#endif
+
   ///////////////
  // font list //
 ///////////////

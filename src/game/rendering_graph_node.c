@@ -23,7 +23,9 @@
 #include "mario.h"
 #include "hardcoded.h"
 #ifdef TARGET_N64
+#include "n64/regions.h"
 #include "n64/src/stages.h"
+#include "pc/lua/utils/smlua_level_utils.h"
 #include "behavior_data.h"
 #include "mario_misc.h"
 #include "object_helpers.h"
@@ -563,6 +565,70 @@ static u8 increment_mat_stack(void) {
 #endif
 }
 
+#ifdef TARGET_N64
+/**
+ * Whether a list is a mod's: of a pack's model or made by its Lua (in the heap), or of its level (in the level region).
+ * They leave the RSP's and RDP's state as they like (Flood's flood its fog, with which what's shaded had no alpha: the
+ * HUD's boxes), as on PC each object is drawn between obj_sanitize_gfx's; the game's own leave it as they found it.
+ */
+static bool mods_list(const void *displayList) {
+    extern u8 _heapStart[], _heapEnd[]; // n64/sm64.ld
+    u32 list = (u32) displayList;
+    return list - (u32) _heapStart < (u32) (_heapEnd - _heapStart)
+           || (gCurrLevelNum >= CUSTOM_LEVEL_NUM_START && list - REGION_07 < REGION_08 - REGION_07);
+}
+
+/**
+ * The power of 2 by which a matrix is made smaller for a list that reaches so far (n64/port.h's N64_LIST_REACH). The RSP
+ * has 16 bits, their sign one, for the whole part of where the camera has a corner, times the projection's: one past them
+ * is put at their most, and a triangle that comes near the camera with such corners is drawn somewhere else (Flood's flood,
+ * 49152 from its middle to its edge, came up across the screen). With all of the matrix smaller, x, y, z and w alike, it's
+ * in the same place on the screen and as deep; w's norm is as much bigger for it to keep its bits.
+ */
+static u32 reach_shift(const Mtx *fixed, u32 reach) {
+    const u16 *half = (const u16 *) fixed; // the 16 whole parts, then the fractions
+    f32 most = 0.0f;
+    for (u32 column = 0; column < 3; column++) {
+        f32 far = 0.0f;
+        for (u32 i = column; i < 16; i += 4) { far += absf((s32) (half[i] << 16 | half[16 + i])) * (i < 12 ? reach : 1); }
+        most = MAX(most, far);
+    }
+    u32 shift = 0;
+    while (most * 2.5f > 32767.0f * 65536.0f * (1 << shift)) { shift++; } // (the projection's y at the game's 45 degrees)
+    return shift;
+}
+
+static Mtx *smaller_matrix(const Mtx *fixed, u32 shift) {
+    const u16 *half = (const u16 *) fixed;
+    u16 *to = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
+    for (u32 i = 0; i < 16; i++) {
+        s32 value = (s32) (half[i] << 16 | half[16 + i]) >> shift;
+        to[i] = value >> 16;
+        to[16 + i] = value;
+    }
+    return (Mtx *) to;
+}
+static u16 sPerspNorm; // the projection's
+
+// that state again as the game's lists have it, after a run of them
+static const Gfx sAfterMods[] = {
+    gsDPPipeSync(),
+    gsSPClearGeometryMode(G_CULL_BOTH | G_FOG | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR | G_LOD),
+    gsSPSetGeometryMode(G_SHADE | G_SHADING_SMOOTH | G_CULL_BACK | G_LIGHTING),
+    gsDPSetCycleType(G_CYC_1CYCLE),
+    gsDPSetCombineMode(G_CC_SHADE, G_CC_SHADE),
+    gsSPTexture(0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_OFF),
+    gsDPSetTextureLUT(G_TT_NONE),
+    gsDPSetTextureFilter(G_TF_BILERP),
+    gsDPSetTexturePersp(G_TP_PERSP),
+    gsDPSetAlphaCompare(G_AC_NONE),
+    gsDPSetEnvColor(0xFF, 0xFF, 0xFF, 0xFF),
+    gsDPSetPrimColor(0, 0, 0xFF, 0xFF, 0xFF, 0xFF),
+    gsSPNumLights(NUMLIGHTS_1),
+    gsSPEndDisplayList(),
+};
+#endif
+
 /**
  * Process a master list node.
  */
@@ -611,8 +677,9 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                 // starts with a mark (n64/port.h's gsSPMarkBlenderChanged): after it, for the next, and before
                 // it, whose second cycle blends with the layer's, which vanilla's lists leave as they like
                 // (bob_seg7_dl_0700A920 ends with G_RM_NOOP2)
-                bool marked = ((Gfx *) segmented_to_virtual(currList->displayList))->words.w1
-                              == N64_BLENDER_CHANGED_MARK;
+                const Gfx *first = segmented_to_virtual(currList->displayList);
+                bool marked = first->words.w1 == N64_BLENDER_CHANGED_MARK;
+                u32 shift = N64_LIST_REACH(first) != 0 ? reach_shift(currList->transform, N64_LIST_REACH(first)) : 0;
                 if (currList != node->listHeads[i] && (marked || prevMarked)) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
@@ -622,6 +689,10 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                                    G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
                     gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
                                    G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+                } else if (shift != 0) {
+                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(smaller_matrix(currList->transform, shift)),
+                                   G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+                    gSPPerspNormalize(gDisplayListHead++, MIN(sPerspNorm << shift, 0xFFFF));
                 } else {
                     gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
                                    G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -642,6 +713,13 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
 
                 gSPDisplayList(gDisplayListHead++, currList->displayList);
 
+#ifdef TARGET_N64
+                if (shift != 0) { gSPPerspNormalize(gDisplayListHead++, sPerspNorm); }
+                if (mods_list(currList->displayList) && (currList->next == NULL || !mods_list(currList->next->displayList))) {
+                    gSPDisplayList(gDisplayListHead++, sAfterMods);
+                    prevMarked = TRUE; // (the layer's render mode again, too)
+                }
+#endif
                 currList = currList->next;
             }
         }
@@ -790,6 +868,9 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
     sPerspectivePos = gDisplayListHead;
     sPerspectiveAspect = aspect;
 
+#ifdef TARGET_N64
+    sPerspNorm = perspNorm;
+#endif
     gSPPerspNormalize(gDisplayListHead++, perspNorm);
     gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(mtx), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 

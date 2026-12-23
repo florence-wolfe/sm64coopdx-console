@@ -190,6 +190,10 @@ void audio_stream_play(struct ModAudio *audio, bool restart, f32 volume) {
     mod_sound_play(audio, stream_volume(audio), 0.5f);
 }
 
+f32 audio_stream_get_volume(struct ModAudio *audio) {
+    return audio_sanity_check(audio, true, "get stream volume from") ? audio->baseVolume : 0;
+}
+
 void audio_stream_set_volume(struct ModAudio *audio, f32 volume) {
     if (!audio_sanity_check(audio, true, "set stream volume for")) { return; }
     audio->baseVolume = volume;

@@ -61,6 +61,8 @@ s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
+void n64_heap_log(void);
+void n64_lua_heap_log(void); /* n64/src/lua_host.c */
 
 /* the tests of linked consoles (n64/tools/link_test.sh), which start in the menus, as a room does
  * (lobby_phase) */
@@ -69,7 +71,8 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
     || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) \
-    || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_DO_luasync)
+    || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_DO_luasync) \
+    || (defined(N64_AUTOPLAY_DO_flood) && N64_AUTOPLAY_PLAYERS != 1)
 #define N64_AUTOPLAY_LINKED 1
 #endif
 /* the tests of a whole HORSE game, from its file select button and setup (lobby_phase) */
@@ -1034,6 +1037,49 @@ static void music_steps(u32 t) {
     }
 }
 
+/* The File Test mod's files there the next time it's on; and the save's entries for mods' files (n64/src/mod_files.c), saved
+ * at random for five mods, longer and shorter: each as it was last saved after every one, in no more of the save than
+ * they'd take with a place of the biggest free between each two. */
+static void files_steps(u32 t) {
+    u8 *n64_files_saved(const char *mod, u32 *size) __attribute__((long_call)); /* n64/src/mod_files.c */
+    bool n64_files_save(const char *mod, u8 *entry, u32 size) __attribute__((long_call));
+    s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
+    enum { MODS = 5, MOST = 900 };
+    static s32 sRuns;
+    s32 runs = t % LUAMOD_AGAIN == 10 ? smlua_get_any_integer_mod_variable("testRuns") : 0;
+    if (t == 10) { sRuns = runs; }
+    if (t == LUAMOD_AGAIN + 10) { check(runs == sRuns + 1, "its files as it left them, on again", runs); }
+    if (t != 20) { return; }
+    u32 sizes[MODS] = { 0 }, seeds[MODS] = { 0 }, random = 1, wrong = 0, size;
+    u8 *entry = malloc(8 + MOST + 8);
+    char name[] = "random 0";
+    for (u32 i = 0; i < 400; i++) {
+        random = random * 1103515245 + 12345;
+        u32 mod = (random >> 16) % MODS;
+        sizes[mod] = (random >> 8) % (random >> 30 == 0 ? MOST : 100);
+        seeds[mod] = random;
+        for (u32 k = 0; k < sizes[mod]; k++) { entry[8 + k] = seeds[mod] + k * k; }
+        name[7] = '0' + mod;
+        wrong += !n64_files_save(name, entry, sizes[mod]);
+        for (u32 of = 0; of < MODS; of++) {
+            name[7] = '0' + of;
+            u8 *data = n64_files_saved(name, &size);
+            wrong += seeds[of] != 0 && (data == NULL || size != sizes[of]);
+            for (u32 k = 0; data != NULL && k < size; k++) { wrong += data[k] != (u8) (seeds[of] + k * k); }
+            free(data);
+        }
+    }
+    check(wrong == 0, "mods' files saved at random, each as it was last", wrong);
+    struct StorageHeader h;
+    u32 at = n64_storage_list();
+    for (; n64_save_read(at, &h, sizeof(h)) == 0 && h.magic == STORAGE_MAGIC; at += 1 + (h.size + 7) / 8) {}
+    check(at - n64_storage_list() <= 2 * (MODS + 1) * (1 + (MOST + 7) / 8), "the save's room taken again", at - n64_storage_list());
+    memset(entry, 0, 8);
+    check(!n64_files_save(name, entry, 0x8000), "no room, nothing saved", 0);
+    check((entry = n64_files_saved(name, &size)) != NULL && size == sizes[MODS - 1], "what was there kept", size);
+    free(entry);
+}
+
 static void luamod_steps(OSContPad *pad, u32 t) {
     static u32 sHeap, sBefore, sOff;
     static u8 sIndex;
@@ -1065,10 +1111,12 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     bool hooks = strcmp(mod->name, "Hook Test") == 0; /* (its levels' loads leave some 32 bytes more, a mod's with no hooks too) */
     if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
+    bool warps = strcmp(mod->name, "Warp Test") == 0;
     bool sounds = strcmp(mod->name, "Sound Test") == 0; /* (whose tones last as many frames as they do only if none is long) */
     if (sounds) { sound_steps(t % LUAMOD_AGAIN); }
     if (strcmp(mod->name, "Music Test") == 0) { music_steps(t % LUAMOD_AGAIN); }
-    if (!hooks && !sounds && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
+    if (strcmp(mod->name, "File Test") == 0) { files_steps(t); }
+    if (!hooks && !sounds && !warps && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
         bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
         static u32 sWrong, sDirect;
         static bool sDone;
@@ -1097,7 +1145,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
         sLuamodDone = true;
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks ? 64 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff);
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff);
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;
@@ -3290,6 +3338,264 @@ static void fps_log(s32 level) {
     sFpsMeasuring = FALSE;
 }
 
+/* N64_AUTOPLAY_DO=flood (consoles linked, n64/tools/link_test.sh, or one alone, N64_AUTOPLAY_PLAYERS=1; a ROM with Flood
+ * Expanded's packs, its levels' and its scripts', made of a player's own copy): Flood's rounds, the host's mod on before
+ * anyone joins. Once everyone is in its lobby the host starts one in each of the levels N64_AUTOPLAY_LEVELS names (their
+ * places in Flood's own list, from 1), its flood slowed: each console checks its player came to that level, area and act,
+ * where its round has him, with its flag and its flood there, then measures FLOOD_FRAMES frames as the fps test does, all
+ * running in circles (n64/tools/fps_check.py: levels from 101 on). Then its pause menu's pages, and rounds as they go by
+ * themselves: everyone reaches the flag, a host last, the others flying about as they watch it, and is in the lobby again;
+ * its countdown starts another, whose flood drowns everyone; and, the host's map mode Voting, everyone stands on the voting
+ * stage's second ring, whose level is the next. */
+#ifdef N64_AUTOPLAY_DO_flood
+#include "lprefix.h"
+#include "lstate.h"
+#include "lauxlib.h"
+#include "laotmod.h"
+#include "lua_host.h"
+#include "pc/mods/mods.h"
+#define FLOOD_FRAMES 300
+#define FLOOD_WAIT 900 /* frames anything may take to come */
+enum { FLOOD_INACTIVE, FLOOD_ACTIVE, FLOOD_VOTING }; /* its round_state */
+
+/* a global of its scripts', on Lua's stack */
+static void flood_push(const char *name) {
+    lua_getfield(gLuaState, LUA_REGISTRYINDEX, gActiveMods.entries[0]->relativePath);
+    lua_getfield(gLuaState, -1, name);
+    lua_remove(gLuaState, -2);
+}
+/* `table`[i].`field`, or .field, if it has one (i 0: `table`.`field`) */
+static f32 flood_number(const char *table, s32 i, const char *field, const char *sub) {
+    s32 top = lua_gettop(gLuaState);
+    f32 value = -1;
+    flood_push(table);
+    if (i != 0) { lua_geti(gLuaState, -1, i); }
+    if (!lua_isnil(gLuaState, -1)) { lua_getfield(gLuaState, -1, field); }
+    if (sub != NULL && !lua_isnil(gLuaState, -1)) { lua_getfield(gLuaState, -1, sub); }
+    if (lua_isboolean(gLuaState, -1)) {
+        value = lua_toboolean(gLuaState, -1);
+    } else if (lua_isnumber(gLuaState, -1)) {
+        value = lua_tonumber(gLuaState, -1);
+    }
+    lua_settop(gLuaState, top);
+    return value;
+}
+static s32 flood_shared(const char *field) { return flood_number("gGlobalSyncTable", 0, field, NULL); }
+static void flood_share(const char *field, f32 value) {
+    flood_push("gGlobalSyncTable");
+    if (value == (s32) value) { lua_pushinteger(gLuaState, (s32) value); } else { lua_pushnumber(gLuaState, value); }
+    lua_setfield(gLuaState, -2, field);
+    lua_pop(gLuaState, 1);
+}
+static void flood_call(const char *name) {
+    flood_push(name);
+    smlua_call_hook(gLuaState, 0, 0, 0, gActiveMods.entries[0], NULL);
+}
+static bool flood_is(const char *name) {
+    flood_push(name);
+    bool value = lua_toboolean(gLuaState, -1);
+    lua_pop(gLuaState, 1);
+    return value;
+}
+static bool flood_me(const char *field) { /* gPlayerSyncTable[0]'s */
+    s32 top = lua_gettop(gLuaState);
+    flood_push("gPlayerSyncTable");
+    lua_geti(gLuaState, -1, 0);
+    lua_getfield(gLuaState, -1, field);
+    bool value = lua_toboolean(gLuaState, -1);
+    lua_settop(gLuaState, top);
+    return value;
+}
+static struct Object *flood_object(const char *id) {
+    flood_push(id);
+    s32 behavior = lua_tointeger(gLuaState, -1);
+    lua_pop(gLuaState, 1);
+    return obj_get_first_with_behavior_id(behavior);
+}
+/* every player in the game where this one is, its area synced */
+static bool flood_all_here(void) {
+    for (s32 i = 0; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (np->connected && (np->currLevelNum != gCurrLevelNum || np->currAreaIndex != gCurrAreaIndex || !np->currAreaSyncValid)) { return FALSE; }
+    }
+    return TRUE;
+}
+static bool flood_in(const char *list, s32 i) { /* gLevels', or gLobbies' */
+    bool n64_warping(void); /* n64/src/warps.c: to where it's going, that's gCurrLevelNum already */
+    return !n64_warping() && gCurrLevelNum == (s32) flood_number(list, i, "level", NULL)
+           && gCurrAreaIndex == (s32) flood_number(list, i, "area", NULL) && gNetworkPlayerLocal->currAreaSyncValid;
+}
+
+static void flood_steps(OSContPad *pad) {
+    enum { LOBBY, ROUND, MEASURE, MENU, FINISH, LOBBY_AGAIN, DROWN, LOBBY_THIRD, VOTE, VOTED, DONE };
+    static u8 sStep, sRound; /* sCourses' */
+    static u32 sT, sHere;    /* the step's frames, and those with everyone here */
+    static s32 sVoted;
+    extern u32 gN64LuaErrors, gN64LuaCodeHeap, gN64GfxPeak; /* n64/src/lua_host.c, lua_code.c, frame.c */
+    extern u8 _heapStart[], _heapEnd[];
+    struct MarioState *m = &gMarioStates[0];
+    bool host = gNetworkType != NT_CLIENT;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (gLuaState == NULL || gNetworkPlayerLocal == NULL || sStep == DONE) { return; }
+    u32 watching = smlua_get_any_integer_mod_variable("ACT_SPECTATOR");
+    u8 was = sStep;
+    s32 level = flood_shared("level"), state = flood_shared("round_state"), lobby = flood_shared("last_lobby");
+    static s32 sWas;
+    s32 is = state * 10000 + level * 100 + gCurrLevelNum; /* (where it has gone, and what the round was then) */
+    if (is != sWas) { printf("autoplay: flood: round state %d, course level %d, lobby %d; in level %d area %d, frame %u\n", state, level, lobby, gCurrLevelNum, gCurrAreaIndex, gGlobalTimer); }
+    sWas = is;
+    sT++;
+    switch (sStep) {
+        case LOBBY: /* its countdown waits meanwhile */
+            if (host && state == FLOOD_INACTIVE) { flood_share("timer", 900); }
+            sHere = state == FLOOD_INACTIVE && flood_in("gLobbies", lobby) && flood_all_here() ? sHere + 1 : 0;
+            if (host && sHere < 60 && sT < FLOOD_WAIT) { break; }
+            if (!host && state != FLOOD_ACTIVE && sT < FLOOD_WAIT) { break; }
+            check(sT < FLOOD_WAIT, "everyone in Flood's lobby", gCurrLevelNum);
+            sStep = ROUND;
+            break;
+        case ROUND: /* begun; there; settled */
+            if (sT == 1) { sHere = 0; }
+            if (host && sT == 2) {
+                flood_share("speed_multiplier", 0.02f);
+                flood_share("level", sCourses[sRound]);
+                flood_call("round_start");
+                printf("autoplay: to course level %d, frame %u\n", 100 + sCourses[sRound], gGlobalTimer);
+            }
+            if (sT < 3) { break; }
+            sHere = state == FLOOD_ACTIVE && level == sCourses[sRound] && flood_in("gLevels", level) ? sHere + 1 : 0;
+            if (sHere == 10) { /* (its lobby may be in the same level, left a frame or two on) */
+                struct Object *flag = flood_object("id_bhvFloodFlag"), *water = flood_object("id_bhvWater");
+                f32 goal = flood_number("gLevels", level, "goal_pos", "y"), start = flood_number("gLevels", level, "start_pos", "x");
+                u32 left = _heapEnd - _heapStart - gHeapPeak;
+                printf("autoplay: flood: level %d (%d area %d act %d), %u frames in, frame %u: Mario at %d %d %d, action %08x, the flood at %d; "
+                       "%u objects; the heap's fullest left %u, %u of it copies of code\n", level, gCurrLevelNum, gCurrAreaIndex, gCurrActNum, sT, gGlobalTimer,
+                       (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2], m->action, flood_shared("water_level"), count_objects(), left, gN64LuaCodeHeap);
+                check(gCurrActStarNum == (s32) flood_number("gLevels", level, "act", NULL), "its act", gCurrActStarNum);
+                check(flag != NULL && absf(flag->oPosY - goal) <= 300.0f, "its flag at its goal", flag != NULL ? flag->oPosY : 0);
+                check(water != NULL && absf(water->oPosY - flood_shared("water_level")) < 10.0f, "its flood", water != NULL ? water->oPosY : 0);
+                check(start == -1 || absf(m->pos[0] - start) < 600.0f, "Mario where its round starts", m->pos[0]);
+                check(m->health > 0xFF && !flood_me("spectator") && !flood_me("finished"), "alive, in the round", m->health);
+            }
+            if (sHere > 45 || sT > FLOOD_WAIT) {
+                check(sHere > 45, "a round in its level", level);
+                sStep = MEASURE;
+            }
+            break;
+        case MEASURE: {
+            s16 angle = sT * 0x400 - (m->area != NULL && m->area->camera != NULL ? m->area->camera->yaw : 0);
+            pad->stick_x = 60 * sins(angle);
+            pad->stick_y = -60 * coss(angle);
+            pad->button = (sT % 40 < 3 ? R_CBUTTONS : 0) | (sT % 20 < 3 ? A_BUTTON : 0);
+            m->health = 0x880;
+            if (sT == 15) { place_in_view(m, gNetworkPlayerLocal->globalIndex); }
+            if (sT == 30) { printf("autoplay: fps level %d: measuring, frame %u (t %u)\n", 100 + level, gGlobalTimer, sT); }
+            if (sT > 30 && sT <= 30 + FLOOD_FRAMES) { fps_measure(); }
+            if (sT == 30 + FLOOD_FRAMES) {
+                fps_log(100 + sCourses[sRound]);
+                s32 left = _heapEnd - _heapStart - gHeapPeak;
+                printf("autoplay: flood: level %d: gfx peak %u, the heap's fullest left %d\n", sCourses[sRound], gN64GfxPeak, left);
+                if (left < 250000) { n64_heap_log(), n64_lua_heap_log(); }
+                gN64GfxPeak = gHeapPeak = 0;
+            }
+            if (sT < 30 + FLOOD_FRAMES || (host && sT < 90 + FLOOD_FRAMES)) { break; } /* (the others a little behind) */
+            if (sRound + 1 == ARRAY_COUNT(sCourses)) {
+                sStep = MENU;
+            } else if (host || level == sCourses[sRound + 1] || sT > FLOOD_WAIT) {
+                sRound++;
+                sStep = ROUND;
+            }
+            break;
+        }
+        case MENU: { /* its pause menu, to its settings and the HUD's, and back; a line for a picture of each page */
+            static const u16 sButtons[] = { START_BUTTON, D_JPAD, D_JPAD, A_BUTTON, D_JPAD, A_BUTTON, B_BUTTON, B_BUTTON, START_BUTTON, 0 };
+            u32 k = sT / 30;
+            if (sT % 30 < 3) { pad->button = sButtons[k]; }
+            if (sT % 30 == 20) { printf("autoplay: flood: menu, %u\n", k); }
+            if (sT == 20) { check(flood_is("isPaused"), "its pause menu opened", 0); }
+            if (k + 1 < ARRAY_COUNT(sButtons)) { break; }
+            check(!flood_is("isPaused"), "and closed", 0);
+            sStep = FINISH;
+            break;
+        }
+        case FINISH: { /* to the flag, a host after the others, who fly about as they watch it */
+            static Vec3f sFrom;
+            u32 go = gNetworkType == NT_SERVER ? 150 : 1;
+            if (sT == go || (sT > go && sT % 30 == 0 && !flood_me("finished"))) {
+                struct Object *flag = flood_object("id_bhvFloodFlag");
+                if (flag != NULL) { vec3f_set(m->pos, flag->oPosX, flag->oPosY + 50.0f, flag->oPosZ); }
+            }
+            if (sT == go + 59) { check(flood_me("finished") && m->action == watching, "at the flag, finished, and watching", m->action); }
+            if (gNetworkType == NT_CLIENT) {
+                if (sT == 60) { vec3f_copy(sFrom, m->pos); }
+                if (sT >= 60 && sT < 90) { pad->stick_y = 80; }
+                if (sT == 90) { check(absf(m->pos[0] - sFrom[0]) + absf(m->pos[2] - sFrom[2]) > 1000.0f, "watching, flown where it's steered", m->pos[0] - sFrom[0]); }
+            }
+            sHere = state == FLOOD_INACTIVE && flood_in("gLobbies", lobby) ? sHere + 1 : 0;
+            if (sHere > 60 || sT > FLOOD_WAIT) {
+                check(sHere > 60 && m->action != watching, "the round over, in the lobby again", gCurrLevelNum);
+                sStep = LOBBY_AGAIN;
+            }
+            break;
+        }
+        case LOBBY_AGAIN:
+            if (host && sT == 1) {
+                flood_share("speed_multiplier", 1);
+                flood_share("round_cooldown", 40); /* the countdown's, after a first one of its own */
+                flood_share("timer", 10);
+            }
+            if ((state == FLOOD_ACTIVE && flood_in("gLevels", level)) || sT > FLOOD_WAIT) {
+                check(sT <= FLOOD_WAIT, "its countdown over, another round", level);
+                sStep = DROWN;
+            }
+            break;
+        case DROWN: /* under its flood */
+            if (host && sT == 30) { flood_share("water_level", m->pos[1] + 5000.0f); }
+            if (sT == 200) { check(!flood_me("finished") && m->action == watching, "drowned, and watching", m->action); }
+            sHere = sT > 200 && state == FLOOD_INACTIVE && flood_in("gLobbies", lobby) ? sHere + 1 : 0;
+            if (sHere > 30 || sT > FLOOD_WAIT) {
+                check(sHere > 30 && m->health == 0x880, "that round over, well again in the lobby", gCurrLevelNum);
+                sStep = LOBBY_THIRD;
+            }
+            break;
+        case LOBBY_THIRD: /* voting */
+            if (host && sT == 1) {
+                flood_share("mapmode", 3);
+                flood_share("timer", 10);
+            }
+            sHere = state == FLOOD_VOTING && gCurrLevelNum == smlua_get_any_integer_mod_variable("LEVEL_VOTING_MENU")
+                    && gNetworkPlayerLocal->currAreaSyncValid ? sHere + 1 : 0;
+            if (sHere > 60 || sT > FLOOD_WAIT) {
+                check(sHere > 60, "its voting stage", gCurrLevelNum);
+                sStep = VOTE;
+            }
+            break;
+        case VOTE: /* on the second ring */
+            if (sT % 10 == 1 && sT < 100) {
+                for (struct Object *ring = flood_object("id_bhvVotingRing"); ring != NULL; ring = obj_get_next_with_same_behavior_id(ring)) {
+                    if (ring->oBehParams2ndByte == 2) { vec3f_set(m->pos, ring->oPosX, ring->oPosY + 100.0f, ring->oPosZ); }
+                }
+            }
+            if (sT == 2) { sVoted = flood_shared("random_level_2"); }
+            if (host && sT == 60) { flood_share("timer", 10); }
+            if ((state == FLOOD_ACTIVE && flood_in("gLevels", level)) || sT > FLOOD_WAIT) {
+                check(state == FLOOD_ACTIVE && level == sVoted, "the level voted for, its round", level);
+                sStep = VOTED;
+            }
+            break;
+        case VOTED:
+            if (sT < 60) { break; }
+            printf("autoplay: flood: %u errors\n", gN64LuaErrors);
+            check(gN64LuaErrors == 0, "no errors in its scripts", gN64LuaErrors);
+            printf("autoplay: checks done\n");
+            sStep = DONE;
+            break;
+    }
+    if (sStep != was) { sT = sHere = 0; }
+}
+#endif
+
 /* N64_AUTOPLAY_DO (n64/Makefile): 300 frames into each course, Mario put in his metal cap, or a star's exit
  * as collecting one makes it (back to the castle, through the transitions), or the credits' scenes started
  * (their smaller picture). */
@@ -3926,8 +4232,8 @@ static bool lobby_phase(OSContPad *pad) {
 #endif
         sMenusChecked = TRUE;
     }
-#if defined(N64_AUTOPLAY_HORSE_GAME) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_MOD_hideseek)
-    sDone = TRUE; /* HORSE's save and Hide & Seek's have no intro: the test's steps from here, as the game may soon
+#if defined(N64_AUTOPLAY_HORSE_GAME) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_MOD_hideseek) || defined(N64_AUTOPLAY_DO_flood)
+    sDone = TRUE; /* HORSE's save and Hide & Seek's have no intro, nor Flood: the test's steps from here, as the game may soon
                      want this player (its round taking it away before it stood a second) */
     return TRUE;
 #endif
@@ -4051,6 +4357,13 @@ void n64_autoplay(OSContPad *pad) {
     host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
     if (n64_lobby_in_menus() && gLuaState != NULL) { sFramesInMenus = smlua_get_any_integer_mod_variable("syncFrames"); }
 #endif
+#ifdef N64_AUTOPLAY_DO_flood
+#ifdef N64_AUTOPLAY_LINKED
+    host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
+#else
+    if (gGlobalTimer == 100) { gBuiltinModsEnabled = 1u << last_mod_named(n64_lua_mod(0)->name); }
+#endif
+#endif
 #ifdef N64_AUTOPLAY_DO_stars
     host_before_joins(NULL, TRUE); /* its mod, switched on later (stars_steps) */
 #endif
@@ -4102,6 +4415,10 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_LINKED
     if (!lobby_phase(pad)) { return; }
     sTourDone = TRUE;
+#endif
+#ifdef N64_AUTOPLAY_DO_flood
+    flood_steps(pad);
+    return;
 #endif
 #ifdef N64_AUTOPLAY_DO_hideseek
     hideseek_steps(pad);

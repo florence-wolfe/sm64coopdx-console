@@ -42,6 +42,12 @@ LUAI_FUNC void luaD_hook (lua_State *L, int event, int line);
 LUAI_FUNC int luaD_precall (lua_State *L, StkId func, int nresults);
 LUAI_FUNC void luaD_call (lua_State *L, StkId func, int nResults);
 LUAI_FUNC void luaD_callnoyield (lua_State *L, StkId func, int nResults);
+#if defined(LUA_AOT)
+#define LUA_HANDLED	1  /* an 'errfunc' that's luaD_handler */
+extern lua_CFunction luaD_handler;
+int luaD_handledcall (lua_State *L, int nargs, int nresults,
+                      lua_CFunction handler);
+#endif
 LUAI_FUNC int luaD_pcall (lua_State *L, Pfunc func, void *u,
                                         ptrdiff_t oldtop, ptrdiff_t ef);
 LUAI_FUNC int luaD_poscall (lua_State *L, CallInfo *ci, StkId firstResult,

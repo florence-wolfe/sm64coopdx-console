@@ -16,7 +16,8 @@ void __osRestoreInt(OSIntMask mask);
 s32 _Printf(char *(*prout)(char *, const char *, size_t), char *dst, const char *fmt, va_list args);
 
 /* ---- the heap ----
- * First fit from a list of the free blocks. Each block starts with a header (16 bytes, so what malloc
+ * The smallest there's room in of a list of the free blocks: the big ones stay for what's big (a mod's model), where Lua's
+ * chunks of 4 KB left pieces of them. Each block starts with a header (16 bytes, so what malloc
  * returns is 16-aligned) that knows the block before it, so freeing merges a block with both free
  * neighbours. malloc and free run with interrupts off: the game and audio threads can both call them. */
 
@@ -66,21 +67,32 @@ static void heap_init(void) {
     list_add(f);
 }
 
-static void *heap_take(size_t size, void *caller) {
+/* from the smallest free block there's room in, or `top`: at the end of the highest one */
+static void *heap_take(size_t size, void *caller, int top) {
     OSIntMask mask = __osDisableInt();
     if (sHeapEnd == NULL) { heap_init(); }
     u32 need = ALIGN16(size) + HEADER;
     if (need < MIN_BLOCK) { need = MIN_BLOCK; }
-    struct FreeBlock *f = sFree;
-    while (f != NULL && f->header.size < need) {
-        f = f->next;
+    struct FreeBlock *f = NULL;
+    for (struct FreeBlock *b = sFree; b != NULL && (top || f == NULL || f->header.size != need); b = b->next) {
+        if (b->header.size >= need && (f == NULL || (top ? b > f : b->header.size < f->header.size))) { f = b; }
     }
     if (f == NULL) {
         __osRestoreInt(mask);
         return NULL;
     }
-    list_remove(f);
     struct Block *b = &f->header;
+    if (top && b->size - need >= MIN_BLOCK) { /* the rest of it stays in the list */
+        struct Block *after = next_block(b);
+        if (after) { after->prevSize = need; }
+        b->size -= need;
+        u32 before = b->size;
+        b = (struct Block *) ((u8 *) b + before);
+        b->size = need;
+        b->prevSize = before;
+    } else {
+        list_remove(f);
+    }
     if (b->size - need >= MIN_BLOCK) {
         struct FreeBlock *rest = (struct FreeBlock *) ((u8 *) b + need);
         rest->header.size = b->size - need;
@@ -102,14 +114,19 @@ static void *heap_take(size_t size, void *caller) {
 
 static void *heap_alloc(size_t size, void *caller) {
     int n64_lua_code_release(void); /* n64/src/lua_code.c: what it has only copies in */
-    void *p = heap_take(size, caller);
-    while (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller); }
+    void *p = heap_take(size, caller, FALSE);
+    while (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller, FALSE); }
     if (p == NULL) { printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller); }
     return p;
 }
 
 void *malloc(size_t size) {
     return heap_alloc(size, __builtin_return_address(0));
+}
+
+/* at the heap's top, where they're together; NULL, no more said of it, if there's no room */
+void *n64_malloc_top(size_t size) {
+    return heap_take(size, __builtin_return_address(0), TRUE);
 }
 
 void free(void *p) {
@@ -176,6 +193,39 @@ static void heap_report(void) {
         }
     }
 }
+
+#ifdef N64_AUTOPLAY
+/* For the tests' logs: the heap's blocks in use by where they were asked for, those that take most first */
+void n64_heap_log(void) {
+    static struct { u32 caller, count, bytes; } sBy[256];
+    u32 callers = 0, freeBytes = 0, largest = 0;
+    for (struct Block *b = (struct Block *) ALIGN16((uintptr_t) _heapStart); b != NULL; b = next_block(b)) {
+        if (!b->used) {
+            freeBytes += b->size;
+            largest = b->size > largest ? b->size : largest;
+            continue;
+        }
+        u32 i = 0;
+        while (i < callers && sBy[i].caller != b->caller) { i++; }
+        if (i == callers) {
+            if (callers == ARRAY_COUNT(sBy)) { continue; }
+            sBy[callers].caller = b->caller;
+            sBy[callers].count = sBy[callers].bytes = 0;
+            callers++;
+        }
+        sBy[i].count++;
+        sBy[i].bytes += b->size;
+    }
+    printf("heap: %u used, %u free, the largest %u\n", gHeapUsed, freeBytes, largest);
+    for (u32 n = 0; n < 24; n++) {
+        u32 most = 0;
+        for (u32 i = 1; i < callers; i++) { most = sBy[i].bytes > sBy[most].bytes ? i : most; }
+        if (callers == 0 || sBy[most].bytes == 0) { break; }
+        printf("heap: %7u in %4u from %08x\n", sBy[most].bytes, sBy[most].count, sBy[most].caller);
+        sBy[most].bytes = 0;
+    }
+}
+#endif
 
 void *calloc(size_t n, size_t size) {
     void *p = heap_alloc(n * size, __builtin_return_address(0));

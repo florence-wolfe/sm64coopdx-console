@@ -163,7 +163,7 @@ void network_receive_spawn_objects(struct Packet* p) {
 
         // Don't overwrite existing sync objects
         {
-            u32 syncID = data.rawData[0x04]; // o->oSyncID
+            u32 syncID = data.rawData[OBJECT_FIELD_AT(0x04)]; // o->oSyncID
             struct SyncObject *so = sync_object_get(syncID);
             if (so && so->o) {
                 if (so->o->behavior == get_behavior_from_id(data.behaviorId)) {

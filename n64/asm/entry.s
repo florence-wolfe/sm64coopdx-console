@@ -16,7 +16,7 @@
 glabel entry_point
     la    $t0, _mainSegmentStart + 0x100000
     la    $t1, _mainSegmentRomStart + 0x100000
-    la    $t2, _mainSegmentRomEnd
+    la    $t2, _smallSegmentRomEnd // (its small data after it)
     subu  $t2, $t2, $t1          // what's left of the segment
     blez  $t2, .Lzero
      lui  $t3, 0xA460            // the PI's registers

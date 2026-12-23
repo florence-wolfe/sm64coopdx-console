@@ -1990,6 +1990,11 @@ s32 lvl_init_from_save_file(UNUSED s16 arg0, s16 levelNum) {
 }
 
 s32 lvl_set_current_level(s16 param, s16 levelNum) {
+#ifdef TARGET_N64
+    // a mod's warp, which has set the level and its act (n64/src/warps.c)
+    bool n64_warping(void);
+    if (n64_warping()) { return 0; }
+#endif
     s32 warpCheckpointActive = sWarpCheckpointActive;
     s16 level = param != 0 ? param : levelNum;
 

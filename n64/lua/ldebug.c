@@ -643,6 +643,15 @@ const char *luaG_addinfo (lua_State *L, const char *msg, TString *src,
 
 
 l_noret luaG_errormsg (lua_State *L) {
+#if defined(LUA_AOT)
+  if (L->errfunc == LUA_HANDLED) {  /* (luaD_handledcall's) */
+    setobjs2s(L, L->top, L->top - 1);  /* move argument */
+    setfvalue(L->top - 1, luaD_handler);
+    L->top++;
+    luaD_callnoyield(L, L->top - 2, 1);
+  }
+  else
+#endif
   if (L->errfunc != 0) {  /* is there an error handling function? */
     StkId errfunc = restorestack(L, L->errfunc);
     setobjs2s(L, L->top, L->top - 1);  /* move argument */

@@ -4,6 +4,7 @@
 #define N64_CHARACTERS_H
 
 #include <PR/ultratypes.h>
+#include "types.h"
 #include "macros.h"
 
 struct Instrument;
@@ -84,8 +85,9 @@ struct N64LevelAsset {
     u8 cellShift;     /* and each cell's size, 1 << it (10 to 12) */
     u32 script;       /* its level script, an offset in its data */
     u16 segments;     /* the segments its script loads, a bit each (n64/regions.h's regions it uses) */
-    u16 surfaces;     /* its static surfaces (its collision's triangles) and their nodes in its cells, at most: its */
-    u32 nodes;        /* pools' sizes, which then don't grow (src/engine/surface_load.c) */
+    u16 surfaces;     /* its static surfaces (its collision's triangles), at most: their pool's size, which then doesn't
+                       * grow (src/engine/surface_load.c) */
+    u32 nodes;        /* and their nodes in its cells */
 };
 /* A mod's row in its pack (the app's netplay/app/src/convert/code.rs makes it): its code (a built-in mod's, n64/src/
  * mods.h), which the game reads into the heap and links there as it reads the pack. Its block is its code and data,
@@ -164,6 +166,8 @@ u32 n64_characters_delivered(const u32 **checksums);
 const struct N64CharacterAsset *n64_character_asset(u8 character);
 /* The packs' levels' rows, each level's number CUSTOM_LEVEL_NUM_START on in the order found: a level's, or NULL. */
 const struct N64LevelAsset *n64_level_asset(s16 levelNum);
+/* The level script of the last one loaded (n64/src/levels.c). */
+const LevelScript *n64_custom_level_script(void);
 /* A block (a character's, a level's) read from the ROM into at, with its tables after its data, and its pointers made
  * to point where it is: its relocations, and its imports (from firstImport on in the game's list of the packs' names). */
 void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport);

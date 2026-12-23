@@ -132,15 +132,23 @@ typedef struct CallInfo {
 
 
 #if defined(LUA_AOT)
-/* a compiled script's strings (luaV_aotload), roots of the collector's */
+/* a compiled script's strings (luaV_aotload), roots of the collector's: first its globals' names, each with where it was
+   found last (luaV_aotglobal): the table it was looked for in and its slot */
 typedef struct AotStrings {
   struct AotStrings *next;
   int size;
   int n;  /* made so far */
-  TString *s[1];  /* 'size' of them */
+  int globals;  /* of them, its globals' names */
+  int fixed;  /* out of the collector's way (luaC_fixaot) */
+  const lua_AotDraws *draws;  /* its functions that only draw */
+  TString *s[1];
 } AotStrings;
 
-#define sizeaotstrings(n)	(sizeof(AotStrings) + (n) * sizeof(TString *))
+#define AOT_GLOBAL	3  /* what a global's name takes of 's' */
+#define aotstringat(a,i) \
+  ((i) < (a)->globals ? AOT_GLOBAL * (i) : (i) + (AOT_GLOBAL - 1) * (a)->globals)
+#define sizeaotstrings(n,globals) \
+  (sizeof(AotStrings) + ((n) + (AOT_GLOBAL - 1) * (globals)) * sizeof(TString *))
 #endif
 
 

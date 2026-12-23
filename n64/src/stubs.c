@@ -188,10 +188,9 @@ const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId d
 }
 void smlua_text_utils_dialog_restore(UNUSED enum DialogId dialogId) {}
 
-/* ---- DynOS: no packs, no custom levels ---- */
+/* ---- DynOS: no packs, no custom levels (a mod's warps: n64/src/warps.c) ---- */
 
 void *dynos_swap_cmd(void *cmd) { return cmd; }
-void *dynos_update_cmd(UNUSED void *cmd) { return NULL; }
 void dynos_update_gfx(void) {}
 void dynos_gfx_swap_animations(UNUSED void *ptr) {}
 Gfx *dynos_gfx_get_writable_display_list(Gfx *gfx) { return gfx; }
@@ -204,7 +203,6 @@ const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u3
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
 bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
 void dynos_level_load_background(UNUSED void *ptr) {}
-bool dynos_warp_to_start_level(void) { return false; }
 Trajectory *dynos_level_get_trajectory(UNUSED const char *name) { return NULL; }
 struct MovtexQuadCollection *dynos_movtexqc_get_from_id(UNUSED u32 id) { return NULL; }
 struct MovtexQuadCollection *dynos_movtexqc_get_from_index(UNUSED s32 index) { return NULL; }

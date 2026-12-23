@@ -7,11 +7,11 @@
 #define MAX_RESEND_ATTEMPTS 15
 
 struct PacketLinkedList {
-    struct Packet p;
     f32 lastSend;
     int sendAttempts;
     struct PacketLinkedList* prev;
     struct PacketLinkedList* next;
+    struct Packet p; // last: on the console, its buffer's only as long as what's in it (network_remember_reliable)
 };
 
 struct PacketLinkedList* head = NULL;
@@ -70,7 +70,7 @@ void network_send_ack(struct Packet* p) {
     if (seqId == 0) { return; }
 
     // send back the ACK
-    struct Packet ack = { 0 };
+    PACKET_NEW(ack);
     packet_init(&ack, PACKET_ACK, false, PLMT_NONE);
     packet_write(&ack, &seqId, sizeof(u16));
     network_send_to(0, &ack);
@@ -115,8 +115,15 @@ void network_remember_reliable(struct Packet* p) {
     if (p->sent) { return; }
     if (p->writeError) { return; }
 
+#ifdef TARGET_N64
+    // what it is, and its hash (network_send_to): not the kilobyte its buffer can have, for each of a mod's changes to each player
+    u32 size = offsetof(struct Packet, buffer) + p->dataLength;
+    struct PacketLinkedList* node = malloc(offsetof(struct PacketLinkedList, p) + size + sizeof(u32));
+    memcpy(&node->p, p, size);
+#else
     struct PacketLinkedList* node = calloc(1, sizeof(struct PacketLinkedList));
     node->p = *p;
+#endif
     node->p.addr = network_duplicate_address(p->localIndex);
     node->p.sent = true;
     node->lastSend = clock_elapsed();
@@ -172,8 +179,9 @@ static float get_max_elapsed_time(int sendAttempts) {
 
 void network_update_reliable(void) {
     struct PacketLinkedList* node = head;
+    f32 now = node != NULL ? clock_elapsed() : 0;
     while (node != NULL) {
-        f32 elapsed = (clock_elapsed() - node->lastSend);
+        f32 elapsed = (now - node->lastSend);
         f32 maxElapsed = get_max_elapsed_time(node->sendAttempts);
         maxElapsed = adjust_max_elapsed(node->p.packetType, maxElapsed);
 

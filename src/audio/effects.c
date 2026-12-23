@@ -66,6 +66,9 @@ static void sequence_channel_process_sound(struct SequenceChannel *seqChannel) {
     f32 channelVolume;
     f32 panLayerWeight;
     f32 panFromChannel;
+#ifdef TARGET_N64
+    bool known = false; // most of the effects' channels have no note: what's below isn't asked of those
+#endif
 
     // Rom-hacks audio fix
     // Force the BGM sequence channels to follow the BGM sequence player mute behavior
@@ -77,6 +80,7 @@ static void sequence_channel_process_sound(struct SequenceChannel *seqChannel) {
         }
     }
 
+#ifndef TARGET_N64
     channelVolume = seqChannel->volume * seqChannel->volumeScale *
         seqPlayer->fadeVolume * seqPlayer->volumeScale;
     if (seqPlayer->muted && (seqChannel->muteBehavior & MUTE_BEHAVIOR_SOFTEN) != 0) {
@@ -85,10 +89,23 @@ static void sequence_channel_process_sound(struct SequenceChannel *seqChannel) {
 
     panFromChannel = seqChannel->pan * seqChannel->panChannelWeight;
     panLayerWeight = US_FLOAT(1.0) - seqChannel->panChannelWeight;
+#endif
 
     for (s32 i = 0; i < 4; i++) {
         struct SequenceChannelLayer *layer = seqChannel->layers[i];
         if (layer != NULL && layer->enabled && layer->note != NULL) {
+#ifdef TARGET_N64
+            if (!known) {
+                channelVolume = seqChannel->volume * seqChannel->volumeScale *
+                    seqPlayer->fadeVolume * seqPlayer->volumeScale;
+                if (seqPlayer->muted && (seqChannel->muteBehavior & MUTE_BEHAVIOR_SOFTEN) != 0) {
+                    channelVolume *= seqPlayer->muteVolumeScale;
+                }
+                panFromChannel = seqChannel->pan * seqChannel->panChannelWeight;
+                panLayerWeight = US_FLOAT(1.0) - seqChannel->panChannelWeight;
+                known = true;
+            }
+#endif
             layer->noteFreqScale = layer->freqScale * seqChannel->freqScale;
             layer->noteVelocity = layer->velocitySquare * channelVolume;
             layer->notePan = (layer->pan * panLayerWeight) + panFromChannel;
@@ -144,7 +161,7 @@ void sequence_player_process_sound(struct SequencePlayer *seqPlayer) {
 #endif
 
     // Process channels
-    for (i = 0; i < CHANNELS_MAX; i++) {
+    for (i = 0; i < CHANNELS_TO_LOOK_AT(seqPlayer); i++) {
         if (IS_SEQUENCE_CHANNEL_VALID(seqPlayer->channels[i]) == TRUE
             && seqPlayer->channels[i]->enabled == TRUE) {
 #if defined(VERSION_EU) || defined(VERSION_SH)

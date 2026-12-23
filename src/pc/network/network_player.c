@@ -86,7 +86,14 @@ void network_player_set_description(struct NetworkPlayer *np, const char *descri
     if (np == NULL) { return; }
 
     if (description != NULL) {
+#ifdef TARGET_N64
+        size_t length = strlen(description);
+        if (length >= MAX_DESCRIPTION_STRING) { length = MAX_DESCRIPTION_STRING - 1; }
+        memcpy(np->description, description, length);
+        np->description[length] = '\0';
+#else
         snprintf(np->description, MAX_DESCRIPTION_STRING, "%s", description);
+#endif
     } else {
         np->description[0] = '\0';
     }

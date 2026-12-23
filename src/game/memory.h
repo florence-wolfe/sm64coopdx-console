@@ -9,9 +9,9 @@
 #define MEMORY_POOL_RIGHT 1
 
 #ifdef TARGET_N64
-// commands: 192kB (Vanilla: 6400, 50kB). The most a course's frame used in n64/src/autoplay.c's tour was
-// 97kB (DDD; BOB, WF 95kB): coopdx draws more, and each matrix is a float and a fixed-point copy.
-#define GFX_POOL_SIZE        0x6000
+// commands: 160kB (Vanilla: 6400, 50kB). The most a frame of any of n64/src/autoplay.c's tests uses is 92kB (five players in
+// Flood; 125kB once, three in BOB): coopdx draws more, and each matrix is a float and a fixed-point copy.
+#define GFX_POOL_SIZE        0x5000
 #else
 #define GFX_POOL_SIZE      0x400000 //  4MB (Vanilla: 512kB)
 #endif
@@ -28,8 +28,14 @@ struct DynamicPool
     // is marked overflowed.
     u8 *arena, *arenaEnd;
     bool overflowed;
+    u8 *next, *end; // the last block's rest, for its small allocations (dynamic_pool_alloc)
 #endif
 };
+
+#ifdef TARGET_N64
+#define DYNAMIC_POOL_BLOCK 2000 // 2 KB with its node and the heap's header
+#define DYNAMIC_POOL_SMALL 256
+#endif
 
 struct DynamicPoolNode
 {

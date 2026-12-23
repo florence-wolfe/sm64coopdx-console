@@ -303,6 +303,15 @@ struct TextureInfo *smlua_to_texture_info(lua_State *L, int index) {
     static struct TextureInfo tmpTexInfo = { 0 }; // Static should be okay
     struct TextureInfo *texInfo = &tmpTexInfo;
 
+#ifdef TARGET_N64
+    // one get_texture_info gave, which most are, without asking Lua's registry what it is (n64/src/lua_fields.c)
+    bool n64_lua_texture(lua_State *L, int index, struct TextureInfo *info);
+    if (n64_lua_texture(L, index, texInfo)) {
+        gSmLuaConvertSuccess = true;
+        return texInfo;
+    }
+#endif
+
     if (smlua_is_cobject(L, index, LOT_TEXTUREINFO)) {
         return smlua_to_cobject(L, index, LOT_TEXTUREINFO);
     } else {
@@ -459,6 +468,9 @@ CObject *smlua_push_object(lua_State* L, u16 lot, void* p, void *extraInfo) {
     lua_pop(L, 1);
 
     CObject *cobject = lua_newuserdata(L, sizeof(CObject));
+#ifdef TARGET_N64
+    n64_lua_object_made(p);
+#endif
     cobject->pointer = p;
     cobject->lot = lot;
     cobject->freed = false;

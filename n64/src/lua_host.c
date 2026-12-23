@@ -13,6 +13,12 @@
 #include "lua_log.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "lgc.h"
+#include "ldo.h"
+#include "lvm.h"
+#include "draws.h"
 #include "laottable.h"
 #include "laotmod.h"
 #include "pc/mods/mods.h"
@@ -26,9 +32,11 @@ void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
 struct Free { struct Free *next; };
 static struct Free *sFree[CLASS(SMALL) + 1];
-struct Chunk { struct Chunk *next; u32 pad; };
+struct Chunk { struct Chunk *next; u32 pad[3]; };
 static struct Chunk *sChunks;
-static u8 *sRest, *sRestEnd; /* the newest chunk's, not yet taken */
+/* The newest chunks', not yet taken: one for blocks of whole lines of the data cache, 16 bytes, which so start on one (a
+ * table's entry is two lines, and most lay on three), the other for the rest */
+static u8 *sRest[2], *sRestEnd[2];
 u32 gN64LuaHeap;
 u32 gN64LuaMade; /* the bytes it has ever asked for, for the tests */
 
@@ -37,29 +45,59 @@ static void small_free(void *p, u32 class) {
     sFree[class] = p;
 }
 
+/* what's left of a block or a chunk: that of whole lines starts on one, 8 bytes of it by themselves if it wouldn't */
+static void rest_free(u8 *p, u32 class) {
+    if (class % 2 == 0 && class != 0 && (uintptr_t) p & 8) {
+        small_free(p, 1);
+        p += 8;
+        class--;
+    }
+    if (class != 0) { small_free(p, class); }
+}
+
 static void *small_alloc(u32 class) {
     struct Free *p = sFree[class];
     if (p != NULL) {
         sFree[class] = p->next;
         return p;
     }
-    if (sRestEnd - sRest < (s32) class * 8) {
+    u32 odd = class & 1;
+    if (sRestEnd[odd] - sRest[odd] < (s32) class * 8) {
+        /* a part of the biggest free one before another chunk's taken (of whole lines, for one that is) */
+        for (u32 c = ARRAY_COUNT(sFree) - 1; c > class; c--) {
+            if ((p = sFree[c]) == NULL || (!odd && c & 1)) { continue; }
+            sFree[c] = p->next;
+            rest_free((u8 *) p + class * 8, c - class);
+            return p;
+        }
         struct Chunk *chunk = malloc(CHUNK);
         if (chunk == NULL) { return NULL; }
         gN64LuaHeap += CHUNK;
-        if (sRest != sRestEnd) { small_free(sRest, (sRestEnd - sRest) / 8); }
+        rest_free(sRest[odd], (sRestEnd[odd] - sRest[odd]) / 8);
         chunk->next = sChunks;
         sChunks = chunk;
-        sRest = (u8 *) (chunk + 1);
-        sRestEnd = (u8 *) chunk + CHUNK;
+        sRest[odd] = (u8 *) (chunk + 1);
+        sRestEnd[odd] = (u8 *) chunk + CHUNK;
     }
-    void *block = sRest;
-    sRest += class * 8;
+    void *block = sRest[odd];
+    sRest[odd] += class * 8;
     return block;
 }
 
+/* Lua's state and its stack, which all that it does reads and writes, where they always are, for them to have places of
+ * their own in the data cache (n64/data_places.txt): the heap had them where it had room, over the C stack's now and then,
+ * for a millisecond of a frame. (A stack that outgrows this goes to the heap.) */
+static u64 sLuaState[0x400 / 8], sLuaStack[0x1000 / 8];
+static bool sStateTaken, sMovingStack;
+
 /* lua_Alloc: `size` bytes, as `p` had to `old` of them (p NULL: `old` isn't a size); 0: p given back */
 static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
+    if (p == NULL && old == LUA_TTHREAD && !sStateTaken && size <= sizeof(sLuaState)) { /* (its first, of lua_newstate) */
+        sStateTaken = true;
+        return sLuaState;
+    }
+    if (p == sLuaState && size == 0) { sStateTaken = false; }
+    if ((p == sLuaState || p == sLuaStack) && size <= sizeof(sLuaStack)) { return size != 0 ? p : NULL; }
     if (p == NULL) { old = 0; }
     if (size == 0) {
         if (old > SMALL) {
@@ -71,9 +109,9 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
         return NULL;
     }
     if (old != 0 && old <= SMALL && size <= SMALL && CLASS(old) == CLASS(size)) { return p; }
-    void *block = size <= SMALL ? small_alloc(CLASS(size)) : malloc(size);
+    void *block = sMovingStack ? sLuaStack : size <= SMALL ? small_alloc(CLASS(size)) : malloc(size);
     if (block == NULL) { return size <= old ? p : NULL; } /* (Lua takes a block made smaller as always done) */
-    if (size > SMALL) { gN64LuaHeap += size; }
+    if (size > SMALL && !sMovingStack) { gN64LuaHeap += size; }
     gN64LuaMade += size;
     if (old != 0) {
         memcpy(block, p, MIN(old, size));
@@ -117,9 +155,25 @@ static int lua_panic(lua_State *L) {
 #define SPEED_LOADING 1000
 #define PAUSE 110
 #define SPEED 800
+#define MOST_GARBAGE 0x30000 /* bytes */
+#define REST 0x30000
+static bool sPlaying; /* scripts loaded */
+
+/* The garbage its collector lets be before it starts again, if it's more than PAUSE's: half of what Lua's chunks have free,
+ * and half of what the heap has beyond what's kept for the rest: what the level still loads, and the copies of Lua's
+ * functions (n64/src/lua_code.c). A mod's frame leaves some KB, and all that's in use is gone through each time: with PAUSE's
+ * 50 KB, every 7 frames of a round of Flood's, 2 ms of each. (With three quarters of the first, what's left while it's
+ * collected had the chunks grow to 300 KB free, and the host of five in Flood's biggest level had no room for the copies.) */
+u32 n64_lua_garbage(u32 used) {
+    extern u8 _heapStart[], _heapEnd[];
+    extern u32 gHeapUsed; /* n64/src/libc.c */
+    s32 more = _heapEnd - _heapStart - gHeapUsed - REST;
+    return sPlaying ? more > 0 ? MIN((gN64LuaHeap - used + more) / 2, MOST_GARBAGE) : (gN64LuaHeap - used) / 4 : 0;
+}
 
 lua_State *n64_lua_open(void) {
     sSaidCount = 0;
+    sPlaying = false;
     extern u8 laot_table[]; /* n64/lua/laottable.c: where the link should have it */
     if ((u32) laot_table != LAOT_TABLE) { n64_fatal("Lua's functions misplaced", (u32) laot_table, LAOT_TABLE); }
     static const luaL_Reg sLibraries[] = {
@@ -131,6 +185,11 @@ lua_State *n64_lua_open(void) {
     };
     lua_State *L = lua_newstate(lua_alloc, NULL);
     if (L == NULL) { return NULL; }
+    if ((u8 *) L >= (u8 *) sLuaState && (u8 *) L < (u8 *) (sLuaState + ARRAY_COUNT(sLuaState))) {
+        sMovingStack = true;
+        luaD_reallocstack(L, sizeof(sLuaStack) / sizeof(TValue));
+        sMovingStack = false;
+    }
     lua_atpanic(L, lua_panic);
     lua_gc(L, LUA_GCSETPAUSE, PAUSE_LOADING);
     lua_gc(L, LUA_GCSETSTEPMUL, SPEED_LOADING);
@@ -187,11 +246,64 @@ static void trim(void) {
 void n64_lua_collect(void) {
     extern lua_State *gLuaState; /* src/pc/lua/smlua.c */
     if (gLuaState == NULL) { return; }
+    sPlaying = true;
     lua_gc(gLuaState, LUA_GCSETPAUSE, PAUSE);
     lua_gc(gLuaState, LUA_GCSETSTEPMUL, SPEED);
     lua_gc(gLuaState, LUA_GCCOLLECT, 0);
+    luaC_fixaot(gLuaState);
+    n64_lua_objects_made(gLuaState);
     trim();
 }
+
+#ifdef N64_AUTOPLAY
+/* For the tests' logs: what Lua's memory is, by kind */
+#include "lfunc.h"
+#include "lstring.h"
+#include "ltable.h"
+void n64_lua_heap_log(void) {
+    extern lua_State *gLuaState;
+    enum { TABLES, ARRAYS, NODES, NODES_FREE, SHORT, LONG, PROTOS, CONSTANTS, CLOSURES, C_CLOSURES, USERDATA, OTHER, KINDS };
+    static const char *const sNames[KINDS] = { "tables", "their arrays", "their nodes", "of them free", "short strings", "long strings",
+        "prototypes", "their constants", "closures", "C closures", "userdata", "others" };
+    u32 count[KINDS] = { 0 }, bytes[KINDS] = { 0 };
+    if (gLuaState == NULL) { return; }
+    GCObject *lists[] = { G(gLuaState)->allgc, G(gLuaState)->finobj, G(gLuaState)->fixedgc };
+#define ADD(kind, n, b) { count[kind] += (n); bytes[kind] += (b); }
+    for (u32 i = 0; i < ARRAY_COUNT(lists); i++) {
+        for (GCObject *o = lists[i]; o != NULL; o = o->next) {
+            switch (o->tt) {
+                case LUA_TTABLE: {
+                    Table *t = gco2t(o);
+                    u32 nodes = isdummy(t) ? 0 : sizenode(t);
+                    ADD(TABLES, 1, sizeof(Table));
+                    ADD(ARRAYS, t->sizearray, t->sizearray * sizeof(TValue));
+                    ADD(NODES, nodes, nodes * sizeof(Node));
+                    for (u32 k = 0; k < nodes; k++) {
+                        if (ttisnil(gval(gnode(t, k)))) { ADD(NODES_FREE, 1, sizeof(Node)); }
+                    }
+                    break;
+                }
+                case LUA_TSHRSTR: ADD(SHORT, 1, sizelstring(gco2ts(o)->shrlen)); break;
+                case LUA_TLNGSTR: ADD(LONG, 1, sizelstring(gco2ts(o)->u.lnglen)); break;
+                case LUA_TPROTO: {
+                    Proto *p = gco2p(o);
+                    ADD(PROTOS, 1, sizeof(Proto) + p->sizep * sizeof(Proto *) + p->sizeupvalues * sizeof(Upvaldesc) + p->sizecode * sizeof(Instruction)
+                        + p->sizelineinfo * sizeof(int) + p->sizelocvars * sizeof(LocVar));
+                    ADD(CONSTANTS, p->sizek, p->sizek * sizeof(TValue));
+                    break;
+                }
+                case LUA_TLCL: ADD(CLOSURES, 1, sizeLclosure(gco2lcl(o)->nupvalues)); break;
+                case LUA_TCCL: ADD(C_CLOSURES, 1, sizeCclosure(gco2ccl(o)->nupvalues)); break;
+                case LUA_TUSERDATA: ADD(USERDATA, 1, sizeudata(gco2u(o))); break;
+                default: ADD(OTHER, 1, 0); break;
+            }
+        }
+    }
+    printf("lua: %u bytes of the heap, %u in use; its strings' table %u\n", gN64LuaHeap, (u32) gettotalbytes(G(gLuaState)),
+           G(gLuaState)->strt.size * 4);
+    for (u32 i = 0; i < KINDS; i++) { printf("lua: %7u bytes, %6u %s\n", bytes[i], count[i], sNames[i]); }
+}
+#endif
 
 static const struct laot_Mod *const *sActive; /* gActiveMods' mods' */
 
@@ -243,7 +355,9 @@ int n64_lua_load_file(lua_State *L, struct Mod *mod, struct ModFile *file) {
 
 /* every mod's has the same: the first's */
 void n64_lua_prelude(lua_State *L) {
-    if (sActive[0]->prelude(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+    int status = sActive[0]->prelude(L);
+    if (status == LUA_OK) { gN64LuaPrelude = clLvalue(L->top - 1)->p->k; }
+    if (status != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
         printf("lua: coopdx's own didn't run: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);
         return;
@@ -256,6 +370,7 @@ void n64_lua_close(lua_State *L) {
     lua_close(L);
     void n64_lua_code_stop(void); /* n64/src/lua_code.c */
     n64_lua_code_stop();
+    n64_draws_stop();
     while (sChunks != NULL) {
         struct Chunk *next = sChunks->next;
         free(sChunks);
@@ -263,5 +378,6 @@ void n64_lua_close(lua_State *L) {
         sChunks = next;
     }
     memset(sFree, 0, sizeof(sFree));
-    sRest = sRestEnd = NULL;
+    memset(sRest, 0, sizeof(sRest));
+    memset(sRestEnd, 0, sizeof(sRestEnd));
 }

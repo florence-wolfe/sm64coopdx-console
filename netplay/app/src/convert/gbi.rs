@@ -83,7 +83,8 @@ pub enum Cmd {
     PlayerColor(usize),
     CopyLightsPlayerPart(i64),
     BlenderPassFirstCycle,
-    MarkBlenderChanged,
+    /// n64/port.h's gsSPMarkBlenderChanged, or N64_LIST_REACH's no-op, or both: a list's first.
+    Mark { changed: bool, reach: i64 },
 }
 
 const CC_A: [&str; 16] = ["COMBINED", "TEXEL0", "TEXEL1", "PRIMITIVE", "SHADE", "ENVIRONMENT", "1", "NOISE", "0", "0", "0", "0", "0", "0", "0", "0"];
@@ -374,7 +375,7 @@ pub fn encode(c: &Cmd, out: &mut Object) -> Result<(), String> {
                 other_mode(out, false, shift, 2, value << shift);
             }
         }
-        Cmd::MarkBlenderChanged => gfx(out, 0xE0 << 24, BLENDER_CHANGED_MARK),
+        Cmd::Mark { changed, reach } => gfx(out, 0xE0 << 24 | shl(*reach, 0, 24), if *changed { BLENDER_CHANGED_MARK } else { 0 }),
         Cmd::EnvRgb(_) | Cmd::PPart { .. } | Cmd::Dropped => unreachable!("{c:?} is written as another"),
     }
     Ok(())

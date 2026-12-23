@@ -23,6 +23,10 @@
 
 #include "lauxlib.h"
 #include "lualib.h"
+#if defined(LUA_AOT)
+#include "lobject.h"
+#include "lstate.h"
+#endif
 
 
 /*
@@ -69,6 +73,23 @@ static lua_Integer posrelat (lua_Integer pos, size_t len) {
 
 static int str_sub (lua_State *L) {
   size_t l;
+#if defined(LUA_AOT)  /* a string and integers, as they nearly always are:
+                         read where they are, with none of the API's calls */
+  const TValue *a = L->ci->func + 1;
+  int n = cast_int(L->top - a);
+  if (n >= 2 && ttisstring(a) && ttisinteger(a + 1) &&
+      (n == 2 || ttisinteger(a + 2))) {
+    size_t from, to;
+    lua_Integer i = posrelat(ivalue(a + 1), l = vslen(a));
+    lua_Integer j = n == 2 ? (lua_Integer)l : posrelat(ivalue(a + 2), l);
+    from = i < 1 ? 1 : (size_t)i;
+    to = j > (lua_Integer)l ? l : (size_t)j;
+    if (i > (lua_Integer)l || j < 1 || from > to) from = 1, to = 0;
+    lua_pushlstring(L, svalue(a) + from - 1, to - from + 1);
+    return 1;
+  }
+  else {
+#endif
   const char *s = luaL_checklstring(L, 1, &l);
   lua_Integer start = posrelat(luaL_checkinteger(L, 2), l);
   lua_Integer end = posrelat(luaL_optinteger(L, 3, -1), l);
@@ -78,6 +99,9 @@ static int str_sub (lua_State *L) {
     lua_pushlstring(L, s + start - 1, (size_t)(end - start) + 1);
   else lua_pushliteral(L, "");
   return 1;
+#if defined(LUA_AOT)
+  }
+#endif
 }
 
 
@@ -373,8 +397,27 @@ static const char *max_expand (MatchState *ms, const char *s,
 }
 
 
+#if defined(LUA_AOT)
+/*
+** the character that what matches 'p' starts with, if it's always the same
+** one, as a color's in a text is; -1 if not. By it 'match' is called only
+** where one can be, after a first time (which raises any error in 'p')
+*/
+static int firstchar (const MatchState *ms, const char *p) {
+  while (p < ms->p_end && (*p == '(' || *p == ')')) p++;  /* captures' ends */
+  if (p == ms->p_end || strchr("$.[", *p) != NULL) return -1;
+  if (*p == L_ESC && (++p == ms->p_end || isalnum(uchar(*p)))) return -1;
+  if (p + 1 < ms->p_end && strchr("*?-", p[1]) != NULL) return -1;
+  return uchar(*p);
+}
+#endif
+
+
 static const char *min_expand (MatchState *ms, const char *s,
                                  const char *p, const char *ep) {
+#if defined(LUA_AOT)
+  int c = firstchar(ms, ep + 1);
+#endif
   for (;;) {
     const char *res = match(ms, s, ep+1);
     if (res != NULL)
@@ -382,6 +425,12 @@ static const char *min_expand (MatchState *ms, const char *s,
     else if (singlematch(ms, s, p, ep))
       s++;  /* try with one more repetition */
     else return NULL;
+#if defined(LUA_AOT)
+    while (c >= 0 && !(s < ms->src_end && uchar(*s) == c)) {
+      if (!singlematch(ms, s, p, ep)) return NULL;
+      s++;
+    }
+#endif
   }
 }
 
@@ -628,6 +677,9 @@ static int str_find_aux (lua_State *L, int find) {
     MatchState ms;
     const char *s1 = s + init - 1;
     int anchor = (*p == '^');
+#if defined(LUA_AOT)
+    int c;
+#endif
     if (anchor) {
       p++; lp--;  /* skip anchor character */
     }
@@ -644,6 +696,13 @@ static int str_find_aux (lua_State *L, int find) {
         else
           return push_captures(&ms, s1, res);
       }
+#if defined(LUA_AOT)
+      if (!anchor && s1 < ms.src_end && (c = firstchar(&ms, p)) >= 0) {
+        s1 = (const char *)memchr(s1 + 1, c, ms.src_end - s1 - 1);
+        if (s1 == NULL) break;
+        s1--;  /* (where the loop goes on from) */
+      }
+#endif
     } while (s1++ < ms.src_end && !anchor);
   }
   lua_pushnil(L);  /* not found */

@@ -3,7 +3,9 @@
 #include "buffers.h"
 #include "audio/data.h"
 
+#ifndef TARGET_N64 // (nothing uses it)
 ALIGNED8 u8 gDecompressionHeap[0xD000] = { 0 };
+#endif
 #if defined(VERSION_EU)
 ALIGNED16 u8 gAudioHeap[DOUBLE_SIZE_ON_64_BIT(AUDIO_HEAP_SIZE) - 0x3800] = { 0 };
 #elif defined(VERSION_SH)

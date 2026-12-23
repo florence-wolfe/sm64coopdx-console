@@ -420,6 +420,22 @@ typedef struct LocVar {
 #if defined(LUA_AOT)
 /* a function's compiled code: what luaV_execute would do */
 typedef void (*lua_AotFunction) (struct lua_State *L, struct CallInfo *ci);
+
+/* A compiled script's functions that only draw (the app's convert/draws.rs),
+   and what each takes for granted: that a global, or a field of it, is a
+   function of the mod's scripts (its code), coopdx's own Lua's or its C's */
+enum { LUA_AOTSCRIPT, LUA_AOTPRELUDE, LUA_AOTCONSOLE };
+typedef struct lua_AotAssumed {
+  const char *name;
+  const char *field;  /* NULL: the global itself */
+  lua_AotFunction function;
+  int whose;
+} lua_AotAssumed;
+typedef struct lua_AotDraws {
+  int function;  /* which of the script's, depth first */
+  int count;
+  const lua_AotAssumed *assumed;
+} lua_AotDraws;
 #endif
 
 /*
@@ -455,6 +471,8 @@ typedef struct Proto {
      (n64/src/lua_code.c) */
   unsigned short aotkept;
   lu_byte aotheat;
+  lu_byte aotdraws;  /* it only draws: which of its script's that do it is,
+     from 1 (luaV_aotdraws); 0: it doesn't */
 #endif
 } Proto;
 
@@ -553,11 +571,19 @@ typedef struct Table {
   CommonHeader;
   lu_byte flags;  /* 1<<p means tagmethod(p) is not present */
   lu_byte lsizenode;  /* log2 of size of 'node' array */
+#if defined(LUA_AOT)  /* what a string's look-up reads in the data cache's first line */
+  Node *node;
+  unsigned int sizearray;  /* size of 'array' array */
+  TValue *array;  /* array part */
+  struct Table *metatable;
+  Node *lastfree;  /* any free position is before this position */
+#else
   unsigned int sizearray;  /* size of 'array' array */
   TValue *array;  /* array part */
   Node *node;
   Node *lastfree;  /* any free position is before this position */
   struct Table *metatable;
+#endif
   GCObject *gclist;
 } Table;
 

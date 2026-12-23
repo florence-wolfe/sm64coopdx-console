@@ -62,6 +62,13 @@ extern struct GlobalTextures gGlobalTextures;
 extern f32 gDjuiHudUtilsZ;
 extern bool gDjuiHudLockMouse;
 
+#ifdef TARGET_N64
+// the pixels at the screen's left and right that the console's video never shows (djui_hud_utils.c)
+extern f32 gN64HudHidden;
+#else
+#define gN64HudHidden 0.0f
+#endif
+
 void djui_hud_clear_interp_data();
 
 /* |description|Gets the current DJUI HUD resolution|descriptionEnd| */

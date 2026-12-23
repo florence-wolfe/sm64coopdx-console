@@ -780,6 +780,51 @@ int luaD_pcall (lua_State *L, Pfunc func, void *u,
 
 
 
+#if defined(LUA_AOT)
+/*
+** The game's calls of mods' functions: 'lua_pcall', all of it in one, with
+** an error handler that's a C function (its place on the stack isn't one:
+** LUA_HANDLED, by which luaG_errormsg knows it).
+*/
+lua_CFunction luaD_handler;
+
+int luaD_handledcall (lua_State *L, int nargs, int nresults,
+                      lua_CFunction handler) {
+  StkId func = L->top - (nargs + 1);
+  CallInfo *old_ci = L->ci;
+  lu_byte old_allowhooks = L->allowhook;
+  unsigned short old_nny = L->nny;
+  unsigned short oldnCcalls = L->nCcalls;
+  ptrdiff_t old_errfunc = L->errfunc;
+  ptrdiff_t old_top = savestack(L, func);
+  struct lua_longjmp lj;
+  lj.status = LUA_OK;
+  lj.previous = L->errorJmp;
+  L->errorJmp = &lj;
+  L->errfunc = LUA_HANDLED;
+  luaD_handler = handler;
+  LUAI_TRY(L, &lj,
+    luaD_callnoyield(L, func, nresults);
+  );
+  L->errorJmp = lj.previous;
+  L->nCcalls = oldnCcalls;
+  if (lj.status != LUA_OK) {
+    StkId oldtop = restorestack(L, old_top);
+    luaF_close(L, oldtop);
+    seterrorobj(L, lj.status, oldtop);
+    L->ci = old_ci;
+    L->allowhook = old_allowhooks;
+    L->nny = old_nny;
+    luaD_shrinkstack(L);
+  }
+  L->errfunc = old_errfunc;
+  if (nresults == LUA_MULTRET && L->ci->top < L->top)
+    L->ci->top = L->top;
+  return lj.status;
+}
+#endif
+
+
 /*
 ** Execute a protected parser.
 */

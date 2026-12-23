@@ -299,7 +299,7 @@ struct Object *allocate_object(struct ObjectNode *objList) {
     obj->numCollidedObjs = 0;
 
 #ifdef TARGET_N64
-    // the console's: 1152 bytes that aren't in its data cache, zeroed without reading them into it first
+    // the console's: 624 bytes that aren't in its data cache, zeroed without reading them into it first
     void n64_zero_new(void *dst, size_t n); /* n64/src/libc.c */
     n64_zero_new(&obj->rawData, sizeof(obj->rawData));
     n64_zero_new(&obj->ptrData, sizeof(obj->ptrData));

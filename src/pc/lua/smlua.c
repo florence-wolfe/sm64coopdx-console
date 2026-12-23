@@ -68,6 +68,11 @@ int smlua_error_handler(lua_State* L) {
 
 int smlua_pcall(lua_State* L, int nargs, int nresults, UNUSED int errfunc) {
     gSmLuaConvertSuccess = true;
+#ifdef TARGET_N64
+    // in one function, the handler not on the stack (n64/lua/ldo.c): a frame has some 50 hooks' calls
+    int luaD_handledcall(lua_State *L, int nargs, int nresults, lua_CFunction handler);
+    return luaD_handledcall(L, nargs, nresults, smlua_error_handler);
+#endif
     lua_pushcfunction(L, smlua_error_handler);
     int errorHandlerIndex = 1;
     lua_insert(L, errorHandlerIndex);
@@ -460,8 +465,8 @@ void smlua_shutdown(void) {
     smlua_anim_util_reset();
 #ifndef TARGET_N64
     mod_storage_shutdown();
-    mod_fs_shutdown();
 #endif
+    mod_fs_shutdown();
     lua_State* L = gLuaState;
     if (L != NULL) {
 #ifdef TARGET_N64

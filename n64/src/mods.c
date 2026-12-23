@@ -11,9 +11,11 @@
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/packets/packet.h"
+#include "pc/djui/djui_hud_utils.h"
 #include "mods.h"
 #include "lua_calls.h"
 #include "mod_assets.h"
+#include "hud_kept.h"
 
 static const struct BuiltinMod *const sGameMods[] = {
     &gModFasterSwimming,
@@ -149,6 +151,15 @@ static void send_shared(u8 i) {
     network_send(&p);
 }
 
+/* whether any that's on has a hook on a surface being added (src/engine/surface_load.c) */
+bool n64_add_surface_hooked(void) {
+    if (LUA_HOOKED(HOOK_ON_ADD_SURFACE)) { return true; }
+    for (u32 i = 0; i < gBuiltinModCount && (gBuiltinModsEnabled >> i) != 0; i++) {
+        if (((gBuiltinModsEnabled >> i) & 1) && gBuiltinMods[i]->hooks.HOOK_ON_ADD_SURFACE != NULL) { return true; }
+    }
+    return false;
+}
+
 /* each frame, after the network's update (src/pc/pc_main.c's smlua_update) */
 void n64_mods_update(void) {
     static u32 sConnected; /* a bit for each player's global index */
@@ -165,6 +176,7 @@ void n64_mods_update(void) {
     smlua_call_event_hooks(HOOK_UPDATE);
     network_send_lua_sync_table_fields(); /* the frame's */
     n64_mod_assets_update();
+    n64_hud_kept_update();
     if (gNetworkType != NT_CLIENT) { sSharedTaken = 0; } /* a game joined next numbers its own */
     if (gNetworkType != NT_SERVER) { return; }
     u32 connected = 0;
@@ -235,19 +247,11 @@ void network_receive_n64_mod(struct Packet *p) {
  * that has some a block of header (its magic, its place, size and the data's sum) and its data: the game's mods' from
  * block 72, each in turn; then the packs' mods', one after another as each first came, each one's place in its header
  * its name's hash, found wherever it is (a console's packs differ from one start to the next, and come as it plays),
- * and kept there while it fits (else moved past the others, its old place given up). With no SRAM, none. The save is
- * the cartridge's SRAM, in the EEPROM's 8-byte blocks before it (n64/src/save.c). ---- */
+ * and kept there while it fits (else moved past the others, its old place given up). A Lua mod's files are in that list
+ * too (n64/src/mod_files.c). With no SRAM, none. The save is the cartridge's SRAM, in the EEPROM's 8-byte blocks before it
+ * (n64/src/save.c). ---- */
 
 #define STORAGE_BLOCK 72
-#define STORAGE_END 4096 /* the SRAM's 32 KB */
-#define STORAGE_MAGIC 0x4D53 /* "MS" */
-struct StorageHeader {
-    u16 magic;
-    u8 mod; /* a game's mod's place in sGameMods; a pack's mod's name's hash's top byte (0, name 0: given up) */
-    u8 sum;
-    u16 size;
-    u16 name; /* the rest of a pack's mod's hash; 0 for a game's mod's (unused before packs had mods) */
-};
 STATIC_ASSERT(sizeof(struct StorageHeader) == 8, "a block");
 
 extern s8 gEepromProbe; /* src/game/game_init.c */
@@ -357,6 +361,10 @@ void n64_mods_init(void) {
     for (u8 i = 0; i < gBuiltinModCount; i++) { storage_read(i); }
 }
 
+u16 n64_storage_list(void) {
+    return sStorageRead ? game_storage(ARRAY_COUNT(sGameMods)) : 0;
+}
+
 /* the blocks that changed */
 void n64_mod_storage_save(const struct BuiltinMod *mod) {
     u8 i = mod_index(mod);
@@ -397,7 +405,10 @@ static bool hud_render(bool behind, void (*resetFunc)(void)) {
         bool (*render)(void (*)(void)) = behind ? hooks->HOOK_ON_HUD_RENDER_BEHIND : hooks->HOOK_ON_HUD_RENDER;
         if (!((gBuiltinModsEnabled >> i) & 1) || render == NULL) { continue; }
         if (resetFunc != NULL) { resetFunc(); }
+        f32 hidden = gN64HudHidden;
+        gN64HudHidden = 0; /* laid out by the whole screen */
         render(resetFunc);
+        gN64HudHidden = hidden;
         called = true;
     }
     if (called && resetFunc != NULL) { resetFunc(); }

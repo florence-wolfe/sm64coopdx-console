@@ -18,6 +18,7 @@
 #include "data/dynos.c.h"
 #include "pc/rom_assets.h"
 #include "mod_assets.h"
+#include "hud_kept.h"
 
 void n64_models_forget(void *start, void *end); /* n64/src/models.c */
 
@@ -44,7 +45,12 @@ static struct laot_Texture sGame[] __attribute__((section(".mod_textures"))) = {
 
 static struct N64ModAssets sMods[MAX_MODS_ON];
 static u32 sCount;
+/* The textures asked for lately, by their names and by their rows: those a mod draws with each frame, whose lists are paged
+ * in from the cartridge (n64/src/paging.c), a page for a few bytes */
+static struct { struct TextureInfo info; char name[28]; } sNamed[8];
+static struct TextureInfo sRows[16];
 static struct { const struct laot_Texture *of; u8 *data; u32 drawn; u16 cell; } sCells[CELLS];
+static u8 sWhere[64]; /* the one each was in last, by a hash of them: most are still */
 /* the level's, and those Lua has lists of (kept); of none: one of a mod's that's off, the level's until it goes */
 static struct { const struct laot_Model *of; u8 *data; u32 bytes; bool kept; } sModels[MODELS];
 static u32 sModelCount, sNoRoom;
@@ -61,6 +67,8 @@ void n64_mod_assets_on(const struct N64ModAssets *mods, u32 count) {
         }
         n64_mod_gfx_off();
     }
+    bzero(sNamed, sizeof(sNamed));
+    bzero(sRows, sizeof(sRows));
     sCount = MIN(count, MAX_MODS_ON);
     for (u32 i = 0; i < sCount; i++) { sMods[i] = mods[i]; }
 }
@@ -74,7 +82,7 @@ static void let_go(u32 i) {
 void n64_mod_assets_update(void) {
     sFrame++;
     if (sFrame % 32 == 0) { n64_mod_gfx_update(); }
-    for (u32 i = 0; i < CELLS; i++) {
+    for (u32 i = sFrame % 8; i < CELLS; i += 8) { /* (an eighth of them a frame) */
         if (sCells[i].of != NULL && sFrame - sCells[i].drawn > KEPT) { let_go(i); }
     }
 }
@@ -88,12 +96,23 @@ static u32 rom_of(const struct laot_Texture *t) {
     return 0;
 }
 
+/* one drawn this frame, by the element of the HUD being drawn too (n64/src/hud_kept.c) */
+static const u8 *drawn(u32 i) {
+    gN64Used.cells[i / 32] |= 1u << i % 32;
+    if (gN64CellsDrawn.count < N64_CELLS_DRAWN) { gN64CellsDrawn.cells[gN64CellsDrawn.count] = i; }
+    gN64CellsDrawn.count++;
+    sCells[i].drawn = sFrame;
+    return sCells[i].data;
+}
+
 const u8 *n64_mod_texture_cell(const struct laot_Texture *t, u32 cell) {
     u32 take = CELLS;
+    u8 *where = &sWhere[((u32) t / sizeof(*t) + cell) % ARRAY_COUNT(sWhere)];
+    if (sCells[*where].of == t && sCells[*where].cell == cell) { return drawn(*where); }
     for (u32 i = 0; i < CELLS; i++) {
         if (sCells[i].of == t && sCells[i].cell == cell) {
-            sCells[i].drawn = sFrame;
-            return sCells[i].data;
+            *where = i;
+            return drawn(i);
         }
         /* a free place, else the one drawn longest ago */
         if (sCells[i].of == NULL) {
@@ -121,10 +140,15 @@ const u8 *n64_mod_texture_cell(const struct laot_Texture *t, u32 cell) {
     } else {
         n64_rom_read(sCells[take].data, rom, bytes);
     }
+    *where = take;
     sCells[take].of = t;
     sCells[take].cell = cell;
-    sCells[take].drawn = sFrame;
-    return sCells[take].data;
+    return drawn(take);
+}
+
+void n64_mod_texture_drawn(u32 cell) {
+    sCells[cell].drawn = sFrame;
+    gN64Used.cells[cell / 32] |= 1u << cell % 32;
 }
 
 s32 n64_mod_texel(const struct laot_Texture *t, u32 x, u32 y) {
@@ -319,22 +343,31 @@ static void info_of(const struct laot_Texture *t, struct TextureInfo *info) {
 }
 
 bool dynos_texture_get(const char *name, struct TextureInfo *info) {
-    for (u32 i = 0; i < sCount; i++) {
-        const struct laot_Texture *t = FIND(sMods[i].mod->textures, sMods[i].mod->texture_count, name);
-        if (t != NULL) {
-            info_of(t, info);
-            return true;
-        }
+    u32 length = strlen(name), at = (length * 31 + name[length / 2] * 7 + name[MAX(length, 1) - 1]) % ARRAY_COUNT(sNamed);
+    if (length != 0 && strcmp(sNamed[at].name, name) == 0) {
+        *info = sNamed[at].info;
+        return true;
     }
-    const struct laot_Texture *t = FIND(sGame, ARRAY_COUNT(sGame), name);
-    if (t != NULL) { info_of(t, info); }
-    return t != NULL;
+    const struct laot_Texture *t = NULL;
+    for (u32 i = 0; t == NULL && i < sCount; i++) { t = FIND(sMods[i].mod->textures, sMods[i].mod->texture_count, name); }
+    if (t == NULL) { t = FIND(sGame, ARRAY_COUNT(sGame), name); }
+    if (t == NULL) { return false; }
+    info_of(t, info);
+    if (length < sizeof(sNamed[at].name)) {
+        strcpy(sNamed[at].name, name);
+        sNamed[at].info = *info;
+    }
+    return true;
 }
 
 /* what Lua gives back of it, its row */
 bool dynos_texture_get_from_data(const Texture *tex, struct TextureInfo *info) {
     const struct laot_Texture *t = (const struct laot_Texture *) tex;
-    if (!n64_is_mod_texture(tex) || (rom_of(t) == 0 && (t < sGame || t >= sGame + ARRAY_COUNT(sGame)))) { return false; }
-    info_of((const struct laot_Texture *) tex, info);
+    struct TextureInfo *known = &sRows[(u32) tex / sizeof(*t) % ARRAY_COUNT(sRows)];
+    if (known->texture != tex || tex == NULL) {
+        if (!n64_is_mod_texture(tex) || (rom_of(t) == 0 && (t < sGame || t >= sGame + ARRAY_COUNT(sGame)))) { return false; }
+        info_of(t, known);
+    }
+    *info = *known;
     return true;
 }

@@ -55,7 +55,18 @@ static inline const TValue *nodekey (const Node *n, TValue *aux) {
 
 #endif
 
+#if defined(LUA_AOT)
+/* a bit of a table's flags past its metamethods': compiled scripts have kept where some of its globals are
+   (luaV_aotglobal), to forget as it has a new one or its slots move */
+#define AOT_KEPT	0x80
+#define aotchanges(L,t) \
+  ((t)->flags & AOT_KEPT ? (luaV_aotforget(L), (void)((t)->flags &= ~AOT_KEPT)) : (void)0)
+#define invalidateTMcache(t)	(aotchanges(L, t), (t)->flags = 0)
+LUAI_FUNC void luaV_aotforget (lua_State *L);
+#else
+#define aotchanges(L,t)	((void)0)
 #define invalidateTMcache(t)	((t)->flags = 0)
+#endif
 
 
 /* true when 't' is using 'dummynode' as its hash part */
@@ -83,6 +94,11 @@ LUAI_FUNC Table *luaH_new (lua_State *L);
 LUAI_FUNC void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
                                                     unsigned int nhsize);
 LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, unsigned int nasize);
+#if defined(LUA_AOT)
+LUAI_FUNC void luaH_size (lua_State *L, Table *t, unsigned int nasize,
+                                                  unsigned int nhsize);
+LUAI_FUNC void luaH_copy (lua_State *L, const Table *t, Table *to);
+#endif
 LUAI_FUNC void luaH_free (lua_State *L, Table *t);
 LUAI_FUNC int luaH_next (lua_State *L, Table *t, StkId key);
 LUAI_FUNC lua_Unsigned luaH_getn (Table *t);

@@ -124,6 +124,7 @@ Proto *luaF_newproto (lua_State *L) {
   f->aotsize = 0;
   f->aotframe = f->aotkept = 0;
   f->aotheat = 0;
+  f->aotdraws = 0;
 #endif
   return f;
 }

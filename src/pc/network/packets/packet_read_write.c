@@ -12,7 +12,9 @@ static u16 sCurrentOrderedGroupId = 0;
 static u16 sCurrentOrderedSeqId = 0;
 
 void packet_init(struct Packet* packet, enum PacketType packetType, bool reliable, enum PacketLevelMatchType levelAreaMustMatch) {
+#ifndef TARGET_N64 // (PACKET_NEW)
     memset(packet->buffer, 0, PACKET_LENGTH);
+#endif
     packet->packetType = packetType;
     packet->cursor = 0;
     packet->dataLength = 0;
@@ -80,13 +82,7 @@ void packet_init(struct Packet* packet, enum PacketType packetType, bool reliabl
 }
 
 void packet_duplicate(struct Packet* srcPacket, struct Packet* dstPacket) {
-#ifdef TARGET_N64
-    // zeroed past what's copied below: the same buffer, without zeroing what the copy writes (the host
-    // relays each player's packets to the others every frame)
-    if (srcPacket->dataLength < PACKET_LENGTH) {
-        memset(&dstPacket->buffer[srcPacket->dataLength], 0, PACKET_LENGTH - srcPacket->dataLength);
-    }
-#else
+#ifndef TARGET_N64 // (PACKET_NEW)
     memset(dstPacket->buffer, 0, PACKET_LENGTH);
 #endif
     dstPacket->packetType = srcPacket->packetType;

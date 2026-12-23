@@ -29,6 +29,9 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+#if defined(TARGET_N64)
+#include "n64/src/lua_host.h"
+#endif
 
 
 /* limit for table tag-method chains (to avoid loops) */
@@ -771,6 +774,21 @@ void luaV_execute (lua_State *L) {
   ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
   if (p->aot == NULL)
     luaG_runerror(L, "attempt to call a function not compiled");
+#if defined(TARGET_N64)
+  if (p->aotdraws != 0) {
+    int drawn = n64_draws_again(ci, p);
+    if (drawn == N64_DRAWS_DRAWN) {
+      luaD_poscall(L, ci, ci->u.l.base, 0);
+      return;
+    }
+    n64_pages_called(p->aot);
+    luai_ran(p);
+    p->aot(L, ci);
+    if (drawn == N64_DRAWS_NOTED)
+      n64_draws_done(L, p);
+    return;
+  }
+#endif
   n64_pages_called(p->aot);
   luai_ran(p);
   p->aot(L, ci);
@@ -873,6 +891,66 @@ void luaV_aotgetstr (lua_State *L, const TValue *t, TString *s, StkId val) {
     setsvalue(L, &key, s);
     luaV_finishget(L, t, &key, val, slot);
   }
+}
+
+/*
+** OP_GETTABUP of a script's _ENV, 't', by a name of its (AotStrings'): it's
+** where it was found last while neither 't' nor what its metatable has for
+** the rest (coopdx's _G) has had a name more, or moved (AOT_KEPT).
+** luaO_nilobject: in none.
+*/
+static void aotfind (lua_State *L, const TValue *t, TString **name,
+                     StkId val) {
+  const TValue *in = t;
+  ptrdiff_t to = savestack(L, val);
+  TValue key;
+  int loop;
+  for (loop = 0; ttistable(in) && loop < MAXTAGLOOP; loop++) {
+    Table *h = hvalue(in);
+    const TValue *slot = luaH_getshortstr(h, *name);
+    h->flags |= AOT_KEPT;
+    if (ttisnil(slot)) {
+      const TValue *tm = fasttm(L, h->metatable, TM_INDEX);
+      if (tm != NULL) {
+        in = tm;
+        continue;
+      }
+      slot = luaO_nilobject;
+    }
+    name[1] = (TString *)hvalue(t);
+    name[2] = (TString *)slot;
+    setobj2s(L, val, slot);
+    return;
+  }
+  setsvalue(L, &key, *name);
+  luaV_gettable(L, t, &key, val);
+#if defined(TARGET_N64)
+  /* (one that isn't coopdx's either stays so) */
+  if (ttislcf(in) && fvalue(in) == n64_lua_global &&
+      ttisnil(restorestack(L, to))) {
+    name[1] = (TString *)hvalue(t);
+    name[2] = (TString *)luaO_nilobject;
+  }
+#endif
+  (void)to;
+}
+
+void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
+                     StkId val) {
+  const TValue *slot = (const TValue *)name[2];
+  if (name[1] == (TString *)gcvalue(t) &&
+      (!ttisnil(slot) || slot == luaO_nilobject)) {
+    setobj2s(L, val, slot);
+  }
+  else aotfind(L, t, name, val);
+}
+
+void luaV_aotforget (lua_State *L) {
+  AotStrings *a;
+  int i;
+  for (a = G(L)->aotstrings; a != NULL; a = a->next)
+    for (i = 0; i < a->globals; i++)
+      a->s[AOT_GLOBAL * i + 1] = NULL;
 }
 
 void luaV_aotgetint (lua_State *L, const TValue *t, lua_Integer i,
@@ -996,8 +1074,7 @@ void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
                        unsigned int nhsize) {
   Table *t = luaH_new(L);
   sethvalue(L, ra, t);
-  if (nasize != 0 || nhsize != 0)
-    luaH_resize(L, t, nasize, nhsize);
+  luaH_size(L, t, nasize, nhsize);
   aotcheckGC(L, ra + 1);
 }
 
@@ -1093,20 +1170,24 @@ typedef struct AotStringsMade {
   const char *texts;
   const unsigned int *lengths;
   int n;
+  int globals;
 } AotStringsMade;
 
 /* a script's strings made, kept by the collector from the first */
 static int aotstrings (lua_State *L) {
   AotStringsMade *m = (AotStringsMade *)lua_touserdata(L, 1);
   global_State *g = G(L);
-  AotStrings *a = (AotStrings *)luaM_malloc(L, sizeaotstrings(m->n));
+  size_t size = sizeaotstrings(m->n, m->globals);
+  AotStrings *a = (AotStrings *)luaM_malloc(L, size);
   const char *text = m->texts;
+  memset(a, 0, size);
   a->size = m->n;
-  a->n = 0;
+  a->globals = m->globals;
+  a->fixed = 0;
   a->next = g->aotstrings;
   g->aotstrings = a;
   for (; a->n < m->n; a->n++) {
-    a->s[a->n] = luaS_newlstr(L, text, m->lengths[a->n]);
+    a->s[aotstringat(a, a->n)] = luaS_newlstr(L, text, m->lengths[a->n]);
     text += m->lengths[a->n];
   }
   return 0;
@@ -1122,7 +1203,7 @@ static int aotstrings (lua_State *L) {
 int luaV_aotload (lua_State *L, const char *protos, size_t size,
                   const lua_AotFunction *functions, int count,
                   const char *texts, const unsigned int *lengths,
-                  int nstrings, const char *name) {
+                  int nstrings, int nglobals, const char *name) {
   AotBuffer b;
   AotStringsMade m;
   TString **strings;
@@ -1130,6 +1211,7 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
   m.texts = texts;
   m.lengths = lengths;
   m.n = nstrings;
+  m.globals = nglobals;
   lua_pushcfunction(L, aotstrings);
   lua_pushlightuserdata(L, &m);
   status = lua_pcall(L, 1, 0, 0);
@@ -1147,6 +1229,30 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
     status = LUA_ERRSYNTAX;
   }
   return status;
+}
+
+/* the script just loaded (its main function pushed): 'draws', 'count' of
+   its functions, are those that only draw */
+static int aotdraws (Proto *p, const lua_AotDraws *draws, int count, int n) {
+  int i;
+  for (i = 0; i < count; i++) {
+    if (draws[i].function == n)
+      p->aotdraws = cast_byte(i + 1);
+  }
+  n++;
+  for (i = 0; i < p->sizep; i++)
+    n = aotdraws(p->p[i], draws, count, n);
+  return n;
+}
+
+void luaV_aotdraws (lua_State *L, const lua_AotDraws *draws, int count) {
+  G(L)->aotstrings->draws = draws;
+  aotdraws(clLvalue(L->top - 1)->p, draws, count, 0);
+}
+
+const lua_AotDraws *luaV_aotdrawsof (const Proto *p) {
+  AotStrings *a = (AotStrings *)((char *)p->k - offsetof(AotStrings, s));
+  return &a->draws[p->aotdraws - 1];
 }
 
 #else

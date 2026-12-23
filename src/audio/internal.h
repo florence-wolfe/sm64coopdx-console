@@ -338,7 +338,8 @@ struct SequencePlayer
     /*     , 0x028, 0x02C*/ f32 fadeVolumeScale;
     /*     , 0x02C*/ f32 appliedFadeVolume;
 #else
-    /*            */ u8 pad2[4];
+    /*            */ u8 channelsEnd; // from it on, `channels` are all &gSequenceChannelNone (CHANNELS_TO_LOOK_AT)
+    /*            */ u8 pad2[3];
 #endif
     /*0x02C, 0x030, 0x034*/ struct SequenceChannel *channels[CHANNELS_MAX];
     /*0x06C, 0x070*/ struct M64ScriptState scriptState;
@@ -359,6 +360,14 @@ struct SequencePlayer
     /*0x13C, 0x144*/ ssize_t bankDmaRemaining;
     /*     ext    */ f32 volumeScale;
 }; // size = 0x140, 0x148 on EU, 0x14C on SH
+
+// How many of a player's channels to look at each update: on the console as far as there have been any, 16 for nearly every
+// sequence. All 72 of three players, 240 times a second, were a tenth of the sound engine's time.
+#ifdef TARGET_N64
+#define CHANNELS_TO_LOOK_AT(seqPlayer) (seqPlayer)->channelsEnd
+#else
+#define CHANNELS_TO_LOOK_AT(seqPlayer) CHANNELS_MAX
+#endif
 
 struct AdsrSettings
 {

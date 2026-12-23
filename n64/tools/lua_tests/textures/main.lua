@@ -19,6 +19,26 @@ is("a big one's, as its mod has it", big.width, 256)
 is("its height", big.height, 256)
 is("a mask", circle.name, "test_circle")
 
+-- a font of its own, by the BmFont library: the HUD's font functions take it, and the game's again after
+local BmFontPrivate = require("/lib/bmfont-private")
+local font = { texture = circle, base_scale = 0.5, common = { base = 6 }, kerningMap = { [65] = { [66] = -2 } }, chars = {
+    [65] = { x = 0, y = 0, width = 8, height = 16, xoffset = 1, yoffset = 2, xadvance = 10 },
+    [66] = { x = 8, y = 0, width = 8, height = 16, xoffset = 0, yoffset = 0, xadvance = 12 },
+} }
+djui_hud_set_font(FONT_TINY)
+local width, height = djui_hud_measure_text("AB")
+check("the game's font, as wide and high as ever", width > 0 and height > 0, width)
+djui_hud_set_font(font)
+is("the font that's set, a mod's", djui_hud_get_font(), font)
+is("a text's width in it: a space, two letters closer together", djui_hud_measure_text("A AB"), (10 + 6 + 10 - 2 + 12) * 0.5)
+is("one that isn't a text's", djui_hud_measure_text(5), 0)
+local glyphs = {}
+BmFontPrivate._process_text("BAB", 2, function(picture, along, scale, which, _, more) glyphs[which] = picture.x .. " " .. along .. " " .. scale .. more end, "!")
+is("its letters, each where it goes", table.concat(glyphs, ", "), "8 0 2!, 0 24 2!, 8 40 2!")
+djui_hud_set_font(FONT_TINY)
+is("the game's again", djui_hud_get_font(), FONT_TINY)
+is("as wide as before", djui_hud_measure_text("AB"), width)
+
 local frames, drawn = 0, 0
 hook_event(HOOK_ON_HUD_RENDER, function()
     frames = frames + 1
@@ -26,6 +46,10 @@ hook_event(HOOK_ON_HUD_RENDER, function()
     djui_hud_set_filter(FILTER_NEAREST)
     djui_hud_set_color(255, 255, 255, 255)
     djui_hud_render_texture(corners, 16, 60, 1, 1)
+    djui_hud_set_font(font)
+    djui_hud_print_text("AB A", 16, 130, 1)
+    djui_hud_print_text_interpolated("BA", 0, 0, 1, 60, 130, 1)
+    djui_hud_set_font(FONT_NORMAL)
     djui_hud_render_texture_tile(corners, 96, 60, 1, 1, 32, 0, 32, 64) -- its right half
     djui_hud_set_rotation(0x2000, 0.5, 0.5)
     djui_hud_render_texture(corners, 176, 60, 0.7, 0.7)

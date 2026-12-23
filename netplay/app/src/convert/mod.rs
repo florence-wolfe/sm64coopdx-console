@@ -3,6 +3,7 @@
 //! and the same byte for byte (the tests compare them with a build's).
 
 mod block;
+mod draws;
 mod dynos;
 mod gbi;
 mod code;

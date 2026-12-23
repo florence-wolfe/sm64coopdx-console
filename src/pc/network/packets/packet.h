@@ -126,6 +126,14 @@ struct Packet {
     u8 buffer[PACKET_LENGTH];
 };
 
+// A new packet to send. Nothing reads its buffer past what's written to it, most often a few dozen bytes: on the console
+// the rest is left as it is (all those zeros were half a millisecond of a host's frame).
+#ifdef TARGET_N64
+#define PACKET_NEW(p) struct Packet p; memset(&p, 0, offsetof(struct Packet, buffer))
+#else
+#define PACKET_NEW(p) struct Packet p = { 0 }
+#endif
+
 enum KickReasonType {
     EKT_CLOSE_CONNECTION,
     EKT_FULL_PARTY,
@@ -400,6 +408,9 @@ void network_receive_lua_sync_table_request(struct Packet* p);
 
 void network_send_lua_sync_table(u8 toLocalIndex, u64 seq, u16 remoteIndex, u16 lntKeyCount, struct LSTNetworkType* lntKey, struct LSTNetworkType* lntValue);
 void network_receive_lua_sync_table(struct Packet* p);
+#ifdef TARGET_N64
+bool network_lua_sync_table_behind(u8 localIndex);
+#endif
 
 // packet_request_failed.c
 void network_send_request_failed(struct NetworkPlayer* toNp, u8 requestType);

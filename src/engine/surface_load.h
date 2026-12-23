@@ -60,7 +60,7 @@ void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, 
  * heap): what it doesn't use (n64/src/levels.c), then the heap's; and a pack's level's how many there are, its pools'
  * sizes (their arrays of pointers otherwise grow by doubling, a copy each time; 0: vanilla's). Taken up as the level
  * allocates its surfaces' pools (alloc_surface_pools). */
-void n64_surface_arena(u8 *(*spans)[2], u32 count, u32 surfaces, u32 nodes);
+void n64_surface_arena(u8 *(*spans)[2], u32 count, u32 surfaces);
 void n64_vanilla_arena(void);
 #else
 extern SpatialPartitionCell gStaticSurfacePartition[NUM_CELLS][NUM_CELLS];

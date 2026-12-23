@@ -6,6 +6,33 @@
  * object type. These macros provide access to these fields.
  */
 
+/* Where in rawData the field of an index is: on the console, the common ones (under 0x50) that a frame reads together are
+ * in one line of the data cache (struct GraphNodeObject, types.h): a byte each, and of an index that's no constant (a
+ * behavior script's, a function's) in a table of them (n64/src/object_fields.c). */
+#ifdef TARGET_N64
+#define OBJECT_FIELD_PLACES(i) ( \
+    ((i) < 0x08 ? 0x3113491B45020C0DULL : \
+    ((i) < 0x10 ? 0x0E4D4E4F3842363AULL : \
+    ((i) < 0x18 ? 0x3B3C15161714354CULL : \
+    ((i) < 0x20 ? 0x1C1F200405060708ULL : \
+    ((i) < 0x28 ? 0x090A0B3D3E3F2946ULL : \
+    ((i) < 0x30 ? 0x271A0F002D2E2F44ULL : \
+    ((i) < 0x38 ? 0x2B11190143032324ULL : \
+    ((i) < 0x40 ? 0x25262C411D482830ULL : \
+    ((i) < 0x48 ? 0x39104A2234211232ULL : \
+                 0x3337182A1E474B40ULL))))))))))
+#define OBJECT_FIELD_AT(i) (__builtin_constant_p(i) ? ((i) < 0x50 ? (s32) (OBJECT_FIELD_PLACES(i) >> (56 - 8 * ((i) & 7)) & 0xFF) : (s32) (i)) \
+                                                    : ((u32) (i) < 0x50 ? gN64ObjectFieldPlaces[i] : (s32) (i)))
+extern const u8 gN64ObjectFieldPlaces[0x50];
+/* And where in ptrData the pointer of an index is (OBJECT_NUM_POINTERS: it has none; with one that's a constant, it doesn't
+ * compile) */
+#define OBJECT_POINTER_PLACE(i) ((i) >= 0x1B && (i) <= 0x22 ? (i) - 0x1B : (i) == 0x26 ? 8 : (i) == 0x49 ? 9 : (i) == 0x4E ? 10 : OBJECT_NUM_POINTERS)
+#define OBJECT_POINTER_AT(i) (OBJECT_POINTER_PLACE(i) + 0 * sizeof(char[OBJECT_POINTER_PLACE(i) < OBJECT_NUM_POINTERS ? 1 : -1]))
+#else
+#define OBJECT_FIELD_AT(i) i
+#define OBJECT_POINTER_AT(i) i
+#endif
+
 #ifdef OBJECT_FIELDS_INDEX_DIRECTLY
 #define OBJECT_FIELD_U16(index, subIndex) index // Warning: UB! Do not use these in behavior scripts
 #define OBJECT_FIELD_S16(index, subIndex) index // Warning: UB! Do not use these in behavior scripts
@@ -25,23 +52,23 @@
 #define OBJECT_FIELD_VPTR(index)          index
 #define OBJECT_FIELD_CVPTR(index)         index
 #else
-#define OBJECT_FIELD_U16(index, subIndex)     rawData.asU16[index][subIndex]
-#define OBJECT_FIELD_S16(index, subIndex)     rawData.asS16[index][subIndex]
-#define OBJECT_FIELD_U32(index)               rawData.asU32[index]
-#define OBJECT_FIELD_S32(index)               rawData.asS32[index]
-#define OBJECT_FIELD_F32(index)               rawData.asF32[index]
-#define OBJECT_FIELD_U16P(index)              ptrData.asU16P[index]
-#define OBJECT_FIELD_S16P(index)              ptrData.asS16P[index]
-#define OBJECT_FIELD_U32P(index)              ptrData.asU32P[index]
-#define OBJECT_FIELD_S32P(index)              ptrData.asS32P[index]
-#define OBJECT_FIELD_F32P(index)              ptrData.asF32P[index]
-#define OBJECT_FIELD_ANIMS(index)             ptrData.asAnims[index]
-#define OBJECT_FIELD_WAYPOINT(index)          ptrData.asWaypoint[index]
-#define OBJECT_FIELD_CHAIN_SEGMENT(index)     ptrData.asChainSegment[index]
-#define OBJECT_FIELD_OBJ(index)               ptrData.asObject[index]
-#define OBJECT_FIELD_SURFACE(index)           ptrData.asSurface[index]
-#define OBJECT_FIELD_VPTR(index)              ptrData.asVoidPtr[index]
-#define OBJECT_FIELD_CVPTR(index)             ptrData.asConstVoidPtr[index]
+#define OBJECT_FIELD_U16(index, subIndex)     rawData.asU16[OBJECT_FIELD_AT(index)][subIndex]
+#define OBJECT_FIELD_S16(index, subIndex)     rawData.asS16[OBJECT_FIELD_AT(index)][subIndex]
+#define OBJECT_FIELD_U32(index)               rawData.asU32[OBJECT_FIELD_AT(index)]
+#define OBJECT_FIELD_S32(index)               rawData.asS32[OBJECT_FIELD_AT(index)]
+#define OBJECT_FIELD_F32(index)               rawData.asF32[OBJECT_FIELD_AT(index)]
+#define OBJECT_FIELD_U16P(index)              ptrData.asU16P[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_S16P(index)              ptrData.asS16P[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_U32P(index)              ptrData.asU32P[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_S32P(index)              ptrData.asS32P[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_F32P(index)              ptrData.asF32P[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_ANIMS(index)             ptrData.asAnims[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_WAYPOINT(index)          ptrData.asWaypoint[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_CHAIN_SEGMENT(index)     ptrData.asChainSegment[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_OBJ(index)               ptrData.asObject[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_SURFACE(index)           ptrData.asSurface[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_VPTR(index)              ptrData.asVoidPtr[OBJECT_POINTER_AT(index)]
+#define OBJECT_FIELD_CVPTR(index)             ptrData.asConstVoidPtr[OBJECT_POINTER_AT(index)]
 #endif
 
 // 0x088 (0x00), the first field, is object-specific and defined below the common fields.

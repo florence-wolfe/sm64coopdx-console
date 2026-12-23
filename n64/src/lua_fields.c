@@ -15,6 +15,7 @@
 #include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
+#include "ltable.h"
 #include "lvm.h"
 #include "pc/lua/smlua.h"
 #include "pc/mods/mod.h"
@@ -205,6 +206,21 @@ int n64_lua_global(lua_State *L) {
     return results;
 }
 
+/* Where Lua has had an object of the game's since the level loaded, a bit for those of some 16 bytes: what the game frees
+ * each frame, every platform's surfaces, are mostly not, and to find that among all that it has was 6 us each */
+static u32 sMade[256];
+#define MADE(p) (((u32) (p) >> 4 ^ (u32) (p) >> 17) % (32 * ARRAY_COUNT(sMade)))
+void n64_lua_object_made(const void *p) { sMade[MADE(p) / 32] |= 1u << MADE(p) % 32; }
+bool n64_lua_object_may(const void *p) { return (sMade[MADE(p) / 32] >> MADE(p) % 32) & 1; }
+/* those it has now only (n64_lua_collect) */
+void n64_lua_objects_made(lua_State *L) {
+    extern int gSmLuaCObjects; /* src/pc/lua/smlua_cobject.c */
+    bzero(sMade, sizeof(sMade));
+    lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCObjects);
+    for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1)) { n64_lua_object_made(((const CObject *) lua_touserdata(L, -1))->pointer); }
+    lua_pop(L, 1);
+}
+
 /* From smlua_push_object: the object of the game's `p` pushed, if it's kept; and the one on the stack's top, to keep */
 CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p) {
     if (sObjects == NULL) { return NULL; }
@@ -297,7 +313,38 @@ struct n64_LuaSyncTables gN64LuaSyncTables;
 
 /* coopdx's own Lua has run (src/pc/lua/smlua_constants_autogen.c, which makes the metatables): the functions the runtime
  * does itself, kept from the collector */
+static const TString *sTexture; /* "texture", and coopdx's pointers' metatable (smlua_cobject.c) */
+static const Table *sPointers;
+
+/* coopdx's smlua_to_texture_info of a table get_texture_info gave (or one with its `texture`); FALSE: it's something else,
+ * for coopdx's own to look at */
+bool n64_lua_texture(lua_State *L, int index, struct TextureInfo *info) {
+    const TValue *v = L->ci->func + index;
+    if (index <= 0 || v >= L->top || !ttistable(v) || sTexture == NULL) { return false; }
+    if (sPointers == NULL) { /* (made after its libraries) */
+        luaL_getmetatable(L, "CPointer");
+        if (ttistable(L->top - 1)) { sPointers = hvalue(L->top - 1); }
+        lua_pop(L, 1);
+    }
+    v = luaH_getshortstr(hvalue(v), (TString *) sTexture);
+    if (!ttisfulluserdata(v) || uvalue(v)->metatable != sPointers) { return false; }
+    const CPointer *p = (const CPointer *) getudatamem(uvalue(v));
+    return p->lvt == LVT_TEXTURE_P && p->pointer != NULL && dynos_texture_get_from_data(p->pointer, info);
+}
+
+/* coopdx's table_copy of the table at `index`, pushed */
+void n64_lua_table_copy(lua_State *L, int index) {
+    lua_newtable(L);
+    Table *t = hvalue(L->top - 1);
+    luaH_copy(L, hvalue(L->ci->func + index), t);
+    if (isblack(obj2gco(t))) { luaC_barrierback_(L, t); }
+}
+
 void n64_lua_sync_tables_start(lua_State *L) {
+    lua_pushstring(L, "texture");
+    sTexture = tsvalue(L->top - 1);
+    luaL_ref(L, LUA_REGISTRYINDEX);
+    sPointers = NULL;
     static const char *const sWhich[3][2] = { { "_SyncTable", "__index" }, { "_ReadOnlyTable", "__index" }, { "_SyncTable", "__newindex" } };
     const void *f[3] = { NULL };
     for (u32 i = 0; i < 3; i++) {
@@ -316,7 +363,10 @@ void n64_lua_sync_tables_start(lua_State *L) {
 /* Lua's started (its objects' metatable on the stack's top), or stopping (NULL); with no room, coopdx's way only */
 void n64_lua_fields_start(lua_State *L) {
     sObjects = NULL;
-    if (L == NULL) { bzero(&gN64LuaSyncTables, sizeof(gN64LuaSyncTables)); } /* (they start before this: n64_lua_prelude) */
+    if (L == NULL) { /* (they start before this: n64_lua_prelude) */
+        bzero(&gN64LuaSyncTables, sizeof(gN64LuaSyncTables));
+        sTexture = NULL;
+    }
     free(sBlock);
     sBlock = NULL;
     if (L == NULL || (sBlock = calloc(1, sizeof(struct Kept) + 15)) == NULL) { return; }

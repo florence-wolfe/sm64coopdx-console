@@ -37,7 +37,12 @@
 ** cost of sweeping one element (the size of a small object divided
 ** by some adjust for the sweep speed)
 */
+#if defined(LUA_AOT)  /* four times that: a cycle's 3600 dead objects freed
+                         as the script makes 2 KB were 16 ms of one frame */
+#define GCSWEEPCOST	(sizeof(TString) + 4)
+#else
 #define GCSWEEPCOST	((sizeof(TString) + 4) / 4)
+#endif
 
 /* maximum number of elements to sweep in each single step */
 #define GCSWEEPMAX	(cast_int((GCSTEPSIZE / GCSWEEPCOST) / 4))
@@ -341,8 +346,41 @@ static void markaot (global_State *g) {
   AotStrings *a;
   int i;
   for (a = g->aotstrings; a != NULL; a = a->next)
-    for (i = 0; i < a->n; i++)
-      markobjectN(g, a->s[i]);
+    for (i = 0; !a->fixed && i < a->n; i++)
+      markobjectN(g, a->s[aotstringat(a, i)]);
+}
+
+
+/*
+** Compiled scripts' strings, all made, are kept as long as Lua is: they're
+** fixed ones from here on (luaC_fix), which no cycle marks nor sweeps. They
+** were over half of its objects. (Called between cycles.)
+*/
+#define FIXAOTBIT	4  /* no object has it but in here */
+void luaC_fixaot (lua_State *L) {
+  global_State *g = G(L);
+  AotStrings *a;
+  GCObject **p = &g->allgc;
+  int i;
+  lua_assert(g->gcstate == GCSpause);
+  for (a = g->aotstrings; a != NULL; a = a->next) {
+    for (i = 0; !a->fixed && i < a->n; i++) {
+      TString *s = a->s[aotstringat(a, i)];
+      if (iswhite(s)) l_setbit(s->marked, FIXAOTBIT);  /* (some are already) */
+    }
+    a->fixed = 1;
+  }
+  while (*p != NULL) {
+    GCObject *o = *p;
+    if (testbit(o->marked, FIXAOTBIT)) {
+      resetbit(o->marked, FIXAOTBIT);
+      white2gray(o);
+      *p = o->next;
+      o->next = g->fixedgc;
+      g->fixedgc = o;
+    }
+    else p = &o->next;
+  }
 }
 #endif
 
@@ -962,6 +1000,14 @@ static void setpause (global_State *g) {
   threshold = (g->gcpause < MAX_LMEM / estimate)  /* overflow? */
             ? estimate * g->gcpause  /* no overflow */
             : MAX_LMEM;  /* overflow; truncate to maximum */
+#if defined(LUA_AOT) && defined(TARGET_N64)
+  {  /* or later, as the console's heap has room (n64/src/lua_host.c) */
+    unsigned int n64_lua_garbage(unsigned int used);
+    l_mem used = gettotalbytes(g);
+    l_mem room = used + n64_lua_garbage(used);
+    if (room > threshold) threshold = room;
+  }
+#endif
   debt = gettotalbytes(g) - threshold;
   luaE_setdebt(g, debt);
 }

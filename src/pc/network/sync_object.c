@@ -309,6 +309,7 @@ void sync_object_override_object(u32 syncId, struct Object* o) {
 struct OwnershipPlayers {
     struct Object* localHeldBy;
     struct Object* othersHeldBy[MAX_PLAYERS];
+    bool othersHold;              // any of them does
     Vec3f localPos;
     bool localHasObject;
     Vec3f inAreaPos[MAX_PLAYERS]; // the other players in this area with Mario objects
@@ -323,8 +324,10 @@ static void ownership_players(struct OwnershipPlayers* p) {
     if (p->localHasObject) { vec3f_copy(p->localPos, gMarioStates[0].marioObj->header.gfx.pos); }
     p->inAreaCount = 0;
     p->inAreaWithoutObject = false;
+    p->othersHold = false;
     for (s32 i = 1; i < MAX_PLAYERS; i++) {
         p->othersHeldBy[i] = gMarioStates[i].heldByObj;
+        p->othersHold |= p->othersHeldBy[i] != NULL;
         if (!is_player_in_local_area(&gMarioStates[i])) { continue; }
         if (gMarioStates[i].marioObj == NULL) {
             p->inAreaWithoutObject = true;
@@ -371,7 +374,7 @@ static bool should_own(struct SyncObject* so, struct OwnershipPlayers* p) {
     if (p->localHeldBy == so->o) { return true; }
 
     // don't own other held objects
-    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+    for (s32 i = 1; (p->othersHold || so->o == NULL) && i < MAX_PLAYERS; i++) {
         if (p->othersHeldBy[i] == so->o) { return false; }
     }
 

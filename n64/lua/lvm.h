@@ -119,6 +119,13 @@ extern unsigned short gN64LuaFrame;
 void n64_lua_code_ran (Proto *p);
 void n64_lua_code_forget (Proto *p);
 #define luai_ran(p)	{ if ((p)->aotframe != gN64LuaFrame) n64_lua_code_ran(p); }
+lua_AotFunction n64_lua_code_home (Proto *p);
+/* one that only draws (n64/src/draws.c): what it drew is drawn again, and it
+   isn't run; or it's run, and what it draws noted; or just run */
+enum { N64_DRAWS_RUN, N64_DRAWS_DRAWN, N64_DRAWS_NOTED };
+int n64_draws_again (CallInfo *ci, Proto *p);
+void n64_draws_done (lua_State *L, Proto *p);
+extern TValue *gN64LuaPrelude;  /* coopdx's own Lua's strings, as its functions have them */
 #else
 #define n64_lua_code_forget(p)	((void)0)
 #define luai_ran(p)	((void)0)
@@ -189,7 +196,11 @@ LUAI_FUNC void luaV_aottforcall (lua_State *L, StkId ra, int c);
 LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
                             const lua_AotFunction *functions, int count,
                             const char *texts, const unsigned int *lengths,
-                            int nstrings, const char *name);
+                            int nstrings, int nglobals, const char *name);
+LUAI_FUNC void luaV_aotdraws (lua_State *L, const lua_AotDraws *draws, int count);
+LUAI_FUNC const lua_AotDraws *luaV_aotdrawsof (const Proto *p);
+LUAI_FUNC void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
+                               StkId val);
 #endif
 
 #endif

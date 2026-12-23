@@ -2033,7 +2033,7 @@ static void fade_channel_volume_scale(u8 player, u8 channelIndex, u8 targetScale
 static void fade_seqplayer_channels(u8 player) {
     if (player >= SEQUENCE_PLAYERS) { return; }
     // Loop over channels
-    for (u8 i = 0; i < CHANNELS_MAX; i++) {
+    for (u8 i = 0; i < CHANNELS_TO_LOOK_AT(&gSequencePlayers[player]); i++) {
         if (gSequencePlayers[player].channels[i] != &gSequenceChannelNone
             && sVolumeScaleFades[player][i].remainingFrames != 0) {
             sVolumeScaleFades[player][i].current += sVolumeScaleFades[player][i].velocity;

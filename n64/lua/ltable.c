@@ -24,6 +24,7 @@
 */
 
 #include <math.h>
+#include <string.h>
 #include <limits.h>
 
 #include "lua.h"
@@ -364,6 +365,7 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   unsigned int oldasize = t->sizearray;
   int oldhsize = allocsizenode(t);
   Node *nold = t->node;  /* save old hash ... */
+  aotchanges(L, t);
   if (nasize > oldasize)  /* array part must grow? */
     setarrayvector(L, t, nasize);
   /* create new hash part with appropriate size */
@@ -395,6 +397,31 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   if (oldhsize > 0)  /* not the dummy node? */
     luaM_freearray(L, nold, cast(size_t, oldhsize)); /* free old hash */
 }
+
+
+#if defined(LUA_AOT)
+/* a new table's parts, of these sizes: 'luaH_resize' with nothing to keep */
+void luaH_size (lua_State *L, Table *t, unsigned int nasize,
+                                        unsigned int nhsize) {
+  if (nasize > 0)
+    setarrayvector(L, t, nasize);
+  if (nhsize > 0)
+    setnodevector(L, t, nhsize);
+}
+
+
+/* what 't' has, in the new table 'to' as it is there: as big, each where it
+   was */
+void luaH_copy (lua_State *L, const Table *t, Table *to) {
+  luaH_size(L, to, t->sizearray, allocsizenode(t));
+  if (t->sizearray > 0)
+    memcpy(to->array, t->array, t->sizearray * sizeof(TValue));
+  if (!isdummy(t)) {
+    memcpy(to->node, t->node, sizenode(t) * sizeof(Node));
+    to->lastfree = to->node + (t->lastfree - t->node);
+  }
+}
+#endif
 
 
 void luaH_resizearray (lua_State *L, Table *t, unsigned int nasize) {
@@ -435,7 +462,7 @@ Table *luaH_new (lua_State *L) {
   GCObject *o = luaC_newobj(L, LUA_TTABLE, sizeof(Table));
   Table *t = gco2t(o);
   t->metatable = NULL;
-  t->flags = cast_byte(~0);
+  t->flags = 0x7F;  /* (but AOT_KEPT) */
   t->array = NULL;
   t->sizearray = 0;
   setnodevector(L, t, 0);
@@ -444,6 +471,7 @@ Table *luaH_new (lua_State *L) {
 
 
 void luaH_free (lua_State *L, Table *t) {
+  aotchanges(L, t);
   if (!isdummy(t))
     luaM_freearray(L, t->node, cast(size_t, sizenode(t)));
   luaM_freearray(L, t->array, t->sizearray);
@@ -474,6 +502,7 @@ static Node *getfreepos (Table *t) {
 TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   Node *mp;
   TValue aux;
+  aotchanges(L, t);
   if (ttisnil(key)) luaG_runerror(L, "table index is nil");
   else if (ttisfloat(key)) {
     lua_Integer k;

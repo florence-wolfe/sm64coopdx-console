@@ -231,9 +231,11 @@ void sequence_player_init_channels(struct SequencePlayer *seqPlayer, u16 channel
                 eu_stubbed_printf_0("Audio:Track:Warning: No Free Notetrack\n");
                 gAudioErrorFlags = i + 0x10000;
                 seqPlayer->channels[i] = seqChannel;
+                seqPlayer->channelsEnd = MAX(seqPlayer->channelsEnd, i + 1);
             } else {
                 sequence_channel_init(seqChannel);
                 seqPlayer->channels[i] = seqChannel;
+                seqPlayer->channelsEnd = MAX(seqPlayer->channelsEnd, i + 1);
                 seqChannel->seqPlayer = seqPlayer;
                 seqChannel->bankId = seqPlayer->defaultBank[0];
                 seqChannel->muteBehavior = seqPlayer->muteBehavior;
@@ -298,9 +300,11 @@ void sequence_player_init_channels_extended(struct SequencePlayer* seqPlayer, u6
                 eu_stubbed_printf_0("Audio:Track:Warning: No Free Notetrack\n");
                 gAudioErrorFlags = i + 0x10000;
                 seqPlayer->channels[i] = seqChannel;
+                seqPlayer->channelsEnd = MAX(seqPlayer->channelsEnd, i + 1);
             } else {
                 sequence_channel_init(seqChannel);
                 seqPlayer->channels[i] = seqChannel;
+                seqPlayer->channelsEnd = MAX(seqPlayer->channelsEnd, i + 1);
                 seqChannel->seqPlayer = seqPlayer;
                 seqChannel->bankId = seqPlayer->defaultBank[0];
                 seqChannel->muteBehavior = seqPlayer->muteBehavior;
@@ -371,6 +375,7 @@ void sequence_player_disable_all_channels(struct SequencePlayer *seqPlayer) {
             seqPlayer->channels[i] = &gSequenceChannelNone;
         }
     }
+    seqPlayer->channelsEnd = 0;
 
     MUTEX_UNLOCK(gAudioThread);
 }
@@ -2929,7 +2934,7 @@ void sequence_player_process_sequence(struct SequencePlayer *seqPlayer) {
         }
     }
 
-    for (i = 0; i < CHANNELS_MAX; i++) {
+    for (i = 0; i < CHANNELS_TO_LOOK_AT(seqPlayer); i++) {
 #if defined(VERSION_EU) || defined(VERSION_SH)
         if (IS_SEQUENCE_CHANNEL_VALID(seqPlayer->channels[i]) == TRUE) {
             sequence_channel_process_script(seqPlayer->channels[i]);
@@ -3041,6 +3046,7 @@ void init_sequence_players(void) {
         for (j = 0; j < CHANNELS_MAX; j++) {
             gSequencePlayers[i].channels[j] = &gSequenceChannelNone;
         }
+        gSequencePlayers[i].channelsEnd = 0;
 
 #if defined(VERSION_EU) || defined(VERSION_SH)
         gSequencePlayers[i].seqVariationEu[0] = -1;

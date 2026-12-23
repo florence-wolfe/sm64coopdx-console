@@ -99,7 +99,7 @@ fn load_mio0(segment: u32, name: &str) -> [Pointer; 3] {
 /// The surface types whose triangles have a fourth word, their force (src/engine/surface_load.c's surface_has_force).
 const FORCE: [i16; 7] = [0x04, 0x0E, 0x24, 0x25, 0x27, 0x2C, 0x2D];
 /// The console's bytes of a surface, a surface's node and a cell (struct Surface, struct SurfaceNode, and three nodes).
-const SURFACE: usize = 76;
+const SURFACE: usize = 56;
 const NODE: usize = 16;
 const CELL: usize = 48;
 /// The heap the console may give a level's surfaces past the memory the level lends them.
@@ -329,6 +329,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
         }
         objects.push(o);
     }
+    let mut names = BTreeSet::new(); // the mod's Lua's that its objects have
     for (n, words) in &scripts {
         let mut o = Object { name: n.clone(), global: *n == name, align: 4, bytes: vec![], fixups: vec![] };
         let mut i = 0;
@@ -351,7 +352,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
             }
             let mut cmd_words = Object { name: String::new(), global: false, align: 4, bytes: vec![], fixups: vec![] };
             cmd_words.word(first(kind, w));
-            let mut left_out = None;
+            let mut left_out = false;
             // an object whose model is another vanilla level's (its data in the level region, where this one is)
             if matches!(cmd, 0x3F | 0x40 | 0x43) {
                 for (_, p) in &words[i + 1..i + count] {
@@ -360,7 +361,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
                         && !COPIES.contains(&token.as_str())
                     {
                         issues.entry("objects of another vanilla level's models (left out)").or_default().insert(token.clone());
-                        left_out = Some(String::new());
+                        left_out = true;
                     }
                 }
             }
@@ -372,27 +373,23 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
                     Word::Bbbb => cmd_words.word(w.swap_bytes()),
                     Word::P => match pointer(&mut c, p, *w) {
                         Ok(p) => cmd_words.pointer(&p),
-                        // an object of the mod's own (its behavior or model a Lua name the game hasn't): left out
+                        // an object of the mod's own (its behavior or model a Lua name the game hasn't): its name, which
+                        // the console looks for among the mod's as it places it (src/engine/level_script.c's find_lua_param)
                         Err(e) if matches!(cmd, 0x3F | 0x40 | 0x43) && e.starts_with("Lua's") => {
-                            left_out = Some(e.trim_start_matches("Lua's ").to_string());
-                            cmd_words.word(0);
+                            let token = e.trim_start_matches("Lua's ");
+                            cmd_words.pointer(&Pointer::To(Target::Sym(format!("lua_name_{token}"), 0)));
+                            names.insert(token.to_string());
                         }
                         Err(e) => return Err(format!("{n}: {e}")),
                     },
                 }
             }
-            match left_out {
-                Some(token) => {
-                    if !token.is_empty() {
-                        issues.entry("objects of the mod's own (left out)").or_default().insert(token);
-                    }
-                    nop(&mut o);
-                }
-                None => {
-                    let at = o.bytes.len();
-                    o.fixups.extend(cmd_words.fixups.into_iter().map(|(off, t)| (at + off, t)));
-                    o.bytes.extend(cmd_words.bytes);
-                }
+            if left_out {
+                nop(&mut o);
+            } else {
+                let at = o.bytes.len();
+                o.fixups.extend(cmd_words.fixups.into_iter().map(|(off, t)| (at + off, t)));
+                o.bytes.extend(cmd_words.bytes);
             }
             if *n == name && i == alloc_at {
                 for p in &inserted {
@@ -402,6 +399,9 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
             i += count;
         }
         objects.push(o);
+    }
+    for token in names {
+        objects.push(Object { name: format!("lua_name_{token}"), global: false, align: 1, bytes: token.bytes().chain([0]).collect(), fixups: vec![] });
     }
     let block = block::link(&objects)?;
     let script = block.symbols[&name];

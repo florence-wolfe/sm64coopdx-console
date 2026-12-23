@@ -6,6 +6,7 @@
 
 use super::Source;
 use super::code::Paged;
+use super::draws::{self, Assumed};
 use super::luac::{self, Constant, Function, Op, Rk, rk};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -26,39 +27,79 @@ pub const CONSOLE: Target = Target { big_endian: true, size_t: 4 };
 /// Lua's LUAI_MAXSHORTLEN: strings this long at most are short (interned, looked for by luaH_getshortstr).
 const MAX_SHORT: usize = 40;
 
-/// A script's strings: each one once, in the order its functions (depth first) first have them.
+/// A script's strings: each one once, its globals' names first, in the order its functions (depth first) first have them.
 #[derive(Default)]
 struct Strings {
     all: Vec<Vec<u8>>,
     index: HashMap<Vec<u8>, usize>,
+    /// how many of them are its globals' names, which the console keeps more of (lstate.h's AotStrings)
+    globals: usize,
 }
 
 impl Strings {
-    fn of(&mut self, f: &Function) {
-        for k in &f.constants {
-            if let Constant::String(s) = k {
-                if !self.index.contains_key(s) {
-                    self.index.insert(s.clone(), self.all.len());
-                    self.all.push(s.clone());
+    fn add(&mut self, s: &[u8]) {
+        if !self.index.contains_key(s) {
+            self.index.insert(s.to_vec(), self.all.len());
+            self.all.push(s.to_vec());
+        }
+    }
+    fn of(main: &Function) -> Strings {
+        fn globals(f: &Function, env: Option<u32>, to: &mut Strings) {
+            f.code.iter().filter_map(|i| global(f, env, *i)).for_each(|s| to.add(s));
+            f.functions.iter().for_each(|g| globals(g, env_of(g, env), to));
+        }
+        fn others(f: &Function, to: &mut Strings) {
+            for k in &f.constants {
+                if let Constant::String(s) = k {
+                    to.add(s);
                 }
             }
+            f.functions.iter().for_each(|g| others(g, to));
         }
-        f.functions.iter().for_each(|g| self.of(g));
+        let mut strings = Strings::default();
+        globals(main, Some(0), &mut strings);
+        strings.globals = strings.all.len();
+        others(main, &mut strings);
+        strings
+    }
+    /// Where a string is among those the console has (lstate.h's aotstringat).
+    fn at(&self, s: &[u8]) -> usize {
+        let i = self.index[s];
+        if i < self.globals { 3 * i } else { i + 2 * self.globals }
     }
 }
 
+/// Which of the upvalues of `g`, made by a function whose `env` is its script's _ENV, is that.
+fn env_of(g: &Function, env: Option<u32>) -> Option<u32> {
+    g.upvalues.iter().position(|u| !u.in_stack && Some(u32::from(u.index)) == env).map(|i| i as u32)
+}
+
+/// The global an instruction gets, if it does by its name: GETTABUP of its script's _ENV (its upvalue `env`).
+fn global(f: &Function, env: Option<u32>, i: luac::Instruction) -> Option<&[u8]> {
+    match (i.op(), rk(i.c())) {
+        (Op::GetTabUp, Rk::Constant(k)) if Some(i.b()) == env => match &f.constants[k as usize] {
+            Constant::String(s) if s.len() <= MAX_SHORT => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A script's functions that only draw (draws.rs): each one's number, and what it takes for granted.
+type Draws = Vec<(usize, Vec<Assumed>)>;
+
 /// The C of a script, `main` (read by luac.rs): its functions, then `int entry(lua_State *L)`, which loads the
-/// script (named `name` in its errors) as lua_load does and pushes its main function, or its error.
-pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> String {
-    let mut strings = Strings::default();
-    strings.of(main);
+/// script (named `name` in its errors) as lua_load does and pushes its main function, or its error. `entries`: its
+/// mod's scripts', coopdx's own first, by which their functions are named.
+pub fn script(main: &Function, name: &str, entry: &str, target: Target, draws: &Draws, entries: &[String]) -> String {
+    let strings = Strings::of(main);
     let mut out = String::from("/* made by the app of a script's Lua (netplay/app/src/convert/lua_c.rs) */\n#include \"laot.h\"\n");
     let mut n = 0;
-    function(main, &strings, &mut n, &mut out);
+    function(main, Some(0), &strings, entry, &mut n, &mut out);
     out += "\nstatic const lua_AotFunction functions[] = {";
     for i in 0..n {
         out += if i % 8 == 0 { "\n  " } else { " " };
-        write!(out, "f{i},").unwrap();
+        write!(out, "{entry}_f{i},").unwrap();
     }
     out += "\n};\n\nstatic const char texts[] =";
     for s in &strings.all {
@@ -80,12 +121,41 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target) -> Strin
         out += if i % 16 == 0 { "\n  " } else { " " };
         write!(out, "{b},").unwrap();
     }
+    out += "\n};\n";
+    let load = format!(
+        "luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      texts, lengths, {}, {}, {})",
+        strings.all.len(),
+        strings.globals,
+        c_string(name.as_bytes())
+    );
+    if draws.is_empty() {
+        write!(out, "\nint {entry} (lua_State *L) {{\n  return {load};\n}}\n").unwrap();
+        return out;
+    }
+    for (function, assumed) in draws {
+        for (script, f) in assumed.iter().filter_map(|a| a.function).filter(|(script, _)| *script != 0) {
+            writeln!(out, "void {}_f{f} (lua_State *L, CallInfo *ci);", entries[script]).unwrap();
+        }
+        writeln!(out, "static const lua_AotAssumed assumed_{function}[] = {{").unwrap();
+        for a in assumed {
+            let (function, whose) = match a.function {
+                None => ("0".into(), "LUA_AOTCONSOLE"),
+                Some((0, _)) => ("0".into(), "LUA_AOTPRELUDE"),
+                Some((script, f)) => (format!("{}_f{f}", entries[script]), "LUA_AOTSCRIPT"),
+            };
+            let field = a.field.as_ref().map_or("0".into(), |f| c_string(f.as_bytes()));
+            writeln!(out, "  {{ {}, {field}, {function}, {whose} }},", c_string(a.name.as_bytes())).unwrap();
+        }
+        writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    }
+    writeln!(out, "static const lua_AotDraws draws[] = {{").unwrap();
+    for (function, assumed) in draws {
+        writeln!(out, "  {{ {function}, {}, assumed_{function} }},", assumed.len()).unwrap();
+    }
     write!(
         out,
-        "\n}};\n\nint {entry} (lua_State *L) {{\n  return luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      \
-         texts, lengths, {}, {});\n}}\n",
-        strings.all.len(),
-        c_string(name.as_bytes())
+        "}};\n\nint {entry} (lua_State *L) {{\n  int status = {load};\n  if (status == LUA_OK)\n    luaV_aotdraws(L, draws, {});\n  return status;\n}}\n",
+        draws.len()
     )
     .unwrap();
     out
@@ -135,6 +205,23 @@ const UV_SCROLL: &str = include_str!("uv_scroll.lua");
 fn is_uv_scroll(raw: &[u8]) -> bool {
     let text = String::from_utf8_lossy(raw);
     ["function UvScroll.hook_scrolling_function(gfx_name, callback)", "function group_vertices_into_chunks("].iter().all(|s| text.contains(s))
+}
+
+/// The BmFont library's part (lib/bmfont-private.lua) that has a Lua function in the place of each of the HUD's font
+/// functions, made the console's: they're the game's still, so quick for its own fonts.
+const BMFONT_PRIVATE: &str = include_str!("bmfont_private.lua");
+fn is_bmfont_private(raw: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(raw);
+    ["function BmFontPrivate._process_text(message, scale, onGlyph, ...)", "local builtin_djui_hud_measure_text = djui_hud_measure_text"].iter().all(|s| text.contains(s))
+}
+
+/// A script, or the console's in the place of a library's.
+pub fn as_the_console_has_it(raw: Vec<u8>) -> Vec<u8> {
+    match &raw {
+        r if is_uv_scroll(r) => UV_SCROLL.into(),
+        r if is_bmfont_private(r) => BMFONT_PRIVATE.into(),
+        _ => raw,
+    }
 }
 
 /// Every string of a script's functions.
@@ -234,7 +321,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
 /// coopdx's own Lua (its smlua_constants_autogen.c, which it runs before any mod's), but for its plain constants, which
 /// the console has in its cartridge (n64/tools/lua_globals.py, which leaves out the same): its functions, and what it
 /// makes with them.
-fn prelude() -> String {
+pub fn prelude() -> String {
     let all = constants();
     let (functions, rest) = all.split_once("-- Renamed functions --").unwrap();
     let made = |l: &&str| l.split_once('=').is_some_and(|(_, v)| ["create_read_only_table", "math.", "camera_"].iter().any(|s| v.trim_start().starts_with(s)));
@@ -306,7 +393,7 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     let compile = |file: &str, text: &[u8]| {
         mlua::Lua::new().load(text).set_name(format!("={file}")).into_function().map(|f| f.dump(false)).map_err(|e| format!("{file}: {e}"))
     };
-    let mut sources = vec![("prelude".to_string(), script(&luac::read(&compile("coopdx", prelude().as_bytes())?)?, "=coopdx", "prelude", CONSOLE))];
+    let mut read = vec![("coopdx".to_string(), "prelude".to_string(), luac::read(&compile("coopdx", prelude().as_bytes())?)?)];
     let mut scripts = vec![];
     let mut names = HashSet::new();
     let mut header = Header::default();
@@ -317,13 +404,13 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
         if file.len() >= MAX_PATH {
             return Err(format!("{file}: a path longer than the console's {MAX_PATH} characters"));
         }
-        let raw = if is_uv_scroll(&raw) { UV_SCROLL.into() } else { raw };
+        let raw = as_the_console_has_it(raw);
         let bytecode = if file.ends_with(".luac") { Ok(raw) } else { compile(&file, &raw) };
         match bytecode.and_then(|b| luac::read(&b).map_err(|e| format!("{file}: {e}"))) {
             Ok(main) => {
                 strings(&main, &mut names);
                 let entry = format!("script_{}", scripts.len());
-                sources.push((entry.clone(), script(&main, &format!("={file}"), &entry, CONSOLE)));
+                read.push((file.clone(), entry.clone(), main));
                 scripts.push((file, entry));
             }
             Err(e) => issues.push(e),
@@ -331,6 +418,17 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     }
     if scripts.is_empty() {
         return Err("it has no scripts".into());
+    }
+    let mut draws: Vec<Draws> = read.iter().map(|_| vec![]).collect();
+    for ((script, function), assumed) in draws::find(&read.iter().map(|(_, _, main)| main).collect::<Vec<_>>()) {
+        draws[script].push((function, assumed));
+    }
+    let entries: Vec<String> = read.iter().map(|(_, entry, _)| entry.clone()).collect();
+    let mut sources: Vec<(String, String)> = vec![];
+    for ((file, entry, main), mut draws) in read.iter().zip(draws) {
+        draws.sort_by_key(|(function, _)| *function);
+        draws.truncate(MOST_DRAWS);
+        sources.push((entry.clone(), script(main, &format!("={file}"), entry, CONSOLE, &draws, &entries)));
     }
     let (textures, mut assets, left_out) = super::textures::textures(source);
     issues.extend(left_out);
@@ -347,6 +445,9 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     let objects = compiled(&sources, gcc)?;
     Ok((Paged { assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
 }
+
+/// A script's functions that only draw, as many as their prototypes' byte tells apart (lobject.h's aotdraws).
+const MOST_DRAWS: usize = 255;
 
 /// The console's SYS_MAX_PATH (src/pc/platform.h), less what coopdx's require puts after a path (".luac").
 const MAX_PATH: usize = 120;
@@ -412,8 +513,9 @@ fn fb2int(x: u32) -> u32 {
     if x < 8 { x } else { ((x & 7) + 8) << ((x >> 3) - 1) }
 }
 
-/// `f`'s C, as function `*n` (then the functions it makes, depth first, as luaV_aotload gives them their code).
-fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
+/// `f`'s C, as function `*n` of `script` (then the functions it makes, depth first, as luaV_aotload gives them their
+/// code). `env`: which of its upvalues is its script's _ENV.
+fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: &mut usize, out: &mut String) {
     let me = *n;
     *n += 1;
     let code = &f.code;
@@ -439,7 +541,7 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
         Constant::Boolean(b) => format!("setbvalue({to}, {});", *b as u8),
         Constant::Integer(x) => format!("setivalue({to}, {});", c_integer(*x)),
         Constant::Float(x) => format!("setfltvalue({to}, luaV_aotfloat({:#018x}ULL));", x.to_bits()),
-        Constant::String(s) => format!("setsvalue2s(L, {to}, strs[{}]);", strings.index[s]),
+        Constant::String(s) => format!("setsvalue2s(L, {to}, strs[{}]);", strings.at(s)),
     };
     // an operand B or C: what to declare first (a constant's TValue, `name`), and the TValue's address
     let operand = |x: u32, name: &str| match rk(x) {
@@ -454,7 +556,7 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     }
     let key = |x: u32| match rk(x) {
         Rk::Constant(k) => match &f.constants[k as usize] {
-            Constant::String(s) if s.len() <= MAX_SHORT => Key::Short(strings.index[s]),
+            Constant::String(s) if s.len() <= MAX_SHORT => Key::Short(strings.at(s)),
             Constant::Integer(i) => Key::Integer(*i),
             _ => Key::Other,
         },
@@ -503,7 +605,10 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
             Op::LoadNil if b < 4 => (a..=a + b).map(|x| format!("setnilvalue({});", r(x))).collect::<Vec<_>>().join(" "),
             Op::LoadNil => format!("{{ int j; for (j = 0; j <= {b}; j++) setnilvalue(base+{a}+j); }}"),
             Op::GetUpval => format!("setobj2s(L, {}, cl->upvals[{b}]->v);", r(a)),
-            Op::GetTabUp => get(&format!("cl->upvals[{b}]->v"), cc, &r(a)),
+            Op::GetTabUp => match global(f, env, i) {
+                Some(s) => format!("Protect(luaV_aotglobal(L, cl->upvals[{b}]->v, strs + {}, {}));", strings.at(s), r(a)),
+                None => get(&format!("cl->upvals[{b}]->v"), cc, &r(a)),
+            },
             Op::GetTable => get(&r(b), cc, &r(a)),
             Op::SetTabUp => put(&format!("cl->upvals[{a}]->v"), b, cc),
             Op::SetUpval => format!("{{ UpVal *uv = cl->upvals[{b}]; setobj(L, uv->v, {}); luaC_upvalbarrier(L, uv); }}", r(a)),
@@ -513,7 +618,7 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
                 let (_, (declare, rc)) = rk_bc();
                 let (declare, key) = match rk(cc) {
                     Rk::Constant(k) => match &f.constants[k as usize] {
-                        Constant::String(s) => (String::new(), format!("strs[{}]", strings.index[s])),
+                        Constant::String(s) => (String::new(), format!("strs[{}]", strings.at(s))),
                         _ => (declare, format!("tsvalue({rc})")),
                     },
                     Rk::Register(_) => (declare, format!("tsvalue({rc})")),
@@ -588,7 +693,7 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     }
     writeln!(
         out,
-        "\n/* lines {}-{} */\nstatic void f{me} (lua_State *L, CallInfo *ci) {{\n  \
+        "\n/* lines {}-{} */\nvoid {script}_f{me} (lua_State *L, CallInfo *ci) {{\n  \
          LClosure *cl = clLvalue(ci->func);\n  StkId base = ci->u.l.base;\n  \
          TString **strs = (TString **)cl->p->k;\n  (void)strs;\n{c}}}",
         f.line_defined,
@@ -596,7 +701,7 @@ fn function(f: &Function, strings: &Strings, n: &mut usize, out: &mut String) {
     )
     .unwrap();
     for g in &f.functions {
-        function(g, strings, n, out);
+        function(g, env_of(g, env), strings, script, n, out);
     }
 }
 
@@ -606,6 +711,39 @@ mod tests {
 
     /// Lua programs of ours, each instruction's every way in them (constant folding kept out by locals).
     const PROGRAMS: &[&str] = &[
+        // integers as strings (lobject.c's integer2str), about its powers of 10 and the ends of 32 and 64 bits
+        r#"
+        for _, i in ipairs({ 0, 9, 10, 99, 100, 1234567890, 4294967295, 4294967296, 42949672950, 10000000000, 99999999999, math.maxinteger }) do
+          print(i, -i, i .. "", ~i)
+        end
+        print(math.mininteger)
+        "#,
+        // its globals, each looked for where it was found last (luaV_aotglobal): in _ENV, then in what its metatable has
+        r#"
+        local base = { a = 1, b = 2 }
+        setmetatable(_ENV, { __index = base })
+        local function get() return a, b, c, late end
+        local function say(...) print(..., get()) print(get()) end
+        say("both") base.a = 10 say("the other's changed") a = 5 say("one of its own over it") a = nil say("gone again")
+        base.c = 3 say("one more there") c = 4 say("and over that") c = nil base.c = nil say("neither") c = 6 say("again")
+        for i = 1, 100 do _ENV["g" .. i] = i end say("moved") print(g1, g50, g100, g101)
+        for i = 1, 100 do base["h" .. i] = -i end say("moved there") print(h1, h50, h100, h101)
+        base.b = nil say("without b") base.b = 7 say("with it")
+        rawset(base, "late", 1) say("late") rawset(_ENV, "late", 2) say("later") late = false say("false") late = nil say("the first")
+        for i = 1, 300 do base[i] = i _ENV[i] = -i end say("numbers too") print(#base, base[300], _ENV[300])
+        setmetatable(_ENV, { __index = { a = "another" } }) say("another table")
+        setmetatable(_ENV, { __index = setmetatable({ b = "near" }, { __index = { a = "far", b = "farther" } }) }) say("two deep")
+        setmetatable(_ENV, { __index = function(t, k) return k .. "?" end }) say("a function") a = 1 say("over it")
+        setmetatable(_ENV, nil) say("none")
+        do
+            local _ENV = { print = print, a = "its own" }
+            local function inner() return a, b end
+            print(inner()) b = 1 print(inner()) a = nil print(inner())
+        end
+        local function shared() count = (count or 0) + 1 return count end
+        for i = 1, 5 do shared() end print(count, shared()) count = nil print(count, shared())
+        collectgarbage() say("collected")
+        "#,
         // arithmetic
         r#"local i7, i3, f75, f2, n0, f0, big, small = 7, 3, 7.5, 2, 0, 0.0, math.maxinteger, math.mininteger
 print(i7 + i3, i7 - i3, i7 * i3, i7 / i3, i7 // i3, i7 % i3, i7 ^ i3)
@@ -756,6 +894,31 @@ print(p, q)
 print(string.format("%d %s %5.2f %x", 42, "s", 3.14159, 255), ...)
 print(select('#', ...))"#,
         // strings
+        // the console's string.sub and pattern search have ways of their own round Lua's (n64/lua/lstrlib.c)
+        r##"local s = "abcdef"
+for i = -8, 8 do
+    local t = {}
+    for j = -8, 8 do t[#t + 1] = s:sub(i, j) end
+    print(i, table.concat(t, ","), s:sub(i))
+end
+print((""):sub(1), (""):sub(-1), (""):sub(0, 0), ("x"):sub("1", 1.0), string.sub(12345, 2, 3), pcall(string.sub, "x"), pcall(string.sub, "x", {}))
+print(s:sub(math.maxinteger), s:sub(math.mininteger, math.maxinteger), s:sub(2, math.mininteger))
+local text = "a\\#ff0000\\red\\#00FF00\\green\\#12\\ $5.00 (x) [y] ^z% --"
+for _, p in ipairs({ "\\#(%x%x)(%x%x)(%x%x)\\", "\\#%x+\\", "(\\)", "((\\)#)", "()\\", "\\*#", "\\?g", "\\-r", "\\+#", "%$%d", "$5", "%(x%)",
+    "(%()x", "%[(%a)%]", "%^z", "^a", "^z", "%%", "%-%-$", "-", "--", "q", "q*", "%%?x", "[r]ed", ".00", "%b()", "%f[%a]%a+", "" }) do
+    print(p, text:find(p))
+    print(text:match(p), text:find(p, 12), text:find(p, -5), text:find(p, #text + 1), text:find(p, #text + 2))
+    print(select(2, text:gsub(p, "")), text:find(p, 1, true))
+end
+for _, p in ipairs({ "(.-)\\#(%x%x%x%x%x%x)\\(.*)", "(.-)\\", ".-(\\)#(.-)\\", "a.-d", "%a-%s", "(%a-)%$", "x-", "-(.-)-", ".-%d%d", "(.-)%-(.-)$", "^(.-)e", "(.-)(.-)#",
+    "[^r]-e", "%a-()#", ".-$", "(%a-)()", ".-z%%", "%-.-%-" }) do
+    print(p, text:match(p))
+    print(text:find(p, 10), ("-a--b-"):match(p), (""):match(p), text:gsub(p, "<%0>", 2))
+end
+for _, p in ipairs({ "(z)", "(x)", "z+", "x+", "z$", "(z)$", "x[y]", "()z", "(y)z", "y.$", "z()" }) do
+    print(p, ("xyz"):find(p), ("xyz"):match(p), ("xyz"):find(p, 3), ("zxyzz"):find(p, 2), ("x"):find(p), ("z"):find(p), (""):find(p))
+end
+print(("a\0b\0c"):find("\0(.)"), ("a\0b"):find("b"), ("a.b"):find("%.", 3), pcall(string.find, "aa", "a%"), pcall(string.find, "bb", "a%"), pcall(string.find, "aa", "(a"))"##,
         r#"local s = "Hello"
 local w = "World"
 print(s .. ", " .. w .. "!", #s, s:upper(), s:lower(), s:rep(3, "-"), s:sub(2, 4), s:sub(-3))
@@ -968,7 +1131,7 @@ end"#,
     /// Program `i`, `source`, made C for `target`, its entry aot_i.
     fn c_of(source: &str, i: usize, target: Target) -> String {
         let bytecode = mlua::Lua::new().load(source).set_name("=test").into_function().unwrap().dump(false);
-        script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target)
+        script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target, &vec![], &[])
     }
 
     /// What `programs` compiled here print, each run by the console's Lua (n64/lua) built for this machine.
@@ -1072,6 +1235,96 @@ end"#,
         std::fs::write(dir.join("lua_test.c"), c).unwrap();
     }
 
+    /// The BmFont library's part as the console has it (bmfont_private.lua, the console's own functions here in Lua) draws and
+    /// measures what the library's (BMFONT: its lib/bmfont-private.lua) does.
+    #[test]
+    #[ignore]
+    fn bmfont_as_the_library_does() {
+        let library = std::fs::read(std::env::var("BMFONT").expect("BMFONT: a mod's lib/bmfont-private.lua")).unwrap();
+        assert!(is_bmfont_private(&library));
+        let does = |private: &str| -> String {
+            let lua = mlua::Lua::new();
+            lua.load(
+                r#"
+                local out, number, own, print_own, measure_own = {}, 0, nil, nil, nil
+                local function note(...)
+                    local t = {}
+                    for i = 1, select('#', ...) do
+                        local v = select(i, ...)
+                        t[i] = type(v) == "number" and string.format("%.4f", v) or tostring(v)
+                    end
+                    out[#out + 1] = table.concat(t, " ")
+                end
+                function noted() return table.concat(out, "\n") end
+                function djui_hud_set_font(f) number = f note("font", f) end
+                function djui_hud_get_font() return number end
+                function djui_hud_print_text(m, x, y, s) note("text", m, x, y, s) end
+                function djui_hud_print_text_interpolated(m, _, _, _, x, y, s) note("text", m, x, y, s) end
+                function djui_hud_measure_text(m) return #m * 8, 16 end
+                function djui_hud_render_texture_tile(...) note("tile", ...) end
+                function djui_hud_render_texture_tile_interpolated(t, _, _, _, _, ...) note("tile", t, ...) end
+                local set, get, print, measure = djui_hud_set_font, djui_hud_get_font, djui_hud_print_text, djui_hud_measure_text
+                function n64_font_functions(p, m) print_own, measure_own, own = p, m, nil end
+                function n64_font_set(f)
+                    own = nil
+                    if type(f) == "number" then return set(f) end
+                    if f ~= nil and f.texture ~= nil then own = f end
+                end
+                function n64_font_get() if own then return own end return get() end
+                function n64_font_print(m, x, y, s)
+                    if not own then return print(m, x, y, s) end
+                    if type(m) == "string" then print_own(m, x, y, s) end
+                end
+                function n64_font_print_interpolated(m, _, _, _, x, y, s) return n64_font_print(m, x, y, s) end
+                function n64_font_measure(m)
+                    if not own then return measure(m) end
+                    return type(m) == "string" and measure_own(m) or 0
+                end"#,
+            )
+            .exec()
+            .unwrap();
+            let module: mlua::Table = lua.load(private).eval().unwrap();
+            lua.globals().set("Private", module).unwrap();
+            lua.load(
+                r#"
+                local function picture(x, w, h, advance) return { x = x, y = x // 2, width = w, height = h, xoffset = 1, yoffset = -2, xadvance = advance } end
+                local font = { texture = "T", base_scale = 0.5, common = { base = 9 }, kerningMap = { [65] = { [66] = -3 }, [66] = { [65] = 2 } },
+                    chars = { [65] = picture(0, 7, 14, 8), [66] = picture(8, 6, 12, 7), [63] = picture(16, 5, 10, 6), [67] = picture(0, 0, 0, 0), [0xE9] = picture(24, 8, 9, 9) } }
+                local spaced = {} for k, v in pairs(font) do spaced[k] = v end
+                spaced.chars = {} for k, v in pairs(font.chars) do spaced.chars[k] = v end
+                spaced.chars[32] = { xadvance = 4 }
+                local back = {} for k, v in pairs(spaced) do back[k] = v end
+                back.right_to_left = true
+                local none = { texture = "N", base_scale = 2, common = {}, kerningMap = {}, chars = {} }
+                local texts = { "", "AB", "A B  BA", "ABBA AB", "\u{E9}A\u{E9}B", "CzA", " ", 5 }
+                local all = 0
+                for _, f in ipairs({ 3, font, spaced, back, none }) do
+                    djui_hud_set_font(f)
+                    all = all + (djui_hud_get_font() == f and 1 or 0)
+                    for _, t in ipairs(texts) do
+                        djui_hud_print_text(t, 10, 20, 1.5)
+                        djui_hud_print_text_interpolated(t, 1, 2, 3, 11, 21, 0.75)
+                        if type(t) == "string" or f ~= 3 then djui_hud_print_text(tostring(djui_hud_measure_text(t) + 0.0), 0, 0, 1) djui_hud_set_font(f) end
+                    end
+                    Private._process_text("BAB", 2, function(...) local p, a, s, i, l, more = ... djui_hud_render_texture_tile(p.x, a, s, i, l, more) end, "more")
+                end
+                djui_hud_set_font(nil) djui_hud_print_text("after nil", 0, 0, 1)
+                djui_hud_set_font(font) djui_hud_set_font({}) djui_hud_print_text("after {}", 0, 0, 1)
+                djui_hud_set_font(font) djui_hud_set_font(1) djui_hud_print_text("after 1", 0, 0, 1)
+                djui_hud_render_texture_tile(all)"#,
+            )
+            .exec()
+            .unwrap();
+            lua.load("noted()").eval().unwrap()
+        };
+        let (theirs, ours) = (does(&String::from_utf8_lossy(&library)), does(BMFONT_PRIVATE));
+        println!("{} calls", theirs.lines().count());
+        for (n, (a, b)) in theirs.lines().zip(ours.lines()).enumerate() {
+            assert_eq!(a, b, "call {n}");
+        }
+        assert_eq!(theirs, ours);
+    }
+
     /// Flood (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): one block, and how big.
     #[test]
     #[ignore]
@@ -1168,7 +1421,7 @@ end"#,
                 b
             };
             let file = dir.join(format!("s{i}.c"));
-            std::fs::write(&file, script(&luac::read(&b).unwrap(), "=script", &format!("s{i}"), native)).unwrap();
+            std::fs::write(&file, script(&luac::read(&b).unwrap(), "=script", &format!("s{i}"), native, &vec![], &[])).unwrap();
             sources.push(file);
             main += &format!("int s{i} (lua_State *L);\n");
         }

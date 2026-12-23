@@ -54,6 +54,13 @@ int smlua_func_table_copy(lua_State *L) {
         return 0;
     }
 
+#ifdef TARGET_N64
+    // all of it at once (n64/src/lua_fields.c)
+    void n64_lua_table_copy(lua_State *L, int index);
+    n64_lua_table_copy(L, 1);
+    return 1;
+#endif
+
     // Create a new table that will be the copy
     lua_newtable(L);
 
@@ -424,7 +431,7 @@ int smlua_func_get_texture_info(lua_State* L) {
         return 0;
     }
 
-    lua_newtable(L);
+    lua_createtable(L, 0, 6);
 
     lua_pushstring(L, "texture");
     smlua_push_pointer(L, LVT_TEXTURE_P, (void *) texInfo.texture, NULL);

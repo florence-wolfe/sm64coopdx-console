@@ -78,7 +78,9 @@ static inline lua_Number luaV_aotfloat (unsigned long long bits) {
   X(luaV_lessthan) \
   X(luaV_lessequal) \
   X(luaF_close) \
-  X(luaC_upvalbarrier_)
+  X(luaC_upvalbarrier_) \
+  X(luaV_aotglobal) \
+  X(luaV_aotdraws)
 
 #if defined(LAOT_PACK)  /* compiled for a pack */
 #include "laottable.h"
@@ -123,6 +125,8 @@ enum { LAOT_FUNCTIONS(LAOT_INDEX) laot_count };
 #define luaV_lessequal	laot_f(luaV_lessequal)
 #define luaF_close	laot_f(luaF_close)
 #define luaC_upvalbarrier_	laot_f(luaC_upvalbarrier_)
+#define luaV_aotglobal	laot_f(luaV_aotglobal)
+#define luaV_aotdraws	laot_f(luaV_aotdraws)
 #endif
 
 #endif

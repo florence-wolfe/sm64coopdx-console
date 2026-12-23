@@ -1,10 +1,12 @@
 /* Code and data paged in from the cartridge as they're run or read, as GoldenEye's were (Mario's animations, the
  * Mario head's code and data, n64/sm64.ld): linked at a window of addresses no RAM has (N64_PAGED_BASE), which the
  * CPU's TLB maps, read-only, each 4 KB page of it copied from the cartridge into a frame of RAM when it's first run
- * or read (n64/asm/paging.s: a TLB miss there, or its entry's other page not yet valid). When all the frames have
- * pages, one is taken from any (by the CPU's counter: from the one filled longest ago, what's drawn each frame being
- * 8 KB more than they hold had every page of it copied again each frame, 840 a second on the title screen, where any
- * has a few). A TLB entry maps two pages, side by side in the window, each to a frame of its own or none. The copy waits
+ * or read (n64/asm/paging.s: a TLB miss there, or its entry's other page not yet valid). A TLB entry maps two pages, side
+ * by side in the window, each to a frame of its own or none, and the TLB has 32: one more takes any's place (by the CPU's
+ * counter: from the one filled longest ago, what's drawn each frame being 8 KB more than they hold had every page of it
+ * copied again each frame, 840 a second on the title screen, where any has a few). A page whose entry's gone is still in
+ * its frame, and is mapped again as it is, some microseconds and not a copy's 860, until another page takes the frame: the
+ * next of those not mapped, or if all are any. The copy waits
  * for the PI's DMA going on (the audio's, the link's: libultra's PI manager's), then is done by polling, interrupts off,
  * and its interrupt is cleared but for a DMA of the manager's that came first, left for it. The caches' lines the
  * frame's page before was read through are invalidated first: they're indexed by the address a line was read at, the
@@ -15,6 +17,7 @@
 #include <ultra64.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include "PR/R4300.h"
 #include "PR/rcp.h"
 #include "macros.h"
@@ -42,7 +45,8 @@ static u32 sPairs[ENTRIES], sLos[ENTRIES][2];
 #define NONE 0xFF
 static u8 *sFrames;
 static struct { u32 page; u8 entry; } sHas[MAX_FRAMES];
-static u32 sFrameCount;
+static u32 sFrameCount, sLast; /* the last filled */
+static u8 sFrameOf[N64_PAGED_SIZE / PAGE]; /* the one each page of the window is in (or NONE) */
 /* What's paged: its offset in the window and size, its place in the cartridge, its addresses to make right (NULL: none) */
 #define MAX_AREAS 8
 static struct { u32 at, size, rom; const u16 *fixes; } sAreas[MAX_AREAS];
@@ -77,6 +81,14 @@ static void unmap(u32 i) {
     entry_set(entry);
 }
 
+/* frame `to`'s page mapped, by entry `index` for the pair it's in (its other page's frame may have been the one taken) */
+static void map(u32 to, u32 index, u32 pair, u32 page) {
+    sHas[to].entry = index;
+    sPairs[index] = N64_PAGED_BASE + pair;
+    sLos[index][page % 2] = entry_lo(K0_TO_PHYS(sFrames + to * PAGE));
+    entry_set(index);
+}
+
 void n64_paging_init(u32 rom, u32 size, u32 frames) {
     sAreas[0].at = 0;
     sAreas[0].size = MIN(size, N64_PAGED_SIZE);
@@ -87,6 +99,7 @@ void n64_paging_init(u32 rom, u32 size, u32 frames) {
     sFrames = (u8 *) (((u32) malloc((sFrameCount + 1) * PAGE) + PAGE - 1) & ~(PAGE - 1));
     osWritebackDCacheAll(); /* (nothing of the heap's from before is written over them) */
     for (u32 i = 0; i < MAX_FRAMES; i++) { sHas[i].page = 0, sHas[i].entry = NONE; }
+    memset(sFrameOf, NONE, sizeof(sFrameOf));
     for (u32 i = 0; i < ENTRIES; i++) {
         sLos[i][0] = sLos[i][1] = LO_NONE;
         entry_set(i);
@@ -153,16 +166,33 @@ static void caches_forget(u32 page) {
     for (u32 i = 0; i < PAGE; i += 32) { __asm__ volatile("cache 0x00, 0(%0)" : : "r"(code + i)); }
 }
 
-/* n64/asm/paging.s's: the page with `address` copied in and mapped, by its pair's entry (one taken if it has none);
- * FALSE if it's past the code paged */
+/* A frame for a page to be copied into, no page's now */
+static u32 frame_take(u32 any) {
+    u32 i = sLast, n = 0;
+    do {
+        i = i + 1 < sFrameCount ? i + 1 : 0;
+    } while (sHas[i].entry != NONE && ++n < sFrameCount);
+    if (sHas[i].entry != NONE) {
+        i = any % sFrameCount;
+        unmap(i);
+    }
+    if (sHas[i].page != 0) {
+        caches_forget(sHas[i].page);
+        sFrameOf[(sHas[i].page - N64_PAGED_BASE) / PAGE] = NONE;
+    }
+    sLast = i;
+    return i;
+}
+
+/* n64/asm/paging.s's: the page with `address` copied in, if it isn't in a frame, and mapped, by its pair's entry (one
+ * taken if it has none); FALSE if it's past the code paged */
 s32 n64_paging_refill(u32 address) {
     u32 start = osGetCount(), offset = (address - N64_PAGED_BASE) & ~(PAGE - 1), pair = offset & ~(PAIR - 1);
     u32 area = 0;
     while (area < sAreaCount && offset - sAreas[area].at >= sAreas[area].size) { area++; } /* (before it: past it too) */
     if (sFrameCount == 0 || area == sAreaCount) { return FALSE; }
-    u32 in = offset - sAreas[area].at, index = 0, to = 0, any = start >> 4;
+    u32 in = offset - sAreas[area].at, index = 0, page = offset / PAGE, any = start >> 4;
 #ifdef N64_PAGES
-    u32 page = offset / PAGE;
     if (!((sUsed[page / 32] >> page % 32) & 1) && sUsedCount < ARRAY_COUNT(sOrder)) {
         sUsed[page / 32] |= 1u << page % 32;
         __asm__ ("mfc0 %0, $14" : "=r"(sFirst[sUsedCount])); /* EPC */
@@ -180,12 +210,12 @@ s32 n64_paging_refill(u32 address) {
             }
         }
     }
-    while (to < sFrameCount && sHas[to].entry != NONE) { to++; }
-    if (to == sFrameCount) {
-        to = any % sFrameCount;
-        unmap(to);
+    u32 to = sFrameOf[page];
+    if (to != NONE) {
+        map(to, index, pair, page);
+        return TRUE;
     }
-    if (sHas[to].page != 0) { caches_forget(sHas[to].page); }
+    to = frame_take(any);
     u32 frame = K0_TO_PHYS(sFrames + to * PAGE), length = MIN(PAGE, sAreas[area].size - in);
     while (IO_READ(PI_STATUS_REG) & (PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY)) {}
     bool theirs = IO_READ(MI_INTR_REG) & MI_INTR_PI;
@@ -202,10 +232,8 @@ s32 n64_paging_refill(u32 address) {
         }
     }
     sHas[to].page = N64_PAGED_BASE + offset;
-    sHas[to].entry = index;
-    sPairs[index] = N64_PAGED_BASE + pair; /* (its other page's frame may have been the one taken) */
-    sLos[index][offset / PAGE % 2] = entry_lo(frame);
-    entry_set(index);
+    sFrameOf[page] = to;
+    map(to, index, pair, page);
     u32 cycles = osGetCount() - start;
     gN64PagingFaults++;
     gN64PagingCycles += cycles;

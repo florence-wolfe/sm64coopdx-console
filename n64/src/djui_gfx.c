@@ -20,6 +20,7 @@
 #include "gfx_dimensions.h"
 #include "laotmod.h"
 #include "mod_assets.h"
+#include "hud_kept.h"
 
 /* Text: the text's color (the environment's, as DJUI sets it), the glyph's alpha (an intensity texel's is
  * its intensity) times the color's; then times the primitive color (djui_hud's tint). */
@@ -184,21 +185,22 @@ static void image_end(void) {
     gSPSetGeometryMode(gDisplayListHead++, G_LIGHTING | G_CULL_BACK);
 }
 
-/* A scale by 1/1024, as sTileUnits': a mod's texture's cells' edges, anywhere across its quad. */
+/* A scale by 1/64, as sTileUnits': a mod's texture's cells' edges, across its quad. No finer: times the projection's 2/320,
+ * 1/1024 of 4 pixels is a unit and a half of the RSP's matrices' last bit, and they were 2.5 wide. */
 static const Mtx_Fixed sCellUnits = { .m = {
     { 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
     { 0x00000000, 0x00010000, 0x00000000, 0x00000001 },
-    { 0x00400000, 0x00000000, 0x00000040, 0x00000000 },
+    { 0x04000000, 0x00000000, 0x00000400, 0x00000000 },
     { 0x00000000, 0x00000000, 0x00000000, 0x00000000 },
 } };
 
 /* The part from (x, y), w by h, of a mod's texture (n64/src/mod_assets.c), in the texels its mod knows it by: a quad for
- * each cell it's in, over the unit square's height and w / h of its width. */
-static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, u32 h, bool filter) {
+ * each cell it's in, over the unit square's height and `aspect` of its width. */
+static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, u32 h, f32 aspect, bool filter) {
     /* in the texels it has here */
     f32 toX = (f32) t->w / t->width, toY = (f32) t->h / t->height;
     f32 left = x * toX, top = y * toY, right = MIN((x + w) * toX, t->w), bottom = MIN((y + h) * toY, t->h);
-    f32 across = 1024.0f * w / h / (w * toX), down = 1024.0f / (h * toY); /* the quad's units a texel */
+    f32 across = 64.0f * aspect / (w * toX), down = 64.0f / (h * toY); /* the quad's units a texel */
     u32 columns = (t->w + t->cell_w - 1) / t->cell_w;
     bool picture = t->kind == LAOT_PICTURE || t->kind == LAOT_GAME;
     if (left >= right || top >= bottom) { return; }
@@ -247,21 +249,28 @@ end:
     image_end();
 }
 
-void djui_gfx_render_texture(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, bool filter) {
-    djui_gfx_render_texture_tile(texture, w, h, fmt, siz, 0, 0, w, h, filter);
-}
-
-void djui_gfx_render_texture_tile(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, u32 tileX, u32 tileY, u32 tileW,
-                                  u32 tileH, bool filter) {
+static void render_part(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, u32 tileX, u32 tileY, u32 tileW, u32 tileH,
+                        f32 aspect, bool filter) {
     if (n64_is_mod_texture(texture)) {
-        if (tileW != 0 && tileH != 0) { mod_texture_tile((const void *) texture, tileX, tileY, tileW, tileH, filter); }
+        if (tileW != 0 && tileH != 0) { mod_texture_tile((const void *) texture, tileX, tileY, tileW, tileH, aspect, filter); }
         return;
     }
     if (texture == NULL || tileW == 0 || tileH == 0 || !fits_tmem(siz, tileW, tileH)) { return; }
     image_begin(filter, false);
     load_tile(texture, w, h, fmt, siz, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
-    tile_quad((f32) tileW / tileH, tileX, tileY, tileW, tileH);
+    tile_quad(aspect, tileX, tileY, tileW, tileH);
     image_end();
+}
+
+/* A whole texture is over the unit square whatever its shape, its size in the matrix that scales it; a part of one is as
+ * wide as its own shape has it (both as coopdx's). */
+void djui_gfx_render_texture(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, bool filter) {
+    render_part(texture, w, h, fmt, siz, 0, 0, w, h, 1.0f, filter);
+}
+
+void djui_gfx_render_texture_tile(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, u32 tileX, u32 tileY, u32 tileW,
+                                  u32 tileH, bool filter) {
+    render_part(texture, w, h, fmt, siz, tileX, tileY, tileW, tileH, tileH != 0 ? (f32) tileW / tileH : 1.0f, filter);
 }
 
 /* Fonts drawn a whole glyph at a time (the HUD's, its own textures): as their textures are. */
@@ -343,6 +352,101 @@ static void glyph_rect(f32 x, f32 y, f32 w, f32 h, s32 step, u32 s0, u32 t0) {
     gSPTextureRectangle(gDisplayListHead++, xl, yl, xh, yh, G_TX_RENDERTILE, s, t, step, step);
 }
 
+/* The console's small fonts (n64/small_font.txt and n64/small_font_bold.txt) */
+#define SMALL_ACROSS 32 /* glyphs a row of the atlas */
+#define SMALL_ROWS 3
+#define SMALL_CELL 8
+static const struct SmallFont {
+    u8 atlas[SMALL_ACROSS * SMALL_ROWS * SMALL_CELL * SMALL_CELL / 2];
+    u8 widths['~' - '!' + 1];
+    u8 above; /* its rows over the baseline */
+} ALIGNED8 sSmallFonts[] = {
+#include "n64gen/small_fonts.inc.c"
+};
+
+/* their glyph for the character at `c` */
+static u32 small_glyph(char *c) {
+    char base = (u8) *c < 0x80 ? *c : djui_unicode_get_base_char(c);
+    return base > ' ' && base <= '~' ? base - '!' : '?' - '!';
+}
+
+/* The pixels from the character at `c` to the next: a space's as wide as `font` has it at `unit` pixels, as a mod may place
+ * what's after it by that */
+static f32 small_advance(const struct SmallFont *small, char *c, const struct DjuiFont *font, f32 unit) {
+    if (small == NULL) { return font->char_width(*c == '\t' ? " " : c) * 16.0f; }
+    return *c == ' ' || *c == '\t' ? (s32) (font->char_width(" ") * unit + 0.5f) : small->widths[small_glyph(c)] + 1;
+}
+
+/* djui_hud_print_text's text where `font`'s glyphs (16 texels high) would be smaller than they are: a mod's HUD is made for a
+ * PC's screen, and a letter of four pixels by eight lost half its strokes. It's in one of the small fonts instead, a texel a
+ * pixel, with its top left at (left, top) and its baseline where theirs is; or if they'd be nearly as big as they are (a menu's
+ * line of 14 pixels), in its own font, as big. It may be wider than what's asked for, by which
+ * the mod places it and what's around it: more of that goes to its left the nearer it is to the screen's right, so what's at
+ * an edge stays there and what's in the middle does too. A piece printed where another ended (text of several colors) goes
+ * on from where that one did. */
+#define NEARLY 14.0f
+struct N64TextEnd gN64TextEnd; /* the last one's */
+/* where it goes on from, printed at (left, top); INT32_MIN: from nothing's end */
+s32 n64_djui_goes_on(f32 left, f32 top) {
+    f32 after = left - gN64TextEnd.asked;
+    return top == gN64TextEnd.top && after > -1.0f && after < 1.0f ? gN64TextEnd.x : INT32_MIN;
+}
+void n64_djui_small_text(const char *text, f32 left, f32 top, f32 unit, const struct DjuiFont *font, const struct DjuiColor *textColor) {
+    const struct SmallFont *small = unit < NEARLY ? &sSmallFonts[unit >= 12.0f] : NULL; /* NULL: its own */
+    const char *end = text + strlen(text);
+    struct DjuiColor color = *textColor;
+    f32 asked = 0, width = 0;
+    for (char *c = (char *) text; *c != '\0' && *c != '\n';) { /* its first line's */
+        if (djui_text_parse_color(c, end, false, NULL, &c, NULL)) { continue; }
+        if (*c == '\t' || djui_text_is_printable(c)) {
+            width += small_advance(small, c, font, unit);
+            asked += font->char_width(*c == '\t' ? " " : c) * unit;
+        }
+        c = djui_unicode_next_char(c);
+    }
+    f32 room = SCREEN_WIDTH - 2 * gN64HudHidden - asked;
+    f32 share = room > 0.0f ? (left - gN64HudHidden) / room : 0.0f; /* of the screen's free width, what's on its left */
+    s32 from = n64_djui_goes_on(left, top);
+    if (from == INT32_MIN) { from = left - (width - asked) * MAX(0.0f, MIN(share, 1.0f)) + 0.5f; }
+    f32 x = from;
+    s32 y = top + unit * 0.75f + 0.5f - (small != NULL ? small->above : 12);
+    gN64TextEnd.asked = left + asked;
+    gN64TextEnd.top = top;
+
+    image_begin(false, true);
+    n64_djui_pen_begin(16.0f);
+    if (small != NULL) {
+        gDPLoadTextureBlock_4b(gDisplayListHead++, small->atlas, G_IM_FMT_I, SMALL_ACROSS * SMALL_CELL, SMALL_ROWS * SMALL_CELL, 0,
+                               G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    }
+    gDPSetPrimColor(gDisplayListHead++, 0, 0, color.r, color.g, color.b, color.a);
+    for (char *c = (char *) text; *c != '\0';) {
+        if (djui_text_parse_color(c, end, false, textColor, &c, &color)) {
+            gDPPipeSync(gDisplayListHead++);
+            gDPSetPrimColor(gDisplayListHead++, 0, 0, color.r, color.g, color.b, color.a);
+            continue;
+        }
+        if (*c == '\n') {
+            x = from;
+            y += MAX(font->lineHeight * unit, small != NULL ? small->above + 2 : 0);
+        } else if (*c == '\t' || djui_text_is_printable(c)) {
+            if (small == NULL && *c != '\t') {
+                n64_djui_pen_move(x, y);
+                font->render_char(c);
+            } else if (*c != ' ' && *c != '\t') {
+                u32 glyph = small_glyph(c);
+                glyph_rect(x, y, small->widths[glyph], SMALL_CELL, 1 << 10, glyph % SMALL_ACROSS * SMALL_CELL,
+                           glyph / SMALL_ACROSS * SMALL_CELL);
+            }
+            x += small_advance(small, c, font, unit);
+        }
+        c = djui_unicode_next_char(c);
+    }
+    gN64TextEnd.x = x;
+    image_end();
+    n64_djui_pen_end();
+}
+
 /* Texel color none, the primitive color's; alpha the glyph's (an intensity texel's) times the primitive's. */
 #define G_CC_NAMETAG 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0
 
@@ -371,7 +475,7 @@ void n64_nametag_print(const char *text, f32 x, f32 y, f32 scale, u8 r, u8 g, u8
     for (s32 pass = 0; pass < 2; pass++) {
         struct DjuiColor color = { r, g, b, 255 };
         nametag_color(&color, shades[pass], a);
-        f32 left = GFX_DIMENSIONS_FROM_LEFT_EDGE(0) + x + font->xOffset * scale;
+        f32 left = GFX_DIMENSIONS_FROM_LEFT_EDGE(gN64HudHidden) + x + font->xOffset * scale;
         f32 top = y + font->yOffset * scale;
         char *c = (char *) text;
         while (*c != '\0') {

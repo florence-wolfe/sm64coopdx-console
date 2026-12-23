@@ -194,7 +194,7 @@ s32 lvl_n64_menus(UNUSED s16 arg, UNUSED s32 unused) {
 
 /* The frames of 4 KB of the heap's for what's paged in from the cartridge as it's read (n64/src/paging.c). What the title
  * screen's frames draw takes some 30. */
-#define PAGING_FRAMES 40
+#define PAGING_FRAMES 64
 
 void n64_game_init(void) {
     extern u8 _pagedSegmentRomStart[], _pagedSegmentRomEnd[];

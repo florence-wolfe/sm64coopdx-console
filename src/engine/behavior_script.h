@@ -15,7 +15,11 @@
 #define cur_obj_set_int(offset, value) gCurrentObject->OBJECT_FIELD_S32(offset) = (s32)(value)
 #define cur_obj_or_int(offset, value)  gCurrentObject->OBJECT_FIELD_S32(offset) |= (s32)(value)
 #define cur_obj_and_int(offset, value) gCurrentObject->OBJECT_FIELD_S32(offset) &= (s32)(value)
+#ifdef TARGET_N64 // (`offset` isn't a constant: include/object_fields.h's OBJECT_POINTER_AT)
+#define cur_obj_set_vptr(offset, value) gCurrentObject->ptrData.asVoidPtr[MIN(OBJECT_POINTER_PLACE(offset), OBJECT_NUM_POINTERS - 1)] = (void *)(value)
+#else
 #define cur_obj_set_vptr(offset, value) gCurrentObject->OBJECT_FIELD_VPTR(offset) = (void *)(value)
+#endif
 
 #define obj_and_int(object, offset, value) object->OBJECT_FIELD_S32(offset) &= (s32)(value)
 

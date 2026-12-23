@@ -198,6 +198,38 @@ struct GraphNodeObject
     // For optimization reasons, See MarioState
 
     struct GraphNode node;
+#ifdef TARGET_N64
+    // The console's order, and so struct ObjectNode's and struct Object's (and object_fields.h's of the common fields):
+    // what a frame reads of each object together, in as few of the data cache's lines of 16 bytes as there can be, by
+    // the simulated misses of frames of Flood's rounds and of vanilla's courses (n64/tools/icache): 1 ms and more of each.
+    u32 skipInterpolationTimestamp;
+    Mat4 *throwMatrixPrev;
+    u32 prevScaleTimestamp;
+    Mat4 *throwMatrix; // matrix ptr
+    u32 prevThrowMatrixTimestamp;
+    Vec3f shadowPos;
+    u32 prevShadowPosTimestamp;
+    u32 prevTimestamp;
+    Vec3f cameraToObject;
+    Vec3f pos;
+    struct GraphNode *sharedChild;
+    s8 areaIndex;
+    s8 activeAreaIndex;
+    bool shadowInvisible;
+    bool disableAutomaticShadowPos;
+    bool skipInViewCheck;
+    bool inited;
+    struct AnimInfo animInfo;
+    Vec3s angle;
+    Vec3s prevAngle;
+    u32 unused[2];
+    Vec3f prevPos;
+    Vec3f prevShadowPos;
+    Vec3f prevScale;
+    Vec3f scale;
+    Mat4 prevThrowMatrix;
+    struct SpawnInfo *unk4C;
+#else
     struct GraphNode *sharedChild;
     struct SpawnInfo *unk4C;
 
@@ -234,13 +266,19 @@ struct GraphNodeObject
     bool disableAutomaticShadowPos;
     bool skipInViewCheck;
     bool inited;
+#endif
 };
 
 struct ObjectNode
 {
     struct GraphNodeObject gfx;
+#ifdef TARGET_N64
+    struct ObjectNode *prev;
+    struct ObjectNode *next;
+#else
     struct ObjectNode *next;
     struct ObjectNode *prev;
+#endif
 };
 
 // NOTE: Since ObjectNode is the first member of Object, it is difficult to determine
@@ -251,12 +289,58 @@ struct ObjectNode
 #define OBJECT_NUM_CUSTOM_FIELDS    0x40
 #define OBJECT_CUSTOM_FIELDS_START  (OBJECT_NUM_REGULAR_FIELDS)
 #define OBJECT_NUM_FIELDS           (OBJECT_CUSTOM_FIELDS_START + OBJECT_NUM_CUSTOM_FIELDS)
+#ifdef TARGET_N64 // those there are, each at its place (object_fields.h): one of every field's was 528 bytes more of each object
+#define OBJECT_NUM_POINTERS         12
+#else
+#define OBJECT_NUM_POINTERS         OBJECT_NUM_FIELDS
+#endif
 
 struct Object
 {
     // For optimization reasons, See MarioState
 
     struct ObjectNode header;
+#ifdef TARGET_N64 // (in the order of what's read together: struct GraphNodeObject)
+    const BehaviorScript *behavior;
+    s16 bhvDelayTimer;
+    s16 activeFlags;
+    Mat4 transform;
+    Collision *collisionData;
+    s16 numCollidedObjs;
+    s16 respawnInfoType;
+    u32 collidedObjInteractTypes;
+    u8 coopFlags;
+    u8 hookRender;
+    u32 bhvStackIndex;
+    enum AreaTimerType areaTimerType;
+    const BehaviorScript *curBhvCommand;
+    uintptr_t bhvStack[OBJECT_MAX_BHV_STACK];
+    u32 firstSurface;
+    f32 hitboxHeight;
+    f32 hitboxDownOffset;
+    f32 hitboxRadius;
+    f32 hurtboxRadius;
+    u32 unused2;
+    struct Object *usingObj;
+    u32 unused1;
+    const BehaviorScript *initBhvCommand;
+    u32 areaTimerDuration;
+    void (*areaTimerRunOnceCallback)(void);
+    u32 areaTimer;
+    struct Object *platform;
+    u32 numSurfaces;
+    struct Object *parentObj;
+    f32 hurtboxHeight;
+    u32 unused3;
+    void *respawnInfo;
+    struct Object *collidedObjs[4];
+    u32 heldByPlayerIndex;
+    struct Object *prevObj;
+    u8 setHome;
+    u8 ctx;
+    u8 allowRemoteInteractions;
+    u8 globalPlayerIndex;
+#else
     struct Object *prevObj;
     struct Object *parentObj;
     struct Object *usingObj;
@@ -307,6 +391,7 @@ struct Object
     u8 globalPlayerIndex;
     u8 coopFlags;
     u8 hookRender;
+#endif
 
     union
     {
@@ -320,18 +405,18 @@ struct Object
 
     union
     {
-        s16 *asS16P[OBJECT_NUM_FIELDS];
-        u16 *asU16P[OBJECT_NUM_FIELDS];
-        s32 *asS32P[OBJECT_NUM_FIELDS];
-        u32 *asU32P[OBJECT_NUM_FIELDS];
-        f32 *asF32P[OBJECT_NUM_FIELDS];
-        struct AnimationTable *asAnims[OBJECT_NUM_FIELDS];
-        struct Waypoint *asWaypoint[OBJECT_NUM_FIELDS];
-        struct ChainSegment *asChainSegment[OBJECT_NUM_FIELDS];
-        struct Object *asObject[OBJECT_NUM_FIELDS];
-        struct Surface *asSurface[OBJECT_NUM_FIELDS];
-        void *asVoidPtr[OBJECT_NUM_FIELDS];
-        const void *asConstVoidPtr[OBJECT_NUM_FIELDS];
+        s16 *asS16P[OBJECT_NUM_POINTERS];
+        u16 *asU16P[OBJECT_NUM_POINTERS];
+        s32 *asS32P[OBJECT_NUM_POINTERS];
+        u32 *asU32P[OBJECT_NUM_POINTERS];
+        f32 *asF32P[OBJECT_NUM_POINTERS];
+        struct AnimationTable *asAnims[OBJECT_NUM_POINTERS];
+        struct Waypoint *asWaypoint[OBJECT_NUM_POINTERS];
+        struct ChainSegment *asChainSegment[OBJECT_NUM_POINTERS];
+        struct Object *asObject[OBJECT_NUM_POINTERS];
+        struct Surface *asSurface[OBJECT_NUM_POINTERS];
+        void *asVoidPtr[OBJECT_NUM_POINTERS];
+        const void *asConstVoidPtr[OBJECT_NUM_POINTERS];
     } ptrData;
 };
 
@@ -369,9 +454,11 @@ struct Surface
     Vec3s vertex1;
     Vec3s vertex2;
     Vec3s vertex3;
+#ifndef TARGET_N64 // the console draws no frames between the game's: they're where they are
     Vec3s prevVertex1;
     Vec3s prevVertex2;
     Vec3s prevVertex3;
+#endif
     struct {
       f32 x;
       f32 y;
@@ -379,11 +466,20 @@ struct Surface
     } normal;
 
     f32 originOffset;
+#ifdef TARGET_N64 // (nothing reads the first, so it's not set)
+    union { u32 modifiedTimestamp; u32 socId; };
+#else
     u32 modifiedTimestamp;
     u32 socId;
+#endif
 
     struct Object *object;
 };
+#ifdef TARGET_N64
+#define prevVertex1 vertex1
+#define prevVertex2 vertex2
+#define prevVertex3 vertex3
+#endif
 
 enum MarioAnimPart {
     MARIO_ANIM_PART_NONE,

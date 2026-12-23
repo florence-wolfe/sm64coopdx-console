@@ -138,6 +138,23 @@ static f32 shadow_floor_height_and_data(struct FloorGeometry **floorGeo) {
     }
     return 0.4 + sShadowFloorHeight; // as the search's at the top of this file
 }
+
+// Whether that floor is under a place too, where most of a shadow's 9 vertices have it, and its height there, as find_floor
+// has it (its coordinates whole numbers). A search for each was half of what a player's shadow took; one more floor less
+// than 78 units above it under only a part of the shadow is all that this can miss.
+static bool shadow_floor_under(f32 xPos, f32 zPos, f32 *height) {
+    const struct Surface *surf = sShadowFloor;
+    if (surf == NULL) { return false; }
+    f32 x = (s16) xPos, z = (s16) zPos;
+    f32 x1 = surf->vertex1[0] - x, z1 = surf->vertex1[2] - z;
+    f32 x2 = surf->vertex2[0] - x, z2 = surf->vertex2[2] - z;
+    if (z1 * (x2 - x1) - x1 * (z2 - z1) < 0) { return false; }
+    f32 x3 = surf->vertex3[0] - x, z3 = surf->vertex3[2] - z;
+    if (z2 * (x3 - x2) - x2 * (z3 - z2) < 0) { return false; }
+    if (z3 * (x1 - x3) - x3 * (z1 - z3) < 0) { return false; }
+    *height = 0.4 - (x * surf->normal.x + surf->normal.z * z + surf->originOffset) / surf->normal.y;
+    return true;
+}
 #endif
 
 static Vtx* shadow_get_or_alloc_verts(u8 vertCount) {
@@ -479,6 +496,9 @@ void calculate_vertex_xyz(s8 index, struct Shadow s, f32 *xPosVtx, f32 *yPosVtx,
                 // Clamp this vertex's y-position to that of the floor directly
                 // below it, which may differ from the floor below the center
                 // vertex.
+#ifdef TARGET_N64
+                if (shadow_floor_under(*xPosVtx, *zPosVtx, yPosVtx)) { break; }
+#endif
                 *yPosVtx = find_floor_height_and_data(*xPosVtx, s.parentY + 1, *zPosVtx, &dummy);
                 break;
             case SHADOW_WITH_4_VERTS:

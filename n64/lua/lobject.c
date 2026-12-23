@@ -365,6 +365,25 @@ int luaO_utf8esc (char *buff, unsigned long x) {
 #define MAXNUMBER2STR	50
 
 
+#if defined(LUA_AOT)
+/* 'lua_integer2str', with no format to read */
+static size_t integer2str (char *buff, lua_Integer i) {
+  char digits[24];
+  char *end = digits + sizeof(digits), *d = end;
+  lua_Unsigned u = i < 0 ? 0u - l_castS2U(i) : l_castS2U(i);
+  unsigned int low;
+  for (; u > 0xFFFFFFFFu; u /= 10) *--d = '0' + (int)(u % 10);
+  low = (unsigned int)u;
+  do *--d = '0' + low % 10; while ((low /= 10) != 0);
+  if (i < 0) *--d = '-';
+  memcpy(buff, d, end - d);
+  return end - d;
+}
+#undef lua_integer2str
+#define lua_integer2str(s,sz,n)	integer2str((s), (n))
+#endif
+
+
 /*
 ** Convert a number object to a string
 */

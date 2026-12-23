@@ -1,0 +1,90 @@
+-- name: Draws Test
+-- description: a function that only draws isn't run each frame on the console (N64_AUTOPLAY_DO=luamod), what it drew is
+-- drawn again (n64/src/draws.c; which do is the app's to find: netplay/app/src/convert/draws.rs): while it draws all where
+-- it did, but for its texts, and what it calls is what it was.
+
+local function check(what, ok, got)
+    print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (0)")
+    if not ok then print("lua: " .. what .. " gave " .. tostring(got)) end
+end
+
+local STILL, MOVING, CONSOLE_S_REPLACED, OTHER_ARGUMENTS, STILL_AGAIN, OWN_REPLACED, DONE = 1, 2, 3, 4, 5, 6, 7
+local EVERY = 16 -- frames of each (the test turns it off after 110)
+local LATE = 6 -- the first of them, which can have what was drawn before
+phase = STILL
+
+-- (long enough to tell from its picture drawn again by the time it takes)
+local function work()
+    local n = 0
+    for i = 1, 300 do n = (n * 31 + i) % 1009 end
+    return n
+end
+function draw_box(x, y) djui_hud_render_rect(x, y, 10, 10) end
+local function draw_rows(count)
+    djui_hud_set_resolution(RESOLUTION_N64)
+    djui_hud_set_font(FONT_TINY)
+    local x = phase == MOVING and 20 + get_global_timer() % 50 or 20
+    local rows = {}
+    for i = 1, count do table.insert(rows, { text = "row " .. i .. ": " .. work(), y = 50 + 20 * i }) end
+    for _, row in ipairs(rows) do
+        draw_box(x, row.y)
+        djui_hud_print_text(row.text .. ", " .. get_global_timer(), x + 14, row.y, 0.5)
+    end
+end
+local function draw_two() draw_rows(2) end
+function draw_all(count)
+    djui_hud_set_color(255, 255, 255, 255)
+    draw_rows(count)
+end
+
+local frame, began, slow, frames = 0, 0, {}, {}
+hook_event(HOOK_ON_HUD_RENDER, function() began = clock_elapsed_f64() end)
+hook_event(HOOK_ON_HUD_RENDER, draw_two)
+hook_event(HOOK_ON_HUD_RENDER, function()
+    local took = clock_elapsed_f64() - began
+    if phase ~= DONE and frame % EVERY >= LATE then
+        slow[phase] = (slow[phase] or 0) + (took > 0.0015 and 1 or 0)
+        frames[phase] = (frames[phase] or 0) + 1
+    end
+end)
+-- one with an argument, another each frame: it's run then
+local other_slow = 0
+hook_event(HOOK_ON_HUD_RENDER, function()
+    if phase ~= OTHER_ARGUMENTS then return end
+    local t = clock_elapsed_f64()
+    draw_all(1 + frame % 3)
+    if clock_elapsed_f64() - t > 0.0015 then other_slow = other_slow + 1 end
+end)
+
+local rect, rects, boxes = djui_hud_render_rect, 0, 0
+hook_event(HOOK_UPDATE, function()
+    frame = frame + 1
+    phase = math.min(DONE, 1 + frame // EVERY)
+    if frame % EVERY == 0 then
+        -- by names the app can't see: it takes each for what it was
+        if phase == CONSOLE_S_REPLACED then
+            _G["djui_hud_render_" .. "rect"] = function(...)
+                rects = rects + 1
+                rect(...)
+            end
+        elseif phase == OTHER_ARGUMENTS then
+            _G["djui_hud_render_" .. "rect"] = rect
+        elseif phase == OWN_REPLACED then
+            _ENV["draw_" .. "box"] = function(x, y)
+                boxes = boxes + 1
+                rect(x, y, 10, 10)
+            end
+        end
+    end
+    if frame == EVERY * (DONE - 1) + 1 then
+        local s = function(p) return slow[p] .. " of " .. frames[p] end
+        check("what's still but for its texts is run one frame in six", slow[STILL] >= 1 and slow[STILL] <= 3, s(STILL))
+        check("what moves is run each frame", slow[MOVING] == frames[MOVING], s(MOVING))
+        check("one that calls another of the console's functions now is run each frame", slow[CONSOLE_S_REPLACED] == frames[CONSOLE_S_REPLACED], s(CONSOLE_S_REPLACED))
+        check("and all that does is done", rects >= 2 * (EVERY - LATE), rects)
+        check("one with other arguments is run each frame", other_slow == EVERY, other_slow)
+        check("one that calls what it did is drawn again", slow[STILL_AGAIN] >= 1 and slow[STILL_AGAIN] <= 3, s(STILL_AGAIN))
+        check("one that calls another of its mod's is run each frame", slow[OWN_REPLACED] == frames[OWN_REPLACED], s(OWN_REPLACED))
+        check("and all that does is done too", boxes >= 2 * (EVERY - LATE), boxes)
+    end
+end)

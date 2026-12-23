@@ -227,7 +227,7 @@ void packet_receive(struct Packet* p) {
     if (packet_initial_read(p)) {
         if (gNetworkType == NT_SERVER && p->destGlobalId != PACKET_DESTINATION_BROADCAST && p->destGlobalId != 0 && packetType != PACKET_ACK && packetType != PACKET_MOD_LIST_REQUEST) {
             // this packet is meant for someone else
-            struct Packet p2 = { 0 };
+            PACKET_NEW(p2);
             packet_duplicate(p, &p2);
             network_send_to(p->destGlobalId, &p2);
         } else if (p->orderedGroupId != 0) {
@@ -249,10 +249,12 @@ void packet_receive(struct Packet* p) {
             void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count);
             u8 to[MAX_PLAYERS], count = 0;
             for (s32 i = 1; i < MAX_PLAYERS; i++) {
-                if (gNetworkPlayers[i].connected && i != p->localIndex) { to[count++] = i; }
+                if (!gNetworkPlayers[i].connected || i == p->localIndex) { continue; }
+                if (packetType == PACKET_LUA_SYNC_TABLE && network_lua_sync_table_behind(i)) { continue; } // (it gets all of it later)
+                to[count++] = i;
             }
             if (count != 0) {
-                struct Packet p2 = { 0 };
+                PACKET_NEW(p2);
                 packet_duplicate(p, &p2);
                 network_send_to_many(&p2, to, count);
             }
@@ -261,7 +263,7 @@ void packet_receive(struct Packet* p) {
             for (s32 i = 1; i < MAX_PLAYERS; i++) {
                 if (!gNetworkPlayers[i].connected) { continue; }
                 if (i == p->localIndex) { continue; }
-                struct Packet p2 = { 0 };
+                PACKET_NEW(p2);
                 packet_duplicate(p, &p2);
                 network_send_to(i, &p2);
             }
