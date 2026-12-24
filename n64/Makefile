@@ -55,6 +55,7 @@ ifeq ($(N64_AUTOPLAY),1)
                      $(if $(N64_AUTOPLAY_DO),-DN64_AUTOPLAY_DO_$(N64_AUTOPLAY_DO)=1) \
                      $(if $(N64_AUTOPLAY_CHARACTER),-DN64_AUTOPLAY_CHARACTER=$(N64_AUTOPLAY_CHARACTER)) \
                      $(if $(N64_AUTOPLAY_STALL),-DN64_AUTOPLAY_STALL=1) \
+                     $(if $(N64_AUTOPLAY_STILL),-DN64_AUTOPLAY_STILL=$(N64_AUTOPLAY_STILL)) \
                      $(if $(N64_AUTOPLAY_PLAYERS),-DN64_AUTOPLAY_PLAYERS=$(N64_AUTOPLAY_PLAYERS)) \
                      $(if $(N64_AUTOPLAY_MOD),-DN64_AUTOPLAY_MOD_$(N64_AUTOPLAY_MOD)=1) \
                      $(if $(N64_AUTOPLAY_HORSE_STALE),-DN64_AUTOPLAY_HORSE_STALE=1) \
@@ -72,6 +73,11 @@ endif
 # N64_DLCOUNT=1: what each frame's display list gives the RSP, in the log (n64/src/dlcount.c).
 ifeq ($(N64_DLCOUNT),1)
   DEFINES += N64_DLCOUNT=1
+endif
+# N64_RDP_TRY=1 (with N64_AUTOPLAY_DO=flood, on a console): what the RDP takes for each part of a picture (n64/src/rdp_try.c).
+# N64_RDP_TRY=3: the N64_AUTOPLAY_STILLth frame of the level's measuring (150) stays on the screen, to compare pictures of two builds.
+ifneq ($(N64_RDP_TRY),)
+  DEFINES += N64_RDP_TRY=$(N64_RDP_TRY)
 endif
 # N64_NETLOG=1: coopdx's log, the network's every step, in the console's (n64/override/pc/debuglog.h).
 ifeq ($(N64_NETLOG),1)
@@ -128,7 +134,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter 1,$(N64_WHOLE)),-whole)$(if $(filter sc64,$(LINK)),-sc64)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(N64_RDP_TRY),-rdptry$(filter-out 1,$(N64_RDP_TRY)))$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter 1,$(N64_WHOLE)),-whole)$(if $(filter sc64,$(LINK)),-sc64)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -584,7 +590,7 @@ $(BUILD_DIR)/%.ci4: %.ci4.png
 # Compressed segments                                                          #
 #==============================================================================#
 
-# An asset segment at its region, with the symbols of the segments it uses ($(1)), checked to fit.
+# An asset segment at its region (each again as one moves), with the symbols of the segments it uses ($(1)), checked to fit.
 define link_asset
 	$(call print,Linking ELF file:,$<,$@)
 	$(V)$(LD) -T $(N64)/asset.ld --section-start=.data=$(REGION) -Map $@.map $(addprefix --just-symbols=,$(1)) \
@@ -592,19 +598,19 @@ define link_asset
 	$(V)$(PYTHON) $(TOOLS_DIR)/check_region.py $(N64)/regions.h $@
 endef
 
-$(BUILD_DIR)/%.elf: $(BUILD_DIR)/%.o
+$(BUILD_DIR)/%.elf: $(BUILD_DIR)/%.o $(N64)/regions.h
 	$(call link_asset)
 .SECONDEXPANSION:
-$(BUILD_DIR)/levels/%/leveldata.elf: $(BUILD_DIR)/levels/%/leveldata.o $(BUILD_DIR)/bin/$$(TEXTURE_BIN).elf
+$(BUILD_DIR)/levels/%/leveldata.elf: $(BUILD_DIR)/levels/%/leveldata.o $(BUILD_DIR)/bin/$$(TEXTURE_BIN).elf $(N64)/regions.h
 	$(call link_asset,$(BUILD_DIR)/bin/$(TEXTURE_BIN).elf)
 # Segment 2 holds coopdx's extra HUD textures too (bin/custom_textures.c), which its HUD tables use.
-$(BUILD_DIR)/bin/segment2.elf: $(BUILD_DIR)/bin/segment2.o $(BUILD_DIR)/bin/custom_textures.o
+$(BUILD_DIR)/bin/segment2.elf: $(BUILD_DIR)/bin/segment2.o $(BUILD_DIR)/bin/custom_textures.o $(N64)/regions.h
 	$(call link_asset)
 # coopdx's Mario cap model (segment 3) and characters use Mario's own textures, which his group keeps in
 # segment 4 in every level, where vanilla had copies in segment 3.
-$(BUILD_DIR)/actors/common1.elf: $(BUILD_DIR)/actors/common1.o $(BUILD_DIR)/actors/group0.elf
+$(BUILD_DIR)/actors/common1.elf: $(BUILD_DIR)/actors/common1.o $(BUILD_DIR)/actors/group0.elf $(N64)/regions.h
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
-$(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf
+$(BUILD_DIR)/actors/custom0.elf: $(BUILD_DIR)/actors/custom0.o $(BUILD_DIR)/actors/group0.elf $(N64)/regions.h
 	$(call link_asset,$(BUILD_DIR)/actors/group0.elf)
 # Copies of the vanilla objects a pack's level may place whose data is another level's (n64/segments/vanilla_objects.c):
 # a segment of their own in the texture bins' region, their symbols the originals' with n64_copy_ before them.

@@ -29,6 +29,9 @@
 #include "pc/controller/controller_mouse.h"
 #include "pc/controller/controller_api.h"
 #include "pc/configfile.h"
+#ifdef TARGET_N64
+#include "n64/src/hidden.h"
+#endif
 
 // FIXME: I'm not sure all of these variables belong in this file, but I don't
 // know of a good way to split them
@@ -323,8 +326,14 @@ void config_gfx_pool(void) {
 /** Handles vsync. */
 void display_and_vsync(void) {
     profiler_log_thread5_time(BEFORE_DISPLAY_LISTS);
+#ifdef TARGET_N64
+    u32 begin = osGetCount();
+#endif
     osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_BLOCK);
-#ifdef N64_AUTOPLAY
+#ifdef TARGET_N64
+    n64_hidden_waited(osGetCount() - begin);
+#endif
+#if defined(N64_AUTOPLAY) && !defined(N64_AUTOPLAY_DO_flood) // (40 ms of a console's, and that one measures)
     // the frame before's picture, drawn now: a checksum every 300 frames, to tell a change that should draw
     // the same from one that doesn't (the test build's input is the same each run)
     if (gGlobalTimer % 300 == 1) {
@@ -344,6 +353,10 @@ void display_and_vsync(void) {
     // the console's frames are the game's: brought to this frame (n64/src/frame.c), then drawn
     void n64_frame_end(void);
     n64_frame_end();
+#ifdef N64_RDP_TRY
+    void n64_rdp_try_list(void *root); // n64/src/rdp_try.c
+    n64_rdp_try_list(gGfxPool->buffer);
+#endif
 #ifdef N64_DLCOUNT
     void dlcount_frame(void *root); // n64/src/dlcount.c
     dlcount_frame(gGfxPool->buffer);

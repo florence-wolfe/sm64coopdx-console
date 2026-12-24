@@ -39,6 +39,7 @@ static OSTimer sWatchdogTimer;
 #define OS_FLAG_FAULT 2
 #define EXC_FPE 15
 #define MESG_WATCHDOG 3
+#define MESG_RESTART 4 /* a test build's (n64/src/restart.c) */
 #define COUNTS_PER_SECOND 46875000 /* the CPU's counter, at half its clock */
 /* The RSP's and RDP's status registers (libultra's rcp.h, which coopdx's headers lack). */
 #define RCP_REG(addr) (*(volatile u32 *) (0xA0000000 | (addr)))
@@ -127,6 +128,11 @@ static void fault_thread(UNUSED void *arg) {
     osSetEventMesg(OS_EVENT_CPU_BREAK, &sFaultQueue, (OSMesg) 1);
     osSetEventMesg(OS_EVENT_FAULT, &sFaultQueue, (OSMesg) 2);
     osSetTimer(&sWatchdogTimer, COUNTS_PER_SECOND, COUNTS_PER_SECOND, &sFaultQueue, (OSMesg) MESG_WATCHDOG);
+#ifdef N64_AUTOPLAY
+    void n64_restart_poll(void);
+    static OSTimer sRestartTimer;
+    osSetTimer(&sRestartTimer, COUNTS_PER_SECOND / 5, COUNTS_PER_SECOND / 5, &sFaultQueue, (OSMesg) MESG_RESTART);
+#endif
     while (TRUE) {
         OSMesg mesg;
         osRecvMesg(&sFaultQueue, &mesg, OS_MESG_BLOCK);
@@ -134,6 +140,12 @@ static void fault_thread(UNUSED void *arg) {
             watchdog();
             continue;
         }
+#ifdef N64_AUTOPLAY
+        if ((u32) mesg == MESG_RESTART) {
+            n64_restart_poll();
+            continue;
+        }
+#endif
         for (OSThread *t = __osActiveQueue; t != NULL && t->priority != -1; t = t->tlnext) {
             if (!(t->flags & (OS_FLAG_FAULT | OS_FLAG_CPU_BREAK))) { continue; }
             if (((t->context.cause >> 2) & 31) == EXC_FPE && n64_fpu_emulate(t)) {

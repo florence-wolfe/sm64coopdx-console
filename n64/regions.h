@@ -15,7 +15,9 @@
 #ifndef REGIONS_H
 #define REGIONS_H
 
-#define REGION_02 0x8050F800 /* segment2: the HUD and font, 0x1CB30 */
+#define REGION_02 0x804EA000 /* segment2: the HUD and font, 0x1CB30 */
+#define REGION_ZBUFFER 0x80508000 /* the RDP's depths, 0x25800: in a megabyte of its own from the CPU's data. Each is a bank of the
+                                   * RAM, with one row open: beside the game's variables and stack, as the linker had it, each kept closing the other's */
 #define REGION_03 0x8052D800 /* common1, 0x36B60 */
 #define REGION_04 0x80565800 /* group0: Mario, 0x36FB0 */
 #define REGION_05 0x8059D800 /* group1-11, largest group10 0x27F70 */

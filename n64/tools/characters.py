@@ -72,7 +72,7 @@ PACK_MAGIC = b"N64CPACK"
 PACK_HEADER = ">8sIIIHHIHH"                # magic, size, abi, head, characters, imports, checksum, levels, mods
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
 PACK_ROW = ">32sBBHIIHH5I2IIBxH8IIIIQ"     # struct N64CharacterAsset
-PACK_FORMAT = 2  # raised when the game would read a pack made before wrongly (pack_abi)
+PACK_FORMAT = 3  # raised when the game would read a pack made before wrongly (pack_abi)
 PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/characters.h's N64_PACKS_DELIVERED)
 # The game's functions a block may use (its geo layouts' nodes', a level's script's), which the game finds by name
 # (gN64Exports). A pack's Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until

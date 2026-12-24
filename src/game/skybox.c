@@ -224,6 +224,11 @@ Vtx *make_skybox_rect(s32 tileRow, s32 tileCol, s32 row, s32 col) {
  * The row and column are converted into an index into the skybox's tile list, which is then drawn in
  * world space so that the tiles will rotate with the camera.
  */
+#ifdef TARGET_N64
+#include "n64/src/hidden.h"
+static u32 sMiddle;
+#endif
+
 void draw_skybox_tile_grid(Gfx **dlist, s8 background, s8 player, s8 colorIndex) {
     s32 row;
     s32 col;
@@ -253,6 +258,13 @@ void draw_skybox_tile_grid(Gfx **dlist, s8 background, s8 player, s8 colorIndex)
             f32 b = gSkyboxColor[2] / 255.0f;
             u8 *color = sSkyboxColors[colorIndex];
             gDPSetEnvColor((*dlist)++, color[0] * r, color[1] * g, color[2] * b, 255);
+#ifdef TARGET_N64
+            if (row == 1 && col == 1 && texture != NULL) { // the color of the middle one's middle
+                u32 texel = ((const u16 *) texture)[16 * 32 + 16];
+                u32 red = (texel >> 11) * color[0] * r / 31, green = (texel >> 6 & 31) * color[1] * g / 31, blue = (texel >> 1 & 31) * color[2] * b / 31;
+                sMiddle = GPACK_RGBA5551(red, green, blue, 1);
+            }
+#endif
 
             Vtx *vertices = make_skybox_rect(tileRow, tileColTmp, row, col);
 
@@ -293,6 +305,9 @@ Gfx *init_skybox_display_list(s8 player, s8 background, s8 colorIndex) {
     extern Gfx* gBackgroundSkyboxGfx;
 
     s32 dlCommandCount = 5 + (sSkyboxTileNumY * sSkyboxTileNumX) * 8; // 5 for the start and end, plus the amount of skybox tiles
+#ifdef TARGET_N64
+    dlCommandCount += N64_HIDDEN_SKY + 1; // where it isn't seen it isn't drawn (n64/src/hidden.c)
+#endif
 
     void *skybox;
     if (gRenderingInterpolated) {
@@ -309,11 +324,19 @@ Gfx *init_skybox_display_list(s8 player, s8 background, s8 colorIndex) {
     } else {
         Mtx *ortho = create_skybox_ortho_matrix(player);
 
+#ifdef TARGET_N64
+        Gfx *first = dlist;
+        dlist += N64_HIDDEN_SKY;
+#endif
         gSPDisplayList(dlist++, dl_skybox_begin);
         gSPMatrix(dlist++, VIRTUAL_TO_PHYSICAL(ortho), G_MTX_PROJECTION | G_MTX_MUL | G_MTX_NOPUSH);
         gSPDisplayList(dlist++, dl_skybox_tile_tex_settings);
         draw_skybox_tile_grid(&dlist, background, player, colorIndex);
         gSPDisplayList(dlist++, dl_skybox_end);
+#ifdef TARGET_N64
+        n64_hidden_sky(first, sMiddle);
+        gDPSetScissor(dlist++, G_SC_NON_INTERLACE, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+#endif
         gSPEndDisplayList(dlist);
     }
     return skybox;

@@ -25,6 +25,7 @@
 #ifdef TARGET_N64
 #include "n64/regions.h"
 #include "n64/src/stages.h"
+#include "n64/src/hidden.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "behavior_data.h"
 #include "mario_misc.h"
@@ -609,6 +610,7 @@ static Mtx *smaller_matrix(const Mtx *fixed, u32 shift) {
     return (Mtx *) to;
 }
 static u16 sPerspNorm; // the projection's
+static f32 sNear, sFar;
 
 // that state again as the game's lists have it, after a run of them
 static const Gfx sAfterMods[] = {
@@ -680,14 +682,20 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                 const Gfx *first = segmented_to_virtual(currList->displayList);
                 bool marked = first->words.w1 == N64_BLENDER_CHANGED_MARK;
                 u32 shift = 0;
+                enum Hidden hidden = HIDDEN_NONE;
                 if (N64_LIST_REACH(first) != 0) {
-                    shift = reach_shift(n64_read_back(currList->transform, sizeof(Mtx_Fixed)), N64_LIST_REACH(first));
+                    const Mtx *matrix = n64_read_back(currList->transform, sizeof(Mtx_Fixed));
+                    s32 part[4]; // of the screen, where it's seen (n64/src/hidden.c)
+                    hidden = n64_hidden_sea(first, matrix, part);
+                    if (hidden == HIDDEN_BUT) { gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE, part[0], part[1], part[2], part[3]); }
+                    shift = reach_shift(matrix, N64_LIST_REACH(first));
                 }
                 if (currList != node->listHeads[i] && (marked || prevMarked)) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
                 prevMarked = marked;
-                if (currList->correction != NULL) { // a Mario's body part drawn again (body_again)
+                if (hidden == HIDDEN_ALL) {
+                } else if (currList->correction != NULL) { // a Mario's body part drawn again (body_again)
                     gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->correction),
                                    G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
                     gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
@@ -714,10 +722,14 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                           G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #endif
 
+#ifdef TARGET_N64
+                if (hidden != HIDDEN_ALL)
+#endif
                 gSPDisplayList(gDisplayListHead++, currList->displayList);
 
 #ifdef TARGET_N64
                 if (shift != 0) { gSPPerspNormalize(gDisplayListHead++, sPerspNorm); }
+                if (hidden == HIDDEN_BUT) { gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT); }
                 if (mods_list(currList->displayList) && (currList->next == NULL || !mods_list(currList->next->displayList))) {
                     gSPDisplayList(gDisplayListHead++, sAfterMods);
                     prevMarked = TRUE; // (the layer's render mode again, too)
@@ -749,6 +761,7 @@ static void geo_append_display_list(void *displayList, s16 layer) {
 #endif
     if (gCurGraphNodeMasterList != 0) {
 #ifdef TARGET_N64
+        if (gCurGraphNodeObject == NULL && gCurGraphNodeCamera != NULL) { n64_hidden_list(displayList, gMatStack[gMatStackIndex]); }
         // from the frame's display list memory, which the master list is drawn from this frame: each field set
         // below, without the growing pool's search for room and zeroing (a few hundred nodes a frame)
         struct DisplayListNode *listNode = n64_alloc_display_list_uninit(sizeof(struct DisplayListNode));
@@ -873,6 +886,7 @@ static void geo_process_perspective(struct GraphNodePerspective *node) {
 
 #ifdef TARGET_N64
     sPerspNorm = perspNorm;
+    sNear = near, sFar = far;
 #endif
     gSPPerspNormalize(gDisplayListHead++, perspNorm);
     gSPMatrix(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(mtx), G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -977,6 +991,11 @@ static void geo_process_camera(struct GraphNodeCamera *node) {
     if (gCamera) {
         mtxf_copy(gCamera->mtx, gMatStack[gMatStackIndex]);
     }
+#ifdef TARGET_N64
+    if (sPerspectiveNode != NULL) {
+        n64_hidden_camera(gMatStack[gMatStackIndex], node->rollScreen, node->pos, sViewport, sPerspectiveNode->fov, sPerspectiveAspect, sNear, sFar);
+    }
+#endif
 
 #ifndef TARGET_N64 // the console has neither
     // compute inverse matrix for lighting engine and fresnel
@@ -1301,7 +1320,7 @@ static void body_record(Mtx *transform, void *displayList, s16 layer) {
 static bool in_gfx_pool(const void *p) {
     uintptr_t a = (uintptr_t) p & 0x1FFFFFFF;
     for (s32 i = 0; i < GFX_NUM_POOLS; i++) {
-        uintptr_t start = VIRTUAL_TO_PHYSICAL(gGfxPools[i].buffer);
+        uintptr_t start = (uintptr_t) gGfxPools[i].buffer & 0x1FFFFFFF; // (VIRTUAL_TO_PHYSICAL here is the PC's: the address as it is)
         if (a >= start && a < start + sizeof(gGfxPools[i].buffer)) { return true; }
     }
     return false;
@@ -1516,6 +1535,47 @@ static void anim_process(Vec3f translation, Vec3s rotation, Vec3f scale, u8 *ani
     }
 }
 
+#ifdef TARGET_N64
+// An animated part's matrix, `moved` from its parent's and turned as the animation has it: what anim_process,
+// mtxf_rotate_xyz_and_translate and mtxf_mul make of it, float for float, without their calls and what goes through memory from one to
+// the next. A console draws some 30 for each player. For those only turned, all of a body's but its first; false for others.
+static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent) {
+    const struct Animation *anim = gCurAnim;
+    const u16 *attribute = gCurrAnimAttribute;
+    if (gCurAnimType != ANIM_TYPE_ROTATION || attribute == NULL || (anim->flags & (ANIM_FLAG_BONE_SCALE | ANIM_FLAG_BONE_TRANS))) { return false; }
+    u32 at = attribute - anim->index;
+    if (at + 5 >= anim->indexLength) { return false; }
+
+    // retrieve_animation_value's, of the three
+    s32 frame = gCurrAnimFrame < 0 ? 0 : gCurrAnimFrame, values = anim->valuesLength;
+    s16 turned[3];
+    for (u32 i = 0; i < 3; i++) {
+        s32 index = attribute[2 * i + 1] + (frame < attribute[2 * i] ? frame : attribute[2 * i] - 1);
+        if (index < 0) { index = 0; }
+        if (index > values) { index = values - 1; }
+        turned[i] = anim->values[index];
+    }
+    gCurrAnimAttribute = (u16 *) (at + 6 < anim->indexLength ? attribute + 6 : &anim->index[anim->indexLength - 1]);
+
+    f32 sx = sins(turned[0]), cx = coss(turned[0]);
+    f32 sy = sins(turned[1]), cy = coss(turned[1]);
+    f32 sz = sins(turned[2]), cz = coss(turned[2]);
+#define ROW(i, a, b, c, plus) do {                                                                       \
+        f32 x = (a), y = (b), z = (c);                                                                   \
+        dest[i][0] = x * parent[0][0] + y * parent[1][0] + z * parent[2][0] + (plus ? parent[3][0] : 0.0f); \
+        dest[i][1] = x * parent[0][1] + y * parent[1][1] + z * parent[2][1] + (plus ? parent[3][1] : 0.0f); \
+        dest[i][2] = x * parent[0][2] + y * parent[1][2] + z * parent[2][2] + (plus ? parent[3][2] : 0.0f); \
+        dest[i][3] = plus ? 1.0f : 0.0f;                                                                 \
+    } while (0)
+    ROW(0, cy * cz, cy * sz, -sy, false);
+    ROW(1, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, false);
+    ROW(2, cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy, false);
+    ROW(3, moved[0], moved[1], moved[2], true);
+#undef ROW
+    return true;
+}
+#endif
+
 /**
  * Render an animated part. The current animation state is not part of the node
  * but set in global variables. If an animated part is skipped, everything afterwards desyncs.
@@ -1537,6 +1597,9 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     u8 animType = gCurAnimType;
 
     // current frame
+#ifdef TARGET_N64
+    if (!turned_part(gMatStack[gMatStackIndex + 1], node->translation, gMatStack[gMatStackIndex])) {
+#endif
     vec3s_copy(rotation, gVec3sZero);
     vec3s_to_vec3f(translation, node->translation);
     vec3f_copy(scale, gVec3fOne);
@@ -1544,6 +1607,9 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
     mtxf_scale_vec3f(matrix, matrix, scale);
     mtxf_mul(gMatStack[gMatStackIndex + 1], matrix, gMatStack[gMatStackIndex]);
+#ifdef TARGET_N64
+    }
+#endif
 
     // previous frame
     geo_update_interpolation(node->translation, NULL, NULL,

@@ -1,11 +1,15 @@
 /* What the CPU takes for each kind of thing (N64_AUTOPLAY_DO=costs, one console, in BOB: N64_AUTOPLAY_LEVELS=9), in the log: in an
  * emulator, on the console, and in the model of it that the speed tools count with (n64/tools/icache/n64sim.c). Each 6400 times, the
- * second time round (its code in the cache by then), with interrupts off; twice what COUNT says, the loop's own taken off. */
+ * second time round (its code in the cache by then), with interrupts off; twice what COUNT says, the loop's own taken off. Then
+ * some of them while the RSP and the RDP draw, on the console only (an emulator's take no time). */
 #ifdef N64_AUTOPLAY_DO_costs
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "types.h"
 #include "macros.h"
+#include "game/game_init.h"
+#include "buffers/buffers.h"
 
 u32 __osDisableInt(void);
 void __osRestoreInt(u32 mask);
@@ -86,6 +90,52 @@ COST(cost_code_jal, 0, "jal 2f; nop; j 3f; nop; .space 240; 2: jr $ra; nop; .spa
 COST(cost_code_back, 0, "b 3f; nop; .space 240; 2: b 4f; nop; .space 120; 3: b 2b; nop; .space 120; 4:")
 COST(cost_code_straight, 0, ".rept 128; addu $t0, $t0, $t1; .endr")
 
+/* What it takes while the RSP and the RDP draw the last frame again: a load past the cache in each megabyte of the RAM (a bank of it,
+ * with one row open; the colors are in the last, the depths in the sixth: n64/regions.h), then code, a dirty line, uncached
+ * stores; and how long the frame takes them, by what the CPU does meanwhile. */
+#define SP_STATUS (*(volatile u32 *) 0xA4040010)
+#define MI_REG(i) (*(volatile u32 *) (0xA4300000 + 4 * (i))) /* 0 mode, 2 interrupt */
+static void costs_while_drawing(u8 *heap) {
+    static const struct { const char *name; u32 (*of)(u8 *at); u32 at; } sWhile[] = {
+        { "nothing", NULL }, { "addu", cost_add },
+        { "a load past the cache, bank 0", cost_miss, 0x80080000 }, { "a load past the cache, bank 1", cost_miss, 0x80180000 },
+        { "a load past the cache, bank 2", cost_miss, 0x80280000 }, { "a load past the cache, bank 3", cost_miss, 0x80380000 },
+        { "a load past the cache, bank 4", cost_miss, 0x80480000 }, { "a load past the cache, bank 5", cost_miss, 0x80580000 },
+        { "a load past the cache, bank 6", cost_miss, 0x80680000 }, { "a load past the cache, bank 7", cost_miss, 0x80780000 },
+        { "code past the cache", cost_code_miss }, { "a dirty line", cost_miss_store }, { "uncached sw", cost_uncached_store, 1 }, { "uncached sd", cost_sd, 1 },
+    };
+    struct SPTask *last = &gGfxPools[(gGlobalTimer - 1) % GFX_NUM_POOLS].spTask;
+    static OSTask sTask;
+    for (s32 i = 0; i < ARRAY_COUNT(sWhile); i++) {
+        u8 *at = sWhile[i].at == 0 ? heap : sWhile[i].at == 1 ? (u8 *) osVirtualToPhysical(heap) + 0xA0000000 : (u8 *) sWhile[i].at;
+        u32 begin = osGetCount();
+        while (osGetCount() - begin < 46875 * 100) {} /* the frame's tasks go by */
+        u32 mask = __osDisableInt();
+        while (!(SP_STATUS & 1)) {}
+        osWritebackDCacheAll();
+        u32 idle = sWhile[i].of != NULL ? sWhile[i].of(at) : 0, took = 0, times = 0;
+        osWritebackDCacheAll();
+        SP_STATUS = 8, MI_REG(0) = 0x800; /* the interrupts of the last */
+        sTask = last->task;
+        sTask.t.flags = 0;
+        osSpTaskLoad(&sTask);
+        begin = osGetCount();
+        osSpTaskStartGo(&sTask);
+        while (!(MI_REG(2) & 0x20) && osGetCount() - begin < 46875 * 200) {
+            if (sWhile[i].of == NULL) { continue; }
+            u32 one = sWhile[i].of(at);
+            if (!(MI_REG(2) & 0x20)) { took += one / 64, times++; }
+        }
+        u32 drawn = osGetCount() - begin;
+        SP_STATUS = 8, MI_REG(0) = 0x800;
+        osWritebackDCacheAll();
+        __osRestoreInt(mask);
+        if (times == 0) { times = 1; }
+        printf("costs: %-31s %u.%02u, while a frame's drawn %u.%02u; the frame %u us\n", sWhile[i].name, idle / 6400, idle % 6400 / 64,
+               took / times / 100, took / times % 100, drawn / 47);
+    }
+}
+
 void n64_costs(void) {
     static const struct { const char *name; u32 (*of)(u8 *at); u8 what; } sCosts[] = {
         { "nop", cost_nop }, { "addu", cost_add }, { "lw", cost_lw }, { "lw, its word used next", cost_lw_used },
@@ -100,7 +150,7 @@ void n64_costs(void) {
         { "beql not taken", cost_likely_not }, { "lw, beq of it, nop", cost_bnez_used }, { "jal, nop", cost_jal }, { "jal, nop, jr, nop, b, nop", cost_jr },
         { "lw past the cache, the line clean", cost_miss, 1 }, { "sw past the cache, the line dirty", cost_miss_store, 2 },
         { "a line made in the cache, the last one dirty", cost_made, 2 }, { "uncached lw", cost_uncached, 3 },
-        { "uncached sw", cost_uncached_store, 3 }, { "code past the cache, b, nop", cost_code_miss },
+        { "uncached sw", cost_uncached_store, 3 }, { "uncached sd", cost_sd, 3 }, { "code past the cache, b, nop", cost_code_miss },
         { "the same, each at a line's start", cost_code_lines }, { "128 instructions in a row, past the cache", cost_code_straight },
         { "bnez taken to a line's start, nop, past it", cost_code_bnez }, { "64 of bnez not taken, nop, past it", cost_code_not },
         { "j, nop, past it", cost_code_j }, { "jal, nop, jr, nop, j, nop, past it", cost_code_jal },
@@ -115,6 +165,7 @@ void n64_costs(void) {
         __osRestoreInt(mask);
         printf("costs: %-46s %u.%02u\n", sCosts[i].name, took / 6400, took % 6400 / 64);
     }
+    costs_while_drawing(data);
     free(heap);
     printf("autoplay: checks done\n");
 }

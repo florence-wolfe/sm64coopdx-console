@@ -1703,8 +1703,8 @@ u64 *process_envelope(u64 *cmd, struct Note *note, s32 nSamples, u16 inBuf, s32 
     vol.sourceRight = note->curVolRight;
     vol.targetLeft = note->targetVolLeft;
     vol.targetRight = note->targetVolRight;
-    note->curVolLeft = vol.targetLeft;
-    note->curVolRight = vol.targetRight;
+    SET_CHANGED(note->curVolLeft, vol.targetLeft);
+    SET_CHANGED(note->curVolRight, vol.targetRight);
     return process_envelope_inner(cmd, note, nSamples, inBuf, headsetPanSettings, &vol);
 }
 
@@ -2194,7 +2194,7 @@ void note_set_vel_pan_reverb(struct Note *note, f32 velocity, f32 pan, u8 reverb
 }
 
 void note_set_frequency(struct Note *note, f32 frequency) {
-    note->frequency = frequency;
+    SET_CHANGED_F32(note->frequency, frequency);
 }
 
 void note_enable(struct Note *note) {

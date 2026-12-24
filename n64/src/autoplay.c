@@ -3547,7 +3547,11 @@ static void fps_log(s32 level) {
 #include "laotmod.h"
 #include "lua_host.h"
 #include "pc/mods/mods.h"
+#ifdef N64_RDP_TRY
+#define FLOOD_FRAMES (30 + 8 * 75 + 1) /* n64/src/rdp_try.c's */
+#else
 #define FLOOD_FRAMES 300
+#endif
 #define FLOOD_WAIT 900 /* frames anything may take to come */
 enum { FLOOD_INACTIVE, FLOOD_ACTIVE, FLOOD_VOTING }; /* its round_state */
 
@@ -3682,9 +3686,30 @@ static void flood_steps(OSContPad *pad) {
             pad->stick_y = -60 * coss(angle);
             pad->button = (sT % 40 < 3 ? R_CBUTTONS : 0) | (sT % 20 < 3 ? A_BUTTON : 0);
             m->health = 0x880;
+#if N64_RDP_TRY == 1
+            pad->stick_x = pad->stick_y = pad->button = 0;
+#endif
             if (sT == 15) { place_in_view(m, gNetworkPlayerLocal->globalIndex); }
             if (sT == 30) { printf("autoplay: fps level %d: measuring, frame %u (t %u)\n", 100 + level, gGlobalTimer, sT); }
             if (sT > 30 && sT <= 30 + FLOOD_FRAMES) { fps_measure(); }
+#ifdef N64_RDP_TRY
+            void n64_rdp_try(u32 t, s32 level);
+            if (sT >= 60) { n64_rdp_try(sT - 60, 100 + level); }
+#if N64_RDP_TRY > 1 /* a frame to compare the pictures of: it stays on the screen */
+#ifndef N64_AUTOPLAY_STILL
+#define N64_AUTOPLAY_STILL 150
+#endif
+            if (sT == N64_AUTOPLAY_STILL) {
+                extern u32 gN64HiddenOut, gN64HiddenLooks; /* n64/src/hidden.c */
+                printf("rdp try: still; %u pieces left out of %u looked at lately\n", gN64HiddenOut, gN64HiddenLooks);
+                for (;;) {
+                    extern u32 gN64Scripts; /* n64/src/n64_main.c's watchdog's */
+                    gN64Scripts++;
+                    osRecvMesg(&gGameVblankQueue, NULL, OS_MESG_BLOCK);
+                }
+            }
+#endif
+#endif
             if (sT == 30 + FLOOD_FRAMES) {
                 fps_log(100 + sCourses[sRound]);
                 s32 left = _heapEnd - _heapStart - gHeapPeak;

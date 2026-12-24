@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # A real console on a SummerCart64 hosting, and an Ares instance joining, through their apps and the room
 # server run locally (as online_test.sh: its Ares-only version). Build ROM (LINK=ares, the guest's) and the
-# console's (LINK=sc64) with the same options, upload the console's (`sc64deployer upload --save-type
-# sram`) and reset it, then run this: the console's log (--isv-log) is OUTDIR/host/ares.log (join1's
+# console's (LINK=sc64) with the same options, upload the console's (`sc64deployer upload --reboot --save-type
+# sram`: it starts by itself where a test build runs, or reset it), then run this: the console's log (--isv-log) is OUTDIR/host/ares.log (join1's
 # when it joins), the Ares instance's the other, so n64/tools/checks.py OUTDIR checks both. Stops when every
 # log says "autoplay: checks done" (a tour's too, once back in the castle), or after SECONDS. GUESTS=2 has two Ares
 # instances join the console (join1 and join2; the ROMs built with N64_AUTOPLAY_PLAYERS=3: they start 8 seconds
 # apart, and a host that waits for one is picking its file as the other joins), GUESTS=0 none: the console
 # alone, through its app as in a game. CONSOLE_ROLE=join has the console join an Ares host instead (one; the
 # console, which runs at full speed, and the Ares instance, which doesn't, then differ in who is ahead).
+# HOST_OPTIONS and GUEST_PACKS as online_test.sh's: "--pack PATH" has the host's app put a pack on the console over USB.
 # usage: [GUESTS=2] n64/tools/console_test.sh ROM SYMS SECONDS OUTDIR [SHOT...]   (ROM, SYMS: the Ares instances')
 set -euo pipefail
 
@@ -84,12 +85,15 @@ caffeinate -d -t $((seconds + 30)) &
 pids+=($!)
 if [[ $role == host ]]; then
     "$app" host --server "$server" --yes --name host --sc64 --isv-log "$out/host/ares.log" --port $udp_port \
-        ${APP_OPTIONS:-} > "$out/host/app.log" 2>&1 &
+        ${APP_OPTIONS:-} ${HOST_OPTIONS:-} > "$out/host/app.log" 2>&1 &
     pids+=($!)
     code=$(wait_code)
     for ((k = 1; k <= guests; k++)); do
         start_ares join$k $((ares_port + k - 1)) "$@"
-        "$app" join "$code" --server "$server" --ares-symbols "$syms" --name join$k --ares-port $((ares_port + k - 1)) \
+        mkdir -p "$out/join$k/packs"
+        # shellcheck disable=SC2086
+        [[ -z ${GUEST_PACKS:-} ]] || cp -R $GUEST_PACKS "$out/join$k/packs/"
+        "$app" join "$code" --server "$server" --yes --packs-folder "$out/join$k/packs" --ares-symbols "$syms" --name join$k --ares-port $((ares_port + k - 1)) \
             --port $((udp_port + k)) ${APP_OPTIONS:-} > "$out/join$k/app.log" 2>&1 &
         pids+=($!)
     done

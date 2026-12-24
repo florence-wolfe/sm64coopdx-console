@@ -106,9 +106,9 @@ static void sequence_channel_process_sound(struct SequenceChannel *seqChannel) {
                 known = true;
             }
 #endif
-            layer->noteFreqScale = layer->freqScale * seqChannel->freqScale;
-            layer->noteVelocity = layer->velocitySquare * channelVolume;
-            layer->notePan = (layer->pan * panLayerWeight) + panFromChannel;
+            SET_CHANGED_F32(layer->noteFreqScale, layer->freqScale * seqChannel->freqScale);
+            SET_CHANGED_F32(layer->noteVelocity, layer->velocitySquare * channelVolume);
+            SET_CHANGED_F32(layer->notePan, (layer->pan * panLayerWeight) + panFromChannel);
         }
     }
 }

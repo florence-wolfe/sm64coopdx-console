@@ -262,8 +262,8 @@ void bhv_mario_update(void) {
     // this may cause unintended side effects
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if (gMarioStates[i].marioObj == NULL) { continue; }
-        gMarioStates[i].marioObj->oBehParams = i + 1;
-        gMarioStates[i].marioObj->globalPlayerIndex = gNetworkPlayers[i].globalIndex;
+        SET_CHANGED(gMarioStates[i].marioObj->oBehParams, i + 1);
+        SET_CHANGED(gMarioStates[i].marioObj->globalPlayerIndex, gNetworkPlayers[i].globalIndex);
     }
 
     // set mario state to the current player
@@ -329,7 +329,7 @@ s32 update_objects_starting_at(struct ObjectNode *objList, struct ObjectNode *fi
         gCurrentObject = (struct Object *) firstObj;
         if (!gCurrentObject) { break; }
 
-        gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_HAS_ANIMATION;
+        SET_CHANGED(gCurrentObject->header.gfx.node.flags, gCurrentObject->header.gfx.node.flags | GRAPH_RENDER_HAS_ANIMATION);
         cur_obj_update();
 
         firstObj = firstObj->next;

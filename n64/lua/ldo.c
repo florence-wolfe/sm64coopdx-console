@@ -499,6 +499,10 @@ static void cstackerror (lua_State *L) {
 
 
 #if defined(LUA_AOT)
+/* most calls at a depth are as the last there: not written again, for the
+   data cache's sake (the console's SET_CHANGED, include/macros.h) */
+#define setsame(x,v)	{ if ((x) != (v)) (x) = (v); }
+
 /*
 ** A compiled function, but for a vararg one, called with room for its
 ** frame: what 'luaD_precall' and 'luaV_execute' do of it, in one. Returns
@@ -516,11 +520,11 @@ static inline int aotcall (lua_State *L, StkId func, int nresults) {
     setnilvalue(top);  /* complete missing arguments */
   L->ci = ci;
   ci->func = func;
-  ci->u.l.base = base;
-  ci->u.l.savedpc = NULL;  /* (it has no instructions) */
+  setsame(ci->u.l.base, base);
+  setsame(ci->u.l.savedpc, NULL);  /* (it has no instructions) */
   L->top = ci->top = base + p->maxstacksize;
-  ci->nresults = nresults;
-  ci->callstatus = CIST_LUA | CIST_FRESH;
+  setsame(ci->nresults, nresults);
+  setsame(ci->callstatus, CIST_LUA | CIST_FRESH);
 #if defined(TARGET_N64)
   if (p->aotdraws != 0) {
     luaV_execute(L);

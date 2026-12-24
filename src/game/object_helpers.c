@@ -931,9 +931,9 @@ void obj_scale(struct Object *obj, f32 scale) {
 /* |description|Sets the current object's uniform scale for all dimensions|descriptionEnd| */
 void cur_obj_scale(f32 scale) {
     if (!o) { return; }
-    o->header.gfx.scale[0] = scale;
-    o->header.gfx.scale[1] = scale;
-    o->header.gfx.scale[2] = scale;
+    SET_CHANGED_F32(o->header.gfx.scale[0], scale);
+    SET_CHANGED_F32(o->header.gfx.scale[1], scale);
+    SET_CHANGED_F32(o->header.gfx.scale[2], scale);
 }
 
 /* |description|Initializes an animation for the current object by index|descriptionEnd| */
@@ -997,7 +997,7 @@ void cur_obj_enable_rendering_and_become_tangible(struct Object *obj) {
 /* |description|Enables rendering for the current object|descriptionEnd| */
 void cur_obj_enable_rendering(void) {
     if (!o) { return; }
-    o->header.gfx.node.flags |= GRAPH_RENDER_ACTIVE;
+    SET_CHANGED(o->header.gfx.node.flags, o->header.gfx.node.flags | GRAPH_RENDER_ACTIVE);
 }
 
 /* |description|Disables rendering and makes an object intangible|descriptionEnd| */
@@ -1010,7 +1010,7 @@ void cur_obj_disable_rendering_and_become_intangible(struct Object *obj) {
 /* |description|Disables rendering for the current object|descriptionEnd| */
 void cur_obj_disable_rendering(void) {
     if (!o) { return; }
-    o->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
+    SET_CHANGED(o->header.gfx.node.flags, o->header.gfx.node.flags & ~GRAPH_RENDER_ACTIVE);
 }
 
 /* |description|Makes the current object visible by removing the invisible flag|descriptionEnd| */
@@ -1068,9 +1068,9 @@ void cur_obj_unused_init_on_floor(void) {
 /* |description|Synchronizes an object's face angle with its move angle|descriptionEnd| */
 void obj_set_face_angle_to_move_angle(struct Object *obj) {
     if (obj == NULL) { return; }
-    obj->oFaceAnglePitch = obj->oMoveAnglePitch;
-    obj->oFaceAngleYaw = obj->oMoveAngleYaw;
-    obj->oFaceAngleRoll = obj->oMoveAngleRoll;
+    SET_CHANGED(obj->oFaceAnglePitch, obj->oMoveAnglePitch);
+    SET_CHANGED(obj->oFaceAngleYaw, obj->oMoveAngleYaw);
+    SET_CHANGED(obj->oFaceAngleRoll, obj->oMoveAngleRoll);
 }
 
 /* |description|Retrieves the object list type that a behavior script belongs to|descriptionEnd| */
@@ -1592,7 +1592,7 @@ void cur_obj_update_floor_height(void) {
 struct Surface *cur_obj_update_floor_height_and_get_floor(void) {
     if (!o) { return NULL; }
     struct Surface *floor;
-    o->oFloorHeight = find_floor(o->oPosX, o->oPosY, o->oPosZ, &floor);
+    SET_CHANGED_F32(o->oFloorHeight, find_floor(o->oPosX, o->oPosY, o->oPosZ, &floor));
     return floor;
 }
 
@@ -2067,11 +2067,9 @@ void obj_set_cylboard(struct Object *obj) {
 void cur_obj_set_billboard_if_vanilla_cam(void) {
     if (!o) { return; }
     if (camera_config_is_free_cam_enabled() || get_first_person_enabled()) {
-        o->header.gfx.node.flags &= ~GRAPH_RENDER_BILLBOARD;
-        o->header.gfx.node.flags |= GRAPH_RENDER_CYLBOARD;
+        SET_CHANGED(o->header.gfx.node.flags, (o->header.gfx.node.flags & ~GRAPH_RENDER_BILLBOARD) | GRAPH_RENDER_CYLBOARD);
     } else {
-        o->header.gfx.node.flags &= ~GRAPH_RENDER_CYLBOARD;
-        o->header.gfx.node.flags |= GRAPH_RENDER_BILLBOARD;
+        SET_CHANGED(o->header.gfx.node.flags, (o->header.gfx.node.flags & ~GRAPH_RENDER_CYLBOARD) | GRAPH_RENDER_BILLBOARD);
     }
 }
 
@@ -2263,7 +2261,7 @@ s32 cur_obj_resolve_wall_collisions(void) {
 void cur_obj_update_floor(void) {
     if (!o) { return; }
     struct Surface *floor = cur_obj_update_floor_height_and_get_floor();
-    o->oFloor = floor;
+    SET_CHANGED(o->oFloor, floor);
 
     if (floor != NULL) {
         if (floor->type == SURFACE_BURNING) {
@@ -2276,11 +2274,11 @@ void cur_obj_update_floor(void) {
         }
 #endif
 
-        o->oFloorType = floor->type;
-        o->oFloorRoom = floor->room;
+        SET_CHANGED(o->oFloorType, floor->type);
+        SET_CHANGED(o->oFloorRoom, floor->room);
     } else {
-        o->oFloorType = 0;
-        o->oFloorRoom = 0;
+        SET_CHANGED(o->oFloorType, 0);
+        SET_CHANGED(o->oFloorRoom, 0);
     }
 }
 
@@ -2290,18 +2288,18 @@ void cur_obj_update_floor_and_resolve_wall_collisions(s16 steepSlopeDegrees) {
 #ifdef VERSION_JP
     o->oMoveFlags &= ~OBJ_MOVE_ABOVE_LAVA;
 #else
-    o->oMoveFlags &= ~(OBJ_MOVE_ABOVE_LAVA | OBJ_MOVE_ABOVE_DEATH_BARRIER);
+    SET_CHANGED(o->oMoveFlags, o->oMoveFlags & ~(OBJ_MOVE_ABOVE_LAVA | OBJ_MOVE_ABOVE_DEATH_BARRIER));
 #endif
 
     if (o->activeFlags & (ACTIVE_FLAG_FAR_AWAY | ACTIVE_FLAG_IN_DIFFERENT_ROOM)) {
         cur_obj_update_floor();
-        o->oMoveFlags &= ~(OBJ_MOVE_HIT_WALL | OBJ_MOVE_MASK_IN_WATER);
+        SET_CHANGED(o->oMoveFlags, o->oMoveFlags & ~(OBJ_MOVE_HIT_WALL | OBJ_MOVE_MASK_IN_WATER));
 
         if (o->oPosY > o->oFloorHeight) {
-            o->oMoveFlags |= OBJ_MOVE_IN_AIR;
+            SET_CHANGED(o->oMoveFlags, o->oMoveFlags | OBJ_MOVE_IN_AIR);
         }
     } else {
-        o->oMoveFlags &= ~OBJ_MOVE_HIT_WALL;
+        SET_CHANGED(o->oMoveFlags, o->oMoveFlags & ~OBJ_MOVE_HIT_WALL);
         if (cur_obj_resolve_wall_collisions()) {
             o->oMoveFlags |= OBJ_MOVE_HIT_WALL;
         }
@@ -2731,11 +2729,11 @@ void obj_set_hitbox(struct Object *obj, struct ObjectHitbox *hitbox) {
         cur_obj_become_tangible();
     }
 
-    obj->hitboxRadius = obj->header.gfx.scale[0] * hitbox->radius;
-    obj->hitboxHeight = obj->header.gfx.scale[1] * hitbox->height;
-    obj->hurtboxRadius = obj->header.gfx.scale[0] * hitbox->hurtboxRadius;
-    obj->hurtboxHeight = obj->header.gfx.scale[1] * hitbox->hurtboxHeight;
-    obj->hitboxDownOffset = obj->header.gfx.scale[1] * hitbox->downOffset;
+    SET_CHANGED_F32(obj->hitboxRadius, obj->header.gfx.scale[0] * hitbox->radius);
+    SET_CHANGED_F32(obj->hitboxHeight, obj->header.gfx.scale[1] * hitbox->height);
+    SET_CHANGED_F32(obj->hurtboxRadius, obj->header.gfx.scale[0] * hitbox->hurtboxRadius);
+    SET_CHANGED_F32(obj->hurtboxHeight, obj->header.gfx.scale[1] * hitbox->hurtboxHeight);
+    SET_CHANGED_F32(obj->hitboxDownOffset, obj->header.gfx.scale[1] * hitbox->downOffset);
 }
 
 /* |description|Returns 1 for non-negative values and -1 for negative values|descriptionEnd| */
@@ -3144,11 +3142,11 @@ void cur_obj_enable_rendering_if_mario_in_room(void) {
 
     if (marioInRoom || inViewOfOpenDoor) {
         cur_obj_enable_rendering();
-        o->activeFlags &= ~ACTIVE_FLAG_IN_DIFFERENT_ROOM;
+        SET_CHANGED(o->activeFlags, o->activeFlags & ~ACTIVE_FLAG_IN_DIFFERENT_ROOM);
         gNumRoomedObjectsInMarioRoom++;
     } else {
         cur_obj_disable_rendering();
-        o->activeFlags |= ACTIVE_FLAG_IN_DIFFERENT_ROOM;
+        SET_CHANGED(o->activeFlags, o->activeFlags | ACTIVE_FLAG_IN_DIFFERENT_ROOM);
         gNumRoomedObjectsNotInMarioRoom++;
     }
 }

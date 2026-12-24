@@ -251,6 +251,23 @@ stood a second, and on to the course. That takes about a minute; `checks.py` che
 runs (the goomba's and DJUI's own results are their logs'). Ares's CPU
 and RSP times are a console's and its RDP takes none, so a console can only be slower.
 
+### On a console, by itself
+
+A test build starts the next ROM when the computer asks (`n64/src/restart.c`: the SummerCart64's AUX messages, answered by the thread
+that watches for hangs, so a stopped game's console does too): `sc64deployer upload --reboot --save-type sram --save BLANK ROM`, then
+`sc64deployer debug --no-writeback --isv 0x03FF0000 > LOG` (its input kept open) for a console alone, or `console_test.sh` for one hosting
+others, which can be in the simulator (`ARES_RUN=n64/tools/icache/boot.sh`, at a console's speed with no windows). The first ROM is started by
+hand. What Ares doesn't show (24 December 2026):
+- **The CPU**: `N64_AUTOPLAY_DO=costs` there. An addition of floats takes 3 cycles (Ares: 5), a comparison 1 (3), a word written past the cache
+  20 when many follow each other (5), a line of code not in the cache some 50 wherever it's come to; a miss of the data cache 41, 77 with
+  a line to write back, as in Ares. `COSTS=console` has `n64sim` count so. A frame's work is then what the console's is but for what the
+  RDP and the RSP hold the memory up: 5% more where they do little, 20-28% where they're busy.
+- **The RDP**: Ares's takes no time, the console's 20-45 ms a frame of Flood's at first, more than a frame has in a third of its levels.
+  `N64_RDP_TRY=1` with `N64_AUTOPLAY_DO=flood` measures a still scene drawn several ways by the RDP's own counter (`n64/src/rdp_try.c`), and
+  `n64/tools/icache/rdpsim.c` says what a frame's list gives it, from a dump of the simulator's, and about how long that takes: a
+  microsecond for each row of each triangle however short, three for a triangle, 3.5 cycles a pixel drawn and 2 a pixel tried in a mode that
+  reads the picture, whether it's seen or not.
+
 ### The benchmark, against vanilla
 
 `N64_AUTOPLAY=1 N64_AUTOPLAY_LEVELS="9 24 5 22 23 36 17"` tours BOB, WF, CCM, LLL, DDD, TTM and BitDW, 600
@@ -1301,10 +1318,14 @@ Open:
   the same with libftdi) unless a port is chosen by name, and opens the cartridge again when a write blocks for a
   second: the ten courses then ran through, nothing dropped in their loads. The link's cost on the console
   (the same test): the cartridge's commands take some 300 us each, so a thread of the link's own does them,
-  above the game's, napping while it waits. It asks the cartridge for a packet only when the cartridge flags
-  one (`SCR_USB_PENDING`, firmware 2.19 on: 1.8 ms a frame less of the game's own work than asking at every
-  wake) and looks at a command's result after 300 us first (0.3-0.7 ms a frame less than looking from the
-  start); each was measured with the two ways taking turns every 60 frames through the ten courses. Two
+  above the game's. A packet from the computer was three of them, and a host with two others in Flood had four a
+  frame: 18 commands with 40 naps and wakes, 4-5 ms of its game's 33 (24 December 2026: BOB 25.4 fps on a console, where Ares, whose
+  link is a mailbox in RAM, had 29.7). So the app writes the datagrams in the cartridge's memory itself, a ring at 0x13BC0000 (where a
+  64DD's IPL would be; `INBOX`, `n64/src/link_sc64.c` and `netplay/app/src/sc64.rs`) with the count of the bytes ever written, and the
+  console copies what's new there once a frame, shortly before the game reads: no command, one DMA. The other way is one
+  packet a frame as before, two commands neither of which is waited for. 1.3 ms of the link's thread a frame, not 10.3,
+  its waits with it; BOB 27.7. What the console hasn't read when the ring comes round, 128 KB on, is lost, where the cartridge dropped what
+  wasn't taken in a second. Two
   faults found there. libultra's timers: one due a few counts after another's interrupt had the CPU's
   compare register set behind its count, and no timer came for the 91 seconds the count takes to come round:
   the link's thread stood in a nap, the watchdog and the EEPROM's waits with it. The later libultra's least
@@ -1313,7 +1334,7 @@ Open:
   and 4 pairs' second didn't in two runs without it, none with it). And a packet the computer isn't taking
   (no app has the cartridge open; one can be left from before a reset): the thread asked the cartridge on
   and on, 2000 commands and 4000 naps a second, the naps on end that the timers' fault took; from 50 ms on
-  it now asks once a frame (`sTxStuck`, `n64/src/link_sc64.c`), and the link comes back within a frame of
+  it asks once a frame (`sTxStuck`, `n64/src/link_sc64.c`), and the link comes back within a frame of
   the app's opening the cartridge. Releases (December 2026), as
   sm64-splitscreen-online's: `n64/tools/release.sh` publishes the ROM (`LINK=sc64 N64_F3DEX3=1`) as a patch
   for the player's own Super Mario 64 (`make patch`, `n64/tools/bps.py`), and the tag it pushes has GitHub
@@ -1493,6 +1514,43 @@ Open:
   | HMC; BitFS; CCM's slide, the three slowest | | 28.0, 28.6; 28.5, 29.2; 28.6, 29.3 |
   | All 32, the slowest console's | | 29.5, their mean; 29 or more in 27, the others these three, JRB 28.6 and TTC 28.9 (the seven above in Ares, the rest in `n64sim`) |
   | Five players: BOB; CO; HMC (`n64sim`) | | 25.0, 26.8; 25.5, 27.7; 23.5, 24.6 |
+
+  And on a console (24 December 2026; the host's, its guests in the simulator: `n64/tools/console_test.sh`), whose RDP and link take their
+  time too:
+
+  | | At first | Now |
+  |---|---|---|
+  | Alone: BOB, WF, HMC, CO, AP | 29.8, 29.8, 28.7, 27.3, 24.0 | 29.8, 29.8, 29.8, 29.8, 29.6 |
+  | Alone: all 32 levels | | 29.7, their mean; 29.6 or more in 30, JRB 28.1 and Crystal Slide 29.4 |
+  | Three players: BOB, WF, HMC, CO, AP | 25.4, 26.0, 22.9, 23.7, 20.8 | 29.4, 29.9, 27.3, 28.4, 26.9 |
+  | Five players | | 24.7, 26.2, 23.1, 23.5, 22.5 |
+
+  What did that is drawing less, in ways that look the same, and fetching the computer's packets another way (the app, above):
+  - No opaque surface, nor texture cut out by its alpha, reads the picture it's drawn over (`n64/include/PR/gbi_f3dex3.h`: `RM_AA_ZB_OPA_SURF`
+    and its like without `IM_RD`, as Nintendo's own `RM_RA` ones): the RDP reads each pixel it tries, seen or not. 3-8 ms a frame.
+    An edge inside a model is a little rougher; one against what's behind it the VI smooths as before.
+  - The CPU's memory and the RDP's are one, and each waits for the other (`N64_AUTOPLAY_DO=costs` measures it): while a frame of BOB's is
+    drawn, a load past the data cache takes the CPU 48 cycles, not 42, a line of code 60, not 52, a changed line written back 96 with
+    what's loaded in its place, not 80, a write past the cache 31, not 20 (8 bytes take what 4 do); and that frame takes the RSP and the
+    RDP 21 ms with the CPU idle, 28-38 with it doing nothing but those. In the RDP's own megabyte, its depths', a load takes 54. So
+    what's mostly written as it was, an object's flags or where it's drawn, is written only if it isn't (`include/macros.h`'s
+    `SET_CHANGED`): two lines in five that the data cache wrote back, 3,400 a frame in HMC, had what was there before. 0.4-1.1 fps
+    with three players.
+  - What's hidden isn't drawn (`n64/src/hidden.c`): CO had 2,800 of its 3,400 triangles behind others. The RDP copies every 8th pixel of a
+    frame's depths, and two frames on the CPU leaves out the pieces of a pack's level (the app's `Pieces`) whose boxes were behind all of
+    them, by the command that begins a piece's list; what a turn of the camera brings in is drawn. 5-15 ms of the heaviest seconds,
+    for some 0.4 ms of the CPU's. A frame with them left out has the same picture (5 of CO's 76,800 pixels in Ares).
+  - A mod's sea, Flood's flood, lies under most of a level: it's drawn where it was in front of anything, by the same depths, and not at all
+    where it's nowhere (`n64_hidden_sea`). 2-4 ms a frame, in every level.
+  - The sky was drawn over all of the screen, and then the level over most of that: 1.5 ms. It's drawn where nothing was, by the same
+    depths, most often nowhere.
+  - The depths are in a megabyte of RAM that the CPU has little of (`n64/regions.h`'s `REGION_ZBUFFER`): 0.3-0.8 ms.
+  - DJUI's texts are rectangles, a glyph each, as mods' (`n64/src/djui_gfx.c`'s pen), in the same pixels: a popup's took 5 ms of a frame, and
+    a round begins with one for each player, 6 seconds long. 2 ms now.
+  Not done: a better order, near before far, would save the RDP 1-4 ms of the pixels it draws twice (`rdpsim.c`); 8 lines at the top and
+  the bottom left black, as vanilla has them, 1 ms, but they're seen. Nor each big triangle left out that's hidden, a
+  piece of its own: 3-7 ms of the RDP's in CO and AP, by `rdpsim.c`'s model. What's left of a frame with three is the CPU's, 20-28% more of
+  it than in Ares where the RDP is busy.
 
   Every mode's, all but Flood's on 22 December, before most of what's below, the slowest console's average in each of five levels, their mean (and
   the slowest level's), Hide & Seek's in rounds as they're played (`N64_AUTOPLAY_DO=fps`, `N64_AUTOPLAY_MOD`: BOB, JRB, DDD, WDW, RR; Flood's BOB, WF, HMC, CO, AP):

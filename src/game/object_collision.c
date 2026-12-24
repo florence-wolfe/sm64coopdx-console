@@ -175,13 +175,17 @@ static void clear_and_gather(u32 list) {
     struct Object *a = (struct Object *) &gObjectLists[list], *o = (struct Object *) a->header.next;
     sNearFrom[list] = sNearCount;
     while (o && o != a) {
-        o->numCollidedObjs = 0;
-        o->collidedObjInteractTypes = 0;
+        SET_CHANGED(o->numCollidedObjs, 0);
+        SET_CHANGED(o->collidedObjInteractTypes, 0);
         if (o->oIntangibleTimer > 0) {
             o->oIntangibleTimer--;
         }
         if (o->oIntangibleTimer == 0) {
-            sNear[sNearCount++] = (struct Near) { o, o->oPosX, o->oPosZ, o->hitboxRadius };
+            struct Near *near = &sNear[sNearCount++]; // most stay where they were
+            SET_CHANGED(near->object, o);
+            SET_CHANGED_F32(near->x, o->oPosX);
+            SET_CHANGED_F32(near->z, o->oPosZ);
+            SET_CHANGED_F32(near->radius, o->hitboxRadius);
         }
         if (o == (struct Object *) o->header.next) { break; }
         o = (struct Object *) o->header.next;

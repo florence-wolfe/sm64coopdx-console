@@ -17,6 +17,7 @@
 #include "game/area.h"
 #include "n64/regions.h"
 #include "n64/src/characters.h"
+#include "n64/src/hidden.h"
 #include "engine/surface_load.h"
 #include "engine/geo_layout.h"
 
@@ -88,6 +89,7 @@ s32 lvl_n64_custom_level_load(UNUSED s16 arg, UNUSED s32 unused) {
         lent += sLent[i].end - sLent[i].start;
     }
     n64_surface_arena(spans, count, a->surfaces);
+    n64_hidden_level(true);
     printf("levels: %s (level %d) loaded, %u KB in %u us; %u cells a side of %u (%u KB); %u KB lent its surfaces\n",
            a->name, gCurrLevelNum, need / 1024, (u32) ((osGetTime() - start) * 64 / 3000) /* the CPU count: 46.875 MHz */,
            cells, 1u << shift, cellBytes / 1024, lent / 1024);
@@ -99,6 +101,7 @@ const LevelScript *n64_custom_level_script(void) {
 }
 
 s32 lvl_n64_vanilla_cells(UNUSED s16 arg, UNUSED s32 unused) {
+    n64_hidden_level(false);
     if (gN64Cells != 16 || gN64CellShift != 10) { n64_surface_cells(16, 10, NULL, NULL); }
     n64_surface_arena(NULL, 0, 0);
     memset(gN64SegmentEnds, 0, sizeof(gN64SegmentEnds));

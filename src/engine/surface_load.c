@@ -1745,7 +1745,7 @@ static void load_object_collision_model_internal(bool isSOC) {
 #ifdef TARGET_N64
     // in a pack's level, an object whose collision is another vanilla level's has its copy's (n64/src/levels.c)
     const void *n64_vanilla_copy(const void *original);
-    gCurrentObject->collisionData = (Collision *) n64_vanilla_copy(gCurrentObject->collisionData);
+    SET_CHANGED(gCurrentObject->collisionData, (Collision *) n64_vanilla_copy(gCurrentObject->collisionData));
 #endif
     if (gCurrentObject->collisionData == NULL) { return; }
     if (sIsLoadingCollision) { return; }
@@ -1796,7 +1796,7 @@ static void load_object_collision_model_internal(bool isSOC) {
         // If the object collision is supposed to be loaded more than the
         // drawing distance of 4000, extend the drawing range.
         if (gCurrentObject->oCollisionDistance > 4000.0f) {
-            gCurrentObject->oDrawingDistance = gCurrentObject->oCollisionDistance;
+            SET_CHANGED_F32(gCurrentObject->oDrawingDistance, gCurrentObject->oCollisionDistance);
         }
     }
 
@@ -1826,9 +1826,9 @@ static void load_object_collision_model_internal(bool isSOC) {
         if (draw_distance_scalar_is_infinite() ||
             marioDist < gCurrentObject->oDrawingDistance * draw_distance_scalar()
         ) {
-            gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_ACTIVE;
+            SET_CHANGED(gCurrentObject->header.gfx.node.flags, gCurrentObject->header.gfx.node.flags | GRAPH_RENDER_ACTIVE);
         } else {
-            gCurrentObject->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
+            SET_CHANGED(gCurrentObject->header.gfx.node.flags, gCurrentObject->header.gfx.node.flags & ~GRAPH_RENDER_ACTIVE);
         }
     }
 

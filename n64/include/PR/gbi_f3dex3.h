@@ -708,8 +708,11 @@ it for antialiasing. */
 #define GBL_c2(m1a, m1b, m2a, m2b)  \
     (m1a) << 28 | (m1b) << 24 | (m2a) << 20 | (m2b) << 16
 
+/* The console port's: opaque surfaces, and textures cut out by their alpha, don't read the pixels they're drawn over (without RD_DEF,
+ * as the RM_RA modes): the RDP reads each it tries, hidden or not, 3-8 ms of a frame, for edges a little rougher inside a model;
+ * those against what's behind it the VI smooths as before. */
 #define RM_AA_ZB_OPA_SURF(clk)                                  \
-    AA_DEF | Z_CMP | Z_UPD | RD_DEF | CVG_DST_CLAMP |           \
+    AA_DEF | Z_CMP | Z_UPD | CVG_DST_CLAMP |                    \
     ZMODE_OPA | ALPHA_CVG_SEL |                                 \
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)
 
@@ -724,7 +727,7 @@ it for antialiasing. */
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA)
 
 #define RM_AA_ZB_OPA_DECAL(clk)                                 \
-    AA_DEF | Z_CMP | RD_DEF | CVG_DST_WRAP | ALPHA_CVG_SEL |    \
+    AA_DEF | Z_CMP | CVG_DST_WRAP | ALPHA_CVG_SEL |             \
     ZMODE_DEC |                                                 \
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)
 
@@ -739,7 +742,7 @@ it for antialiasing. */
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_1MA)
 
 #define RM_AA_ZB_OPA_INTER(clk)                                 \
-    AA_DEF | Z_CMP | Z_UPD | RD_DEF | CVG_DST_CLAMP |           \
+    AA_DEF | Z_CMP | Z_UPD | CVG_DST_CLAMP |                    \
     ALPHA_CVG_SEL | ZMODE_INTER |                               \
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)
 
@@ -765,12 +768,12 @@ it for antialiasing. */
 
 /* Note that this uses AA_EN not AA_DEF */
 #define RM_AA_ZB_TEX_EDGE(clk)                                  \
-    AA_EN | Z_CMP | Z_UPD | RD_DEF | CVG_DST_CLAMP |            \
+    AA_EN | Z_CMP | Z_UPD | CVG_DST_CLAMP |                     \
     CVG_X_ALPHA | ALPHA_CVG_SEL | ZMODE_OPA | TEX_EDGE |        \
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)
 
 #define RM_AA_ZB_TEX_INTER(clk)                                 \
-    AA_DEF | Z_CMP | Z_UPD | RD_DEF | CVG_DST_CLAMP |           \
+    AA_DEF | Z_CMP | Z_UPD | CVG_DST_CLAMP |                    \
     CVG_X_ALPHA | ALPHA_CVG_SEL | ZMODE_INTER | TEX_EDGE |      \
     GBL_c##clk(G_BL_CLR_IN, G_BL_A_IN, G_BL_CLR_MEM, G_BL_A_MEM)
 

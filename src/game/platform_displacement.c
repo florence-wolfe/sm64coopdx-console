@@ -69,7 +69,7 @@ void update_mario_platform(void) {
         switch (awayFromFloor) {
             case 1:
                 gMarioPlatform = NULL;
-                player->platform = NULL;
+                SET_CHANGED(player->platform, NULL);
                 break;
 
             case 0:

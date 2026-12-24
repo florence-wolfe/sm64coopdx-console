@@ -1,12 +1,11 @@
 //! The console link on a SummerCart64: the cartridge's USB serial protocol (SummerCart64 docs
-//! 03_usb_interface.md). The ROM's side, n64/src/link_sc64.c, is still to be written: this is its half
-//! of the design.
+//! 03_usb_interface.md). The ROM's side is n64/src/link_sc64.c.
 //!
-//! Packets both ways are framed datagrams (link.rs's frame): to the console, USB_WRITE commands of type
-//! 'N', as many datagrams as there are waiting, up to the console's buffer; from it, DATA packets of type
-//! 'N'. The cartridge drops a packet the console hasn't taken within a second (a level load comes close)
-//! and says so (DATA_FLUSHED): its datagrams are lost, as UDP's can be, and coopdx's network sends again
-//! what must arrive. The console's IS-Viewer text (its log) comes as IS_VIEWER_64 packets.
+//! From the console, its datagrams come framed (link.rs's frame) in DATA packets of type 'N'. To it, the app
+//! writes them in the cartridge's memory (INBOX_AT), where the console looks once a frame: the cartridge's own
+//! way, packets the console asks for (USB_WRITE), took it a dozen commands a frame, 4-5 ms of its game's time.
+//! What the console hasn't read by the time the ring has come round again is lost, as UDP's datagrams can be, and
+//! coopdx's network sends again what must arrive. The console's IS-Viewer text (its log) comes as IS_VIEWER_64 packets.
 //!
 //! The cartridge is reached through its serial port, except on a Mac, where the app talks to its USB chip
 //! itself (ftdi.rs).
@@ -20,8 +19,14 @@ use std::time::{Duration, Instant};
 pub const VID: u16 = 0x0403;
 pub const PID: u16 = 0x6014;
 const USB_TYPE: u8 = b'N';
-/// Most bytes in one packet to the console: its buffer, half the cartridge's 8 KiB.
-const MAX_PACKET: usize = 0x1000;
+/// Where the datagrams to the console go in the cartridge's memory, from the ROM's base (n64/src/link_sc64.c's INBOX):
+/// past the packs, where it would keep a 64DD's IPL. First INBOX_MAGIC and how many bytes have ever been written to the
+/// ring, then the ring. Each datagram, framed (link.rs's frame), takes whole 8 bytes, its length never 0, and each
+/// writing whole 16s, a line of the console's cache: what fills them is zeros.
+const INBOX_AT: u32 = 0x03BC_0000;
+const INBOX_MAGIC: [u8; 4] = *b"INBX";
+const INBOX_RING: u32 = INBOX_AT + 0x40;
+const INBOX_SIZE: u32 = 0x2_0000;
 /// Config option ROM_WRITE_ENABLE: lets the console write the cartridge's memory, which its IS-Viewer
 /// log needs (the cartridge reads the text from there; sc64deployer turns both on together).
 const CONFIG_ROM_WRITE_ENABLE: u32 = 1;
@@ -29,10 +34,10 @@ const CONFIG_ROM_WRITE_ENABLE: u32 = 1;
 const CONFIG_ISV_ADDRESS: u32 = 4;
 const ISV_OFFSET: u32 = 0x03FF_0000;
 /// Where character packs go in the cartridge's memory, from the ROM's base (n64/src/characters.h's
-/// N64_PACKS_DELIVERED): past any ROM of the game's. The room for them is up to where the cartridge keeps
-/// things of its own (a 64DD's IPL, then the saves and the log's buffer).
+/// N64_PACKS_DELIVERED): past any ROM of the game's. The room for them is up to the datagrams' (INBOX_AT; the
+/// saves and the log's buffer are after it).
 const PACKS_AT: u32 = 0x0200_0000;
-pub const PACKS_ROOM: usize = 0x03BC_0000 - PACKS_AT as usize;
+pub const PACKS_ROOM: usize = (INBOX_AT - PACKS_AT) as usize;
 /// The bytes one command writes there or reads back.
 const PACKS_CHUNK: usize = 0x1_0000;
 const RESET_TIMEOUT: Duration = Duration::from_secs(1);
@@ -274,8 +279,8 @@ pub struct Sc64 {
     chosen: Option<String>,
     incoming: Vec<u8>,
     to_console: VecDeque<Datagram>,
-    /// Packets to the console the cartridge dropped.
-    pub dropped: u32,
+    /// The bytes ever written to the console's ring (INBOX_AT).
+    written: u32,
     /// The console's log, a line at a time: written here and, for its network lines ("coopdx:"),
     /// returned by `console_lines`.
     isv: Option<Box<dyn Write + Send>>,
@@ -295,21 +300,25 @@ impl Sc64 {
     /// that answers), resets the USB link, and turns IS-Viewer forwarding (with the ROM write it needs) on
     /// if there's a log for it, off if not.
     pub fn open(port: Option<&str>, isv: Option<Box<dyn Write + Send>>) -> Result<Sc64, String> {
-        let mut sc64 = Sc64 {
+        let mut sc64 = Sc64::new(port, isv);
+        sc64.connect()?;
+        Ok(sc64)
+    }
+
+    fn new(port: Option<&str>, isv: Option<Box<dyn Write + Send>>) -> Sc64 {
+        Sc64 {
             port: Box::new(Closed),
             chosen: port.map(str::to_string),
             incoming: vec![],
             to_console: VecDeque::new(),
-            dropped: 0,
+            written: 0,
             isv,
             isv_partial: vec![],
             net_lines: vec![],
             round_trips: 0,
             round_trip_total: Duration::ZERO,
             last_round_trip: Duration::ZERO,
-        };
-        sc64.connect()?;
-        Ok(sc64)
+        }
     }
 
     /// Opens the port and starts the link on it.
@@ -354,7 +363,7 @@ impl Sc64 {
         }
     }
 
-    /// Resets the link, checks that a SummerCart64 answers, and sets the IS-Viewer forwarding.
+    /// Resets the link, checks that a SummerCart64 answers, and sets the IS-Viewer forwarding and the console's ring.
     fn set_up(&mut self) -> Result<(), String> {
         let mut attempt = 1;
         let id = loop {
@@ -371,7 +380,11 @@ impl Sc64 {
         let logging = self.isv.is_some();
         self.command(b'C', CONFIG_ROM_WRITE_ENABLE, u32::from(logging), &[])?;
         self.command(b'C', CONFIG_ISV_ADDRESS, if logging { ISV_OFFSET } else { 0 }, &[])?;
-        Ok(())
+        // the ring goes on where an app before this one left it, as the console reads on; its first since the cartridge
+        // was switched on starts it
+        let head = self.command(b'm', INBOX_AT, 8, &[])?;
+        self.written = if head[..4] == INBOX_MAGIC { u32::from_be_bytes(head[4..8].try_into().unwrap()) } else { 0 };
+        self.write_head()
     }
 
     /// Resets the serial link (it can be out of step after an aborted transfer): DTR high until the
@@ -446,11 +459,6 @@ impl Sc64 {
                 let mut payload = data[4..].to_vec();
                 unframe(&mut payload)
             }
-            b'G' => {
-                self.dropped += 1; // a packet to the console, which the console didn't take in time
-                eprintln!("SummerCart64 dropped a packet to the console ({} so far)", self.dropped);
-                vec![]
-            }
             b'I' => {
                 self.isv_text(data);
                 vec![]
@@ -490,22 +498,32 @@ impl Sc64 {
         Err(error)
     }
 
-    /// The datagrams waiting, as many whole ones as a packet takes, in one packet.
+    /// The datagrams waiting, to the console's ring, and then how far it's written: the cartridge does one command
+    /// after the other.
     fn send_waiting(&mut self) -> Result<(), String> {
-        let mut size = 0;
-        let mut batch = vec![];
-        while let Some((_, d)) = self.to_console.front() {
-            if size + 3 + d.len() > MAX_PACKET {
-                break;
-            }
-            size += 3 + d.len();
-            batch.push(self.to_console.pop_front().unwrap());
+        let mut data = vec![];
+        for (peer, datagram) in self.to_console.drain(..).filter(|(_, d)| !d.is_empty()) {
+            data.extend(frame([(peer, datagram)]));
+            data.resize(data.len().next_multiple_of(8), 0);
         }
-        if batch.is_empty() {
+        if data.is_empty() {
             return Ok(());
         }
-        let data = frame(batch);
-        self.write_command(b'U', u32::from(USB_TYPE), data.len() as u32, &data)
+        data.resize(data.len().next_multiple_of(16), 0);
+        let mut rest = &data[..];
+        while !rest.is_empty() {
+            let at = self.written % INBOX_SIZE; // to the ring's end, then from its start
+            let (part, after) = rest.split_at(rest.len().min((INBOX_SIZE - at) as usize));
+            self.write_command(b'M', INBOX_RING + at, part.len() as u32, part)?;
+            self.written = self.written.wrapping_add(part.len() as u32);
+            rest = after;
+        }
+        self.write_head()
+    }
+
+    fn write_head(&mut self) -> Result<(), String> {
+        let head = [INBOX_MAGIC, self.written.to_be_bytes()].concat();
+        self.write_command(b'M', INBOX_AT, head.len() as u32, &head)
     }
 }
 
@@ -681,6 +699,90 @@ mod tests {
         assert!(parse_packets(&mut buffer).is_err());
     }
 
+    /// A cartridge: its memory, which the commands M and m write and read, and its answers.
+    struct Cartridge {
+        memory: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+        ready: bool,
+    }
+
+    impl Port for Cartridge {
+        fn write_reading(&mut self, data: &[u8], incoming: &mut Vec<u8>) -> Result<(), String> {
+            let word = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+            let (id, at, length) = (data[3], word(4), word(8));
+            let mut memory = self.memory.borrow_mut();
+            let answer = match id {
+                b'v' => b"SCv2".to_vec(),
+                b'm' => memory[at..at + length].to_vec(),
+                b'M' => {
+                    memory[at..at + length].copy_from_slice(&data[12..]);
+                    vec![]
+                }
+                _ => vec![],
+            };
+            incoming.extend(packet(b"CMP", id, &answer));
+            Ok(())
+        }
+        fn read_waiting(&mut self, _: &mut Vec<u8>) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_dtr(&mut self, level: bool) -> Result<(), String> {
+            self.ready = level;
+            Ok(())
+        }
+        fn dsr(&mut self) -> Result<bool, String> {
+            Ok(self.ready)
+        }
+        fn clear(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// The console's reading of it (n64/src/link_sc64.c's fetch and link_recv), from the byte `read` on.
+    fn console_reads(memory: &[u8], read: &mut u32) -> Vec<Datagram> {
+        let inbox = INBOX_AT as usize;
+        assert_eq!(memory[inbox..inbox + 4], INBOX_MAGIC);
+        let written = u32::from_be_bytes(memory[inbox + 4..inbox + 8].try_into().unwrap());
+        assert_eq!(written % 16, 0, "a DMA's whole lines");
+        let byte = |at: u32| memory[(INBOX_RING + at % INBOX_SIZE) as usize];
+        let mut datagrams = vec![];
+        while *read != written {
+            let length = u16::from_be_bytes([byte(*read), byte(read.wrapping_add(1))]);
+            if length == 0 {
+                *read = read.wrapping_add(8);
+                continue;
+            }
+            datagrams.push((byte(read.wrapping_add(2)), (0..u32::from(length)).map(|i| byte(read.wrapping_add(3 + i))).collect()));
+            *read = read.wrapping_add((3 + u32::from(length)).next_multiple_of(8));
+        }
+        datagrams
+    }
+
+    #[test]
+    fn datagrams_go_to_the_console_through_the_cartridge_s_memory() {
+        let memory = std::rc::Rc::new(std::cell::RefCell::new(vec![0xA5; 64 << 20]));
+        let cartridge = || Box::new(Cartridge { memory: memory.clone(), ready: false });
+        let mut sc64 = Sc64::new(None, None);
+        sc64.start(cartridge(), "a test's").unwrap();
+        // More than the ring holds, a few at a time, so they go round its end at every place.
+        let mut read = 0;
+        for round in 0..2000u32 {
+            let sent: Vec<Datagram> = (0..round % 4).map(|i| (i as u8, vec![(round + i) as u8; 1 + (round * 37 + i * 211) as usize % 900])).collect();
+            for (peer, datagram) in sent.clone() {
+                sc64.send(peer, datagram);
+            }
+            assert!(sc64.exchange().is_ok_and(|got| got.is_empty()));
+            assert_eq!(console_reads(&memory.borrow(), &mut read), sent, "round {round}");
+        }
+        assert!(read > 4 * INBOX_SIZE);
+        // The app opening the cartridge again goes on where it was: the console reads on.
+        sc64.start(cartridge(), "a test's").unwrap();
+        sc64.send(7, vec![1, 2, 3]);
+        assert!(sc64.exchange().is_ok());
+        assert_eq!(console_reads(&memory.borrow(), &mut read), [(7, vec![1, 2, 3])]);
+        // (the packs' room ends before it)
+        assert!(PACKS_AT as usize + PACKS_ROOM <= INBOX_AT as usize);
+    }
+
     /// With a real cartridge plugged in: bursts from it (memory reads, which it answers by itself, the
     /// console on or off) all arrive. Through a Mac's serial port (SC64_PORT=/dev/cu.usbserial-...) they
     /// stopped in one run of four (ftdi.rs). `cargo test --release -- --ignored bursts --nocapture`
@@ -697,6 +799,17 @@ mod tests {
             bursts += 1;
         }
         eprintln!("{bursts} bursts");
+    }
+
+    /// With a real cartridge plugged in: its ring as it is once it's been switched on, never written to, for the test of a game
+    /// that starts before any app has (n64/tools/console_test.sh after it). `cargo test --release -- --ignored ring_never --nocapture`
+    #[test]
+    #[ignore]
+    fn a_ring_never_begun() {
+        let port = std::env::var("SC64_PORT").ok();
+        let mut sc64 = Sc64::open(port.as_deref(), None).unwrap();
+        sc64.command(b'M', INBOX_AT, 8, &[0; 8]).unwrap();
+        assert_eq!(sc64.command(b'm', INBOX_AT, 8, &[]).unwrap(), [0; 8]);
     }
 
     /// With a real cartridge plugged in and a game running on the console: the computer writes the

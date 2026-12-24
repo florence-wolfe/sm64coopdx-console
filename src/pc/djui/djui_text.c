@@ -241,6 +241,23 @@ static void djui_text_translate(f32 x, f32 y) {
     sTextRenderY += y;
 }
 
+#ifdef TARGET_N64
+// An atlas's font's glyphs are rectangles at their places (n64/src/djui_gfx.c's pen), not each a quad that matrices of its own move
+// and scale, which took a popup of one line 5 ms of a console's frame; and the text's clip is set once.
+void n64_djui_pen_begin(f32 unit);
+void n64_djui_pen_move(f32 x, f32 y);
+void n64_djui_pen_end(void);
+static bool sPen, sPenClipped;
+static f32 sPenX, sPenY, sPenUnit; // the text's top left and its font's size, in pixels
+#endif
+
+static void djui_text_set_env_color(u8 r, u8 g, u8 b, u8 a) {
+#ifdef TARGET_N64
+    gDPPipeSync(gDisplayListHead++);
+#endif
+    gDPSetEnvColor(gDisplayListHead++, r, g, b, a);
+}
+
 static void djui_text_render_single_char(struct DjuiText* text, char* c) {
     struct DjuiBaseRect* comp = &text->base.comp;
 
@@ -249,6 +266,12 @@ static void djui_text_render_single_char(struct DjuiText* text, char* c) {
     f32 dW = text->font->charWidth  * text->fontScale;
     f32 dH = text->font->charHeight * text->fontScale;
 
+#ifdef TARGET_N64
+    struct DjuiBaseRect* clip = &text->base.clip;
+    if (sPen && sPenClipped) {
+        if (dX + dW < clip->x || dX > clip->x + clip->width || dY + dH < clip->y || dY > clip->y + clip->height) { return; }
+    } else
+#endif
     if (djui_gfx_add_clipping_specific(&text->base, dX, dY, dW, dH)) {
         return;
     }
@@ -258,8 +281,15 @@ static void djui_text_render_single_char(struct DjuiText* text, char* c) {
     // a glyph at a whole pixel: the console draws a texel a pixel, so one on a half pixel samples its texels'
     // edges, and the matrices' rounding moves some of a line's a pixel over, onto their neighbours
     f32 k = text->fontScale * djui_gfx_get_scale();
-    x = (f32) (s32) (x * k + (x >= 0 ? 0.5f : -0.5f)) / k;
-    y = (f32) (s32) (y * k + (y >= 0 ? 0.5f : -0.5f)) / k;
+    x = (f32) (s32) (x * k + (x >= 0 ? 0.5f : -0.5f));
+    y = (f32) (s32) (y * k + (y >= 0 ? 0.5f : -0.5f));
+    if (sPen) {
+        sPenClipped = true;
+        n64_djui_pen_move(sPenX + x, sPenY + y);
+        text->font->render_char(c);
+        return;
+    }
+    x /= k, y /= k;
 #endif
     create_dl_translation_matrix(DJUI_MTX_NOPUSH, x - sTextRenderLastX, (y - sTextRenderLastY) * -1.0f, 0);
     text->font->render_char(c);
@@ -273,9 +303,9 @@ static void djui_text_render_char(struct DjuiText* text, char* c) {
         // render drop shadow
         sTextRenderX += 1.0f / text->fontScale;
         sTextRenderY += 1.0f / text->fontScale;
-        gDPSetEnvColor(gDisplayListHead++, text->dropShadow.r, text->dropShadow.g, text->dropShadow.b, text->dropShadow.a);
+        djui_text_set_env_color(text->dropShadow.r, text->dropShadow.g, text->dropShadow.b, text->dropShadow.a);
         djui_text_render_single_char(text, c);
-        gDPSetEnvColor(gDisplayListHead++, sDjuiTextCurrentColor.r, sDjuiTextCurrentColor.g, sDjuiTextCurrentColor.b, sDjuiTextCurrentColor.a);
+        djui_text_set_env_color(sDjuiTextCurrentColor.r, sDjuiTextCurrentColor.g, sDjuiTextCurrentColor.b, sDjuiTextCurrentColor.a);
         sTextRenderX -= 1.0f / text->fontScale;
         sTextRenderY -= 1.0f / text->fontScale;
     }
@@ -423,6 +453,9 @@ static void djui_text_render_line(struct DjuiText* text, char* c1, char* c2, f32
 
     // render the line
     text->font->render_begin();
+#ifdef TARGET_N64
+    if (sPen) { n64_djui_pen_begin(sPenUnit); }
+#endif
 
     for (char* c = c1; c < c2;) {
         struct DjuiColor parsedColor;
@@ -430,7 +463,7 @@ static void djui_text_render_line(struct DjuiText* text, char* c1, char* c2, f32
             sDjuiTextCurrentColor.r = parsedColor.r;
             sDjuiTextCurrentColor.g = parsedColor.g;
             sDjuiTextCurrentColor.b = parsedColor.b;
-            gDPSetEnvColor(gDisplayListHead++, sDjuiTextCurrentColor.r, sDjuiTextCurrentColor.g, sDjuiTextCurrentColor.b, sDjuiTextCurrentColor.a);
+            djui_text_set_env_color(sDjuiTextCurrentColor.r, sDjuiTextCurrentColor.g, sDjuiTextCurrentColor.b, sDjuiTextCurrentColor.a);
             continue;
         }
 
@@ -457,6 +490,9 @@ static void djui_text_render_line(struct DjuiText* text, char* c1, char* c2, f32
     }
 
     text->font->render_end();
+#ifdef TARGET_N64
+    if (sPen) { n64_djui_pen_end(); }
+#endif
 
     // reset translation matrix
     djui_text_translate(-curWidth, text->font->lineHeight);
@@ -487,6 +523,10 @@ static bool djui_text_render(struct DjuiBase* base) {
 #ifdef TARGET_N64
     translatedX = (f32) (s32) (translatedX + 0.5f); // at a whole pixel, as its glyphs (djui_text_render_single_char)
     translatedY = (f32) (s32) (translatedY + 0.5f);
+    sPen = text->font->render_begin == djui_gfx_render_texture_tile_font_begin;
+    sPenClipped = false;
+    sPenX = translatedX, sPenY = SCREEN_HEIGHT - translatedY + 1; // (the row its quads came to)
+    if (!sPen)
 #endif
     create_dl_translation_matrix(DJUI_MTX_PUSH, translatedX, translatedY, 0);
 
@@ -498,11 +538,15 @@ static bool djui_text_render(struct DjuiBase* base) {
     // compute font size
     f32 translatedFontSize = text->fontScale;
     djui_gfx_size_translate(&translatedFontSize);
+#ifdef TARGET_N64
+    sPenUnit = translatedFontSize;
+    if (!sPen)
+#endif
     create_dl_scale_matrix(DJUI_MTX_NOPUSH, translatedFontSize, translatedFontSize, 1.0f);
 
     // set color
     gDPSetPrimColor(gDisplayListHead++, 0, 0, 255, 255, 255, 255);
-    gDPSetEnvColor(gDisplayListHead++, base->color.r, base->color.g, base->color.b, base->color.a);
+    djui_text_set_env_color(base->color.r, base->color.g, base->color.b, base->color.a);
     sDjuiTextCurrentColor = base->color;
 
     // count lines
@@ -536,6 +580,9 @@ static bool djui_text_render(struct DjuiBase* base) {
         if (onLastLine) { break; }
     }
 
+#ifdef TARGET_N64
+    if (!sPen)
+#endif
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
     return true;

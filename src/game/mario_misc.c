@@ -833,21 +833,21 @@ Gfx* geo_mirror_mario_backface_culling(s32 callContext, struct GraphNode* node, 
 }
 
 #ifdef TARGET_N64
-static u32 sColorsMade[MAX_PLAYERS]; /* each player's colors made again (geo_mario_get_player_color), for their lights */
+static u32 sColorsMade[MAX_PLAYERS]; /* each player's colors made again (geo_mario_update_player_color), for their lights */
 #endif
 
-static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette *palette) {
-    u8 index = geo_get_processing_object_index();
+static void geo_mario_update_player_color(u8 index) {
+    const struct PlayerPalette *palette = &gNetworkPlayers[index].overridePalette;
     struct MarioBodyState* bodyState = &gBodyStates[index];
 #ifdef TARGET_N64
     // Made again only when the palette or the body's lighting (shadeR through lightingDirZ) changed: a Mario's
     // layers ask three times a frame, 48 float divisions each.
-    static struct { bool valid; struct PlayerPalette palette; u8 lighting[24]; struct PlayerColor color; } sMade[MAX_PLAYERS];
+    static struct { bool valid; struct PlayerPalette palette; u8 lighting[24]; } sMade[MAX_PLAYERS];
     _Static_assert(offsetof(struct MarioBodyState, lightingDirZ) + sizeof(f32) - offsetof(struct MarioBodyState, shadeR) == 24,
                    "the body's lighting fields are together");
     if (sMade[index].valid && memcmp(&sMade[index].palette, palette, sizeof(*palette)) == 0
         && memcmp(sMade[index].lighting, &bodyState->shadeR, 24) == 0) {
-        return sMade[index].color;
+        return;
     }
 #endif
     struct PlayerColor color = { 0 };
@@ -869,9 +869,8 @@ static struct PlayerColor geo_mario_get_player_color(const struct PlayerPalette 
     sColorsMade[index]++;
     sMade[index].palette = *palette;
     memcpy(sMade[index].lighting, &bodyState->shadeR, 24);
-    sMade[index].color = color;
 #endif
-    return color;
+    gNetworkPlayerColors[index] = color;
 }
 
 void get_player_color(u8 index, u8 part, f32 *out) {
@@ -981,8 +980,7 @@ Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED
     Gfx* gfx = NULL;
     u8 index = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[index].overridePalette);
-    gNetworkPlayerColors[index] = color;
+    geo_mario_update_player_color(index);
 
     struct MarioBodyState* bodyState = &gBodyStates[index];
 
@@ -1013,8 +1011,7 @@ Gfx* geo_mario_cap_display_list(s32 callContext, struct GraphNode* node, UNUSED 
     if (callContext != GEO_CONTEXT_RENDER) { return NULL; }
     u8 localIndex = geo_get_processing_object_index();
 
-    struct PlayerColor color = geo_mario_get_player_color(&gNetworkPlayers[localIndex].overridePalette);
-    gNetworkPlayerColors[localIndex] = color;
+    geo_mario_update_player_color(localIndex);
 
     u8 charIndex = gNetworkPlayers[localIndex].overrideModelIndex;
     if (charIndex >= CT_MAX) { charIndex = 0; }

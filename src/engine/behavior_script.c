@@ -122,13 +122,13 @@ s32 random_sign(void) {
 
 // Update an object's graphical position and rotation to match its real position and rotation.
 void obj_update_gfx_pos_and_angle(struct Object *obj) {
-    obj->header.gfx.pos[0] = obj->oPosX;
-    obj->header.gfx.pos[1] = obj->oPosY + obj->oGraphYOffset;
-    obj->header.gfx.pos[2] = obj->oPosZ;
+    SET_CHANGED_F32(obj->header.gfx.pos[0], obj->oPosX);
+    SET_CHANGED_F32(obj->header.gfx.pos[1], obj->oPosY + obj->oGraphYOffset);
+    SET_CHANGED_F32(obj->header.gfx.pos[2], obj->oPosZ);
 
-    obj->header.gfx.angle[0] = obj->oFaceAnglePitch & 0xFFFF;
-    obj->header.gfx.angle[1] = obj->oFaceAngleYaw & 0xFFFF;
-    obj->header.gfx.angle[2] = obj->oFaceAngleRoll & 0xFFFF;
+    SET_CHANGED(obj->header.gfx.angle[0], obj->oFaceAnglePitch & 0xFFFF);
+    SET_CHANGED(obj->header.gfx.angle[1], obj->oFaceAngleYaw & 0xFFFF);
+    SET_CHANGED(obj->header.gfx.angle[2], obj->oFaceAngleRoll & 0xFFFF);
 }
 
 // Push the address of a behavior command to the object's behavior stack.
@@ -1368,7 +1368,7 @@ cur_obj_update_begin:;
 
     // Calculate the angle from the object to Mario.
     if (objFlags & OBJ_FLAG_COMPUTE_ANGLE_TO_MARIO) {
-        gCurrentObject->oAngleToMario = obj_angle_to_object(gCurrentObject, gMarioObject);
+        SET_CHANGED(gCurrentObject->oAngleToMario, obj_angle_to_object(gCurrentObject, gMarioObject));
     }
 
     // If the object's action has changed, reset the action timer.
@@ -1390,7 +1390,7 @@ cur_obj_update_begin:;
     } while (bhvProcResult == BHV_PROC_CONTINUE);
 
     smlua_call_behavior_hook(gCurrentObject);
-    gCurrentObject->curBhvCommand = gCurBhvCommand;
+    SET_CHANGED(gCurrentObject->curBhvCommand, gCurBhvCommand);
 
     // Increment the object's timer.
     if (gCurrentObject->oTimer < 0x3FFFFFFF) {
@@ -1411,7 +1411,7 @@ cur_obj_update_begin:;
     }
 
     if (objFlags & OBJ_FLAG_SET_FACE_YAW_TO_MOVE_YAW) {
-        gCurrentObject->oFaceAngleYaw = gCurrentObject->oMoveAngleYaw;
+        SET_CHANGED(gCurrentObject->oFaceAngleYaw, gCurrentObject->oMoveAngleYaw);
     }
 
     if (objFlags & OBJ_FLAG_MOVE_XZ_USING_FVEL) {
@@ -1445,19 +1445,19 @@ cur_obj_update_begin:;
                 distanceFromMario > gCurrentObject->oDrawingDistance * draw_distance_scalar()
             ) {
                 // Out of render distance, hide the object.
-                gCurrentObject->header.gfx.node.flags &= ~GRAPH_RENDER_ACTIVE;
+                SET_CHANGED(gCurrentObject->header.gfx.node.flags, gCurrentObject->header.gfx.node.flags & ~GRAPH_RENDER_ACTIVE);
 
                 if (gBehaviorValues.InfiniteRenderDistance) {
-                    gCurrentObject->activeFlags &= ~ACTIVE_FLAG_FAR_AWAY;
+                    SET_CHANGED(gCurrentObject->activeFlags, gCurrentObject->activeFlags & ~ACTIVE_FLAG_FAR_AWAY);
                 } else {
                     // the following flag would deactivate behavior code
-                    gCurrentObject->activeFlags |= ACTIVE_FLAG_FAR_AWAY;
+                    SET_CHANGED(gCurrentObject->activeFlags, gCurrentObject->activeFlags | ACTIVE_FLAG_FAR_AWAY);
                 }
 
             } else if (gCurrentObject->oHeldState == HELD_FREE) {
                 // In render distance (and not being held), show the object.
-                gCurrentObject->header.gfx.node.flags |= GRAPH_RENDER_ACTIVE;
-                gCurrentObject->activeFlags &= ~ACTIVE_FLAG_FAR_AWAY;
+                SET_CHANGED(gCurrentObject->header.gfx.node.flags, gCurrentObject->header.gfx.node.flags | GRAPH_RENDER_ACTIVE);
+                SET_CHANGED(gCurrentObject->activeFlags, gCurrentObject->activeFlags & ~ACTIVE_FLAG_FAR_AWAY);
             }
         }
     }

@@ -2323,7 +2323,7 @@ void sequence_channel_process_script(struct SequenceChannel *seqChannel) {
 #endif
                         value = seqChannel->soundScriptIO[loBits];
                         if (loBits < 4) {
-                            seqChannel->soundScriptIO[loBits] = -1;
+                            SET_CHANGED(seqChannel->soundScriptIO[loBits], -1);
                         }
                         break;
 

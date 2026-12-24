@@ -147,8 +147,7 @@ SECTIONS
     /* coopdx zero-initializes its buffers, so they're in .data; entry.s zeroes them with the bss. */
     BEGIN_NOLOAD(buffers)
     {
-        KEEP(BUILD_DIR/src/buffers/zbuffer.o(.data* .bss*));
-        . = ALIGN(0x40);
+        . += 0x1800; /* (what's after it at the places in the data cache it had with the depths here, 0x25800) */
         KEEP(BUILD_DIR/src/buffers/buffers.o(.data* .bss*));
         . = ALIGN(0x40);
         KEEP(BUILD_DIR/src/buffers/gfx_output_buffer.o(.data* .bss*));
@@ -158,6 +157,13 @@ SECTIONS
 
     _heapStart = _buffersSegmentNoloadEnd;
     _heapEnd = REGION_02;
+
+    . = REGION_ZBUFFER;
+    BEGIN_NOLOAD(zbuffer)
+    {
+        KEEP(BUILD_DIR/src/buffers/zbuffer.o(.data* .bss*));
+    }
+    END_NOLOAD(zbuffer)
 
     . = REGIONS_END;
     BEGIN_NOLOAD(framebuffers)

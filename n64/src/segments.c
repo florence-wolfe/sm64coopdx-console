@@ -11,7 +11,7 @@ void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
 /* Each segment number's region, and the next region's start, where it ends. */
 static const struct { u32 start, end; } sRegions[32] = {
-    [0x02] = { REGION_02, REGION_03 },
+    [0x02] = { REGION_02, REGION_ZBUFFER },
     [0x03] = { REGION_03, REGION_04 },
     [0x04] = { REGION_04, REGION_05 },
     [0x05] = { REGION_05, REGION_06 },

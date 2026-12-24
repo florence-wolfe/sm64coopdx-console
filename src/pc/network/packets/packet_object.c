@@ -490,7 +490,7 @@ void network_update_objects(void) {
                 sync_object_forget(so->id);
                 continue;
             }
-            so->owned = (so->override_ownership == NULL) || sync_object_should_own(so->id);
+            SET_CHANGED(so->owned, (so->override_ownership == NULL) || sync_object_should_own(so->id));
         }
         return;
     }
@@ -523,7 +523,7 @@ void network_update_objects(void) {
         }
 
         // check if we should be the one syncing this object
-        so->owned = sync_object_should_own_in_pass(so);
+        SET_CHANGED(so->owned, sync_object_should_own_in_pass(so));
         if (!so->owned) { continue; }
 
         // one whose behavior doesn't sync it (it has a sync ID from the level's start) isn't sent

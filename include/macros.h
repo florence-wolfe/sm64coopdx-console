@@ -55,6 +55,17 @@
 #define ALIGNED16
 #endif
 
+// Sets what's mostly that already. The console's data cache writes back each 16 bytes that were written to, the same or not:
+// 40 to 50 of its cycles, which the RDP waits for too, and 3400 times a frame of Flood's for what was there before. So there
+// it's written only if it isn't that yet, to the bit (a float's -0 isn't its 0).
+#ifdef TARGET_N64
+#define SET_CHANGED(to, value) ({ __typeof__(to) new_ = (value); if ((to) != new_) { (to) = new_; } })
+#define SET_CHANGED_F32(to, value) ({ f32 new_ = (value); if (*(u32 *) &(to) != *(u32 *) &new_) { (to) = new_; } })
+#else
+#define SET_CHANGED(to, value) ((to) = (value))
+#define SET_CHANGED_F32(to, value) ((to) = (value))
+#endif
+
 // no conversion for pc port other than cast
 #define VIRTUAL_TO_PHYSICAL(addr)   ((uintptr_t)(addr))
 #ifdef TARGET_N64

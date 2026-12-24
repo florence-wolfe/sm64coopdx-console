@@ -855,7 +855,7 @@ void geo_obj_init_animation_accel(struct GraphNodeObject *graphNode, const struc
         graphNode->animInfo.animFrame = graphNode->animInfo.animFrameAccelAssist >> 16;
     }
 
-    graphNode->animInfo.animAccel = animAccel;
+    SET_CHANGED(graphNode->animInfo.animAccel, animAccel);
 }
 
 /**

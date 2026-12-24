@@ -9,7 +9,7 @@ from traces import Code, Places, arguments
 
 MISS = 48 / 93750  # ms
 # a test's, the link's of the kind of build, and what runs when nothing does
-NOT = re.compile(r"n64/src/(autoplay|link_ares|link_sc64|profile|paging_test)\.o:|thread1_idle")
+NOT = re.compile(r"n64/src/(autoplay|link_ares|link_sc64|profile|paging_test|rdp_try|restart)\.o:|thread1_idle")
 
 if __name__ == "__main__":
     out, args = sys.argv[1], arguments(sys.argv[2:])

@@ -290,14 +290,15 @@ void djui_gfx_render_texture_font_end(void) {
 
 static void glyph_rect(f32 x, f32 y, f32 w, f32 h, s32 step, u32 s0, u32 t0);
 
-/* djui_hud_print_text's glyphs (src/pc/djui/djui_hud_utils.c), from n64_djui_pen_begin to n64_djui_pen_end: each
+/* djui_hud_print_text's glyphs (src/pc/djui/djui_hud_utils.c), and DJUI's own texts' (djui_text.c), from n64_djui_pen_begin to n64_djui_pen_end: each
  * a texture rectangle with its top left at the pen, `unit` pixels a unit, not a quad that matrices move and
  * scale. Those took a mod's HUD of a few lines 2 ms of a frame. The atlases' fonts only (point sampled). */
-static struct { bool on; f32 x, y, unit; } sPen;
+static struct { bool on; f32 x, y, unit; const Texture *loaded; u32 s, t; } sPen; /* and the tile loaded last since it began */
 
 void n64_djui_pen_begin(f32 unit) {
     sPen.on = true;
     sPen.unit = unit;
+    sPen.loaded = NULL;
     gDPSetTexturePersp(gDisplayListHead++, G_TP_NONE);
 }
 
@@ -320,7 +321,10 @@ void djui_gfx_render_texture_tile_font_begin(void) {
 void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNUSED u8 fmt, UNUSED u8 siz, u32 tileX,
                                        u32 tileY, u32 tileW, u32 tileH) {
     if (texture == NULL || tileW == 0 || tileH == 0) { return; }
-    load_tile(texture, w, h, G_IM_FMT_I, G_IM_SIZ_4b, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
+    if (!sPen.on || sPen.loaded != texture || sPen.s != tileX || sPen.t != tileY) {
+        load_tile(texture, w, h, G_IM_FMT_I, G_IM_SIZ_4b, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
+        sPen.loaded = texture, sPen.s = tileX, sPen.t = tileY;
+    }
     if (sPen.on) {
         glyph_rect(sPen.x, sPen.y, sPen.unit * tileW / tileH, sPen.unit, tileH * 1024 / sPen.unit, tileX, tileY);
         return;

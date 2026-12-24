@@ -1,6 +1,6 @@
 /* n64sim SNAP ROM SYMS TREE [FRAMES] [WARM] [ITRACE] [GFX_MS] [DP_MS]: the console's CPU run from a snapshot of it
  * (snap.py: its registers, TLB and RAM as a frame begins), for WARM frames and then FRAMES that are counted, with its
- * caches and times as Ares has them (n64/src/costs.c measures them; COSTS=console: every line of code that isn't in the cache
+ * caches and times as Ares has them (n64/src/costs.c measures them; COSTS=console: as a console's were, every line of code that isn't in the cache
  * waited for, a word that's in it had at once), and where the time goes: the tree of calls, each with its instructions and what it
  * waited for (rep.py). ITRACE gets the runs of code, the
  * environment's DTRACE each word read and written: what the placing tools read. PACKETS (its lots by packets.py) is what the
@@ -9,7 +9,8 @@
  *
  * n64sim boot ROM [PORT]: a ROM from its start, as run_ares.sh would, but with no window, picture or sound: its log on the
  * standard output, at a console's speed, a debug server at PORT with what the tests' tools ask of Ares's (n64/tools/relay.py,
- * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE. Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
+ * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE
+ * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
  * launcher for ARES_RUN. */
 #include <math.h>
 #include <stdbool.h>
@@ -64,6 +65,17 @@ static u32 ICOST = 48, DCOST = 44, WCOST = 40;
 static void cost(int k, u32 n) {
     cyc += n;
     if (measuring) { cur->c[k] += n; }
+}
+/* The console's own (COSTS=console): what's written past the cache goes out of a buffer of 4, some 20 cycles each, and whatever
+ * reads the memory waits for them. */
+static u64 written;
+static void write_past(void) {
+    if (written < cyc) { written = cyc; }
+    written += 20;
+    if (written > cyc + 80) { cost(C_UNC, written - cyc - 80); }
+}
+static void waits_for_writes(void) {
+    if (!ares && written > cyc) { cost(C_UNC, written - cyc); }
 }
 
 /* ---- functions ---- */
@@ -313,7 +325,8 @@ static u8 ddirty[512], dold[512]; /* old: RAM has something newer, by a DMA or a
 static void newer(u32 p) {
     if (dtag[p >> 4 & 511] == p >> 4) { dold[p >> 4 & 511] = 1; }
 }
-static const char *dumpAt; /* DUMP=TEXT=FILE: the RAM to FILE, and the end, once the log has TEXT */
+static const char *dumpAt; /* DUMP=TEXT=FILE: the RAM to FILE, and the end, once the log has TEXT; with DUMPS=N to FILE.1, FILE.2, to FILE.N,
+                            * each time it has it, from when it has AFTER */
 static void dump_at(u32 n) {
     static char tail[1024];
     size_t had = strlen(tail);
@@ -325,11 +338,22 @@ static void dump_at(u32 n) {
         had = 256;
     }
     snprintf(tail + had, sizeof(tail) - had, "%.*s", (int)n, (const char *)isv);
+    static bool after;
+    static int taken;
+    const char *from = getenv("AFTER"), *many = getenv("DUMPS");
+    if (from && !after) {
+        if (!strstr(tail, from)) { return; }
+        after = true;
+        tail[0] = 0;
+    }
     if (!strstr(tail, text)) { return; }
-    FILE *o = fopen(file + 1, "wb");
+    char name[512];
+    snprintf(name, sizeof(name), many ? "%s.%d" : "%s", file + 1, ++taken);
+    FILE *o = fopen(name, "wb");
     fwrite(ram, 1, RAMSIZE, o);
     fclose(o);
-    exit(0);
+    tail[0] = 0;
+    if (!many || taken == atoi(many)) { exit(0); }
 }
 static void io_write(u32 a, u32 v) {
     cost(C_UNC, 10);
@@ -578,6 +602,7 @@ static void dtouch(u32 a, u32 p, bool store) {
             if (dold[i]) { old("an old line written back over what's newer", dtag[i] << 4); }
         }
         dold[i] = 0;
+        waits_for_writes();
         cost(C_DMISS, DCOST);
         dtag[i] = t;
         if (measuring) {
@@ -600,7 +625,8 @@ static void dtouch(u32 a, u32 p, bool store) {
             if (c) {                                                                                                   \
                 dtouch(a, p, false);                                                                                   \
             } else {                                                                                                   \
-                cost(C_UNC, ares ? 4 : 30);                                                                                     \
+                waits_for_writes();                                                                                    \
+                cost(C_UNC, ares ? 4 : 37);                                                                            \
             }                                                                                                          \
             T x;                                                                                                       \
             memcpy(&x, ram + p, sizeof(T));                                                                            \
@@ -629,7 +655,8 @@ LOADER(u16, l16, B16) LOADER(u32, l32, B32) LOADER(u64, l64, B64)
             if (c) {                                                                                                   \
                 dtouch(a, p, true);                                                                                    \
             } else {                                                                                                   \
-                cost(C_UNC, ares ? 4 : 5); newer(p);                                                                                  \
+                if (ares) { cost(C_UNC, 4); } else { write_past(); }                                                   \
+                newer(p);                                                                                              \
             }                                                                                                          \
             T x = conv(v);                                                                                             \
             memcpy(ram + p, &x, sizeof(T));                                                                            \
@@ -923,6 +950,7 @@ static void run(void) {
         u32 ii = pc >> 5 & 511;
         if ((!ares || looks_up(p)) && itag[ii] != p >> 5) {
             itag[ii] = p >> 5;
+            waits_for_writes();
             cost(C_IMISS, ICOST);
             if (measuring && pc >= 0x80000000u) { ipcm[(pc & 0x7FFFFF) >> 2]++; }
         }
@@ -935,8 +963,20 @@ static void run(void) {
             run[1] = pc + 4;
         }
         u32 w = B32(*(u32 *)(ram + p));
+        if (w == 0x1000FFFF && !take && *(u32 *)(ram + p + 4) == 0 && now_next > cyc + 2) { /* the idle thread's `for (;;)`: to what's next */
+            u64 wait = now_next - cyc;
+            cost(C_INS, (wait < 20000 ? wait : 20000) & ~1u);
+            continue;
+        }
         cost(C_INS, 1);
         u32 op = w >> 26, rs = w >> 21 & 31, rt = w >> 16 & 31, rd = w >> 11 & 31, sa = w >> 6 & 31;
+        if (!ares) { /* a word used by what's next after its load (or in its place there), a load or store right after a store */
+            static u32 loaded, stored;
+            if (loaded && (rs == loaded || rt == loaded) && op != 17) { cost(C_INS, 1); }
+            if (stored && op >= 32) { cost(C_INS, 1); }
+            loaded = op >= 32 && op < 40 || op == 55 ? rt : 0;
+            stored = op >= 40 && op < 47 || op == 57 || op == 61 || op == 63;
+        }
         s32 im = (s16)w;
         u32 ui = w & 0xFFFF;
         u32 next = pc + 4, ea = (u32)r[rs] + im;
@@ -1624,7 +1664,7 @@ static void costs_set(void) {
     blockEnd = calloc(RAMSIZE / 4, 4);
     if (getenv("COSTS") && !strcmp(getenv("COSTS"), "console")) {
         ares = false;
-        DCOST = 40;
+        DCOST = 40, WCOST = 36;
     }
 }
 static int boot(const char *path, int port) { /* as the boot code leaves it: the ROM's first megabyte at its entry point */

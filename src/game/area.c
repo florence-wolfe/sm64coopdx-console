@@ -32,6 +32,7 @@
 #include "engine/lighting_engine.h"
 #ifdef TARGET_N64
 #include "n64/src/stages.h"
+#include "n64/src/hidden.h"
 #endif
 
 struct SpawnInfo gPlayerSpawnInfos[MAX_PLAYERS];
@@ -462,6 +463,7 @@ void render_game(void) {
     if (gCurrentArea != NULL && !gWarpTransition.pauseRendering) {
 #ifdef TARGET_N64
         N64_STAGE(N64_STAGE_SCENE, geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor));
+        n64_hidden_depths();
 #else
         geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor);
 #endif
