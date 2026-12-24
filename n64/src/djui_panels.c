@@ -43,6 +43,7 @@ static void djui_panel_pause_return_to_menus(UNUSED struct DjuiBase *caller) {
 static unsigned int sInteraction, sKnockback, sPvp, sStarExit, sBounds;
 static bool sSkipIntro, sPauseAnywhere, sBubbleDeath, sNametags;
 static bool sModOn[32];
+static struct DjuiCheckbox *sModBoxes[32];
 
 /* on a player's console, the host's to see, not to change */
 static void djui_panel_host_only(struct DjuiBase *base) {
@@ -102,10 +103,18 @@ static void djui_panel_game_settings_create(struct DjuiBase *caller) {
     if (p) { p->on_panel_destroy = djui_panel_host_destroy; }
 }
 
+/* the host's to change, but for those that can't be on beside one that is, greyed as coopdx's */
+static void djui_panel_mods_enable(void) {
+    for (u8 i = 0; i < gBuiltinModCount; i++) {
+        djui_base_set_enabled(&sModBoxes[i]->base, n64_host_settings_editable() && !n64_mod_clashes(i));
+    }
+}
+
 static void djui_panel_mods_changed(UNUSED struct DjuiBase *caller) {
     gBuiltinModsEnabled = 0;
     for (u8 i = 0; i < gBuiltinModCount; i++) { gBuiltinModsEnabled |= (u32) sModOn[i] << i; }
     n64_host_settings_keep();
+    djui_panel_mods_enable();
 }
 
 static void djui_panel_mods_create(struct DjuiBase *caller) {
@@ -114,8 +123,9 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
     djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for eight mods and Back */
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         sModOn[i] = (gBuiltinModsEnabled >> i) & 1;
-        djui_panel_host_only(&djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed)->base);
+        sModBoxes[i] = djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed);
     }
+    djui_panel_mods_enable();
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 
     struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);

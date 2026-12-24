@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-const TITLE: &str = "sm64coopdx console online";
+pub const TITLE: &str = "sm64coopdx console online";
 /// The window's icon (its title bar, and the taskbar on Windows and Linux): sm64-splitscreen-online's
 /// for now, 128x128 as raw RGBA.
 const ICON: &[u8] = include_bytes!("../../packaging/icon-128.rgba");
@@ -34,13 +34,12 @@ const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
 /// requests as ours), until one of our own is deployed.
 const DEFAULT_SERVER: &str = "https://sm64-online-rooms.simbojimbo.workers.dev";
 const BAD_ROOM_CODE: &str = "A room code is 8 letters and digits, like K7QX-2M4P.";
-const NO_PACKS_FOLDER: &str = "Choose a character packs folder in Settings first: the host's character packs are downloaded into it.";
-/// A mod with no characters or levels: what the app makes of mods so far.
-const NOTHING_TO_USE: &str = "Nothing in it the console can use yet: it has no characters or levels, and a mod's own game \
-                              (its scripts) needs the app's compiler, which isn't here yet.";
-/// A mod's own game.
-const NO_COMPILER: &str = "Its scripts are its game, which the console runs only as the app's compiler makes them its \
-                           code, and that isn't here yet.";
+const NO_PACKS_FOLDER: &str = "Choose a folder for mods and packs in Settings first: the host's are downloaded into it.";
+/// A mod with no characters and no game.
+const NOTHING_TO_USE: &str = "Nothing in it the console can use: no characters it could find, and no scripts of a game's.";
+/// A mod's game that the player put in the folder, for its guests.
+const GUESTS_OWN: &str = "Your guests need this mod in their own folders. Added by its page's address instead (above), their \
+                          apps get it by themselves.";
 
 const BACKGROUND: Color32 = Color32::from_rgb(0x16, 0x17, 0x1c);
 const CARD: Color32 = Color32::from_rgb(0x22, 0x24, 0x2c);
@@ -157,6 +156,13 @@ fn centered<'a>(text: impl Into<egui::Atom<'a>>) -> (egui::Atom<'a>, egui::Atom<
 /// A line of text that wraps, in a colour.
 fn note(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
     ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+}
+
+/// What of a mod the console leaves out, on hover: the first of it.
+fn left_out(issues: &[String]) -> String {
+    const MOST: usize = 8;
+    let more = if issues.len() > MOST { format!("\nand {} more", issues.len() - MOST) } else { String::new() };
+    format!("On the console:\n{}{more}", issues[..issues.len().min(MOST)].join("\n"))
 }
 
 /// A row with `end` at its right end and `start` on the rest of it, cut short if it's longer.
@@ -337,6 +343,8 @@ struct Game {
     room_codes: mpsc::Sender<Code>,
     stop: Arc<AtomicBool>,
     room: Option<Code>,
+    /// Host: its packs' mods.
+    mods: Vec<String>,
     /// Host: the guests.
     players: Vec<Player>,
     knock: Option<String>,
@@ -612,6 +620,7 @@ impl App {
             room_codes,
             stop,
             room: None,
+            mods: vec![],
             players: vec![],
             knock: None,
             code_rejected: None,
@@ -630,6 +639,7 @@ impl App {
             match message {
                 FromGame::Event(Event::Log(line)) => lines.push(line),
                 FromGame::Event(Event::Room(code)) => game.room = Some(code),
+                FromGame::Event(Event::Mods(mods)) => game.mods = mods,
                 FromGame::Event(Event::Players(players)) => game.players = players,
                 FromGame::Event(Event::Playing(name)) => {
                     lines.push(format!("Playing in {name}'s game."));
@@ -645,7 +655,7 @@ impl App {
                     game.code_rejected = Some(why);
                 }
                 FromGame::Offer(host, packs, have) => {
-                    lines.push(format!("{host}'s game has {} character pack{}.", packs.len(), if packs.len() == 1 { "" } else { "s" }));
+                    lines.push(format!("{host}'s game has {} pack{}.", packs.len(), if packs.len() == 1 { "" } else { "s" }));
                     game.offer = Some((host, packs, have));
                 }
                 FromGame::Ended(end) => {
@@ -771,12 +781,12 @@ impl App {
             ui.spacing_mut().scroll.floating_allocated_width = 8.0;
             egui::ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show(ui, |ui| {
                 for m in &mods {
-                    let levels_pack = m.levels.as_ref().and_then(|l| l.pack.as_ref().ok());
-                    let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).chain(levels_pack).collect();
+                    let game_pack = m.game.as_ref().and_then(|g| g.pack.as_ref().ok());
+                    let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).chain(game_pack).collect();
                     let on = packs.iter().filter(|p| ticks.contains(p)).count();
                     let mut all_on = !packs.is_empty() && on == packs.len();
                     // one with nothing the console can use struck out, why on hover
-                    let nothing = m.state == library::State::Done && m.characters.is_empty() && m.levels.is_none();
+                    let nothing = m.state == library::State::Done && m.characters.is_empty() && m.game.is_none();
                     let mut name = RichText::new(&m.name).variation(*b"wght", SEMIBOLD);
                     if nothing {
                         name = name.strikethrough();
@@ -829,31 +839,35 @@ impl App {
                         continue;
                     }
                     ui.indent(&m.file, |ui| {
-                        if let Some(l) = &m.levels {
-                            let count = format!("{} level{}", l.names.len(), if l.names.len() == 1 { "" } else { "s" });
-                            let mut about = vec![l.names.join(", ")];
-                            if !l.issues.is_empty() {
-                                about.push(format!("On the console:\n{}", l.issues.join("\n")));
-                            }
-                            match &l.pack {
+                        if let Some(g) = &m.game {
+                            let what = match g.levels.len() {
+                                0 => "Its game".to_string(),
+                                1 => "Its game, with its level".into(),
+                                n => format!("Its game, with its {n} levels"),
+                            };
+                            match &g.pack {
                                 Ok(path) => {
+                                    let mut about = vec!["Your console has it, switched off: the pause menu's Mods (pause, then R) turns it on.".to_string()];
+                                    if from.is_none() {
+                                        about.push(GUESTS_OWN.into());
+                                    }
+                                    if !g.levels.is_empty() {
+                                        about.push(format!("Its levels: {}", g.levels.join(", ")));
+                                    }
+                                    if !g.issues.is_empty() {
+                                        about.push(left_out(&g.issues));
+                                    }
                                     let mut on = ticks.contains(path);
-                                    if ui.checkbox(&mut on, count).on_hover_text(about.join("\n\n")).changed() {
+                                    if ui.checkbox(&mut on, what).on_hover_text(about.join("\n\n")).changed() {
                                         tick(ticks, path, on);
                                     }
                                 }
                                 Err(why) => {
                                     let mut off = false;
-                                    let row = egui::Checkbox::new(&mut off, RichText::new("Its levels").strikethrough());
-                                    ui.add_enabled(false, row).on_disabled_hover_text(format!("Their pack couldn't be made: {why}"));
+                                    let row = egui::Checkbox::new(&mut off, RichText::new(what).strikethrough());
+                                    ui.add_enabled(false, row).on_disabled_hover_text(format!("Its pack couldn't be made: {why}"));
                                 }
                             }
-                        }
-                        // a mod that isn't Character Select's: its own game, its scripts
-                        if m.characters.is_empty() {
-                            let mut off = false;
-                            let row = egui::Checkbox::new(&mut off, RichText::new("Its game").strikethrough());
-                            ui.add_enabled(false, row).on_disabled_hover_text(NO_COMPILER);
                         }
                         for c in &m.characters {
                             let name = match &c.costume_of {
@@ -976,6 +990,9 @@ impl App {
                         }
                     });
                     note(ui, "Send it to the others: they join with it, now or while you play.", MUTED);
+                    if !game.mods.is_empty() {
+                        note(ui, play::switch_on(&game.mods), TEXT);
+                    }
                     ui.add_space(4.0);
                     caption(ui, &format!("PLAYERS · {} OF {}", game.players.len() + 1, MAX_GUESTS + 1));
                     ui.label(RichText::new(format!("{} (you)", self.settings.name)).color(TEXT));
@@ -1015,7 +1032,7 @@ impl App {
         if let Some((host, packs, have)) = game.offer.clone() {
             card(ui, |ui| {
                 let s = if packs.len() == 1 { "" } else { "s" };
-                ui.label(RichText::new(format!("{host}'s game has {} character pack{s}:", packs.len())).variation(*b"wght", SEMIBOLD).color(TEXT));
+                ui.label(RichText::new(format!("{host}'s game has {} pack{s}:", packs.len())).variation(*b"wght", SEMIBOLD).color(TEXT));
                 ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // a list that may go on below
                 egui::ScrollArea::vertical().max_height(120.0).auto_shrink([false, true]).show(ui, |ui| {
                     for (p, have) in packs.iter().zip(&have) {
@@ -1107,7 +1124,7 @@ impl App {
                     ui.selectable_value(chosen, port.clone(), port);
                 }
             });
-            caption(ui, "CHARACTER PACKS FOLDER");
+            caption(ui, "MODS AND PACKS FOLDER");
             ui.horizontal(|ui| {
                 let field = egui::TextEdit::singleline(&mut self.settings.packs_folder);
                 let mut changed = ui.add(field.desired_width(ui.available_width() - 120.0).margin(FIELD_MARGIN)).changed();
@@ -1127,7 +1144,7 @@ impl App {
             if !folder.as_os_str().is_empty() && !folder.is_dir() {
                 ui.label(RichText::new("That folder isn't there.").small().color(WARN));
             } else if folder.is_dir() && self.listing.packs.is_empty() && self.listing.mods.is_empty() {
-                ui.label(RichText::new("No character packs or Character Select mods in it (folders or zips).").small().color(MUTED));
+                ui.label(RichText::new("No mods or character packs in it (folders or zips).").small().color(MUTED));
             } else if folder.is_dir() {
                 let made = folder.join(library::CONVERTED);
                 ui.label(RichText::new(format!("The mods' packs are made into {}.", made.display())).small().color(MUTED));

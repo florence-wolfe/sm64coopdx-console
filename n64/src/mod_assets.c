@@ -79,6 +79,12 @@ static void let_go(u32 i) {
     sCells[i].of = NULL;
 }
 
+void n64_mod_textures_forget(const void *from) {
+    for (u32 i = 0; i < CELLS; i++) {
+        if ((const void *) sCells[i].of >= from) { let_go(i); }
+    }
+}
+
 void n64_mod_assets_update(void) {
     sFrame++;
     if (sFrame % 32 == 0) { n64_mod_gfx_update(); }

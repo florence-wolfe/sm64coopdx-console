@@ -1860,6 +1860,7 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
 const struct BuiltinMod gModHideAndSeek = {
     .name = "Hide & Seek",
     .description = "Hide from the seekers; tagged, you seek too.",
+    .incompatible = "gamemode",
     .hooks = { .HOOK_UPDATE = update, .HOOK_BEFORE_MARIO_UPDATE = before_mario_update,
                .HOOK_MARIO_UPDATE = mario_update, .HOOK_BEFORE_SET_MARIO_ACTION = before_set_mario_action,
                .HOOK_ON_INTERACT = on_interact, .HOOK_ALLOW_PVP_ATTACK = allow_pvp_attack,

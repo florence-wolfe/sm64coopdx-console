@@ -282,6 +282,10 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + CT_MAX * CHARACTER_FRAMES + MENU_FRAMES + 60) /* each character's turn, the menu's */
 #elif defined(N64_AUTOPLAY_DO_packs)
 #define COURSE_FRAMES (240 + PACKS_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_luapacks)
+#define COURSE_FRAMES (240 + LUAPACKS_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_modspanel)
+#define COURSE_FRAMES 1200 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_luasync)
@@ -1127,6 +1131,13 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         }
     }
     if (t == LUAMOD_OFF || t == LUAMOD_AGAIN + LUAMOD_OFF) { gBuiltinModsEnabled = sBefore; }
+    if (t == 0 || t == 1 || t == LUAMOD_OFF || t == LUAMOD_OFF + 1) { /* (Lua starts, and stops, between two frames) */
+        static u32 sLevel;
+        u32 sum = 0;
+        for (const u32 *w = (const u32 *) REGION_07; w < (const u32 *) REGION_08; w++) { sum = sum * 31 + *w; }
+        if (t == 1 || t == LUAMOD_OFF + 1) { check(sum == sLevel, "the level's own data as it was", sum - sLevel); }
+        sLevel = sum;
+    }
     if (t == LUAMOD_OFF - 1) {
         extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
         printf("autoplay: luamod: %u errors in all\n", gN64LuaErrors);
@@ -1134,6 +1145,16 @@ static void luamod_steps(OSContPad *pad, u32 t) {
             check(gN64LuaErrors == smlua_get_any_integer_mod_variable("testErrors"), "its hooks ran, no errors", gN64LuaErrors);
         }
         check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack, a hook that failed's either", lua_gettop(gLuaState));
+    }
+    if (t == LUAMOD_OFF + 2) { /* its behaviors' scripts are the heap's, given back; the game's aren't */
+        extern u8 _heapStart[], _heapEnd[];
+        u32 heap = _heapEnd - _heapStart, left = 0;
+        for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+            const struct Object *o = &gObjectPool[i];
+            if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED) { continue; }
+            left += (u32) o->behavior - (u32) _heapStart < heap || (u32) o->curBhvCommand - (u32) _heapStart < heap;
+        }
+        check(left == 0, "no object with a behavior of its, which is gone", left);
     }
     if (t == LUAMOD_OFF + 2) { /* (as he's drawn next; his are paged) */
         struct Animation *anim = gMarioStates[0].marioObj->header.gfx.animInfo.curAnim;
@@ -1590,6 +1611,68 @@ static void packs_steps(OSContPad *pad, u32 t) {
         printf("autoplay: checks done\n");
     }
 }
+/* N64_AUTOPLAY_DO=luapacks (one console, in BOB): Lua mods in packs that the player's computer puts in the cartridge's
+ * memory while the game runs, its ROM made by n64/tools/characters.py deliver ROM textures.pack -- sounds.pack OUT (the app's
+ * convert-lua's of n64/tools/lua_tests). The first had and on, its objects, their model and collision and its textures there;
+ * then no longer had, as its computer is about to put others in its place: once nothing has anything of it, the game started
+ * over. Then another where it was, a sound of it playing as it goes; then both again, which keep no more than they did. */
+#ifdef N64_AUTOPLAY_DO_luapacks
+#include "laotmod.h"
+#include "lua_host.h"
+#include "mod_sounds.h"
+enum { LUAPACKS_ON = 10, LUAPACKS_OFF = 125, LUAPACKS_LOOK = 290, LUAPACKS_EACH = 300, LUAPACKS_FRAMES = 4 * LUAPACKS_EACH };
+static void luapacks_steps(OSContPad *pad, u32 t) {
+    extern u32 gN64LuaErrors; /* n64/src/lua_host.c: those since the console started */
+    static const struct { u32 at; const char *name; } sMods[] = { { 0x02000000, "Texture Test" }, { 0x02800000, "Sound Test" } };
+    static const struct laot_Mod *sWas[ARRAY_COUNT(sMods)];
+    static u32 sAsked, sHeap, sCount, sErrors;
+    static bool sDone;
+    u32 go = t / LUAPACKS_EACH, u = t % LUAPACKS_EACH, which = go % ARRAY_COUNT(sMods);
+    if (t >= LUAPACKS_FRAMES) { return; }
+    const char *name = sMods[which].name;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) { /* a file with something in it: no intro as the game starts over */
+        save_file_set_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1, 1);
+        save_file_do_save(gCurrSaveFileNum - 1, TRUE);
+        sCount = gBuiltinModCount;
+    }
+    /* had from the start, no longer from LUAPACKS_OFF: asked each frame until it's so, as the computer's asking is */
+    if (u == 0 || u == LUAPACKS_OFF) { sDone = false, sAsked = 0; }
+    if (u == 0) {
+        gN64PacksAt = sMods[which].at;
+        sErrors = gN64LuaErrors;
+    }
+    if (!sDone) {
+        sDone = n64_characters_deliver(u < LUAPACKS_OFF);
+        sAsked++;
+    }
+    const struct laot_Mod *mod = n64_lua_mod(0);
+    if (u == LUAPACKS_ON) {
+        const u32 *sums;
+        check(sDone && n64_characters_delivered(&sums) == 1, "its pack had", sAsked);
+        check(mod != NULL && strcmp(mod->name, name) == 0 && n64_mod_named(name) != NULL, "a delivered pack's Lua mod, one of the game's", gBuiltinModCount);
+        if (mod == NULL) { return; }
+        check(go < ARRAY_COUNT(sMods) || mod == sWas[which], "where it was before, the other gone", (u32) mod);
+        sWas[which] = mod;
+        gBuiltinModsEnabled |= 1u << (gBuiltinModCount - 1);
+    }
+    if (u == LUAPACKS_OFF - 1) {
+        check(gLuaState != NULL && mod != NULL, "it runs", gN64LuaHeap);
+        if (gLuaState != NULL) { check(gN64LuaErrors - sErrors == smlua_get_any_integer_mod_variable("testErrors"), "with no errors", gN64LuaErrors - sErrors); }
+        if (which == 1) { check(gN64ModSoundsOn, "a sound of it playing", 0); }
+    }
+    if (u == LUAPACKS_LOOK) {
+        check(sDone, "its pack no longer had", sAsked);
+        check(gLuaState == NULL && mod == NULL && n64_mod_named(name) == NULL && gBuiltinModCount == sCount
+              && gBuiltinModsEnabled >> sCount == 0, "and it's none of the game's", gBuiltinModCount);
+        check(gCurrLevelNum == LEVEL_CASTLE_GROUNDS && gMarioStates[0].marioObj != NULL, "the game started over", gCurrLevelNum);
+        if (go == 1) { sHeap = gHeapUsed; } /* (from the castle's grounds to them, as those after: the first was from BOB) */
+        if (go > 1) { check(gHeapUsed <= sHeap + 64, "none of it kept", gHeapUsed - sHeap); }
+    }
+    if (t == LUAPACKS_FRAMES - 1) { printf("autoplay: checks done\n"); }
+}
+#endif
 #ifdef N64_AUTOPLAY_DO_level
 /* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50 and on: a pack's levels, n64/src/levels.c): in each, the warp has taken
  * Mario to where the level puts him (its spawn object, or its MARIO_POS); he's dropped from 300 above there and lands
@@ -1680,6 +1763,7 @@ static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
     static bool sDone;
     extern char gN64RoomCode[]; /* n64/src/net.c: set once the computer gave this console its role */
     if (sDone || gN64RoomCode[0] == '\0' || gNetworkType != NT_SERVER) { return; }
+    check(gBuiltinModsEnabled == 0, "hosting, no mod on that its player didn't switch on", gBuiltinModsEnabled);
     gBuiltinModsEnabled = 0; /* none, with no mod given */
     for (u8 i = 0; i < gBuiltinModCount; i++) { gBuiltinModsEnabled |= (u32) (gBuiltinMods[i] == on) << i; }
     gServerSettings.nametags = nametags;
@@ -1688,6 +1772,46 @@ static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
            gBuiltinModsEnabled, gServerSettings.nametags, network_player_connected_count(), gGlobalTimer);
     sDone = TRUE;
 }
+
+/* N64_AUTOPLAY_DO=modspanel (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/textures, a gamemode):
+ * the pause menu's Mods panel, by its presses, where a mod that can't be on beside one that is is greyed, as coopdx's. */
+#ifdef N64_AUTOPLAY_DO_modspanel
+#include "laotmod.h"
+#include "lua_host.h"
+static void modspanel_steps(OSContPad *pad, u32 t) {
+    static const struct { const char *name; bool on; const char *what; } sPresses[] = { /* (no name: the Lua mod) */
+        { NULL, TRUE, "a Lua gamemode switched on" },
+        { "Hide & Seek", FALSE, "Hide & Seek can't be, beside it" },
+        { "HORSE", FALSE, "nor HORSE" },
+        { "Personal Star Count", TRUE, "Personal Star Count can" },
+        { NULL, FALSE, "the Lua gamemode switched off" },
+        { "Hide & Seek", TRUE, "Hide & Seek switched on" },
+        { NULL, FALSE, "the Lua gamemode can't be, beside it" },
+        { "HORSE", TRUE, "HORSE can, one of the game's own as it is" },
+    };
+    static const struct { u16 at, button; } sOpen[] = { { 20, START_BUTTON }, { 60, R_TRIG }, { 90, D_JPAD }, { 110, D_JPAD }, { 130, A_BUTTON } };
+    static u32 sPress, sRow, sNext = 160; /* the panel opens on its first */
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    for (u32 i = 0; i < ARRAY_COUNT(sOpen); i++) {
+        if (t >= sOpen[i].at && t < sOpen[i].at + 3) { pad->button = sOpen[i].button; }
+    }
+    if (t < 160 || sPress == ARRAY_COUNT(sPresses)) { return; }
+    const char *name = sPresses[sPress].name != NULL ? sPresses[sPress].name : n64_lua_mod(0)->name;
+    u32 row = last_mod_named(name);
+    if (t < sNext + 3) {
+        pad->button = sRow < row ? D_JPAD : sRow > row ? U_JPAD : A_BUTTON;
+    } else if (t == sNext + 14) {
+        if (sRow != row) {
+            sRow += sRow < row ? 1 : -1;
+        } else {
+            check(((gBuiltinModsEnabled >> row) & 1) == sPresses[sPress].on, sPresses[sPress].what, gBuiltinModsEnabled);
+            if (++sPress == ARRAY_COUNT(sPresses)) { printf("autoplay: checks done\n"); }
+        }
+        sNext = t + 1;
+    }
+}
+#endif
 
 /* N64_AUTOPLAY_DO=luasync (consoles linked, in BOB; checks.py): the ROM's packs' first Lua mod (n64/tools/lua_tests/sync)
  * on the host before anyone joins: what it shares, which it checks itself on each console (its syncDone, then); then the
@@ -3268,7 +3392,11 @@ static void hideseek_steps(OSContPad *pad) {
  * one, gets to each course later. Each course logs (fps_log) the average, the slowest 30 frames (a second at
  * 30 fps) and the frames late (three vblanks or more), which n64/tools/fps_check.py checks. */
 #define LATE_CYCLES (46875 * 40) /* 40 ms, at the CPU counter's 46.875 MHz: a 30 fps frame is 33.4 */
+#ifdef N64_AUTOPLAY_MOD_hideseek
+#define FPS_FRAMES 900 /* of a round, or as many as it has */
+#else
 #define FPS_FRAMES 360
+#endif
 #define FPS_TIMEOUT 5400 /* 3 minutes in a course: the others never all ran in it */
 static u32 sFpsFrames, sFpsCycles, sFpsLate, sFpsWindow[30], sFpsWindowCycles, sFpsSlowest;
 static bool sFpsMeasuring;
@@ -3277,6 +3405,9 @@ static bool sFpsMeasuring;
  * air or swimming, as DDD's start; their speeds are low or backwards with the others bumping into them):
  * from then on its frames are measured. Every 150 frames until then (t), what each player is doing. */
 static bool fps_all_running(u32 t) {
+#ifdef N64_AUTOPLAY_MOD_hideseek
+    return TRUE; /* (its round's under way: tour_courses) */
+#endif
     bool all = TRUE;
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         struct NetworkPlayer *np = &gNetworkPlayers[i];
@@ -3304,6 +3435,9 @@ static bool fps_all_running(u32 t) {
  * while, and HORSE's runs go by the castle grounds), but the last once the host has gone from it. */
 static bool fps_course_over(s32 level, u32 t, s32 course) {
     if (gNetworkPlayerLocal == NULL || gNetworkPlayerLocal->globalIndex == 0) {
+#ifdef N64_AUTOPLAY_MOD_hideseek
+        if (n64_hide_and_seek_shared()->state == STATE_RESULTS) { return TRUE; } /* its round's over */
+#endif
         return sFpsFrames == FPS_FRAMES || t == FPS_TIMEOUT;
     }
     if (course + 1 < (s32) ARRAY_COUNT(sCourses)) {
@@ -3311,6 +3445,55 @@ static bool fps_course_over(s32 level, u32 t, s32 course) {
     }
     return t >= 240 && gNetworkPlayerServer != NULL && gNetworkPlayerServer->currLevelNum != level;
 }
+
+#ifdef N64_AUTOPLAY_MOD_hideseek
+/* A round of Hide & Seek as it's played: as they split up the hiders run off, each its own way, and stop where they are when
+ * it begins, but for one a seeker comes near, who runs from it; a seeker runs at the nearest hider and, close to it, dives
+ * and punches. One that a wall stops goes along it a while. */
+static void hide_and_seek_play(OSContPad *pad, u32 t) {
+    static Vec3f sWas;
+    static s16 sOff;               /* the way off: ahead at the stage's start, or some to a side */
+    static u32 sIn, sSlow, sAside; /* frames in the stage, gone nowhere, and left to go along a wall */
+    const struct HideSeekShared *h = n64_hide_and_seek_shared();
+    struct MarioState *m = &gMarioStates[0], *other = NULL;
+    u8 me = gNetworkPlayerLocal->globalIndex;
+    bool seeks = h->roles[me] != ROLE_HIDER, go = TRUE;
+    f32 nearest = 100000.0f;
+    pad->button = t % 120 < 3 ? R_CBUTTONS : 0;
+    pad->stick_x = pad->stick_y = 0;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (!np->connected || np->currLevelNum != gCurrLevelNum || np->currAreaIndex != gCurrAreaIndex
+            || (h->roles[np->globalIndex] != ROLE_HIDER) == seeks) { continue; }
+        f32 x = gMarioStates[i].pos[0] - m->pos[0], z = gMarioStates[i].pos[2] - m->pos[2], away = sqrtf(x * x + z * z);
+        if (away < nearest) { nearest = away, other = &gMarioStates[i]; }
+    }
+    sIn = h->state == STATE_DISPERSE || h->state == STATE_ACTIVE ? sIn + (sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive) : 0;
+    if (sIn < 10) { return; }
+    if (sIn == 10) { sOff = m->faceAngle[1] + (me + 1) / 2 * (me % 2 != 0 ? 0x1800 : -0x1800); }
+    s16 yaw = sOff;
+    if (other != NULL && (seeks || nearest < 1500.0f)) {
+        yaw = atan2s(other->pos[2] - m->pos[2], other->pos[0] - m->pos[0]) + (seeks ? 0 : 0x8000);
+    } else {
+        go = h->state == STATE_DISPERSE;
+    }
+    f32 x = m->pos[0] - sWas[0], z = m->pos[2] - sWas[2];
+    sSlow = go && x * x + z * z < 16.0f ? sSlow + 1 : 0;
+    vec3f_copy(sWas, m->pos);
+    if (sSlow == 15) { sAside = 45; }
+    if (sAside != 0) { sAside--, yaw += 0x4000; }
+    m->health = 0x880;
+    if (!go) { return; }
+    yaw -= m->area != NULL && m->area->camera != NULL ? m->area->camera->yaw : 0;
+    pad->stick_x = 80 * sins(yaw);
+    pad->stick_y = -80 * coss(yaw);
+    if (seeks && nearest < 400.0f) {
+        if (t % 20 < 3) { pad->button |= B_BUTTON; }
+    } else if (t % 45 < 8) {
+        pad->button |= A_BUTTON;
+    }
+}
+#endif
 
 static void fps_measure(void) {
     extern u32 gN64FramePeriod; /* n64/src/frame.c */
@@ -3339,14 +3522,14 @@ static void fps_log(s32 level) {
 }
 
 /* N64_AUTOPLAY_DO=flood (consoles linked, n64/tools/link_test.sh, or one alone, N64_AUTOPLAY_PLAYERS=1; a ROM with Flood
- * Expanded's packs, its levels' and its scripts', made of a player's own copy): Flood's rounds, the host's mod on before
- * anyone joins. Once everyone is in its lobby the host starts one in each of the levels N64_AUTOPLAY_LEVELS names (their
- * places in Flood's own list, from 1), its flood slowed: each console checks its player came to that level, area and act,
- * where its round has him, with its flag and its flood there, then measures FLOOD_FRAMES frames as the fps test does, all
- * running in circles (n64/tools/fps_check.py: levels from 101 on). Then its pause menu's pages, and rounds as they go by
- * themselves: everyone reaches the flag, a host last, the others flying about as they watch it, and is in the lobby again;
- * its countdown starts another, whose flood drowns everyone; and, the host's map mode Voting, everyone stands on the voting
- * stage's second ring, whose level is the next. */
+ * Expanded's packs, its levels' and its scripts', made of a player's own copy, or a pack of both that the host's app puts
+ * there, n64/tools/online_test.sh): Flood's rounds, the host's mod on before anyone joins. Once everyone is in its lobby the
+ * host starts one in each of the levels N64_AUTOPLAY_LEVELS names (their places in Flood's own list, from 1), its flood
+ * slowed: each console checks its player came to that level, area and act, where its round has him, with its flag and its
+ * flood there, then measures FLOOD_FRAMES frames as the fps test does, all running in circles (n64/tools/fps_check.py: levels
+ * from 101 on). Then its pause menu's pages, and rounds as they go by themselves: everyone reaches the flag, a host last, the
+ * others flying about as they watch it, and is in the lobby again; its countdown starts another, whose flood drowns everyone;
+ * and, the host's map mode Voting, everyone stands on the voting stage's second ring, whose level is the next. */
 #ifdef N64_AUTOPLAY_DO_flood
 #include "lprefix.h"
 #include "lstate.h"
@@ -3875,6 +4058,12 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_packs
     if (t >= 240 && t < 240 + PACKS_FRAMES) { packs_steps(pad, t - 240); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_luapacks
+    if (t >= 240) { luapacks_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_modspanel
+    if (t >= 240) { modspanel_steps(pad, t - 240); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_level
     if (t >= 240 && t < 240 + LEVEL_FRAMES) { level_steps(pad, t - 240); return; }
 #endif
@@ -3945,6 +4134,9 @@ static void tour_courses(OSContPad *pad) {
      * second) and the fade in after it aren't the course's frames */
     static u32 sFpsIn;
     sFpsIn = gCurrLevelNum == sCourses[sCourse] ? sFpsIn + 1 : 0;
+#ifdef N64_AUTOPLAY_MOD_hideseek
+    if (n64_hide_and_seek_shared()->state != STATE_ACTIVE) { sFpsIn = 0; } /* its round's only */
+#endif
     if (t >= 240 && sFpsIn > 30 && sFpsFrames < FPS_FRAMES && (sFpsMeasuring || fps_all_running(t))) {
         if (!sFpsMeasuring) {
             printf("autoplay: fps level %d: measuring, frame %u (t %u)\n", gCurrLevelNum, gGlobalTimer, t);
@@ -3963,6 +4155,10 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_LEVELS
     pad->button = t % 20 < 3 ? A_BUTTON : 0; /* from the course's start, as all of it: the same path each build */
+#endif
+#ifdef N64_AUTOPLAY_MOD_hideseek
+    hide_and_seek_play(pad, t);
+    return;
 #endif
     if (t < 240) {
         if (t % 20 < 3) { pad->button |= A_BUTTON; }
@@ -4359,7 +4555,7 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_flood
 #ifdef N64_AUTOPLAY_LINKED
-    host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
+    if (n64_lua_mod(0) != NULL) { host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE); } /* (NULL: to be delivered yet) */
 #else
     if (gGlobalTimer == 100) { gBuiltinModsEnabled = 1u << last_mod_named(n64_lua_mod(0)->name); }
 #endif
@@ -4389,13 +4585,8 @@ void n64_autoplay(OSContPad *pad) {
     host_before_joins(&gModHorse, FALSE);
 #endif
 #ifdef N64_AUTOPLAY_MOD_hideseek
-    if (gNetworkType == NT_SERVER) { /* rounds that last: Attack tags (none, running), no time limit, no split up */
-        struct HideSeekSettings *s = gModHideAndSeek.storage;
-        s->tagType = TAG_ATTACK;
-        s->roundTime = TIME_UNLIMITED;
-        s->splitUpTime = 0;
-        s->startingSeekers = 1;
-        s->afkDetection = FALSE;
+    if (gNetworkType == NT_SERVER) { /* its settings as they come, but for less time to split up */
+        ((struct HideSeekSettings *) gModHideAndSeek.storage)->splitUpTime = 10 / 5;
     }
     host_before_joins(&gModHideAndSeek, TRUE);
 #endif

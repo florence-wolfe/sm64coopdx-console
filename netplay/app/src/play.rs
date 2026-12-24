@@ -41,6 +41,8 @@ pub enum Event {
     Log(String),
     /// The host's room, under this code.
     Room(Code),
+    /// Host: the mods its packs have, which the console has off until its player switches them on there.
+    Mods(Vec<String>),
     /// Host: the guests in the game, after any change and every few seconds.
     Players(Vec<Player>),
     /// Guest: reached the host (their name).
@@ -67,6 +69,12 @@ pub trait Ui {
 
 pub fn log(ui: &mut dyn Ui, line: impl Into<String>) {
     ui.report(Event::Log(line.into()));
+}
+
+/// Event::Mods, said to the host.
+pub fn switch_on(mods: &[String]) -> String {
+    let one = if mods.len() == 1 { "it" } else { "one" };
+    format!("On your console, switched off: {}. To play {one}, pause, press R, choose Mods and switch it on.", mods.join(", "))
 }
 
 pub struct Setup {
@@ -97,7 +105,7 @@ pub struct Setup {
 /// Plays one game. Ok says how it ended normally, Err why it couldn't go on.
 pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     if !setup.host && !setup.packs.is_empty() {
-        return Err("A guest's game has the host's character packs, not its own: packs are for hosting.".into());
+        return Err("A guest's game has the host's packs, not its own: packs are for hosting.".into());
     }
     let packs = packs::load(&setup.packs)?;
     let mut console: Box<dyn Link> = if setup.sc64 {
@@ -147,6 +155,10 @@ pub fn play(setup: &Setup, ui: &mut dyn Ui) -> Result<String, String> {
     if setup.host {
         let (server, code, owner) = rooms::open(&setup.server, &setup.name, addresses)?;
         ui.report(Event::Room(code));
+        let mods = packs.mods();
+        if !mods.is_empty() {
+            ui.report(Event::Mods(mods));
+        }
         log(ui, format!("Room {code} is open: the others join with its code."));
         console.send(PEER_COMPUTER, role_message(true, &setup.name));
         console.send(PEER_COMPUTER, room_message(Some(code)));

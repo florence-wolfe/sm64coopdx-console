@@ -3,6 +3,7 @@
 //! and the same byte for byte (the tests compare them with a build's).
 
 mod block;
+mod compiler;
 mod draws;
 mod dynos;
 mod gbi;
@@ -61,17 +62,17 @@ impl Object {
 }
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
-/// the app or for another game (pack.rs's abi) are made again.
-const REVISION: u32 = 7;
+/// the app, for another game (pack.rs's abi) or with another compiler are made again.
+const REVISION: u32 = 8;
 
-/// What made a pack: the app's version, the converter's revision and the game it's for.
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {
     pack::exports().contains(&name) || code::exports().any(|e| e == name)
 }
 
+/// What made a pack: the app's version, the converter's revision, the game it's for and the compiler.
 pub fn identity() -> String {
-    format!("{} {REVISION} {:08x}", env!("CARGO_PKG_VERSION"), pack::abi())
+    format!("{} {REVISION} {:08x} {}", env!("CARGO_PKG_VERSION"), pack::abi(), compiler::identity())
 }
 
 /// A mod's characters, from its scripts.
@@ -181,9 +182,9 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
 /// The most bytes a texture of a character too big for the console's character memory is given, each tried in turn.
 const TEXTURE_CAPS: [usize; 5] = [4096, 2048, 1024, 512, 256];
 
-/// A mod's levels (its levels/NAME.lvl files, each its name and bytes) made a pack (level.rs), in their order; their
-/// names (their scripts'), and what was left out of each.
-pub fn level_pack(files: &[(String, Vec<u8>)]) -> Result<(Vec<u8>, Vec<String>, Vec<String>), String> {
+/// A mod's levels (its levels/NAME.lvl files, each its name and bytes) converted (level.rs), in their order, and what was
+/// left out of each.
+fn levels(files: &[(String, Vec<u8>)]) -> Result<(Vec<level::Level>, Vec<String>), String> {
     let (mut levels, mut issues) = (vec![], vec![]);
     for (file, raw) in files {
         let l = level::convert(file, raw)?;
@@ -192,8 +193,32 @@ pub fn level_pack(files: &[(String, Vec<u8>)]) -> Result<(Vec<u8>, Vec<String>, 
         }
         levels.push(l);
     }
+    Ok((levels, issues))
+}
+
+/// Those made a pack, and what was left out.
+pub fn level_pack(files: &[(String, Vec<u8>)]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let (levels, issues) = levels(files)?;
+    Ok((pack::pack(&[], &levels, &[], &[])?, issues))
+}
+
+/// A mod's own game (the mod at `path`): its scripts, made the console's code by the app's compiler, and its levels (its
+/// levels/*.lvl, in their files' order), one pack; its levels' names, and what was left out of it.
+pub fn game_pack(path: &std::path::Path, source: &Source) -> Result<(Vec<u8>, Vec<String>, Vec<String>), String> {
+    let mut paths: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.to_lowercase().ends_with(".lvl")).collect();
+    paths.sort();
+    let files = paths.into_iter().filter_map(|p| Some(source.read(&p)?.map(|raw| (p, raw)))).collect::<Result<Vec<_>, _>>()?;
+    let (levels, more) = levels(&files)?;
+    let (block, mut issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?)?;
+    issues.extend(more);
     let names = levels.iter().map(|l| l.name.clone()).collect();
-    Ok((pack::pack(&[], &levels, &[], &[])?, names, issues))
+    Ok((pack::pack(&[], &levels, &[], &[block])?, names, issues))
+}
+
+/// Whether a mod's scripts add characters to Character Select, which are all the console has of such a mod.
+pub fn adds_characters(source: &Source) -> bool {
+    let add = b"character_add";
+    source.scripts().is_ok_and(|all| all.values().any(|s| s.windows(add.len()).any(|w| w == add)))
 }
 
 /// Mods' code (MIPS objects: the console's built-in mods made packs', n64/Makefile's pack_mods), each a block in a
@@ -207,10 +232,10 @@ pub fn mod_pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     pack::pack(&[], &[], &mods, &[])
 }
 
-/// A mod's Lua (the mod in `source`, its folder named `folder`), compiled by `gcc` (mips-elf-gcc), in a pack; and what
-/// was left out of it.
-pub fn lua_pack(folder: &str, source: &Source, gcc: &std::path::Path) -> Result<(Vec<u8>, Vec<String>), String> {
-    let (block, issues) = lua_c::mod_block(folder, source, gcc)?;
+/// A mod's Lua alone (the mod at `path`), compiled, in a pack; and what was left out of it.
+pub fn lua_pack(path: &std::path::Path) -> Result<(Vec<u8>, Vec<String>), String> {
+    let source = Source::open(path)?;
+    let (block, issues) = lua_c::mod_block(&source.folder(path), &source, &compiler::gcc()?)?;
     Ok((pack::pack(&[], &[], &[], &[block])?, issues))
 }
 

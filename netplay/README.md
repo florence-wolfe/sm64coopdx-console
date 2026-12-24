@@ -23,16 +23,17 @@ The app and its console exchange datagrams, each with a peer: on the host's cons
 from or for (a number the host's app gives each); on a guest's, the host (0); and 0xFE for the control
 messages between the console and its app: the console's hello (every second, with the link's protocol
 version, which the app checks), host or join (with the player's name), the room's code (which the console's
-player list shows), a peer gone, and the character packs the app put in the cartridge's memory for the
+player list shows), a peer gone, and the packs the app put in the cartridge's memory for the
 game to read (`app/src/packs.rs`; the console answers with what it has): in the window those a host
-ticks, of the pack files in the folder Settings names and the characters of the Character Select mods in it
-(folders or zips), which the app makes packs of into the folder's `converted/`, each character with a far model too (its
-body with fewer triangles (the heaviest's about a third), drawn from 600 units from the camera, `app/src/convert/model/far.rs`), removed with the mod (`app/src/convert/`,
-`app/src/library.rs`; `sm64coopdx-console-online convert MOD OUTDIR` for one mod), mods added by their pages'
-addresses among them (downloaded into the folder, a mods.sm64coopdx.com page's at its newest version's own address,
-each one's SHA-256 kept, `app/src/download.rs`), a mod's levels made one pack too, and a mod's own game and those with
-nothing the console can use yet struck out, why on hover; on the command line each
-`--pack PATH`. A guest's are the host's: its app asks the host's for them as it connects, its player says yes
+ticks, of the pack files in the folder Settings names and those the app makes of the mods in it (folders or zips) into
+the folder's `converted/`, removed with the mod (`app/src/convert/`, `app/src/library.rs`;
+`sm64coopdx-console-online convert MOD OUTDIR` for one mod): of a Character Select mod a pack a character, each with a
+far model too (its body with fewer triangles (the heaviest's about a third), drawn from 600 units from the camera,
+`app/src/convert/model/far.rs`), and of any other its game, one pack of its scripts, compiled for the console, and its
+levels, off until its player switches it on in the pause menu's Mods; mods added by their pages' addresses are among them
+(downloaded into the folder, a mods.sm64coopdx.com page's at its newest version's own address, each one's SHA-256 kept, `app/src/download.rs`), and
+what of a mod the console can't use is struck out, why on hover; on the command line each `--pack PATH`. A guest's are
+the host's: its app asks the host's for them as it connects, its player says yes
 to the list (unless it has them all), and it gets those it hasn't, keeps them in its packs folder's `received/`
 and puts them in its console before the console joins, telling the host's app how far it is, which its player
 list shows (`app/src/sync.rs`; on the command line `--packs-folder DIR`, and `--yes` says yes). The window lists
@@ -47,6 +48,18 @@ the app reads and writes through Ares's debug server, found by the ROM's symbols
 On a console it's the SummerCart64's USB: the app's side is `app/src/sc64.rs` (and `app/src/ftdi.rs` on
 a Mac), the console's `n64/src/link_sc64.c`.
 
+## The compiler in the app
+
+A mod's scripts are compiled for the console by GCC (`app/src/convert/lua_c.rs`), the same version in everyone's app, so
+that each makes the same pack of a mod: consoles in a game compare them. Each system's is built by
+`.github/workflows/compiler.yml` and is in that system's app, zipped (13 to 16 MB); the app puts it in its own folder
+(on a Mac `~/Library/Application Support/sm64coopdx-console-online/`) as a mod first needs it
+(`app/src/convert/compiler.rs`). GCC and binutils are GPL-3.0 programs of their own that the app runs; their sources are
+in each release beside the app (`mips-gcc-sources.tar`).
+
+An app built with `cargo build` alone has none and says so of each mod with a game: `MIPS_GCC_ZIP=PATH` in the build's
+environment puts one in it (a zip of `compiler.yml`'s), and `MIPS_GCC=PATH` in the app's own has it run that `mips-elf-gcc`.
+
 ## Building and testing
 
 Rust 1.92 or newer: `cargo build --release`. The program goes to `target/release/`. On Windows it is a
@@ -56,7 +69,9 @@ what it prints (`| Out-Host` in PowerShell).
 `n64/tools/online_test.sh ROM SYMS SECONDS OUTDIR` (from the repository's root) plays a game on one
 computer: the ROM in two Ares instances (`CONSOLES=3` for three), an app for each, and the room server
 running locally (`npx wrangler dev` in `worker`, which fetches Wrangler from npm the first time). The
-first app hosts and accepts everyone; the others join with its code.
+first app hosts and accepts everyone; the others join with its code. `HOST_OPTIONS="--pack PATH"` gives the host's
+console a pack, one the ROM has `deliver`ed (`n64/tools/characters.py`), as Ares has no cartridge to write; one with a
+mod's game must be each guest's own too, `GUEST_PACKS=PATH`.
 
 No room server of our own is deployed yet: the window uses sm64-splitscreen-online's unless Settings
 names another (it takes the same requests, but a room there takes eight join requests in all); the

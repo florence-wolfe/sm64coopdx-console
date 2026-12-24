@@ -20,7 +20,8 @@ pub struct Entry {
 
 pub enum Source {
     Folder(PathBuf),
-    Zip { bytes: Vec<u8>, entries: BTreeMap<String, Entry> },
+    /// (its folder in the zip, if it's in one)
+    Zip { bytes: Vec<u8>, entries: BTreeMap<String, Entry>, folder: Option<String> },
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -63,6 +64,38 @@ fn zip_entries(b: &[u8]) -> Option<BTreeMap<String, Entry>> {
     Some(entries)
 }
 
+/// An entry's file.
+fn entry(zip: &[u8], path: &str, e: &Entry) -> Option<Result<Vec<u8>, String>> {
+    let data = zip.get(e.at..e.at + e.compressed)?;
+    let out = match e.method {
+        0 => Ok(data.to_vec()),
+        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, e.size).map_err(|_| format!("{path} is damaged in its zip")),
+        m => Err(format!("{path} is compressed in a way this doesn't read ({m})")),
+    };
+    Some(out.and_then(|d| if crate::packs::crc32(&[&d]) == e.crc { Ok(d) } else { Err(format!("{path} is damaged in its zip")) }))
+}
+
+/// The files of a zip of the app's own (compiler.rs's) in `dir`, to be run: those that aren't there already, of their sizes.
+pub fn unpack(zip: &[u8], dir: &Path) -> Result<(), String> {
+    for (path, e) in &zip_entries(zip).ok_or("it isn't a zip this can read")? {
+        let to = dir.join(path);
+        if std::fs::metadata(&to).is_ok_and(|m| m.is_file() && m.len() == e.size as u64) {
+            continue;
+        }
+        let data = entry(zip, path, e).ok_or_else(|| format!("{path} is damaged in its zip"))??;
+        // (whole or not at all, another of the app doing the same)
+        let part = dir.join(format!("{path}.{}", std::process::id()));
+        let written = std::fs::create_dir_all(to.parent().unwrap()).and_then(|()| std::fs::write(&part, data));
+        #[cfg(unix)]
+        let written = written.and_then(|()| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
+        });
+        written.and_then(|()| std::fs::rename(&part, &to)).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
 impl Source {
     /// A mod's folder, or its zip: the mod is where its first scripts are (the shallowest folder with a .lua).
     pub fn open(path: &Path) -> Result<Source, String> {
@@ -79,7 +112,17 @@ impl Source {
             .unwrap_or("")
             .to_string();
         let entries = entries.into_iter().filter_map(|(p, e)| Some((p.strip_prefix(&root)?.to_string(), e))).collect();
-        Ok(Source::Zip { bytes, entries })
+        let folder = root.trim_end_matches('/').rsplit('/').next().filter(|f| !f.is_empty()).map(String::from);
+        Ok(Source::Zip { bytes, entries, folder })
+    }
+
+    /// Its folder's name, by which coopdx knows it: the one in its zip, or if it's in none there the zip's (`path`'s).
+    pub fn folder(&self, path: &Path) -> String {
+        match self {
+            Source::Zip { folder: Some(folder), .. } => folder.clone(),
+            Source::Zip { .. } => path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            Source::Folder(dir) => dir.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        }
     }
 
     /// Every file's path.
@@ -120,16 +163,7 @@ impl Source {
                 let size = std::fs::symlink_metadata(&file).ok().filter(|m| m.is_file())?.len() as usize;
                 Some(if size > MOST_BYTES { Err(format!("{path} is too big")) } else { std::fs::read(&file).map_err(|e| format!("{path}: {e}")) })
             }
-            Source::Zip { bytes, entries } => {
-                let e = entries.get(path)?;
-                let data = bytes.get(e.at..e.at + e.compressed)?;
-                let out = match e.method {
-                    0 => Ok(data.to_vec()),
-                    8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, e.size).map_err(|_| format!("{path} is damaged in its zip")),
-                    m => Err(format!("{path} is compressed in a way this doesn't read ({m})")),
-                };
-                Some(out.and_then(|d| if crate::packs::crc32(&[&d]) == e.crc { Ok(d) } else { Err(format!("{path} is damaged in its zip")) }))
-            }
+            Source::Zip { bytes, entries, .. } => entry(bytes, path, entries.get(path)?),
         }
     }
 

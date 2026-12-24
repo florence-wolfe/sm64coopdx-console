@@ -160,11 +160,11 @@ impl Guest {
 /// room for (before any's asked for).
 pub fn check(list: &[Offered]) -> Result<(), String> {
     if list.len() > MOST_PACKS {
-        return Err(format!("The host's game has {} character packs, more than a console's game takes ({MOST_PACKS}).", list.len()));
+        return Err(format!("The host's game has {} packs, more than a console's game takes ({MOST_PACKS}).", list.len()));
     }
     let bytes: usize = list.iter().map(|p| p.size as usize).sum();
     if bytes > PACKS_ROOM {
-        return Err(format!("The host's character packs are {}: a SummerCart64 has room for {}.", size_text(bytes), size_text(PACKS_ROOM)));
+        return Err(format!("The host's packs are {}: a SummerCart64 has room for {}.", size_text(bytes), size_text(PACKS_ROOM)));
     }
     Ok(())
 }
@@ -232,8 +232,9 @@ pub fn own_code(folder: &Path, host: &str, paths: Vec<PathBuf>) -> Result<Vec<Pa
         match packs::code(&file) {
             Some((checksum, run)) if run != 0 => out.push(own_pack(folder, checksum).ok_or_else(|| {
                 format!(
-                    "{host}'s game has levels or mods' code in one of its packs ({checksum:08x}), and the app puts those \
-                     in your console only from packs of your own: make that pack from your own copy of its mods to join."
+                    "{host}'s game has {}, which your console can only have of your own copy of the mod: add it by its page's \
+                     address, or put it in your folder, the same version as {host}'s, and join again.",
+                    packs::description(&file)
                 )
             })?),
             _ => out.push(path),
@@ -256,9 +257,9 @@ fn own_pack(folder: &Path, checksum: u32) -> Option<PathBuf> {
 /// Where a guest is with the host's packs, as the host's player list says it.
 pub fn fetch_text(fetch: Fetch) -> String {
     match fetch {
-        Fetch::Deciding => "deciding on your character packs".into(),
-        Fetch::Downloading { got, all } => format!("getting your character packs: {} of {}", size_text(got as usize), size_text(all as usize)),
-        Fetch::Loading => "putting your character packs in their console".into(),
+        Fetch::Deciding => "deciding on your packs".into(),
+        Fetch::Downloading { got, all } => format!("getting your packs: {} of {}", size_text(got as usize), size_text(all as usize)),
+        Fetch::Loading => "putting your packs in their console".into(),
     }
 }
 
@@ -382,7 +383,7 @@ mod tests {
         let folder = dir("code-guest");
         let paths = keep(&folder, &list, got.files()).unwrap();
         let why = own_code(&folder, "Host", paths.clone()).unwrap_err();
-        assert!(why.contains("Host's game") && why.contains(&format!("{:08x}", list[1].checksum)), "{why}");
+        assert!(why.contains("Host's game has Flood"), "{why}");
         // the same pack, the player's own
         let own = folder.join(crate::library::CONVERTED).join("Flood Expanded").join("Flood.pack");
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();
@@ -412,13 +413,13 @@ mod tests {
         assert!(why.contains("isn't a mods.sm64coopdx.com mod's version"), "{why}");
     }
 
-    /// The host's Flood levels (made of the site's mod in HOST_FOLDER, as the app's library makes it): a guest with
+    /// The host's Flood (made of the site's mod in HOST_FOLDER, as the app's library makes it): a guest with
     /// nothing makes its own of the same file from the site, the host's pack by its checksum, which joining puts in.
     #[test]
     #[ignore]
     fn a_guest_makes_its_own_of_the_host_s_mod() {
         let host = PathBuf::from(std::env::var("HOST_FOLDER").unwrap());
-        let made = std::fs::read_dir(host.join("converted")).unwrap().flatten().map(|e| e.path().join("_levels.pack")).find(|p| p.exists()).unwrap();
+        let made = std::fs::read_dir(host.join("converted")).unwrap().flatten().map(|e| e.path().join("_game.pack")).find(|p| p.exists()).unwrap();
         let offered = packs::load(&[made]).unwrap().offered();
         assert!(offered[0].source.is_some());
         let guest = dir("own-guest");

@@ -7,7 +7,7 @@
 //! imported by name: none called from where another kind is), within what the console's stacks, lists and vertex
 //! buffer hold; and a relocation or import only at such a pointer, so that linking the block doesn't change what was
 //! checked (nor does the console's one other write, its samples' places). Levels and mods aren't read so: a pack with
-//! them must be the player's own (sync.rs's own_code), as a mod's files are theirs to trust.
+//! them must be the player's own (sync.rs's own_code), made here of a mod's files, which are theirs to trust.
 
 use std::collections::{HashMap, HashSet};
 

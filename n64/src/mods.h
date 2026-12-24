@@ -35,6 +35,8 @@ struct BuiltinMod {
      * star), or puts back what it changed once it's off (Hide & Seek: its save and the game's settings): called
      * each frame, on or off, before the hooks; and the host takes its players' messages while it's off too. */
     void (*keep)(void);
+    /* the kinds of mod it is that only one of can be on, words, as a coopdx mod's `-- incompatible:` ("gamemode"); NULL: none */
+    const char *incompatible;
 };
 
 /* A console's (n64/src/mods.c): the game's, then its packs' (n64/src/characters.c), as it got them; consoles in a
@@ -47,8 +49,11 @@ extern u32 gBuiltinModsEnabled; /* bit i: gBuiltinMods[i] */
 
 void n64_mods_list(void); /* the game's own, as it starts: before its packs' */
 bool n64_mod_add(const struct BuiltinMod *mod, u32 checksum); /* a pack's (its checksum), after them; FALSE: no room */
+void n64_mod_remove(const struct BuiltinMod *mod); /* a delivered pack's in Lua, which goes with it */
 const struct BuiltinMod *n64_mod_named(const char *name); /* NULL: none */
 bool n64_mod_enabled(const struct BuiltinMod *mod);
+void n64_mod_enable(const struct BuiltinMod *mod, bool on);
+bool n64_mod_clashes(u8 i); /* gBuiltinMods[i], off, can't be switched on beside one that is */
 u32 n64_mod_id(const struct BuiltinMod *mod); /* what it's called on every console */
 /* to the host's copy of the mod (this console's own, delivered now, when it's the host) */
 void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 length);

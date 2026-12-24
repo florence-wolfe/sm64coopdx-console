@@ -92,7 +92,7 @@ pub fn room_message(code: Option<Code>) -> Vec<u8> {
     m
 }
 
-/// The control message that has the console read the character packs this app put in its cartridge's memory,
+/// The control message that has the console read the packs this app put in its cartridge's memory,
 /// or (false) only its ROM's again.
 pub fn packs_message(have: bool) -> Vec<u8> {
     vec![PACKS, u8::from(have)]

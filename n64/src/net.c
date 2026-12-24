@@ -177,8 +177,8 @@ static void control(const u8 *data, u16 length) {
     }
 }
 
-/* The character packs its computer put in the cartridge's memory, had or no longer (n64/src/characters.c), which
- * can take a few frames; then what it has, to its computer. */
+/* The packs its computer put in the cartridge's memory, had or no longer (n64/src/characters.c), which can take a few
+ * frames, or a level's load; then what it has, to its computer. */
 static void take_packs(void) {
     const u32 *checksums;
     if (!n64_characters_deliver(sPacksAsked - 1)) { return; }

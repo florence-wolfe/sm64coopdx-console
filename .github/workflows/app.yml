@@ -1,7 +1,7 @@
 # Tests and builds the console port's app, sm64coopdx-console-online (netplay/), for macOS, Windows and
 # Linux (the Steam Deck). Every run keeps the builds as artifacts; a pushed tag like v0.0.1 also adds
 # them to that tag's GitHub release, which n64/tools/release.sh makes with the ROM patch (it needs the
-# game's ROM, so it isn't built here).
+# game's ROM, so it isn't built here), and the sources of the compiler that's in them (compiler.yml's).
 name: app
 
 on:
@@ -15,17 +15,24 @@ permissions:
   contents: read
 
 jobs:
+  compiler:
+    uses: ./.github/workflows/compiler.yml
+
   build:
+    needs: compiler
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
             name: sm64coopdx-console-online-macos-arm64
+            compiler: mips-gcc-macos-arm64
           - os: windows-latest
             name: sm64coopdx-console-online-windows-x64
+            compiler: mips-gcc-windows-x64
           - os: ubuntu-22.04 # an older glibc, so the build runs on older Linux too
             name: sm64coopdx-console-online-linux-x64
+            compiler: mips-gcc-linux-x64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -41,6 +48,12 @@ jobs:
         if: runner.os == 'Linux'
         # serialport finds the SummerCart64's port through libudev.
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      # The compiler for mods' code, which the app has in it (app/build.rs).
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.compiler }}
+          path: compiler
+      - run: echo "MIPS_GCC_ZIP=${{ github.workspace }}/compiler/${{ matrix.compiler }}.zip" >> "$GITHUB_ENV"
       - run: cargo test --workspace --release
       # The scripts that install an update on macOS and Linux (update.rs), run for real.
       - run: cargo test --release -p sm64coopdx-console-online install_script -- --ignored
@@ -71,18 +84,50 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: dist/*
+      # Each test mod's pack, whose checksums the next job compares.
+      - name: Mods made packs
+        run: |
+          mkdir -p ../packs
+          for mod in ../n64/tools/lua_tests/*/; do
+            name=$(basename "$mod")
+            target/release/sm64coopdx-console-online convert-lua "../packs/$name.pack" "../n64/tools/lua_tests/$name"
+          done
+          (cd ../packs && shasum -a 256 ./*.pack > "${{ matrix.name }}.txt" && cat "${{ matrix.name }}.txt")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packs-${{ matrix.name }}
+          path: packs/*.txt
+
+  # Every system's app makes the same packs of the same mods, or players of different ones couldn't share a game.
+  same:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packs-*
+          path: packs
+          merge-multiple: true
+      - run: |
+          head -n 99 packs/*.txt
+          [[ $(cat packs/*.txt | tr -d '*' | tr -s ' ' | sort -u | wc -l) == $(wc -l < packs/sm64coopdx-console-online-linux-x64.txt) ]] || { echo "The systems' packs differ"; exit 1; }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, same]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: sm64coopdx-console-online-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: mips-gcc-sources
+          path: dist
       # For checking the downloads.
       - name: Checksums
         working-directory: dist

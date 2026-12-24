@@ -209,11 +209,13 @@ mod tests {
             let mut got = vec![];
             let mut buf = [0u8; 256];
             for reply in script {
-                let n = stream.read(&mut buf).unwrap();
+                let n = stream.read(&mut buf).unwrap_or(0);
                 got.extend_from_slice(&buf[..n]);
-                stream.write_all(reply.as_bytes()).unwrap();
+                if n == 0 || stream.write_all(reply.as_bytes()).is_err() {
+                    break; // (the client gone, all it wanted answered)
+                }
             }
-            stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500))); // (nothing to wait for, if it's gone)
             while let Ok(n @ 1..) = stream.read(&mut buf) {
                 got.extend_from_slice(&buf[..n]);
             }

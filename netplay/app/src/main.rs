@@ -11,6 +11,7 @@
 //! usage: sm64coopdx-console-online host --server URL [--yes] [options]
 //!        sm64coopdx-console-online join CODE --server URL [--yes] [--packs-folder DIR] [options]
 //!        sm64coopdx-console-online convert MOD OUTDIR
+//!        sm64coopdx-console-online convert-lua OUT.pack MOD
 //! options: --server URL (the room server), --yes (host: accept every guest; guest: take the host's packs),
 //! --name NAME, --ares-port N (9123), --ares-symbols PATH (the ROM's `mips-linux-gnu-nm -n`, for its mailbox),
 //! --port N (UDP, 46500), --sc64 (a real console on a SummerCart64, the ROM booted from its SD card,
@@ -20,8 +21,9 @@
 //! the host's packs go, DIR/received); for tests: --sim-latency-ms N,
 //! --sim-jitter-ms N, --sim-loss P, --seed N
 //!
-//! convert makes a Character Select mod's characters (MOD: its folder or zip) character packs, as the window
-//! does with those in its packs folder (library.rs): OUTDIR/NAME.pack, one a character.
+//! convert makes a mod (MOD: its folder or zip) packs, as the window does with those in its folder (library.rs):
+//! Character Select's a pack a character, OUTDIR/NAME.pack, any other's its game, OUTDIR/_game.pack. convert-lua makes
+//! one of a mod's scripts alone. Both compile scripts with the app's compiler (convert/compiler.rs).
 //!
 //! On Windows it is a window program, which a terminal doesn't wait for: `start /wait` it there (cmd), or
 //! pipe what it prints (`| Out-Host` in PowerShell), so that the host's answers reach it.
@@ -166,6 +168,7 @@ impl Ui for Terminal {
         match event {
             Event::Log(line) | Event::Status(line) => println!("{line}"),
             Event::Room(code) => println!("Room code: {code}  (send it to the other players)"),
+            Event::Mods(mods) => println!("{}", play::switch_on(&mods)),
             Event::Playing(name) => println!("Playing in {name}'s game."),
             Event::Players(players) => {
                 let list: Vec<String> = players
@@ -203,7 +206,7 @@ impl Ui for Terminal {
     }
 
     fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]) {
-        println!("{host}'s game has {} character pack{}:", packs.len(), if packs.len() == 1 { "" } else { "s" });
+        println!("{host}'s game has {} pack{}:", packs.len(), if packs.len() == 1 { "" } else { "s" });
         for (p, have) in packs.iter().zip(have) {
             let size = if *have { "you have it".to_string() } else { sync::size_text(p.size as usize) };
             println!("  {} ({size})", p.description);
@@ -267,7 +270,7 @@ fn convert_level(mut args: impl Iterator<Item = String>) -> ! {
             }
         }
     }
-    let (pack, _, issues) = convert::level_pack(&read).unwrap_or_else(|why| {
+    let (pack, issues) = convert::level_pack(&read).unwrap_or_else(|why| {
         eprintln!("{why}");
         std::process::exit(1)
     });
@@ -311,14 +314,10 @@ fn convert_mod(mut args: impl Iterator<Item = String>) -> ! {
     std::process::exit(0)
 }
 
-/// A mod's Lua (a folder or zip) compiled into a pack, for trying it on the console: by MIPS_GCC, the app's GCC
-/// (mips-elf-gcc), until the app has it in it.
+/// A mod's Lua (a folder or zip) compiled into a pack, for trying it on the console.
 fn convert_lua(mut args: impl Iterator<Item = String>) -> ! {
     let (Some(out), Some(source), None) = (args.next(), args.next(), args.next()) else { usage("convert-lua OUT.pack MOD?") };
-    let Ok(gcc) = std::env::var("MIPS_GCC") else { usage("convert-lua needs MIPS_GCC, mips-elf-gcc's path") };
-    let folder = Path::new(&source).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let made = convert::Source::open(Path::new(&source)).and_then(|s| convert::lua_pack(&folder, &s, Path::new(&gcc)));
-    let (pack, issues) = made.unwrap_or_else(|why| {
+    let (pack, issues) = convert::lua_pack(Path::new(&source)).unwrap_or_else(|why| {
         eprintln!("{source}: {why}");
         std::process::exit(1)
     });
@@ -333,7 +332,7 @@ fn convert_lua(mut args: impl Iterator<Item = String>) -> ! {
     std::process::exit(0)
 }
 
-/// The convert command: a mod's characters made packs, each with what it leaves out.
+/// The convert command: a mod's characters made packs, or its game, each with what it leaves out.
 fn convert(mut args: impl Iterator<Item = String>) -> ! {
     let (Some(source), Some(out), None) = (args.next(), args.next(), args.next()) else { usage("convert MOD OUTDIR?") };
     let made = library::convert_to(Path::new(&source), Path::new(&out), |done, of| {
@@ -357,7 +356,17 @@ fn convert(mut args: impl Iterator<Item = String>) -> ! {
             println!("  {issue}");
         }
     }
-    std::process::exit(if m.characters.iter().any(|c| c.pack.is_ok()) { 0 } else { 1 })
+    if let Some(g) = &m.game {
+        match &g.pack {
+            Ok(pack) => println!("its game, {} levels: {}", g.levels.len(), Path::new(&out).join(pack).display()),
+            Err(why) => println!("its game not made: {why}"),
+        }
+        for issue in &g.issues {
+            println!("  {issue}");
+        }
+    }
+    let game = m.game.iter().map(|g| g.pack.is_ok());
+    std::process::exit(if m.characters.iter().map(|c| c.pack.is_ok()).chain(game).any(|made| made) { 0 } else { 1 })
 }
 
 fn main() {

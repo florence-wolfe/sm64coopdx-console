@@ -1,9 +1,9 @@
-//! The player's character packs folder (gui.rs's Settings): the pack files in it, and Character Select's mods in
-//! it (folders and zips, as coopdx's mods folder has them), each made packs here (convert/), a pack a character,
-//! kept in the folder's converted/ under the mod's name with an index of them, made again when the mod
-//! changes or the app's converter does, and gone with the mod; and the packs hosts have sent it as a guest
-//! (packs.rs's received/), but those it has of its own. A thread looks in the folder every few seconds and makes
-//! what's new.
+//! The player's mods and packs folder (gui.rs's Settings): the pack files in it, and the mods in it (folders and zips,
+//! as coopdx's mods folder has them), each made packs here (convert/), Character Select's a pack a character, any
+//! other's its game (its scripts and levels) one pack, kept in the folder's converted/ under the mod's name with an
+//! index of them, made again when the mod changes or the app's converter does, and gone with the mod; and the packs
+//! hosts have sent it as a guest (packs.rs's received/), but those it has of its own. A thread looks in the folder every
+//! few seconds and makes what's new.
 
 use crate::convert::{self, Source};
 use crate::packs::Weight;
@@ -47,24 +47,25 @@ pub struct Mod {
     pub name: String,
     pub state: State,
     pub characters: Vec<Character>,
-    /// Its levels (its levels/*.lvl), if it has any: one pack of them all.
-    pub levels: Option<Levels>,
+    /// Its own game, if it isn't Character Select's.
+    pub game: Option<Game>,
     /// Its scripts' that failed.
     pub errors: Vec<String>,
 }
 
+/// A mod's scripts, made the console's code, and its levels: one pack, as neither is of use without the other.
 #[derive(Clone)]
-pub struct Levels {
-    /// Each one's name (its level script's).
-    pub names: Vec<String>,
-    /// Their pack's path in the folder (with /), or why it couldn't be made.
+pub struct Game {
+    /// Its levels' names (their level scripts').
+    pub levels: Vec<String>,
+    /// Its pack's path in the folder (with /), or why it couldn't be made.
     pub pack: Result<String, String>,
-    /// What of them the console leaves out.
+    /// What of it the console leaves out.
     pub issues: Vec<String>,
 }
 
-/// A mod's levels' pack's name among its characters' packs (no character's file name starts with _).
-const LEVELS_PACK: &str = "_levels";
+/// A mod's game's pack's name.
+const GAME_PACK: &str = "_game";
 
 #[derive(Clone, PartialEq)]
 pub enum State {
@@ -88,7 +89,7 @@ impl Listing {
     /// order they're sent in.
     pub fn all_packs(&self) -> Vec<String> {
         let made = self.mods.iter().flat_map(|m| {
-            m.characters.iter().filter_map(|c| c.pack.clone().ok()).chain(m.levels.as_ref().and_then(|l| l.pack.clone().ok()))
+            m.characters.iter().filter_map(|c| c.pack.clone().ok()).chain(m.game.as_ref().and_then(|g| g.pack.clone().ok()))
         });
         self.packs.iter().cloned().chain(made).chain(self.received.iter().map(|r| r.pack.clone())).collect()
     }
@@ -121,14 +122,14 @@ fn fingerprint(path: &Path) -> String {
     format!("{:08x}", crate::packs::crc32(&[lines.join("\n").as_bytes()]))
 }
 
-/// Makes a mod's characters packs in `out` (a pack each, those of another conversion there removed), telling
-/// `progress` how far it is; its listing.
+/// Makes a mod's characters packs in `out` (a pack each), or its game one, those of another conversion there removed,
+/// telling `progress` how far it is; its listing.
 pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize) -> bool) -> Result<Mod, String> {
     let file = path.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
     let source = Source::open(path)?;
     let found = convert::characters(&source)?;
     let mut listing =
-        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], levels: None, errors: found.errors };
+        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], game: None, errors: found.errors };
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let (mut written, mut clips) = (vec![], convert::Clips::default());
     for (i, c) in found.characters.iter().enumerate() {
@@ -148,7 +149,7 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
         let pack = convert::convert(&source, &c, &mut clips).and_then(|(pack, more)| {
             issues.extend(more);
             let mut name = file_name(&c.name);
-            while written.contains(&name) || name == LEVELS_PACK {
+            while written.contains(&name) {
                 name += " 2";
             }
             std::fs::write(out.join(format!("{name}.pack")), pack).map_err(|e| format!("it can't be written ({e})"))?;
@@ -157,27 +158,18 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
         });
         listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues });
     }
-    // its levels, one pack of them all, in their files' order (the console numbers them so)
-    let mut levels: Vec<(String, Vec<u8>)> = vec![];
-    let mut paths: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.to_lowercase().ends_with(".lvl")).collect();
-    paths.sort();
-    for p in paths {
-        if let Some(Ok(raw)) = source.read(&p) {
-            levels.push((p, raw));
+    // not Character Select's: its game (what kept its scripts from adding characters is no fault of theirs)
+    if found.characters.is_empty() && !convert::adds_characters(&source) && source.scripts().is_ok_and(|s| !s.is_empty()) {
+        if !progress(0, 1) {
+            return Err("stopped".into());
         }
-    }
-    if !levels.is_empty() {
-        let pack = format!("{LEVELS_PACK}.pack");
-        listing.levels = Some(match convert::level_pack(&levels) {
-            Ok((bytes, names, issues)) => match std::fs::write(out.join(&pack), bytes) {
-                Ok(()) => {
-                    written.push(LEVELS_PACK.to_string());
-                    Levels { names, pack: Ok(pack), issues }
-                }
-                Err(e) => Levels { names, pack: Err(format!("it can't be written ({e})")), issues },
-            },
-            Err(why) => Levels { names: vec![], pack: Err(why), issues: vec![] },
+        listing.errors.clear();
+        let made = convert::game_pack(path, &source).and_then(|(bytes, levels, issues)| {
+            std::fs::write(out.join(format!("{GAME_PACK}.pack")), bytes).map_err(|e| format!("it can't be written ({e})"))?;
+            written.push(GAME_PACK.to_string());
+            Ok(Game { levels, pack: Ok(format!("{GAME_PACK}.pack")), issues })
         });
+        listing.game = Some(made.unwrap_or_else(|why| Game { levels: vec![], pack: Err(why), issues: vec![] }));
     }
     // another conversion's packs
     for entry in std::fs::read_dir(out).into_iter().flatten().flatten() {
@@ -191,13 +183,48 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
     Ok(listing)
 }
 
-/// A mod of the folder (`file`) made packs in its converted/, and indexed as the folder's thread does, which then takes
-/// them as they are: for a guest's app making its own of a host's mod.
+/// A mod being made packs (its path), by one at a time: the folder's thread and a guest joining a game can both want it.
+struct Making(PathBuf);
+
+static MAKING: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+impl Making {
+    /// Once no other makes it.
+    fn begin(path: PathBuf) -> Making {
+        loop {
+            let mut now = MAKING.lock().unwrap();
+            if !now.contains(&path) {
+                now.push(path.clone());
+                return Making(path);
+            }
+            drop(now);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        MAKING.lock().unwrap().retain(|p| *p != self.0);
+    }
+}
+
+/// A mod of the folder (`file`, its files' `print`) made packs in its converted/, and indexed; if they weren't made
+/// meanwhile.
+fn make_with(folder: &Path, file: &str, print: &str, progress: impl FnMut(usize, usize) -> bool) -> Result<Mod, String> {
+    let _one = Making::begin(folder.join(file));
+    if let Some(m) = indexed(folder, file, print) {
+        return Ok(m);
+    }
+    let m = convert_to(&folder.join(file), &folder.join(CONVERTED).join(file), progress)?;
+    write_index(folder, &m, print);
+    Ok(indexed(folder, file, print).unwrap_or(m))
+}
+
+/// For a guest's app making its own of a host's mod, now in the folder: as the folder's thread does, which then takes them
+/// as they are.
 pub fn make(folder: &Path, file: &str) -> Result<Mod, String> {
-    let print = fingerprint(&folder.join(file));
-    let m = convert_to(&folder.join(file), &folder.join(CONVERTED).join(file), |_, _| true)?;
-    write_index(folder, &m, &print);
-    indexed(folder, file, &print).ok_or_else(|| format!("{file}: its packs made, but not indexed"))
+    make_with(folder, file, &fingerprint(&folder.join(file)), |_, _| true)
 }
 
 fn index_path(folder: &Path, file: &str) -> PathBuf {
@@ -224,16 +251,16 @@ fn indexed(folder: &Path, file: &str, fingerprint: &str) -> Option<Mod> {
             issues: strings(&c["issues"]),
         })
         .collect();
-    let l = &index["levels"];
-    let levels = l.is_object().then(|| Levels {
-        names: strings(&l["names"]),
-        pack: match l["pack"].as_str() {
+    let g = &index["game"];
+    let game = g.is_object().then(|| Game {
+        levels: strings(&g["levels"]),
+        pack: match g["pack"].as_str() {
             Some(pack) => Ok(format!("{CONVERTED}/{file}/{pack}")),
-            None => Err(l["problem"].as_str().unwrap_or_default().into()),
+            None => Err(g["problem"].as_str().unwrap_or_default().into()),
         },
-        issues: strings(&l["issues"]),
+        issues: strings(&g["issues"]),
     });
-    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, levels, errors: strings(&index["errors"]) })
+    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, game, errors: strings(&index["errors"]) })
 }
 
 fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
@@ -248,16 +275,16 @@ fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
             serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues })
         })
         .collect();
-    let levels = m.levels.as_ref().map(|l| {
-        let (pack, problem) = match &l.pack {
+    let game = m.game.as_ref().map(|g| {
+        let (pack, problem) = match &g.pack {
             Ok(path) => (path.rsplit('/').next(), None),
             Err(why) => (None, Some(why)),
         };
-        serde_json::json!({ "names": l.names, "pack": pack, "problem": problem, "issues": l.issues })
+        serde_json::json!({ "levels": g.levels, "pack": pack, "problem": problem, "issues": g.issues })
     });
     let index = serde_json::json!({
         "source": fingerprint, "converter": convert::identity(), "name": m.name, "errors": m.errors, "characters": characters,
-        "levels": levels,
+        "game": game,
     });
     let _ = std::fs::write(index_path(folder, &m.file), serde_json::to_vec_pretty(&index).unwrap());
 }
@@ -371,9 +398,8 @@ impl Library {
                             Some(m) => m,
                             None => {
                                 let mut converting =
-                                    Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], levels: None, errors: vec![] };
-                                let out = folder.join(CONVERTED).join(file);
-                                let made = convert_to(&path, &out, |done, of| {
+                                    Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], game: None, errors: vec![] };
+                                let made = make_with(&folder, file, &print, |done, of| {
                                     converting.state = State::Converting { done, of };
                                     let mut now = listing.clone();
                                     now.mods.push(converting.clone());
@@ -383,13 +409,7 @@ impl Library {
                                 if stopped.load(Ordering::Relaxed) {
                                     return;
                                 }
-                                match made {
-                                    Ok(m) => {
-                                        write_index(&folder, &m, &print);
-                                        indexed(&folder, file, &print).unwrap_or(m)
-                                    }
-                                    Err(why) => Mod { state: State::Failed(why), ..converting },
-                                }
+                                made.unwrap_or_else(|why| Mod { state: State::Failed(why), ..converting })
                             }
                         },
                     };
@@ -457,45 +477,96 @@ mod tests {
         dir
     }
 
-    /// A mod's levels: a level file that isn't one listed with why its levels have no pack, through its index too; a
-    /// character's that would be named as their pack isn't.
+    /// A mod that isn't Character Select's is listed with its game's pack, or why it has none, through its index too: one
+    /// of its level files isn't a level; then, without it, its scripts are the console's code, by the app's compiler (or
+    /// MIPS_GCC's; without either, that's why not), whatever the folder's zip is called.
     #[test]
-    fn a_mod_s_levels_are_listed_with_their_pack_or_why_not() {
-        let dir = folder("levels");
-        let m = dir.join("Game Mod");
+    fn a_mod_s_game_is_listed_with_its_pack_or_why_not() {
+        let dir = folder("game");
+        let m = dir.join("game-mod");
         std::fs::create_dir_all(m.join("levels")).unwrap();
-        std::fs::write(m.join("main.lua"), b"-- name: Game Mod\n").unwrap();
+        std::fs::write(m.join("main.lua"), b"-- name: \\\\#ff0000\\\\Game Mod\nhook_event(HOOK_UPDATE, function() set_lighting_dir(0, 1) end)\n").unwrap();
         std::fs::write(m.join("levels/level_a_entry.lvl"), b"not a level").unwrap();
-        let listing = convert_to(&m, &dir.join(CONVERTED).join("Game Mod"), |_, _| true).unwrap();
-        let levels = listing.levels.as_ref().unwrap();
-        assert!(levels.pack.is_err() && listing.characters.is_empty(), "{:?}", levels.pack);
-        write_index(&dir, &listing, "print");
-        let again = indexed(&dir, "Game Mod", "print").unwrap();
-        assert_eq!(again.levels.unwrap().pack, levels.pack);
-        // no levels: none
+        let out = dir.join(CONVERTED).join("game-mod");
+        let listing = convert_to(&m, &out, |_, _| true).unwrap();
+        assert!(listing.game.as_ref().unwrap().pack.is_err() && listing.characters.is_empty() && listing.errors.is_empty());
         std::fs::remove_dir_all(m.join("levels")).unwrap();
-        assert!(convert_to(&m, &dir.join(CONVERTED).join("Game Mod"), |_, _| true).unwrap().levels.is_none());
+        let listing = convert_to(&m, &out, |_, _| true).unwrap();
+        let game = listing.game.as_ref().unwrap();
+        write_index(&dir, &listing, "print");
+        let again = indexed(&dir, "game-mod", "print").unwrap().game.unwrap();
+        match &game.pack {
+            Ok(pack) => {
+                assert_eq!(again.pack.unwrap(), format!("{CONVERTED}/game-mod/{pack}"));
+                assert!(game.issues.iter().any(|i| i.contains("set_lighting_dir")), "{:?}", game.issues);
+                let offered = crate::packs::load(&[out.join(pack)]).unwrap().offered();
+                assert_eq!(offered[0].description, "Game Mod");
+                // the same mod in a zip of another name, as one downloaded is
+                let zip = dir.join("game-mod.12-v34.zip");
+                std::fs::write(&zip, zipped(&[("game-mod/main.lua", std::fs::read(m.join("main.lua")).unwrap())])).unwrap();
+                let other = convert_to(&zip, &dir.join(CONVERTED).join("zip"), |_, _| true).unwrap().game.unwrap();
+                assert!(std::fs::read(dir.join(CONVERTED).join("zip").join(other.pack.unwrap())).unwrap() == std::fs::read(out.join(pack)).unwrap());
+            }
+            Err(why) => {
+                assert!(why.contains("without its compiler"), "{why}");
+                assert_eq!(again.pack.unwrap_err(), *why);
+            }
+        }
     }
 
-    /// Flood Expanded's zip (FLOOD_ZIP): its 11 levels one pack, as convert-level makes it of the same files, which the
-    /// app's check takes.
+    /// A zip of these files, as they are.
+    fn zipped(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let (mut zip, mut directory) = (vec![], vec![]);
+        for (name, data) in files {
+            let sizes = [crate::packs::crc32(&[data]), data.len() as u32, data.len() as u32].map(u32::to_le_bytes).concat();
+            let named = [&(name.len() as u16).to_le_bytes()[..], &[0; 2]].concat();
+            directory.extend([&b"PK\x01\x02"[..], &[20, 0, 20, 0], &[0; 8], &sizes, &named, &[0; 10], &(zip.len() as u32).to_le_bytes(), name.as_bytes()].concat());
+            zip.extend([&b"PK\x03\x04"[..], &[20, 0], &[0; 8], &sizes, &named, name.as_bytes(), data].concat());
+        }
+        let count = (files.len() as u16).to_le_bytes();
+        let end = [&b"PK\x05\x06"[..], &[0; 4], &count, &count, &(directory.len() as u32).to_le_bytes(), &(zip.len() as u32).to_le_bytes(), &[0; 2]].concat();
+        [zip, directory, end].concat()
+    }
+
+    /// Flood Expanded's zip (FLOOD_ZIP): its scripts and its 11 levels one pack, which the app's check takes, the same as of
+    /// its folder (FLOOD).
     #[test]
     #[ignore]
-    fn flood_s_levels_are_its_pack() {
-        let zip = PathBuf::from(std::env::var("FLOOD_ZIP").unwrap());
+    fn flood_s_game_is_its_pack() {
         let dir = folder("flood");
-        let out = dir.join(CONVERTED).join("flood.zip");
-        let listing = convert_to(&zip, &out, |_, _| true).unwrap();
-        let levels = listing.levels.unwrap();
-        println!("{}: {} levels {:?}, {} issues", listing.name, levels.names.len(), levels.names, levels.issues.len());
-        assert_eq!(levels.names.len(), 11);
-        let pack = std::fs::read(out.join(levels.pack.unwrap())).unwrap();
-        let source = Source::open(&zip).unwrap();
-        let mut files: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.ends_with(".lvl")).collect();
-        files.sort();
-        let files: Vec<(String, Vec<u8>)> = files.into_iter().map(|p| (p.clone(), source.read(&p).unwrap().unwrap())).collect();
-        assert!(pack == convert::level_pack(&files).unwrap().0, "the same pack as convert-level's");
-        crate::check::pack(&pack).unwrap();
+        let made = |from: &str, to: &str| {
+            let listing = convert_to(Path::new(&std::env::var(from).unwrap()), &dir.join(to), |_, _| true).unwrap();
+            let game = listing.game.unwrap();
+            println!("{}: {} levels {:?}, {} issues", listing.name, game.levels.len(), game.levels, game.issues.len());
+            assert_eq!(game.levels.len(), 11);
+            std::fs::read(dir.join(to).join(game.pack.unwrap())).unwrap()
+        };
+        let pack = made("FLOOD_ZIP", "zip");
+        assert!(pack == made("FLOOD", "folder"), "the same of both");
+        println!("{:?}", crate::packs::load(&[dir.join("zip/_game.pack")]).unwrap().offered());
+    }
+
+    /// A mod wanted by two at once (the folder's thread, a guest joining) is made once.
+    #[test]
+    fn a_mod_is_made_by_one_at_a_time() {
+        let dir = folder("one");
+        std::fs::create_dir_all(dir.join("mod")).unwrap();
+        std::fs::write(dir.join("mod/main.lua"), b"-- name: Mod\n").unwrap();
+        let print = fingerprint(&dir.join("mod"));
+        let made = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    make_with(&dir, "mod", &print, |_, _| {
+                        made.fetch_add(1, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(200));
+                        true
+                    })
+                    .unwrap()
+                });
+            }
+        });
+        assert_eq!(made.load(Ordering::Relaxed), 1);
     }
 
     #[test]

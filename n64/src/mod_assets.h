@@ -27,6 +27,8 @@ static inline bool n64_is_mod_texture(const void *texture) {
 /* a texture's cell in RAM, or its palette, for the frame being drawn; NULL: no room for it */
 #define N64_PALETTE 0xFFFF
 const u8 *n64_mod_texture_cell(const struct laot_Texture *t, u32 cell);
+/* those of textures whose rows are from `from` on given back, the frames that drew them drawn: another mod's will be there */
+void n64_mod_textures_forget(const void *from);
 
 /* The geo layout of a model Lua found by its name (dynos_geolayout_get gives its row), its block read into the heap if
  * it isn't there; any other asset itself. NULL: no room for it. */

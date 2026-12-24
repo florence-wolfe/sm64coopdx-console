@@ -395,7 +395,7 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     };
     let mut read = vec![("coopdx".to_string(), "prelude".to_string(), luac::read(&compile("coopdx", prelude().as_bytes())?)?)];
     let mut scripts = vec![];
-    let mut names = HashSet::new();
+    let (mut names, mut globals) = (HashSet::new(), HashSet::new());
     let mut header = Header::default();
     for (file, raw) in source.scripts()? {
         if file == "main.lua" {
@@ -409,6 +409,8 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
         match bytecode.and_then(|b| luac::read(&b).map_err(|e| format!("{file}: {e}"))) {
             Ok(main) => {
                 strings(&main, &mut names);
+                let used = Strings::of(&main);
+                globals.extend(used.all.into_iter().take(used.globals));
                 let entry = format!("script_{}", scripts.len());
                 read.push((file.clone(), entry.clone(), main));
                 scripts.push((file, entry));
@@ -418,6 +420,10 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     }
     if scripts.is_empty() {
         return Err("it has no scripts".into());
+    }
+    let missing: Vec<&str> = MISSING.lines().filter(|f| globals.contains(f.as_bytes())).collect();
+    if !missing.is_empty() {
+        issues.push(format!("functions of coopdx's that it uses and the console hasn't yet, which do nothing there: {}", missing.join(", ")));
     }
     let mut draws: Vec<Draws> = read.iter().map(|_| vec![]).collect();
     for ((script, function), assumed) in draws::find(&read.iter().map(|(_, _, main)| main).collect::<Vec<_>>()) {
@@ -443,8 +449,18 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     let has = Assets { textures, models, collisions, sounds, music };
     sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has)));
     let objects = compiled(&sources, gcc)?;
-    Ok((Paged { assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
+    let mut name = source.name().unwrap_or_else(|| folder.to_string());
+    while name.len() > ROW_NAME {
+        name.pop();
+    }
+    Ok((Paged { name, assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
 }
+
+/// coopdx's functions the console hasn't (n64/tools/lua_functions.txt), a line each.
+const MISSING: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_functions_missing.txt"));
+
+/// The bytes a pack's row has for a mod's name.
+const ROW_NAME: usize = 31;
 
 /// A script's functions that only draw, as many as their prototypes' byte tells apart (lobject.h's aotdraws).
 const MOST_DRAWS: usize = 255;
@@ -463,13 +479,17 @@ fn compiled(sources: &[(String, String)], gcc: &Path) -> Result<Vec<(String, Vec
     }
     let one = |(name, c): &(String, String)| {
         write(&format!("{name}.c"), c)?;
-        let object = dir.0.join(format!("{name}.o"));
-        let run = Command::new(gcc).args(GCC_ARGS).arg("-I").arg(&dir.0).arg(dir.0.join(format!("{name}.c"))).arg("-o").arg(&object).output();
-        let run = run.map_err(|e| format!("{}: {e}", gcc.display()))?;
+        // in the folder, all it reads and writes there: a path's letters (a user's name) may not be GCC's on Windows
+        let mut run = Command::new(gcc);
+        run.current_dir(&dir.0).envs(["TMPDIR", "TMP", "TEMP"].map(|v| (v, ".")));
+        run.args(GCC_ARGS).args(["-I", ".", &format!("{name}.c"), "-o", &format!("{name}.o")]);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000); // CREATE_NO_WINDOW: no console's
+        let run = run.output().map_err(|e| format!("{}: {e}", gcc.display()))?;
         if !run.status.success() {
             return Err(format!("{name}: GCC says {}", String::from_utf8_lossy(&run.stderr)));
         }
-        Ok((name.clone(), std::fs::read(&object).map_err(|e| format!("{name}: {e}"))?))
+        Ok((name.clone(), std::fs::read(dir.0.join(format!("{name}.o"))).map_err(|e| format!("{name}: {e}"))?))
     };
     let next = AtomicUsize::new(0);
     let worker = || {

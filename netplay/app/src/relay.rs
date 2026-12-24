@@ -148,7 +148,7 @@ fn download(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui) -> J
     let bytes: usize = get.iter().map(|&i| list[i].size as usize).sum();
     if !get.is_empty() {
         let s = if get.len() == 1 { "" } else { "s" };
-        log(ui, format!("Downloading {} character pack{s} from {host} ({})...", get.len(), sync::size_text(bytes)));
+        log(ui, format!("Downloading {} pack{s} from {host} ({})...", get.len(), sync::size_text(bytes)));
     }
     let download = Download::new(&list, &get);
     Joining::Downloading(list, download, Instant::now() + PROGRESS_EVERY)
@@ -440,7 +440,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     Some(list) => {
                         let Some(folder) = folder else {
                             bye(net, &connections);
-                            return Err(format!("{host_name}'s game has character packs, and you've no packs folder to put them in (Settings)."));
+                            return Err(format!("{host_name}'s game has mods or character packs, and you've no folder to put them in (Settings)."));
                         };
                         if let Err(why) = sync::check(&list) {
                             bye(net, &connections);
@@ -449,7 +449,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                         let have: Vec<bool> = list.iter().map(|p| sync::have(folder, p)).collect();
                         if have.iter().all(|&h| h) {
                             let s = if list.len() == 1 { "" } else { "s" };
-                            log(ui, format!("You have {host_name}'s {} character pack{s} already.", list.len()));
+                            log(ui, format!("You have {host_name}'s {} pack{s} already.", list.len()));
                             start(list, &have, &host_name, ui, folder)
                         } else if *accept {
                             start(list, &have, &host_name, ui, folder)
@@ -463,7 +463,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     None => Joining::Confirming(list, have),
                     Some(false) => {
                         bye(net, &connections);
-                        return Ok(format!("You didn't take {host_name}'s character packs, so you didn't join."));
+                        return Ok(format!("You didn't take {host_name}'s packs, so you didn't join."));
                     }
                     Some(true) => start(list, &have, &host_name, ui, folder.as_ref().unwrap()),
                 },
@@ -508,7 +508,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                     send(net, download.wants(now));
                     if now >= next_progress {
                         let (got, all) = download.progress();
-                        log(ui, format!("Downloading {host_name}'s character packs: {} of {}...", sync::size_text(got), sync::size_text(all)));
+                        log(ui, format!("Downloading {host_name}'s packs: {} of {}...", sync::size_text(got), sync::size_text(all)));
                         next_progress = now + PROGRESS_EVERY;
                     }
                     Joining::Downloading(list, download, next_progress)

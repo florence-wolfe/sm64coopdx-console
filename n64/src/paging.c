@@ -24,9 +24,9 @@
 #include "paging.h"
 #ifdef N64_PAGES
 #include <stdio.h>
+#endif
 u32 __osDisableInt(void); /* n64/lib/src */
 void __osRestoreInt(u32);
-#endif
 
 #define PAGE 0x1000
 #define PAIR (2 * PAGE)
@@ -164,6 +164,24 @@ static void caches_forget(u32 page) {
     u32 data = K0BASE + (page & (DCACHE_SIZE - 1)), code = K0BASE + (page & (ICACHE_SIZE - 1));
     for (u32 i = 0; i < PAGE; i += 16) { __asm__ volatile("cache 0x01, 0(%0)" : : "r"(data + i)); }
     for (u32 i = 0; i < PAGE; i += 32) { __asm__ volatile("cache 0x00, 0(%0)" : : "r"(code + i)); }
+}
+
+u32 n64_paging_drop(u32 rom) {
+    u32 kept = 1, count = sAreaCount;
+    while (kept < count && sAreas[kept].rom < rom) { kept++; }
+    u32 from = N64_PAGED_BASE + (kept < count ? sAreas[kept].at : N64_PAGED_SIZE);
+    u32 mask = __osDisableInt(); /* (a thread's miss may be for another page) */
+    for (u32 i = 0; i < sFrameCount; i++) {
+        if (sHas[i].page < from) { continue; }
+        unmap(i);
+        caches_forget(sHas[i].page);
+        sFrameOf[(sHas[i].page - N64_PAGED_BASE) / PAGE] = NONE;
+        sHas[i].page = 0;
+    }
+    sAreaCount = MIN(kept, count);
+    __osRestoreInt(mask);
+    for (; kept < count; kept++) { free((void *) sAreas[kept].fixes); }
+    return from;
 }
 
 /* A frame for a page to be copied into, no page's now */

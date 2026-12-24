@@ -15,6 +15,9 @@ void n64_paging_init(u32 rom, u32 size, u32 frames);
  * kept) says where they are, for each page its first place's index among the places after these, and last their count,
  * then each place in its page (the app's netplay/app/src/convert/code.rs makes them). */
 u32 n64_paging_add(u32 rom, u32 size, const u16 *fixes);
+/* Those from `rom` on in the cartridge, the last added, no longer paged, their fixes given back: from the address given on
+ * nothing's there any more. */
+u32 n64_paging_drop(u32 rom);
 
 /* What paging has cost: its copies, and their CPU cycles (osGetCount's, half the CPU's), in all and the most. */
 extern u32 gN64PagingFaults, gN64PagingCycles, gN64PagingMostCycles;

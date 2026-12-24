@@ -687,11 +687,17 @@ impl Converter {
             self.simulate(li)?;
         }
         for i in 0..self.textures.len() {
+            let src = self.textures[i].src.clone();
+            let read = self.pngs.get(&src).map(|png| png_decode(png));
+            if let Some(Err(why)) = &read {
+                self.issue("textures the app can't read, drawn grey", format!("{src} ({why})"));
+            }
             let t = &self.textures[i];
-            let decoded = match self.pngs.get(&t.src) {
-                Some(png) => png_decode(png).map_err(|e| format!("{}: {e}", t.src))?,
-                None => {
-                    // empty (blank): grey, as big as its first tile size reads, or 32x32
+            let decoded = match read {
+                Some(Ok(png)) => png,
+                _ => {
+                    // empty (blank), or a picture of another kind (a JPEG named .png): grey, as big as its first tile
+                    // size reads, or 32x32
                     let size = t.uses.first().and_then(|u| u.size).map(|s| self.at(s).clone());
                     let (w, h) = match size {
                         Some(Cmd::TileSize(r)) => (((r.lrs - r.uls) >> 2) + 1, ((r.lrt - r.ult) >> 2) + 1),

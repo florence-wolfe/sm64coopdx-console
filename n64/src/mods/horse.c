@@ -1526,6 +1526,7 @@ void n64_horse_end(void) {
 const struct BuiltinMod gModHorse = {
     .name = "HORSE",
     .description = "A star's time as the shot: match the setter's, or earn a letter of the word.",
+    .incompatible = "gamemode",
     .hooks = { .HOOK_UPDATE = update, .HOOK_BEFORE_MARIO_UPDATE = before_mario_update,
                .HOOK_MARIO_UPDATE = mario_update, .HOOK_ALLOW_INTERACT = allow_interact,
                .HOOK_ON_INTERACT = on_interact, .HOOK_ON_WARP = on_warp,

@@ -1,7 +1,7 @@
-//! Character packs: characters as files, which the game reads besides its ROM's (n64/src/characters.h in
-//! this repository; n64/tools/characters.py makes them). A console's game has only its ROM's until this
-//! app, once the game is up, puts the player's packs in the cartridge's memory past the ROM and tells the
-//! game, which then has their characters too, until the console is switched off. The game answers with the
+//! Packs: characters, levels and mods' code as files, which the game reads besides its ROM's (n64/src/characters.h in
+//! this repository; n64/tools/characters.py makes them, and the app of mods). A console's game has only its ROM's until
+//! this app, once the game is up, puts the player's packs in the cartridge's memory past the ROM and tells the
+//! game, which then has what's in them too, until the console is switched off. The game answers with the
 //! checksum of each pack it has from there, which must be those of the packs put. In the window the player
 //! names the folder they keep packs in and ticks those for a game they host (gui.rs); a guest's game has the
 //! host's, which its app is sent (sync.rs) and keeps in the folder's received/.
@@ -29,12 +29,30 @@ const ROW_ROM: usize = 36;
 const ROW_SIZE: usize = 40;
 const ROW_RELOCS: usize = 44;
 const ROW_BODY: usize = 48;
+/// A level's row (struct N64LevelAsset), and a mod's (struct N64ModAsset): their names first too, and a mod's whether it's
+/// one in Lua.
+const LEVEL_ROW: usize = 60;
+const MOD_ROW: usize = 56;
+const MOD_ROW_LUA: usize = 52;
 /// Where a guest keeps the packs hosts have sent it, in its packs folder, each by its checksum.
 pub const RECEIVED: &str = "received";
 /// How often the console is asked again (a message to it can be lost), and how long it's waited for: it
 /// answers once nothing of a character that goes is drawn or heard any more, seconds at most.
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const ASK_GIVE_UP: Duration = Duration::from_secs(15);
+
+/// A number the console's game is made with, of its source (`#define NAME N`).
+fn defined(source: &str, name: &str) -> usize {
+    let define = format!("#define {name} ");
+    let at = source.find(&define).unwrap() + define.len();
+    source[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+}
+
+/// The most levels, and mods in Lua, that the console's game has a place for.
+fn most() -> (usize, usize) {
+    let of = |source, name| defined(source, name);
+    (of(include_str!("../../../n64/src/characters.c"), "MAX_PACK_LEVELS"), of(include_str!("../../../n64/src/lua_calls.c"), "MAX_LUA_MODS"))
+}
 
 struct Pack {
     name: String,
@@ -43,8 +61,6 @@ struct Pack {
     checksum: u32,
     /// Its file, as read.
     file: Vec<u8>,
-    /// Its characters' names.
-    characters: Vec<String>,
     /// The mod it was made of, if the player downloaded it (download.rs).
     source: Option<sm64coopdx_online_proto::Source>,
 }
@@ -85,11 +101,17 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
         }
         crate::check::pack(&file[..size]).map_err(|why| format!("{name} has what a console can't be given safely ({why})."))?;
         let source = crate::download::source_of(path);
-        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), characters: names(&file), file: file.clone(), source });
+        packs.packs.push(Pack { name, abi: word(ABI), checksum: word(CHECKSUM), file: file.clone(), source });
         packs.bytes.extend_from_slice(&file[..size]);
     }
     packs.bytes.extend_from_slice(MAGIC);
     packs.bytes.resize(packs.bytes.len() + HEADER - MAGIC.len(), 0);
+    let count = |of: fn(&[u8]) -> usize| packs.packs.iter().map(|p| of(&p.file)).sum::<usize>();
+    let (levels, games) = (count(|f| half(f, LEVELS)), count(|f| mods(f).filter(|&(_, lua)| lua).count()));
+    let (most_levels, most_games) = most();
+    if games > most_games || levels > most_levels {
+        return Err(format!("A console's game takes {most_games} mods' games at once and {most_levels} levels, and these have {games} and {levels}: take some off."));
+    }
     Ok(packs)
 }
 
@@ -98,13 +120,13 @@ impl Packs {
     pub fn offered(&self) -> Vec<Offered> {
         self.packs
             .iter()
-            .map(|p| {
-                // a pack of levels alone: how many
-                let levels = u16::from_be_bytes([p.file[LEVELS], p.file[LEVELS + 1]]);
-                let description = if p.characters.is_empty() && levels != 0 { format!("{levels} levels") } else { p.characters.join(", ") };
-                Offered { size: p.file.len() as u32, checksum: p.checksum, description, source: p.source.clone() }
-            })
+            .map(|p| Offered { size: p.file.len() as u32, checksum: p.checksum, description: description(&p.file), source: p.source.clone() })
             .collect()
+    }
+
+    /// The names of the mods they have.
+    pub fn mods(&self) -> Vec<String> {
+        self.packs.iter().flat_map(|p| mods(&p.file)).map(|(name, _)| name).collect()
     }
 
     /// A pack's file, by its place.
@@ -123,17 +145,42 @@ pub fn have(folder: &Path, pack: &Offered) -> bool {
     load(&[received(folder, pack)]).is_ok_and(|p| p.packs[0].checksum == pack.checksum && p.packs[0].file.len() as u32 == pack.size)
 }
 
+/// A number in a pack's header.
+fn half(header: &[u8], at: usize) -> usize {
+    usize::from(u16::from_be_bytes([header[at], header[at + 1]]))
+}
+
 /// How many characters a pack's header says it has.
 fn count(header: &[u8]) -> usize {
-    usize::from(u16::from_be_bytes([header[CHARACTERS], header[CHARACTERS + 1]]))
+    half(header, CHARACTERS)
+}
+
+/// The name a row starts with; None: the file has no such row.
+fn name(file: &[u8], row: usize) -> Option<String> {
+    let row = file.get(row..row + ROW_NAME)?;
+    Some(String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
 }
 
 /// A pack's characters' names, from its rows (those there are).
 fn names(file: &[u8]) -> Vec<String> {
-    (0..count(file))
-        .filter_map(|i| file.get(HEADER + ROW * i..HEADER + ROW * i + ROW_NAME))
-        .map(|row| String::from_utf8_lossy(&row[..row.iter().position(|&b| b == 0).unwrap_or(ROW_NAME)]).into_owned())
-        .collect()
+    (0..count(file)).filter_map(|i| name(file, HEADER + ROW * i)).collect()
+}
+
+/// A pack's mods, from their rows: each one's name, and whether it's in Lua.
+fn mods(file: &[u8]) -> impl Iterator<Item = (String, bool)> {
+    let first = HEADER + ROW * count(file) + LEVEL_ROW * half(file, LEVELS);
+    (0..half(file, MODS)).map(move |i| first + MOD_ROW * i).filter_map(|row| Some((name(file, row)?, file.get(row + MOD_ROW_LUA..row + MOD_ROW)? != [0; 4])))
+}
+
+/// What's in a pack, for a player: its characters' and mods' names, and how many levels.
+pub fn description(file: &[u8]) -> String {
+    let mut has: Vec<String> = names(file).into_iter().chain(mods(file).map(|(name, _)| name)).collect();
+    match half(file, LEVELS) {
+        0 => {}
+        1 => has.push("1 level".into()),
+        n => has.push(format!("{n} levels")),
+    }
+    has.join(", ")
 }
 
 /// A pack file's checksum, and how many levels and mods' code its header says it has: what its console runs as it
@@ -364,7 +411,7 @@ fn ask(console: &mut dyn Link, have: bool, ui: &mut dyn Ui) -> Result<Option<(u3
             return Ok(Some((abi, checksums)));
         }
         if start.elapsed() > ASK_GIVE_UP {
-            return Err("The console's game didn't answer about its character packs.".into());
+            return Err("The console's game didn't answer about its packs.".into());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -382,13 +429,13 @@ pub fn deliver(console: &mut dyn Link, packs: &Packs, ui: &mut dyn Ui) -> Result
     if let Some(pack) = packs.packs.iter().find(|pack| pack.abi != abi) {
         return Err(format!("{} was made for another version of the game: make it again for this one.", pack.name));
     }
-    log(ui, format!("Sending the console its character packs ({})...", packs.packs.len()));
+    log(ui, format!("Sending the console its packs ({})...", packs.packs.len()));
     console.put_packs(&packs.bytes)?;
     let Some((_, has)) = ask(console, true, ui)? else { return Ok(false) };
     if !has.iter().eq(packs.packs.iter().map(|pack| &pack.checksum)) {
-        return Err(format!("The console's game didn't read the character packs as they were sent (it has {} of {}).", has.len(), packs.packs.len()));
+        return Err(format!("The console's game didn't take the packs as they were sent (it has {} of {}).", has.len(), packs.packs.len()));
     }
-    log(ui, "The console has its character packs.");
+    log(ui, "The console has its packs.");
     Ok(true)
 }
 

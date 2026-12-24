@@ -147,19 +147,24 @@ extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in
  * memory past any ROM of the game's, its address as the ROM's are. They follow each other there up to an end mark,
  * as the ROM's do. Nothing tells what's there otherwise (an earlier game's, or nothing), so the game reads it only
  * once its computer says it put packs there (LINK_PACKS, n64/src/link.h). */
+#ifdef N64_AUTOPLAY
+extern u32 gN64PacksAt; /* a test's: others are further on in its ROM (n64/tools/characters.py deliver) */
+#define N64_PACKS_DELIVERED gN64PacksAt
+#else
 #define N64_PACKS_DELIVERED 0x02000000
+#endif
 
 /* The packs' characters, from the ROM: each coopdx character's row, and gCharacters made as long as the characters
  * there are (CT_MAX, src/game/characters.h), each other one after coopdx's in the order found. A player's pick
  * this console has no character for is Mario. */
 void n64_characters_init(void);
-/* The delivered packs' characters too, after the ROM's (or, delivered FALSE, no longer): the game's tables made
- * again, the ROM's characters staying loaded. A pick that's no character any more is Mario. False while it can't be
- * done yet (a delivered character still drawn, or its voice sounding): asked again the next frame. Only before the
- * frame's drawing, as n64_character_use. */
+/* The delivered packs' characters, levels and mods too, after the ROM's (or, delivered FALSE, no longer): the game's
+ * tables made again, the ROM's characters staying loaded. A pick that's no character any more is Mario, and a game that had
+ * a Lua mod of theirs on starts over. False while it can't be done yet (a delivered character still drawn, or its voice
+ * sounding, a mod's level not left): asked again the next frame. Only before the frame's drawing, as n64_character_use. */
 bool n64_characters_deliver(bool delivered);
 /* The delivered packs the game has, in their order: their checksums, and how many (the first
- * N64_PACKS_DELIVERED_MAX's). */
+ * N64_PACKS_DELIVERED_MAX's; not one with a mod it had no room for). */
 #define N64_PACKS_DELIVERED_MAX 64
 u32 n64_characters_delivered(const u32 **checksums);
 /* A character's row, or NULL (Mario). */

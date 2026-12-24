@@ -365,6 +365,7 @@ AT_STARTUP void hardcoded_reset_default_values(void) {
     gLevelValues = gDefaultLevelValues;
     gBehaviorValues = gDefaultBehaviorValues;
 
+#ifndef TARGET_N64 // the console's are in their levels' data, read anew with it: another level's is there now
     memcpy(&cotmc_painting, &default_cotmc_painting, sizeof(struct Painting));
     memcpy(&bob_painting, &default_bob_painting, sizeof(struct Painting));
     memcpy(&ccm_painting, &default_ccm_painting, sizeof(struct Painting));
@@ -381,6 +382,7 @@ AT_STARTUP void hardcoded_reset_default_values(void) {
     memcpy(&sl_painting, &default_sl_painting, sizeof(struct Painting));
     memcpy(&thi_huge_painting, &default_thi_huge_painting, sizeof(struct Painting));
     memcpy(&ttm_slide_painting, &default_ttm_slide_painting, sizeof(struct Painting));
+#endif
     memcpy(sDummyContents, sDefaultExclamationBoxContents, sizeof(struct ExclamationBoxContent) * 15);
 
     gExclamationBoxContents = sDummyContents;

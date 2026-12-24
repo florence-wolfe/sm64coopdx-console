@@ -33,6 +33,7 @@
 #include "host_settings.h"
 #include "lobby.h"
 #include "mod_assets.h"
+#include "paging.h"
 #include "lua_host.h"
 #include "lua_calls.h"
 
@@ -192,6 +193,7 @@ bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u16 firstImport, u3
     struct BuiltinMod *listed = &sListed[sLuaModCount];
     listed->name = mod->name;
     listed->description = mod->description != NULL ? mod->description : "";
+    listed->incompatible = mod->incompatible;
     if (!n64_mod_add(listed, checksum)) { return false; }
     sLuaAssets[sLuaModCount] = (struct N64ModAssets) { mod, assets, firstImport };
     sLuaMods[sLuaModCount++] = mod;
@@ -309,6 +311,30 @@ bool n64_lua_mods_stale(void) {
         if (on[i] != sLoaded[i]) { return true; }
     }
     return false;
+}
+
+static bool delivered(u32 i) {
+    return sLuaAssets[i].rom >= N64_PACKS_DELIVERED;
+}
+
+bool n64_lua_mods_delivered_off(void) {
+    bool on = false;
+    for (u32 i = 0; i < sLuaModCount; i++) {
+        if (!delivered(i)) { continue; }
+        n64_mod_enable(&sListed[i], false);
+        for (u32 k = 0; k < sLoadedCount; k++) { on |= sLoaded[k] == sLuaMods[i]; }
+    }
+    if (on) { smlua_init(); }
+    return on;
+}
+
+void n64_lua_mods_delivered_forget(void) {
+    u32 kept = 0;
+    while (kept < sLuaModCount && !delivered(kept)) { kept++; }
+    for (u32 i = kept; i < sLuaModCount; i++) { n64_mod_remove(&sListed[i]); }
+    sLuaModCount = kept;
+    n64_mod_textures_forget((const void *) n64_paging_drop(N64_PACKS_DELIVERED));
+    n64_host_settings_keep();
 }
 
 /* each frame (n64/src/mods.c), before its hooks */

@@ -35,6 +35,7 @@ static u32 sModelCount;
 /* Ids that stand for another (DynOS's sOverwriteMap). */
 static struct { u32 from, to; } sOverwrites[MAX_OVERWRITES];
 static u32 sOverwriteCount;
+u32 gN64LevelsGone; /* the levels whose models have been cleared: whatever a level had is gone by then */
 
 /* The last lookups' answers, until a model is loaded, an id overwritten or a pool cleared (lookups_changed):
  * a hidden box or a purple switch loads and sets its model every frame, a particle's spawn gets its model's
@@ -271,6 +272,7 @@ void dynos_model_clear_pool(enum ModelPool aModelPool) {
     if (aModelPool == MODEL_POOL_LEVEL) {
         sOverwriteCount = 0;
         n64_mod_models_free();
+        gN64LevelsGone++;
     }
 
     for (u32 a = 0; a < sAssetCount[aModelPool]; a++) {

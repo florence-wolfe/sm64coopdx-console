@@ -371,8 +371,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `n64/lua/laotmod.h`'s list of them in it), which stays in the cartridge: the game gives it an area of the paged window
   after its own, at a multiple of 64 KB (`n64_paging_add`), and as each page comes in adds the area's place to its
   addresses' high halves (the low ones are the same wherever it is), four a page on average in Flood's, their places
-  all the heap it takes (736 bytes for the Lua test's 406 KB). Only the ROM's packs' for now: a pack delivered over USB
-  can be another's by the time its code is wanted.
+  all the heap it takes (736 bytes for the Lua test's 406 KB). A pack delivered over USB has its mod so too, until its
+  computer is about to put others where it is ("delivered" below).
   It has a C library of its own (`n64/lua/laotlib.c`, wherever it's compiled, so that the test below is of it too): the
   game's maths is single precision even for doubles, and libultra's `%g` inexact and its infinities PC's not, and
   neither can change (the game's state is exact). Its maths is msun's (within an ulp of glibc's but for tan, sinh, cosh
@@ -443,7 +443,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `n64/tools/lua_tests/objects` checks what a mod sees of them: the same object each time, a table's key too, its own
   fields (`define_custom_obj_fields`), and C functions' odd arguments and results.
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
-  The app's `convert-lua OUT.pack MOD` (with `MIPS_GCC`) compiles a mod's folder or zip: Flood's 48 scripts in 3
+  The app's `convert-lua OUT.pack MOD` compiles a mod's folder or zip: Flood's 48 scripts in 3
   seconds, 930 KB. `N64_AUTOPLAY_DO=luamod` (BOB, the ROM's packs' first Lua mod): on, off, on and off again; Flood's 48
   scripts all load and run with no error, in 1.6 s, 509 KB of the heap once what loading left is collected; off, all of it back.
   Hooks: the game's dispatchers (`n64/tools/mod_hooks.py`'s, and those written by hand in `n64/src/mods.c`) call the
@@ -545,7 +545,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   them. `n64/tools/lua_tests/files`.
   A mod's own animations (`smlua_anim_util_register_animation`: Flood's flag's and its spectators', 5 KB of the heap) are
   coopdx's (`src/pc/lua/utils/smlua_anim_utils.c`, paged). As a mod can be turned off in a level here, what has one of its
-  animations then has none, and Mario his own again before he's next drawn. A frame of one who watches is 40-43 ms in BOB,
+  animations then has none, and Mario his own again before he's next drawn; the objects of its own behaviors go, and one of
+  the game's that it only hooked is the game's again (`smlua_unhook_objects`, `src/pc/lua/smlua_hooks.c`). A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
   A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF; one of more than 20 seconds is silent, and the
   app says so): the app makes each ADPCM as a character's voices are, at up to 32 kHz, one channel
@@ -795,8 +796,19 @@ near a player would need coopdx's network spawning, so their ids agree between c
   and they're gone when the console is switched off. Nothing tells what's there otherwise, so the game reads it
   only on the app's word (the link's `LINK_PACKS`, `n64/src/net.c`): its tables are made again with those packs'
   characters after the ROM's, or without them (`n64_characters_deliver`), once nothing of a character that goes
-  is drawn or heard, and a player who had picked one is Mario. It answers with the checksum of each pack it has
-  from there, which the app checks are those of the packs it put. The app puts only packs it has checked
+  is drawn or heard, and a player who had picked one is Mario. A delivered pack's mod in Lua is listed as the ROM's are,
+  off until the player switches it on in the pause menu's Mods, as they may have ticked several that can't be on together.
+  There one that can't be beside one that is is greyed, as coopdx's (a word of their `-- incompatible:` the same,
+  `n64_mod_clashes`, `n64/src/mods.c`; the game's HORSE and Hide & Seek are gamemodes to those in Lua, and leave each other
+  be: `N64_AUTOPLAY_DO=modspanel`). It goes with its pack, whose place in the cartridge has its code: a game that had it
+  on, or is in a level of the pack's, starts over at the castle's grounds first, as when a console leaves another's game (a
+  level's objects may have the mod's behaviors, models and collision), and once that level and the mod's sounds are gone
+  its pages, its textures' cells and its place in the lists are given back (`delivered_left`, `n64/src/characters.c`; 3 to
+  5 frames in the test). `N64_AUTOPLAY_DO=luapacks` has two mods there in turn, twice (`characters.py deliver ROM
+  textures.pack -- sounds.pack OUT`, the app's `convert-lua`'s of `n64/tools/lua_tests`): each runs where the other was, and
+  nothing of either is kept. Through the apps, with Flood: a round on linked consoles, and the host's app started again in
+  the middle of one. It answers with the checksum of each pack it has
+  from there (not one with a mod it had no room for), which the app checks are those of the packs it put. The app puts only packs it has checked
   (`netplay/app/src/check.rs`, as it reads them): the game trusts a pack's every byte (it adds a block's place at
   each relocation, writes the game's functions at its imports, runs its geo layouts and has the RSP draw its display
   lists), so a pack made elsewhere (a host's, one downloaded) must be what the app's converter makes of a character:
@@ -840,11 +852,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   A mod can come by its page's address too (`netplay/app/src/download.rs`): a mods.sm64coopdx.com page's mod is
   the version its history lists first, by that version's own download address, so that it's the same file whenever
   it's got again; it's put in the folder under a name its address gives it (`flood-expanded.23-v2212.zip`), and the
-  folder's `downloaded.json` keeps each one's addresses and SHA-256. A mod's levels (its `levels/*.lvl`) are made one
-  pack too, as `convert-level` makes it (the same bytes, so another player's app makes the same of the same file),
-  listed and ticked for hosting as a character is; a mod's own game (its scripts, a mod with no characters) is listed
-  struck out until the app has its compiler, and a mod with nothing the console can use yet, struck out whole, why on
-  hover. A host's pack made of a mod it downloaded is offered with the mod's version's address and SHA-256 (the
+  folder's `downloaded.json` keeps each one's addresses and SHA-256. A mod that adds no characters is its game: its scripts,
+  compiled by the GCC that's in the app (`netplay/README.md`; Flood in 4 seconds), and its levels (its `levels/*.lvl`), one
+  pack, listed and ticked for hosting as a character is, the same bytes in every player's app of the same mod, whatever its
+  zip is called: its folder's name is in it, the one in the zip. What the console leaves out of it is listed, first coopdx's
+  functions that it uses and the console hasn't (`n64/tools/lua_functions.txt`); one it can't be made of, or a mod with
+  nothing for the console, is struck out, why on hover. A host's pack made of a mod it downloaded is offered with the mod's version's address and SHA-256 (the
   apps' list, 4 a page): a guest's app that hasn't it downloads that file (from mods.sm64coopdx.com, the only
   address of a host's naming it goes to; into the guest's packs folder), checks its SHA-256 is the host's, makes its
   packs, the host's among them by its checksum, and puts its own in its console (`netplay/app/src/sync.rs`'s
@@ -1001,7 +1014,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   version), kept there while it fits, else moved past the others (the modstorage test). A guest's app never puts a
   host's mod code in its console: for a pack of the host's with mods in it, it puts the player's own pack of that
   checksum (one in their folder, made there of their own copy of the mod), and without one they don't join
-  (`netplay/app/src/sync.rs`'s `own_code`). Not yet: a compiler in the app, and the game calling a mod but through
+  (`netplay/app/src/sync.rs`'s `own_code`). Not yet: the game calling a mod but through
   its hooks (Personal Star Count, HORSE and Hide & Seek are called by name, so they stay the game's).
 - **The game's settings** (`n64/src/host_settings.c`): coopdx's server settings and the mods on are the
   host's choice. The pause menu's Settings and Mods panels (`n64/src/djui_panels.c`, coopdx's host's) change
@@ -1455,7 +1468,17 @@ Open:
   | CO; HMC | | 22.2, 23.4; 20.1, 21.0 |
   | Five players: BOB; CO | | 17.9, 19.8; 17.2, 19.2 |
 
-  And vanilla's courses with three (`N64_AUTOPLAY_DO=fps`): 29.9 on each console, no second under 29.7. Other mods' frames
+  Every mode's, the slowest console's average in each of five levels, their mean (and the slowest level's), Hide & Seek's in
+  rounds as they're played (`N64_AUTOPLAY_DO=fps`, `N64_AUTOPLAY_MOD`: BOB, JRB, DDD, WDW, RR; Flood's BOB, WF, HMC, CO, AP):
+
+  | | 1 player | 3 players | 5 players |
+  |---|---|---|---|
+  | The courses | 29.9 | 29.9 | 29.4 (WDW 27.9) |
+  | HORSE | | 29.9 | 29.9 |
+  | Hide & Seek | | 29.9 | 29.3 (DDD 28.4) |
+  | Flood | 29.3 (HMC 27.4) | 22.2 (HMC 20.2) | 17.1 (HMC 16.0) |
+
+  And vanilla's ten slowest courses with three: 29.9 on each console, no second under 29.7. Other mods' frames
   are shorter too (the host's work a frame, BOB, WDW and JRB with three): HORSE's 23.9 ms, 20.0 now, Hide & Seek's 28.8, 23.5
   now; alone in BOB, coopdx's Lua mods Arena 35.1, 25.8 now, and Hide & Seek 26.1, 20.6 now.
   Some 70% of a frame is spent waiting for memory, and what's left is spread over 1,500 functions, none of them much. What

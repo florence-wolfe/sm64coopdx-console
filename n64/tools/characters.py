@@ -35,9 +35,11 @@
     characters.py append ROM PACK... OUT            ROM with the packs after it, each where the end mark before
                                                     it was (the ROM ends with its own pack's); a pack whose bytes
                                                     aren't those it was made with (its checksum) is refused
-    characters.py deliver ROM PACK... OUT           ROM with the packs where the player's computer puts them while
+    characters.py deliver ROM PACK... [-- PACK...] OUT
+                                                    ROM with the packs where the player's computer puts them while
                                                     the game runs (netplay/app/src/packs.rs), for an emulator's
-                                                    test, which has no cartridge to write
+                                                    test, which has no cartridge to write; those after -- 8 MB
+                                                    further on, for one that takes others (N64_AUTOPLAY_DO=luapacks)
 
 A manifest (n64/characters/*.json) lists a pack's characters as its Lua gives them to Character Select: each
 one's name, the coopdx character it plays as ("base": its sounds and animations), its model and caps (DynOS's
@@ -639,7 +641,11 @@ def cmd_append(rom, *packs_out, at=None):
 
 
 def cmd_deliver(rom, *packs_out):
-    cmd_append(rom, *packs_out, at=PACKS_DELIVERED)
+    *packs, out = packs_out
+    others = packs.index("--") if "--" in packs else len(packs)
+    cmd_append(rom, *packs[:others], out, at=PACKS_DELIVERED)
+    if packs[others + 1:]:
+        cmd_append(out, *packs[others + 1:], out, at=PACKS_DELIVERED + 0x00800000)
 
 
 if __name__ == "__main__":

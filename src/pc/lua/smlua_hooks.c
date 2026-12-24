@@ -1935,6 +1935,28 @@ void smlua_hook_replace_function_references(lua_State* L, int oldReference, int 
     }
 }
 
+#ifdef TARGET_N64
+// (mods can be turned off in a level) The objects of a hooked behavior, whose script is about to go: one of the game's that mods
+// only added to is the game's again, any other goes
+static void smlua_unhook_objects(const struct LuaHookedBehavior *hooked) {
+    static const BehaviorScript sGone[] = { BEGIN(OBJ_LIST_DEFAULT), ID(id_bhv_max_count), BREAK() };
+    const BehaviorScript *own = hooked->type == LUA_BEHAVIOR_TYPE_CALLBACKS ? get_vanilla_behavior_from_id(hooked->behaviorId) : NULL;
+    for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *o = &gObjectPool[i];
+        if (o->behavior != hooked->script) { continue; }
+        struct SyncObject *so = sync_object_get(o->oSyncID);
+        o->behavior = own != NULL ? own : sGone;
+        if (own != NULL) {
+            if (so != NULL && so->o == o) { so->behavior = (BehaviorScript *) own; }
+            continue;
+        }
+        if (so != NULL && so->o == o) { sync_object_forget(o->oSyncID); } // (each console's own goes: none's told the others)
+        o->curBhvCommand = o->initBhvCommand = &sGone[2];
+        obj_mark_for_deletion(o);
+    }
+}
+#endif
+
 void smlua_clear_hooks(void) {
 #ifdef TARGET_N64
     memset(gN64LuaHooked, 0, sizeof(gN64LuaHooked));
@@ -1997,6 +2019,9 @@ void smlua_clear_hooks(void) {
 
     growing_array_for_each_(gHookedBehaviors, struct LuaHookedBehavior, hooked) {
 
+#ifdef TARGET_N64
+        smlua_unhook_objects(hooked);
+#endif
         // Free behavior script if Lua or change back id if it's custom
         if (hooked->type != LUA_BEHAVIOR_TYPE_CUSTOM) {
             free(hooked->script);

@@ -19,6 +19,10 @@ u16 n64_lua_mod_of_key(u32 key);
 void network_send_lua_sync_table_fields(void); /* what's to be sent of sync tables, sent (packet_lua_sync_table.c) */
 extern u16 gN64LuaGame;
 bool n64_lua_mods_stale(void); /* those on aren't those Lua started with: it starts again this frame */
+/* The delivered packs' (n64/src/characters.c), after the ROM's: off, and whether Lua had one on (it stops now); and no
+ * longer the game's, once nothing has anything of theirs. */
+bool n64_lua_mods_delivered_off(void);
+void n64_lua_mods_delivered_forget(void);
 
 #define LUA_HOOKED(hook) (((gN64LuaHooked[(hook) / 32] >> ((hook) % 32)) & 1) && n64_lua_playing(hook))
 bool n64_lua_playing(u32 hook); /* whether mods have it called now: not in the menus, but for the network's */

@@ -549,13 +549,13 @@ impl Link for Sc64 {
     fn put_packs(&mut self, packs: &[u8]) -> Result<(), String> {
         if packs.len() > PACKS_ROOM {
             let megabytes = |bytes: usize| bytes as f64 / f64::from(1 << 20);
-            return Err(format!("The character packs are {:.1} MB: the SummerCart64 has room for {:.1} MB.", megabytes(packs.len()), megabytes(PACKS_ROOM)));
+            return Err(format!("The packs are {:.1} MB: the SummerCart64 has room for {:.1} MB.", megabytes(packs.len()), megabytes(PACKS_ROOM)));
         }
         for (i, chunk) in packs.chunks(PACKS_CHUNK).enumerate() {
             let at = PACKS_AT + (i * PACKS_CHUNK) as u32;
             self.command(b'M', at, chunk.len() as u32, chunk)?;
             if self.command(b'm', at, chunk.len() as u32, &[])? != chunk {
-                return Err("The SummerCart64's memory doesn't read back as the character packs written to it.".into());
+                return Err("The SummerCart64's memory doesn't read back as the packs written to it.".into());
             }
         }
         Ok(())

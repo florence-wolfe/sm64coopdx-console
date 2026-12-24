@@ -1,4 +1,5 @@
 -- name: Texture Test
+-- incompatible: gamemode
 -- description: a mod's own textures on the console (N64_AUTOPLAY_DO=luamod): found by their names, with the size their mod
 -- has them in, and drawn whole, a part, turned, big ones and masks, in the picture that fb.py takes of it; and a model and
 -- collision of its own, a platform that Mario stands on; and a sign, whose material and triangles its Lua changes; and

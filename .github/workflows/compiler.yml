@@ -2,16 +2,16 @@
 # cartridge on the console, n64/src/paging.c): binutils' assembler and GCC's driver and cc1, for mips-elf with the
 # console's CPU (VR4300) and ABI (o32, hard float) as their defaults, built here from GNU's releases (their signatures'
 # SHA-256 pinned below) for the app's systems: macOS (arm64), Windows and Linux (x64). The same version everywhere, so
-# that every player's app makes the same code of a mod. Without libraries: the app links the objects itself. A pushed tag
-# like compiler-16.2.0-1 puts each system's zip in that tag's release, with the sources it was built from (GCC's and
-# binutils' are the GPL's; the zips are what the app downloads, by their SHA-256). A push to a branch that changes this
-# file builds and checks them too, without a release.
+# that every player's app makes the same code of a mod. Without libraries: the app links the objects itself. app.yml's runs
+# have this one first and put each system's in its app: kept from run to run (some 18 minutes to build), as long as this
+# file is the same. For a release's tag there are the sources it was built from too, which go in the release beside the
+# apps (GCC's and binutils' are the GPL's). A push to another branch that changes this file builds and checks them by itself.
 name: compiler
 
 on:
+  workflow_call: # app.yml's
   push:
-    branches: ["**"]
-    tags: ["compiler-*"] # a tag's push isn't filtered by paths
+    branches-ignore: [console] # (app.yml's run has it there)
     paths: [".github/workflows/compiler.yml"]
   workflow_dispatch:
 
@@ -42,13 +42,24 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v4 # this file alone, whose hash the one kept goes by
+        with:
+          sparse-checkout: .github/workflows/compiler.yml
+          sparse-checkout-cone-mode: false
+      - id: kept
+        uses: actions/cache@v4
+        with:
+          path: dist
+          key: ${{ matrix.name }}-${{ hashFiles('.github/workflows/compiler.yml') }}
       - name: Tools
+        if: steps.kept.outputs.cache-hit != 'true'
         run: |
           if [[ $RUNNER_OS == Linux ]]; then
             sudo apt-get update
             sudo apt-get install -y build-essential zip ${{ matrix.host && 'mingw-w64' || '' }}
           fi
       - name: Sources
+        if: steps.kept.outputs.cache-hit != 'true'
         run: |
           mkdir -p src && cd src
           curl -sfLO "https://ftp.gnu.org/gnu/gcc/$GCC/$GCC.tar.xz"
@@ -59,6 +70,7 @@ jobs:
           # GMP, MPFR, MPC and ISL, which GCC builds into itself (the program then needs none of the system's)
           (cd "$GCC" && ./contrib/download_prerequisites)
       - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
         run: |
           SRC=$PWD/src
           # binutils' assembler and GCC's driver and cc1 for mips-elf, into $1, to run on $2 (this machine if none)
@@ -92,6 +104,7 @@ jobs:
           fi
           toolchain "$PWD/prefix" "$host"
       - name: Package
+        if: steps.kept.outputs.cache-hit != 'true'
         run: |
           version=${GCC#gcc-}
           P=prefix
@@ -104,10 +117,10 @@ jobs:
           host=${{ matrix.host }}
           ${host:+$host-}strip pkg/bin/* "pkg/libexec/gcc/mips-elf/$version/cc1$exe" pkg/mips-elf/bin/*
           cp "src/$GCC/COPYING3" "src/$GCC/COPYING.RUNTIME" pkg/
-          printf 'GCC %s and %s, built from GNU'"'"'s releases (SHA-256 %s and %s), whose sources are in this release.\n' \
-            "$version" "$BINUTILS" "$GCC_SHA256" "$BINUTILS_SHA256" > pkg/SOURCES.txt
+          printf 'GCC %s and %s, built from GNU'"'"'s releases (SHA-256 %s and %s) by the project below, each of whose\nreleases has their sources (mips-gcc-sources.tar) and how they were built (.github/workflows/compiler.yml).\n%s\n' \
+            "$version" "$BINUTILS" "$GCC_SHA256" "$BINUTILS_SHA256" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" > pkg/SOURCES.txt
           mkdir -p dist && (cd pkg && zip -qr "../dist/${{ matrix.name }}.zip" .)
-          shasum -a 256 "dist/${{ matrix.name }}.zip"
+      - run: shasum -a 256 dist/*.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -165,24 +178,20 @@ jobs:
           sha256sum out/*.o
           [[ $(sha256sum out/*.o | cut -d' ' -f1 | sort -u | wc -l) == 1 ]] || { echo "The systems' objects differ"; exit 1; }
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/compiler-')
-    needs: [build, same]
+  sources:
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Sources and release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - run: |
           curl -sfLO "https://ftp.gnu.org/gnu/gcc/$GCC/$GCC.tar.xz"
           curl -sfLO "https://ftp.gnu.org/gnu/binutils/$BINUTILS.tar.xz"
-          (cd dist && shasum -a 256 *.zip > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "The MIPS C compiler the app downloads to compile mods' code (.github/workflows/compiler.yml). GCC and binutils are GPL-3.0; their sources, as built, are here." \
-            dist/*.zip dist/SHA256SUMS "$GCC.tar.xz" "$BINUTILS.tar.xz"
+          echo "$GCC_SHA256  $GCC.tar.xz" | sha256sum -c
+          echo "$BINUTILS_SHA256  $BINUTILS.tar.xz" | sha256sum -c
+          # and those of the libraries GCC builds into itself
+          tar xf "$GCC.tar.xz" && (cd "$GCC" && ./contrib/download_prerequisites)
+          mv "$GCC"/*.tar.* .
+          tar cf mips-gcc-sources.tar ./*.tar.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mips-gcc-sources
+          path: mips-gcc-sources.tar

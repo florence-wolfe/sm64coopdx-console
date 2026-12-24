@@ -26,7 +26,9 @@
  * characters stay loaded through it, each block given its new row.
  *
  * A pack can have levels too (a mod's, the app's netplay/app/src/convert/level.rs makes them): their rows are kept
- * here, in the order found, and n64/src/levels.c loads one when a warp goes to it. */
+ * here, in the order found, and n64/src/levels.c loads one when a warp goes to it. And mods, in C, which the game keeps
+ * once it has read their code, or in Lua, whose code stays in the cartridge: a delivered pack's goes with it, and a game
+ * that had it on or was in a level of the pack's starts over first (delivered_left). */
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,10 +39,14 @@
 #include "n64/src/characters.h"
 #include "n64/src/mods.h"
 #include "n64/src/paging.h"
+#include "n64/src/lobby.h"
+#include "n64/src/lua_calls.h"
+#include "n64/src/mod_sounds.h"
 #include "laotmod.h"
 #include "engine/graph_node.h"
 #include "engine/geo_layout.h"
 #include "game/characters.h"
+#include "game/hardcoded.h"
 #include "game/memory.h"
 #include "game/object_list_processor.h"
 #include "game/mario_misc.h"
@@ -49,6 +55,9 @@
 #include "data/dynos.c.h"
 #include "behavior_data.h"
 #include "pc/configfile.h"
+#include "pc/djui/djui_panel.h"
+#include "pc/djui/djui_panel_pause.h"
+#include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "audio/internal.h"
 #include "audio/load.h"
@@ -91,6 +100,9 @@ static u32 sFrame = 1;
 static u32 sPoolChanges;
 static struct { u32 changes, frame; } *sFailed;
 /* The delivered packs (n64_characters_deliver). */
+#ifdef N64_AUTOPLAY
+u32 gN64PacksAt = 0x02000000;
+#endif
 static struct Character *sFive;            /* coopdx's five (src/game/characters.c): gCharacters with no pack's */
 static u8 sRomCharacters;                  /* the characters without the delivered ones, which come after */
 static bool sDelivered;                    /* the tables have them */
@@ -102,8 +114,9 @@ static u8 sDeliveredPacks;
 #define MAX_PACK_LEVELS 32
 static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
 /* The packs' mods added, each its pack's checksum and row: the ROM's packs' as the game starts, a delivered pack's as it's
- * first delivered, each kept (its code may be running, its objects' behaviors may be its) until the game restarts. */
-static struct { u32 checksum, row; } sModsAdded[MAX_MODS];
+ * first delivered, each kept (its code may be running, its objects' behaviors may be its) until the game restarts, but for
+ * a delivered one in Lua, which goes with its pack. */
+static struct { u32 checksum, row; bool goes; } sModsAdded[MAX_MODS];
 static u32 sModsAddedCount;
 static u32 sModsHeap; /* the heap their code takes */
 static u8 sLevelCount;
@@ -205,13 +218,8 @@ static bool add_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 fi
     return true;
 }
 
-/* A pack's compiled Lua mod: paged, where its pages have addresses read into the heap. Not a delivered pack's yet: what's
- * in the cartridge's memory there changes with the packs delivered, and its code stays there. */
+/* A pack's compiled Lua mod: paged, where its pages have addresses read into the heap. */
 static bool add_lua_mod(const struct N64ModAsset *row, u32 rom, u32 checksum, u16 firstImport) {
-    if (rom >= N64_PACKS_DELIVERED) {
-        printf("mods: %s is Lua, which only the ROM's packs can have\n", row->name);
-        return false;
-    }
     u32 size = ALIGN16(row->relocs * sizeof(u16));
     u16 *fixes = malloc(size);
     if (fixes == NULL) {
@@ -257,8 +265,8 @@ LevelScript *dynos_get_level_script(const char *scriptEntryName) {
 
 /* A pack's characters, from its head (its header, rows, names and icons, read from rom): the game's functions its
  * names are, then each row kept as its character's, a coopdx character's its own and any other's the next after
- * those added. */
-static void add_pack(u32 rom, const struct N64PackHeader *h) {
+ * those added. FALSE: without a mod of it. */
+static bool add_pack(u32 rom, const struct N64PackHeader *h) {
     const struct N64CharacterAsset *rows = (const struct N64CharacterAsset *) (h + 1);
     const struct N64LevelAsset *levels = (const struct N64LevelAsset *) &rows[h->characters];
     const struct N64ModAsset *mods = (const struct N64ModAsset *) &levels[h->levels];
@@ -331,19 +339,25 @@ static void add_pack(u32 rom, const struct N64PackHeader *h) {
         l->rom += rom;
     }
     /* its mods, but those added already (as the tables were made before) */
+    bool all = TRUE;
     for (u32 i = 0; i < h->mods; i++) {
         bool added = FALSE;
         for (u32 k = 0; k < sModsAddedCount; k++) {
             added |= sModsAdded[k].checksum == h->checksum && sModsAdded[k].row == i;
         }
-        if (!added && sModsAddedCount < MAX_MODS
+        if (added) { continue; }
+        if (sModsAddedCount < MAX_MODS
             && (mods[i].paged ? add_lua_mod(&mods[i], rom, h->checksum, firstImport) : add_mod(&mods[i], rom, h->checksum, firstImport, names))) {
             sModsAdded[sModsAddedCount].checksum = h->checksum;
+            sModsAdded[sModsAddedCount].goes = mods[i].paged && rom >= N64_PACKS_DELIVERED;
             sModsAdded[sModsAddedCount++].row = i;
+        } else {
+            all = FALSE;
         }
     }
     printf("characters: the pack at %08x: %u characters, %u levels, %u mods, checksum %08x\n", rom, h->characters,
            h->levels, h->mods, h->checksum);
+    return all;
 }
 
 /* The packs from rom on, in turn, each one's head read into the heap for the while (the pool has the characters
@@ -371,11 +385,8 @@ static u32 read_packs(u32 rom, bool add) {
         for (u32 i = 0; !add && i < h->characters; i++) {
             if (rows[i].character == 0 && gCharacterCount < CT_N64_PACK + MAX_PACK_CHARACTERS) { gCharacterCount++; }
         }
-        if (add) {
-            add_pack(rom, pack);
-            if (delivered && sDeliveredPacks < ARRAY_COUNT(sDeliveredSums)) {
-                sDeliveredSums[sDeliveredPacks++] = h->checksum;
-            }
+        if (add && add_pack(rom, pack) && delivered && sDeliveredPacks < ARRAY_COUNT(sDeliveredSums)) {
+            sDeliveredSums[sDeliveredPacks++] = h->checksum; /* (its computer sees it isn't had without its mod) */
         }
         free(pack);
     }
@@ -639,13 +650,36 @@ static void models_to_marios(struct Loaded *l) {
     }
 }
 
+/* The delivered packs' mods and levels left, others about to be where they are in the cartridge: one in Lua that's on switched
+ * off (another's game left first), and the game, if one was or it's in a level of theirs, started over, as when it leaves
+ * another's (n64/src/net.c's network_shutdown): a level's objects may have a mod's behaviors, models and collision. FALSE
+ * until that level's gone, and none of a mod's sounds is heard, which the sound thread reads from there. */
+static bool delivered_left(void) {
+    extern s16 gChangeLevel; /* src/game/level_update.c */
+    extern u32 gN64LevelsGone; /* n64/src/models.c */
+    bool n64_warping(void); /* n64/src/warps.c */
+    static bool sLeaving;
+    static u32 sGone;
+    if (gNetworkType == NT_CLIENT) { network_shutdown(true, false, false, false); }
+    const struct N64LevelAsset *level = n64_level_asset(gCurrLevelNum);
+    bool in = !n64_lobby_in_menus() && level != NULL && level->rom >= N64_PACKS_DELIVERED;
+    if ((n64_lua_mods_delivered_off() || in) && !sLeaving && !n64_lobby_in_menus()) {
+        gChangeLevel = gLevelValues.entryLevel;
+        sGone = gN64LevelsGone;
+        sLeaving = TRUE;
+    }
+    if (sLeaving && (gChangeLevel != -1 || gN64LevelsGone == sGone || in || n64_warping())) { return FALSE; }
+    sLeaving = FALSE;
+    return !gN64ModSoundsOn;
+}
+
 bool n64_characters_deliver(bool delivered) {
     sDropping = delivered != sDelivered;
     if (!sDropping) { return TRUE; }
     /* First nothing may have a delivered character's models or voices, nor any block a row of the tables that go:
      * the delivered ones let go (from here on n64_character_use has them Mario), once their voices have ended, and
      * every block let go freed, a few frames on. */
-    bool waiting = FALSE;
+    bool waiting = !delivered && !delivered_left();
     for (s32 i = 0; i < MAX_LOADED; i++) {
         struct Loaded *l = &sLoaded[i];
         if (l->asset == NULL || (!l->letGo && l->asset->character < sRomCharacters)) { continue; }
@@ -655,6 +689,15 @@ bool n64_characters_deliver(bool delivered) {
         let_go(l);
     }
     if (waiting || !drawn_all_sent()) { return FALSE; } /* (the frames sent draw the packs' icons) */
+    if (gDjuiPanelPauseCreated) { djui_panel_shutdown(); } /* (its panels have the characters and mods there were) */
+    if (!delivered) {
+        n64_lua_mods_delivered_forget();
+        u32 kept = 0;
+        for (u32 i = 0; i < sModsAddedCount; i++) {
+            if (!sModsAdded[i].goes) { sModsAdded[kept++] = sModsAdded[i]; }
+        }
+        sModsAddedCount = kept;
+    }
 
     /* The tables made again. Meanwhile the sound thread, which runs whenever the game's waits (for the ROM), finds no
      * voices (n64_character_voice). What points into them is pointed into the new ones: each Mario's character,

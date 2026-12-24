@@ -93,6 +93,36 @@ bool n64_mod_enabled(const struct BuiltinMod *mod) {
     return (gBuiltinModsEnabled >> mod_index(mod)) & 1;
 }
 
+void n64_mod_enable(const struct BuiltinMod *mod, bool on) {
+    u32 bit = 1u << mod_index(mod);
+    gBuiltinModsEnabled = on ? gBuiltinModsEnabled | bit : gBuiltinModsEnabled & ~bit;
+}
+
+/* whether a word of a's is one of b's */
+static bool share_word(const char *a, const char *b) {
+    for (const char *x = a; *x != '\0'; x++) {
+        if (*x == ' ' || (x != a && x[-1] != ' ')) { continue; }
+        u32 n = 0;
+        while (x[n] != '\0' && x[n] != ' ') { n++; }
+        for (const char *y = b; *y != '\0'; y++) {
+            if ((y == b || y[-1] == ' ') && strncmp(x, y, n) == 0 && (y[n] == '\0' || y[n] == ' ')) { return true; }
+        }
+    }
+    return false;
+}
+
+/* coopdx's rule (src/pc/mods/mods_utils.c's mods_update_selectable), but for two of the game's own: Hide & Seek waits
+ * while HORSE is played */
+bool n64_mod_clashes(u8 i) {
+    if (((gBuiltinModsEnabled >> i) & 1) || gBuiltinMods[i]->incompatible == NULL) { return false; }
+    for (u8 k = 0; k < gBuiltinModCount; k++) {
+        if (!((gBuiltinModsEnabled >> k) & 1) || (i < sGameModCount && k < sGameModCount)) { continue; }
+        const char *other = gBuiltinMods[k]->incompatible;
+        if (other != NULL && share_word(gBuiltinMods[i]->incompatible, other)) { return true; }
+    }
+    return false;
+}
+
 /* ---- which are on: the host's, by their ids ---- */
 
 void n64_mods_write_enabled(struct Packet *p) {
@@ -386,6 +416,24 @@ void n64_mod_storage_save(const struct BuiltinMod *mod) {
     }
     free(now);
     if (written != 0) { printf("mods: %s: saved %u blocks\n", mod->name, written); }
+}
+
+/* those after it a place down (one in Lua shares no values here and has no storage: nothing of its own to give back) */
+void n64_mod_remove(const struct BuiltinMod *mod) {
+    u8 i = mod_index(mod), last = --gBuiltinModCount;
+    u32 below = (1u << i) - 1;
+    u32 *const bits[] = { &gBuiltinModsEnabled, &sSharedSent, &sSharedTaken };
+    for (u32 k = 0; k < ARRAY_COUNT(bits); k++) { *bits[k] = (*bits[k] & below) | (*bits[k] >> 1 & ~below); }
+    for (; i < last; i++) {
+        gBuiltinMods[i] = gBuiltinMods[i + 1];
+        sIds[i] = sIds[i + 1];
+        sSentShared[i] = sSentShared[i + 1];
+        sSharedNumber[i] = sSharedNumber[i + 1];
+        sSavedStorage[i] = sSavedStorage[i + 1];
+        sStorageAt[i] = sStorageAt[i + 1];
+    }
+    sSentShared[last] = sSavedStorage[last] = NULL;
+    sSharedNumber[last] = 0;
 }
 
 /* ---- the hooks coopdx dispatches by hand ---- */
