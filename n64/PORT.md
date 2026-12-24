@@ -317,7 +317,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
 
 - **Save**: the cartridge's 32 KB of SRAM, which the ROM's header asks for (the homebrew header's game ID `ED`,
   save type 3 in its version byte; a SummerCart64's menu and Ares take it from there), in the 8-byte blocks of
-  the 16 kbit EEPROM it was until the release after v0.0.9 (a breaking change: no save of before is read).
+  the 16 kbit EEPROM it was until v0.1.0 (a breaking change: no save of before is read).
   Vanilla's save is its blocks 0-63; from 64, the console's own settings (`n64/src/settings.c`): the player's
   character and colors, read at boot and written when the player's panels close; from 72, the mods' storage
   (`n64/src/mods.c`) and Lua mods' own files (`n64/src/mod_files.c`), to the SRAM's end.
