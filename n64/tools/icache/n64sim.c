@@ -11,7 +11,10 @@
  * standard output, at a console's speed, a debug server at PORT with what the tests' tools ask of Ares's (n64/tools/relay.py,
  * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE
  * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
- * launcher for ARES_RUN. */
+ * launcher for ARES_RUN.
+ *
+ * RDP=1: each frame's drawn by rdpsim.c, whose estimate of a console's RDP is how long its task takes (times that), and which gives
+ * n64/src/hidden.c the depths it asks for: what's hidden is left out as on a console, which it isn't without. */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -229,8 +232,7 @@ static void events(void) {
         spStatus |= 3;
         miIntr |= SPI;
         if (spStatus & 0x80) {
-            spStatus |= 0x100;
-            spStatus &= ~0x80u;
+            spStatus |= 0x100; /* (what asked it to stays until the next task: osSpTaskYielded looks for both, or the task is begun anew) */
         } else {
             spStatus |= 0x200;
             if (taskType == 1) { evDp = cyc + dpAfter; }
@@ -306,9 +308,17 @@ static u32 io_read(u32 a) {
     }
     return 0;
 }
+double rdpsim_frame(u8 *memory, u32 list);
+static u32 taskList;
 static void sp_start(void) {
+    static double rdp = -1;
+    if (rdp < 0) { rdp = getenv("RDP") ? atof(getenv("RDP")) : 0; }
     u64 c;
     if (taskType == 1) {
+        if (rdp > 0 && !(lastTaskFlags & 1)) { /* a frame's, begun */
+            double ms = rdpsim_frame(ram, taskList & 0x7FFFFF) * rdp;
+            gfxCost = (u64)((ms < 100 ? ms : 100) * 0.93 * 93750), dpAfter = (u64)((ms < 100 ? ms : 100) * 0.07 * 93750);
+        }
         c = (lastTaskFlags & 1) && gfxLeft ? gfxLeft : gfxCost;
         gfxLeft = 0;
         spEnd = cyc + c;
@@ -325,6 +335,7 @@ static u8 ddirty[512], dold[512]; /* old: RAM has something newer, by a DMA or a
 static void newer(u32 p) {
     if (dtag[p >> 4 & 511] == p >> 4) { dold[p >> 4 & 511] = 1; }
 }
+void n64sim_newer(u32 line) { newer(line); }
 static const char *dumpAt; /* DUMP=TEXT=FILE: the RAM to FILE, and the end, once the log has TEXT; with DUMPS=N to FILE.1, FILE.2, to FILE.N,
                             * each time it has it, from when it has AFTER */
 static void dump_at(u32 n) {
@@ -380,6 +391,7 @@ static void io_write(u32 a, u32 v) {
             if ((spMem & 0x1FFF) == 0xFC0 && len >= 64) {
                 taskType = rd32raw(spDram);
                 lastTaskFlags = rd32raw(spDram + 4);
+                if (taskType == 1) { taskList = rd32raw(spDram + 0x30); }
             }
             return;
         }

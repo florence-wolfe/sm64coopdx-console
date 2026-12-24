@@ -17,7 +17,7 @@ run=${ARES_RUN:-$HOME/projects/sm64-splitscreen-online/tools/run_ares.sh}
 mkdir -p "$dir"
 for kind in elf map; do cp "$build/sm64coopdx.us.$kind" "$dir/$name.$kind"; done
 cp "$rom" "$dir/$name.z64"
-[[ $dir/n64sim -nt $here/n64sim.c ]] || cc -O3 -mcpu=native -o "$dir/n64sim" "$here/n64sim.c" -lm
+[[ $dir/n64sim -nt $here/n64sim.c && $dir/n64sim -nt $here/rdpsim.c ]] || cc -O3 -mcpu=native -Wno-everything -DRDPSIM_IN -o "$dir/n64sim" "$here/n64sim.c" "$here/rdpsim.c" -lm
 
 traces=() pid=
 # whatever becomes of it, what it started ends with it

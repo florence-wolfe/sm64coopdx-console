@@ -6,6 +6,8 @@
  * out too: its list's first command, which loads the box, ends it. What comes out from behind something so does up to two frames
  * late, but for a margin about the box; what a turn of the camera brings in is drawn, as is everything after a cut. Drawing only:
  * the game reads none of it.
+ * Of a piece that's seen, the big triangles that are hidden are left out a command, one or two of them, at a time: in Avalanche Peaks
+ * some 20 commands at once, up to 50, were 2.4 ms of a frame's, up to 6. The command is made one that does nothing.
  * The sky is drawn only in the part of the screen where nothing was, 1.5 ms for all of it, and often it's none.
  * And a mod's sea, flat and level and reaching further than the RSP has the bits for (n64/port.h's N64_LIST_REACH), Flood's flood, is
  * drawn only in the part of the screen where it was in front of anything: it lies under most of a level, where the RDP read every
@@ -29,8 +31,14 @@ extern Vp *gViewportOverride, *gViewportClip; /* src/game/area.c */
 #define STEP 8 /* pixels */
 #define COLUMNS (SCREEN_WIDTH / STEP)
 #define ROWS (SCREEN_HEIGHT / STEP)
+#define BLOCK 4     /* of those each way, whose farthest is found first */
 #define MARGIN 1.0f /* about a box, in STEPs */
-#define AWAY 7      /* a visible piece is looked at every AWAY + 1 frames; a hidden one each */
+#define TURN 0.7f   /* a turn of the camera's, in STEPs, that brings in something at an edge: a degree */
+#define TURNS 7     /* a visible piece is looked at every TURNS + 1 frames; a hidden one every other, or each if the camera's quick */
+#define QUICK 0.35f /* a turn of its in two frames, in STEPs, or a step, in units, that is */
+#define QUICK_STEP 30
+#define BIG 500     /* a command's triangles are looked at if they're as long as that, */
+#define WORTH 20.0f /* and take the RDP 25 us or more: their rows times their columns and 11, in STEPs */
 
 /* A frame's: its camera, as what it makes of a point (its column and row of the depths, times how far it is, and that), and the depths. */
 struct Seen {
@@ -42,30 +50,53 @@ struct Seen {
 };
 static struct Seen sSeen[2] __attribute__((aligned(16))); /* the last frame's and the one's before it, the depths of which are there */
 static struct Seen sNow;                                  /* the frame's being made, all but its depths */
+static s32 sFrom[3];                                      /* where the frame before last's camera was */
+
+static u16 sFarthest[(ROWS + BLOCK - 1) / BLOCK][COLUMNS / BLOCK]; /* of each block of the frame before last's depths */
 
 struct Piece { /* two lines of the data cache */
-    f32 center[3], half[3]; /* where it is in the level */
+    f32 box[6]; /* where it is in the level: its middle, and half of each side */
     Gfx *list;
-    u16 next; /* the one after it and those its list calls */
-    bool hidden;
+    u16 next : 14; /* the one after it and those its list calls */
+    u16 boxed : 1; /* it begins with its box, so it can be left out; if not, it's here for its pairs */
+    u16 hidden : 1;
+    u16 pairs; /* its first; the next piece's is after its last */
 } __attribute__((aligned(16)));
 static struct Piece *sPieces;
 static u32 sCount, sRoom;
+/* A command's one or two triangles, if they're big: their box, and the command's address / 8 (20 bits) and which way they face, 4 bits an
+ * axis, or 0 if the two face different ways. A line of the data cache. */
+struct Pair {
+    s16 box[6];
+    u32 command;
+} __attribute__((aligned(16)));
+#define COMMAND(p) ((Gfx *) (0x80000000 | (p)->command << 12 >> 9))
+static struct Pair *sPairs;
+static u32 sPairCount, sPairRoom;
+static const Vtx *sSlots[64]; /* the RSP's vertices, as find goes through a list */
+static s32 sBig;              /* and what's as long as BIG in the level is in that list */
+static struct Out { const struct Pair *pair; u32 word; u16 piece; } sOut[48]; /* those left out, and their commands' first words */
+static u32 sOutCount;
 /* The level's lists, each with its pieces and its place (its matrix but for the camera's), as it was drawn first. One that moves is
  * drawn whole. */
-static struct List { const Gfx *list; u16 from, to; bool moves; Vec3f place, across; } sLists[64];
+static struct List { const Gfx *list; u16 from, to, hidden; u8 like; bool moves; Vec3f place, across; } sLists[64]; /* (how many of its are hidden; the first of the lists in the same place) */
 static u32 sListCount;
+static u32 sNextList;      /* the one after the last that was drawn */
+static struct List *sLast; /* the frame's last whose place was looked at, */
+static u32 sLastPlace[6];  /* and the words of its matrix that tell it */
 static Mat4 sToLevel; /* the frame's camera's matrix, the other way */
-static bool sLevel;       /* a pack's level */
+static bool sLevel;       /* a pack's level, */
+static u32 sLevelFrame;   /* and since when */
 static u32 sSeaFrame;     /* the last a sea was drawn in */
 static u32 sSkyFrame;     /* and a sky, */
 static Gfx *sSky;         /* its list's first commands and its color */
 static u32 sSkyColor;
 static u32 sNeeded;       /* frames left of all this: until some have been without a wait for the RDP */
 static bool sSeenBefore;  /* the frame before last's depths are there, from about here */
-static bool sTurned;      /* its camera looked another way */
-static bool sAnyHidden;
-u32 gN64HiddenOut, gN64HiddenLooks, gN64HiddenCycles; /* over the log's 60 frames (n64/src/frame.c): pieces left out, looked at; the time */
+static f32 sTurn[2];      /* where what's now in the middle was on its screen, in STEPs right and down of its middle */
+static bool sTurnedFar;   /* so far that it's another picture */
+static u32 sHalf;         /* 1 if half of those that are hidden are looked at, 0 if all */
+u32 gN64HiddenOut, gN64HiddenLooks, gN64HiddenPairs, gN64HiddenCycles; /* over the log's 60 frames (n64/src/frame.c): pieces left out, looked at; pairs left out; the time */
 
 /* The level's seas' lists looked at so far: whether one is flat, and how high. */
 static struct Sea { const Gfx *list; bool flat; f32 y; } sSeas[2];
@@ -84,67 +115,265 @@ void n64_hidden_waited(u32 count) {
 
 /* A depth's 18 bits as the RDP keeps them in a pixel's 16: 3 of how many ones it begins with, 11 after them, and 2 of the slope's. Of
  * two depths the less is so in these too. */
-static u32 as_kept(u32 depth) {
-    u32 ones = 0;
+static inline u32 as_kept(u32 depth) {
+    u32 ones = depth >= 0x38000 ? 3 : 0; /* (most are far) */
     while (ones < 7 && (depth & 0x20000 >> ones)) { ones++; }
-    return (ones << 11 | (depth << (ones < 6 ? ones : 6) >> 6 & 0x7FF)) << 2;
+    return ones << 13 | (depth << (ones < 6 ? ones : 6) >> 4 & 0x1FFC);
 }
 
 /* A level's memory is another's, or a pack's level's now. */
 void n64_hidden_level(bool pack) {
     free(sPieces);
-    sPieces = NULL;
-    sCount = sRoom = sListCount = 0;
-    sAnyHidden = false;
+    free(sPairs);
+    sPieces = NULL, sPairs = NULL;
+    sCount = sRoom = sListCount = sPairCount = sPairRoom = sOutCount = 0;
     for (u32 i = 0; i < 2; i++) {
         sSeen[i].frame = 0;
         memset(sSeen[i].depths, 0xFF, sizeof(sSeen[i].depths)); /* nothing in front of anything (and so it stays where there's no RDP) */
         osWritebackDCache(sSeen[i].depths, sizeof(sSeen[i].depths));
     }
     sSeas[0].list = sSeas[1].list = NULL;
-    sLevel = pack;
+    sLevel = pack, sLevelFrame = gGlobalTimer;
+}
+
+/* A place for one more piece, and for what's after the last. */
+static struct Piece *new_piece(Gfx *list, bool boxed) {
+    if (sCount + 1 >= sRoom) {
+        sRoom = sRoom != 0 ? sRoom * 2 : 128;
+        sPieces = realloc(sPieces, sRoom * sizeof(struct Piece));
+    }
+    struct Piece *p = &sPieces[sCount++];
+    p->list = list, p->boxed = boxed, p->hidden = false, p->pairs = sPairCount, p->next = sCount;
+    return p;
+}
+
+/* A box of a list's, drawn with that matrix, in the level. */
+static void place_box(f32 *box, const s32 *least, const s32 *most, Mat4 place, f32 more) {
+    for (u32 i = 0; i < 3; i++) {
+        box[i] = place[3][i], box[3 + i] = more;
+        for (u32 j = 0; j < 3; j++) {
+            box[i] += place[j][i] * (least[j] + most[j]) / 2;
+            box[3 + i] += __builtin_fabsf(place[j][i]) * (most[j] - least[j]) / 2;
+        }
+    }
+}
+
+/* Which way three vertices' triangle faces, as long as it's big. */
+static void facing(Vec3f to, const Vtx *const *v) {
+    Vec3f a, b;
+    for (u32 i = 0; i < 3; i++) { a[i] = v[1]->v.ob[i] - v[0]->v.ob[i], b[i] = v[2]->v.ob[i] - v[0]->v.ob[i]; }
+    vec3f_cross(to, a, b);
+}
+
+/* A command's triangles, if they're big: one more pair, of that piece or, if it's of none yet, one of its own. The piece. */
+static s32 find_pair(Gfx *g, Mat4 place, s32 piece) {
+    const Vtx *v[6];
+    u32 count = g->words.w0 >> 24 == G_TRI2 ? 6 : 3;
+    s32 least[3] = { 32767, 32767, 32767 }, most[3] = { -32768, -32768, -32768 };
+    for (u32 i = 0; i < count; i++) {
+        v[i] = sSlots[(i < 3 ? g->words.w0 : g->words.w1) >> (17 - i % 3 * 8) & 63];
+        if (v[i] == NULL) { return piece; }
+        for (u32 j = 0; j < 3; j++) { least[j] = MIN(least[j], v[i]->v.ob[j]), most[j] = MAX(most[j], v[i]->v.ob[j]); }
+    }
+    if (most[0] - least[0] < sBig && most[1] - least[1] < sBig && most[2] - least[2] < sBig) { return piece; }
+    if (sPairCount >= sPairRoom) { /* (counted: n64_hidden_list makes room) */
+        sPairCount++;
+        return piece;
+    }
+    f32 box[6];
+    place_box(box, least, most, place, 1);
+    for (u32 i = 0; i < 6; i++) { if (__builtin_fabsf(box[i]) > 32000) { return piece; } } /* (past what a pair's box has) */
+    if (piece < 0) {
+        struct Piece *p = new_piece(NULL, false);
+        memcpy(p->box, box, sizeof(p->box));
+        piece = sCount - 1;
+    } else if (!sPieces[piece].boxed) {
+        f32 *all = sPieces[piece].box;
+        for (u32 i = 0; i < 3; i++) {
+            f32 from = MIN(all[i] - all[3 + i], box[i] - box[3 + i]), to = MAX(all[i] + all[3 + i], box[i] + box[3 + i]);
+            all[i] = (from + to) / 2, all[3 + i] = (to - from) / 2;
+        }
+    }
+    Vec3f one, two;
+    facing(one, v);
+    f32 size = vec3f_dot(one, one);
+    if (count == 6) {
+        facing(two, &v[3]);
+        f32 alike = vec3f_dot(one, two);
+        if (alike <= 0 || alike * alike < 0.96f * size * vec3f_dot(two, two)) { size = 0; }
+    }
+    size = size > 0 ? 7 / sqrtf(size) : 0;
+    struct Pair *p = &sPairs[sPairCount++];
+    p->command = ((u32) g & 0x7FFFFF) >> 3;
+    for (u32 i = 0; i < 3; i++) { p->command |= ((s32) ((place[0][i] * one[0] + place[1][i] * one[1] + place[2][i] * one[2]) * size + 8.5f) - 8 & 15) << (20 + 4 * i); }
+    for (u32 i = 0; i < 6; i++) { p->box[i] = (s32) (box[i] + 32768.0f) - 32768 + (i >= 3); } /* (its middle down, its sides out) */
+    return piece;
 }
 
 /* list's pieces, and those of the lists it calls, drawn with that matrix. */
 static void find(Gfx *list, Mat4 place) {
-    u32 at = sCount;
-    bool piece = list[0].words.w0 == BOX_LOAD && list[1].words.w0 >> 24 == G_CULLDL;
-    if (piece) {
-        if (sCount == sRoom) {
-            sRoom = sRoom != 0 ? sRoom * 2 : 128;
-            sPieces = realloc(sPieces, sRoom * sizeof(struct Piece));
-        }
+    s32 at = sCount, piece = -1; /* the piece that its triangles are of */
+    bool boxed = list[0].words.w0 == BOX_LOAD && list[1].words.w0 >> 24 == G_CULLDL;
+    if (boxed) {
         const Vtx *corners = (const Vtx *) PHYSICAL_TO_VIRTUAL(list[0].words.w1); /* its least first, its most last */
-        struct Piece *p = &sPieces[sCount++];
-        for (u32 i = 0; i < 3; i++) {
-            p->center[i] = place[3][i];
-            p->half[i] = 1;
-            for (u32 j = 0; j < 3; j++) {
-                p->center[i] += place[j][i] * (corners[0].v.ob[j] + corners[7].v.ob[j]) / 2;
-                p->half[i] += __builtin_fabsf(place[j][i]) * (corners[7].v.ob[j] - corners[0].v.ob[j]) / 2;
-            }
-        }
-        p->list = list;
-        p->hidden = false;
+        s32 least[3], most[3];
+        for (u32 i = 0; i < 3; i++) { least[i] = corners[0].v.ob[i], most[i] = corners[7].v.ob[i]; }
+        place_box(new_piece(list, true)->box, least, most, place, 1);
+        piece = at;
     }
     for (Gfx *g = list; g->words.w0 >> 24 != G_ENDDL; g++) {
-        if (g->words.w0 >> 24 != G_DL) { continue; }
-        if (g->words.w1 >> 24 == 0 || g->words.w1 >> 24 == 0x80) { find((Gfx *) PHYSICAL_TO_VIRTUAL(g->words.w1), place); } /* (none of a segment's) */
-        if (g->words.w0 >> 16 & 0xFF) { break; } /* it goes on there */
+        u32 w0 = g->words.w0, w1 = g->words.w1;
+        bool here = w1 >> 24 == 0 || w1 >> 24 == 0x80; /* (not a segment's) */
+        switch (w0 >> 24) {
+            case G_VTX:
+                for (u32 i = 0, n = w0 >> 12 & 0xFF, first = (w0 >> 1 & 0x7F) - n; i < n; i++) {
+                    sSlots[(first + i) & 63] = here ? (const Vtx *) PHYSICAL_TO_VIRTUAL(w1) + i : NULL;
+                }
+                break;
+            case G_TRI1:
+            case G_TRI2: piece = find_pair(g, place, piece); break;
+            case G_DL:
+                if (here) { find((Gfx *) PHYSICAL_TO_VIRTUAL(w1), place); }
+                piece = -1;
+                break;
+        }
+        if (w0 >> 24 == G_DL && w0 >> 16 & 0xFF) { break; } /* it goes on there */
     }
-    if (piece) { sPieces[at].next = sCount; }
+    if (boxed) { sPieces[at].next = sCount; }
+}
+
+/* One more of the level's lists: its pieces, and their pairs. */
+static void find_list(struct List *l, Gfx *list, Mat4 matrix) {
+    Mat4 whole;
+    mtxf_mul(whole, matrix, sToLevel);
+    sListCount++;
+    l->list = list, l->from = sCount, l->hidden = 0, l->moves = false;
+    u32 pairs = sPairCount;
+    sBig = BIG / sqrtf(sqr(whole[0][0]) + sqr(whole[0][1]) + sqr(whole[0][2]) + 1e-6f);
+    find(list, whole);
+    if (sPairCount > sPairRoom) { /* (counted, without room for them: made, and once more) */
+        struct Pair *more = realloc(sPairs, sPairCount * sizeof(struct Pair));
+        if (more != NULL) {
+            sPairs = more, sPairRoom = sPairCount;
+            sCount = l->from, sPairCount = pairs;
+            find(list, whole);
+        } else { /* its pieces alone */
+            sPairCount = pairs;
+            for (u32 at = l->from; at < sCount; at++) { sPieces[at].pairs = pairs; }
+        }
+    }
+    l->to = sCount;
+    if (sPieces != NULL) { sPieces[sCount].pairs = sPairCount; }
+}
+
+/* The i-th of those left out there again; the last has its place. */
+static void put_back(u32 i) {
+    *UNCACHED(COMMAND(sOut[i].pair)) = sOut[i].word;
+    sOut[i] = sOut[--sOutCount];
+}
+
+/* And all of those pieces'. */
+static void put_all_back(u32 from, u32 to) {
+    for (u32 i = 0; i < sOutCount;) {
+        if (sOut[i].piece >= from && sOut[i].piece < to) { put_back(i); } else { i++; }
+    }
+}
+
+/* The farthest depth of each block of the frame before last's: most boxes are told by those alone, however big. */
+static void find_farthest(const struct Seen *s) {
+    for (u32 row = 0; row < ROWS; row++) {
+        u16 *to = sFarthest[row / BLOCK];
+        for (const u16 *d = s->depths[row], *end = d + COLUMNS; d != end; d += BLOCK, to++) {
+            u32 most = row % BLOCK != 0 ? *to : 0, a = d[0], b = d[1], c = d[2], e = d[3];
+            if (a > most) { most = a; }
+            if (b > most) { most = b; }
+            if (c > most) { most = c; }
+            if (e > most) { most = e; }
+            *to = most;
+        }
+    }
+}
+
+/* Whether all of those columns' and rows' depths are less. */
+static __attribute__((noinline)) bool all_less(const struct Seen *s, u32 first, u32 last, u32 begin, u32 end, u32 least) {
+    for (u32 row = begin / BLOCK; row <= end / BLOCK; row++) {
+        const u16 *farthest = &sFarthest[row][first / BLOCK], *stop = &sFarthest[row][last / BLOCK];
+        for (; farthest <= stop; farthest++) {
+            if (*farthest < least) { continue; }
+            u32 column = (farthest - sFarthest[row]) * BLOCK; /* some of the block's aren't: of those in it that count? */
+            u32 from = MAX(first, column), to = MIN(last, column + BLOCK - 1), below = MIN(end, row * BLOCK + BLOCK - 1);
+            for (u32 i = MAX(begin, row * BLOCK); i <= below; i++) {
+                for (u32 j = from; j <= to; j++) {
+                    if (s->depths[i][j] >= least) { return false; }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/* How a box was as that frame's camera saw it: off the screen, or too small there for `worth`; seen, or not to be told; or behind all
+ * that was drawn. The rest of it, for one that's on the screen: how far it begins and ends, and its middle and half its size there, times that. */
+enum Look { LOOK_AWAY, LOOK_SEEN, LOOK_BEHIND };
+static __attribute__((noinline)) enum Look look_closer(const struct Seen *s, const f32 *at, f32 worth) {
+    f32 atNear = 1.0f / at[0], atFar = 1.0f / at[1];
+    f32 left = at[2] - at[3], right = at[2] + at[3], top = at[4] - at[5], bottom = at[4] + at[5];
+    left = left * (left < 0 ? atNear : atFar) + (COLUMNS / 2 - MARGIN), right = right * (right > 0 ? atNear : atFar) + (COLUMNS / 2 + MARGIN);
+    top = top * (top < 0 ? atNear : atFar) + (ROWS / 2 - MARGIN), bottom = bottom * (bottom > 0 ? atNear : atFar) + (ROWS / 2 + MARGIN);
+    if (left < 0 || right >= COLUMNS || top < 0 || bottom >= ROWS) {
+        if (sTurnedFar || (left < 0 && sTurn[0] < -TURN) || (right >= COLUMNS && sTurn[0] > TURN) || (top < 0 && sTurn[1] < -TURN) || (bottom >= ROWS && sTurn[1] > TURN)) {
+            return LOOK_SEEN; /* there's more of it now, that wasn't on the screen */
+        }
+        if (left < 0) { left = 0; }
+        if (top < 0) { top = 0; }
+        if (right > COLUMNS - 1) { right = COLUMNS - 1; }
+        if (bottom > ROWS - 1) { bottom = ROWS - 1; }
+    }
+    if (worth != 0 && (bottom - top - 2 * MARGIN) * (right - left + 11 - 2 * MARGIN) < worth) { return LOOK_AWAY; }
+    u32 least = as_kept((s32) (s->farthest - s->perNear * atNear)); /* its nearest; what's before it is less */
+    return all_less(s, (s32) left, (s32) right, (s32) top, (s32) bottom, least) ? LOOK_BEHIND : LOOK_SEEN;
+}
+static enum Look look(const struct Seen *s, const f32 *box, f32 worth) {
+    f32 at[6], x = box[0], y = box[1], z = box[2], a = box[3], b = box[4], c = box[5];
+    f32 far = x * s->to[0][2] + y * s->to[1][2] + z * s->to[2][2] + s->to[3][2], deep = a * s->size[0][2] + b * s->size[1][2] + c * s->size[2][2];
+    at[0] = far - deep, at[1] = far = far + deep;
+    if (far <= s->near) { return LOOK_AWAY; }
+    if (at[0] <= s->near) { return LOOK_SEEN; }
+    f32 middle = x * s->to[0][0] + y * s->to[1][0] + z * s->to[2][0] + s->to[3][0], half = a * s->size[0][0] + b * s->size[1][0] + c * s->size[2][0];
+    at[2] = middle, at[3] = half;
+    if (__builtin_fabsf(middle) - half >= (COLUMNS / 2 + MARGIN) * far) { return LOOK_AWAY; }
+    middle = x * s->to[0][1] + y * s->to[1][1] + z * s->to[2][1] + s->to[3][1], half = a * s->size[0][1] + b * s->size[1][1] + c * s->size[2][1];
+    at[4] = middle, at[5] = half;
+    if (__builtin_fabsf(middle) - half >= (ROWS / 2 + MARGIN) * far) { return LOOK_AWAY; }
+    return look_closer(s, at, worth);
+}
+
+/* The same of a pair, if any of it faces that camera. */
+static inline enum Look look_at_pair(const struct Seen *s, const struct Pair *p, f32 worth) {
+    s32 x = p->box[0], y = p->box[1], z = p->box[2], faces = p->command;
+    if ((u32) faces >> 20 != 0 && (faces << 8 >> 28) * (sFrom[0] - x) + (faces << 4 >> 28) * (sFrom[1] - y) + (faces >> 28) * (sFrom[2] - z) <= 0) { return LOOK_AWAY; }
+    f32 box[6] = { x, y, z, p->box[3], p->box[4], p->box[5] };
+    return look(s, box, worth);
+}
+
+/* A piece that isn't left out: its pairs that are hidden are. Half of them each time, by turns. */
+static void look_through(const struct Seen *s, u32 piece) {
+    const struct Pair *end = &sPairs[sPieces[piece + 1].pairs];
+    for (const struct Pair *p = &sPairs[sPieces[piece].pairs] + (gGlobalTimer / (TURNS + 1) & 1); p < end && sOutCount < ARRAY_COUNT(sOut); p += 2) {
+        if (look_at_pair(s, p, WORTH) != LOOK_BEHIND) { continue; }
+        u32 word = *UNCACHED(COMMAND(p));
+        if (word >> 24 == G_SPNOOP) { continue; } /* (it's out) */
+        *UNCACHED(COMMAND(p)) = (u32) G_SPNOOP << 24;
+        sOut[sOutCount++] = (struct Out) { p, word, piece };
+    }
 }
 
 /* What was seen in those columns and rows of the frame before last's depths, as the camera looks now, and some about it: the part of
  * the screen that is, or whether it's all or none. */
-static enum Hidden part_now(const struct Seen *s, s32 left, s32 top, s32 right, s32 bottom, s32 part[4]) {
+static enum Hidden part_now(s32 left, s32 top, s32 right, s32 bottom, s32 part[4]) {
     /* where that is now: the way the camera looks now, as that frame saw it, is the middle; and what a turn brings in at an edge */
-    f32 ahead = 0, shiftX = 0, shiftY = 0;
-    for (u32 i = 0; i < 3; i++) {
-        shiftX += sNow.to[i][2] * s->to[i][0], shiftY += sNow.to[i][2] * s->to[i][1], ahead += sNow.to[i][2] * s->to[i][2];
-    }
-    if (ahead < 0.7f) { return HIDDEN_NONE; }
-    shiftX /= ahead, shiftY /= ahead;
+    f32 shiftX = sTurn[0], shiftY = sTurn[1];
+    if (sTurnedFar) { return HIDDEN_NONE; }
     if (right >= 0) { left -= (s32) (shiftX + 100.0f) - 100, right -= (s32) (shiftX + 100.0f) - 100, top -= (s32) (shiftY + 100.0f) - 100, bottom -= (s32) (shiftY + 100.0f) - 100; }
     bool turns = __builtin_fabsf(shiftX) > 0.5f || __builtin_fabsf(shiftY) > 0.5f;
     if (turns) {
@@ -172,18 +401,27 @@ void n64_hidden_sky(Gfx *first, u32 color) {
 /* Then: the sky where it was seen, and an eighth of the screen filled with its color, another each time, for pixels between those
  * whose depths were copied, that nothing covers and that would keep what they had (all of it takes the RDP a millisecond). */
 #define BANDS 8
+#define all_nearer(s, first, last, begin, end) all_less(s, first, last, begin, end, 0xFFFC)
 static void cut_sky(const struct Seen *s) {
     s32 left = COLUMNS, right = -1, top = ROWS, bottom = -1, part[4];
-    for (s32 row = 0; row < ROWS; row++) {
-        for (s32 column = 0; column < COLUMNS; column++) {
-            if (s->depths[row][column] < 0xFFFC) { continue; } /* (what they're cleared to) */
+    for (s32 row = 0; row < ROWS / BLOCK + 1; row++) { /* the blocks that have some */
+        for (s32 column = 0; column < COLUMNS / BLOCK; column++) {
+            if (sFarthest[row][column] < 0xFFFC) { continue; } /* (what they're cleared to) */
             if (column < left) { left = column; }
             if (column > right) { right = column; }
             if (row < top) { top = row; }
             bottom = row;
         }
     }
-    enum Hidden hidden = part_now(s, left, top, right, bottom, part);
+    if (right >= 0) { /* and in those at the sides, the first of it and the last */
+        s32 l = left * BLOCK, r = right * BLOCK + BLOCK - 1, t = top * BLOCK, b = MIN(bottom * BLOCK + BLOCK, ROWS) - 1;
+        while (all_nearer(s, l, l, t, b)) { l++; }
+        while (all_nearer(s, r, r, t, b)) { r--; }
+        while (all_nearer(s, l, r, t, t)) { t++; }
+        while (all_nearer(s, l, r, b, b)) { b--; }
+        left = l, right = r, top = t, bottom = b;
+    }
+    enum Hidden hidden = part_now(left, top, right, bottom, part);
     if (hidden == HIDDEN_NONE) { return; }
     Gfx *g = sSky;
     u32 band = gGlobalTimer / 3 % BANDS * (SCREEN_HEIGHT / BANDS); /* (3 frame buffers by turns) */
@@ -204,11 +442,14 @@ static void cut_sky(const struct Seen *s) {
  * geo_process_camera). */
 void n64_hidden_camera(Mat4 camera, s16 turn, Vec3f from, const Vp *viewport, f32 fov, f32 aspect, f32 near, f32 far) {
     if (sNeeded == 0 || (!sLevel && gGlobalTimer - sSeaFrame > 3 && sSkyFrame != gGlobalTimer)) {
-        for (u32 i = 0; i < sCount && sAnyHidden; i++) { /* everything there again */
-            if (sPieces[i].hidden) { *UNCACHED(sPieces[i].list) = BOX_LOAD; }
-            sPieces[i].hidden = false;
+        for (struct List *l = sLists; l != &sLists[sListCount]; l++) { /* everything there again */
+            for (u32 i = l->from; i < l->to && l->hidden != 0; i++) {
+                if (sPieces[i].hidden) { *UNCACHED(sPieces[i].list) = BOX_LOAD, l->hidden--; }
+                sPieces[i].hidden = false;
+            }
         }
-        sAnyHidden = sSeenBefore = false;
+        put_all_back(0, sCount);
+        sSeenBefore = false;
         return;
     }
     sNeeded--;
@@ -226,6 +467,7 @@ void n64_hidden_camera(Mat4 camera, s16 turn, Vec3f from, const Vp *viewport, f3
     n->perNear = depth * 2 * far * near / (far - near);
     vec3f_copy(n->from, from);
     n->frame = gGlobalTimer;
+    sLast = NULL, sNextList = 0;
     for (u32 i = 0; i < 3; i++) { /* (its axes are at right angles, and one long) */
         for (u32 j = 0; j < 3; j++) { sToLevel[i][j] = camera[j][i]; }
         sToLevel[3][i] = -(camera[3][0] * camera[i][0] + camera[3][1] * camera[i][1] + camera[3][2] * camera[i][2]);
@@ -236,82 +478,95 @@ void n64_hidden_camera(Mat4 camera, s16 turn, Vec3f from, const Vp *viewport, f3
     struct Seen *s = &sSeen[gGlobalTimer & 1];
     f32 moved = sqr(s->from[0] - n->from[0]) + sqr(s->from[1] - n->from[1]) + sqr(s->from[2] - n->from[2]);
     sSeenBefore = s->frame != 0 && s->frame == gGlobalTimer - 2 && moved < sqr(400.0f) && gViewportOverride == NULL && gViewportClip == NULL;
-    sTurned = s->to[0][2] * n->to[0][2] + s->to[1][2] * n->to[1][2] + s->to[2][2] * n->to[2][2] < 0.9998f; /* a degree */
-    if (!sSeenBefore) { return; }
+    f32 ahead = 0;
+    sTurn[0] = sTurn[1] = 0;
+    for (u32 i = 0; i < 3; i++) { sTurn[0] += n->to[i][2] * s->to[i][0], sTurn[1] += n->to[i][2] * s->to[i][1], ahead += n->to[i][2] * s->to[i][2]; }
+    sTurnedFar = ahead < 0.7f;
+    if (!sTurnedFar) { sTurn[0] /= ahead, sTurn[1] /= ahead; }
+    sHalf = moved < sqr((f32) QUICK_STEP) && __builtin_fabsf(sTurn[0]) < QUICK && __builtin_fabsf(sTurn[1]) < QUICK;
+    if (!sSeenBefore) {
+        put_all_back(0, sCount);
+        return;
+    }
+    u32 begin = osGetCount();
+    for (u32 i = 0; i < 3; i++) { sFrom[i] = s->from[i]; }
     osInvalDCache(s->depths, sizeof(s->depths));
+    find_farthest(s);
     if (sSkyFrame == gGlobalTimer) { cut_sky(s); }
+    for (u32 i = 0; i < sOutCount;) {
+        const struct Pair *p = sOut[i].pair;
+        if ((((u32) p / sizeof(*p) + gGlobalTimer) & sHalf) != 0 || look_at_pair(s, p, WORTH / 2) == LOOK_BEHIND) { i++; } else { put_back(i); }
+    }
+    gN64HiddenPairs += sOutCount;
+    gN64HiddenCycles += osGetCount() - begin;
 }
 
-/* Whether all of its box was behind what was drawn. */
-static bool behind(const struct Seen *s, const struct Piece *p) {
-    f32 x = p->center[0], y = p->center[1], z = p->center[2], a = p->half[0], b = p->half[1], c = p->half[2];
-    f32 far = x * s->to[0][2] + y * s->to[1][2] + z * s->to[2][2] + s->to[3][2], deep = a * s->size[0][2] + b * s->size[1][2] + c * s->size[2][2];
-    f32 near = far - deep;
-    if (near <= s->near) { return false; }
-    f32 across = x * s->to[0][0] + y * s->to[1][0] + z * s->to[2][0] + s->to[3][0], wide = a * s->size[0][0] + b * s->size[1][0] + c * s->size[2][0];
-    f32 down = x * s->to[0][1] + y * s->to[1][1] + z * s->to[2][1] + s->to[3][1], high = a * s->size[0][1] + b * s->size[1][1] + c * s->size[2][1];
-    f32 atNear = 1.0f / near, atFar = 1.0f / (far + deep);
-    f32 left = across - wide, right = across + wide, top = down - high, bottom = down + high;
-    left = left * (left < 0 ? atNear : atFar) + (COLUMNS / 2 - MARGIN), right = right * (right > 0 ? atNear : atFar) + (COLUMNS / 2 + MARGIN);
-    top = top * (top < 0 ? atNear : atFar) + (ROWS / 2 - MARGIN), bottom = bottom * (bottom > 0 ? atNear : atFar) + (ROWS / 2 + MARGIN);
-    if (left < 0 || right >= COLUMNS || top < 0 || bottom >= ROWS) {
-        if (sTurned || right < 0 || left >= COLUMNS || bottom < 0 || top >= ROWS) { return false; }
-        if (left < 0) { left = 0; }
-        if (top < 0) { top = 0; }
-        if (right > COLUMNS - 1) { right = COLUMNS - 1; }
-        if (bottom > ROWS - 1) { bottom = ROWS - 1; }
+/* Whether that list of the level's, one more if it's drawn for the first time, isn't where it was then. */
+static bool has_moved(struct List *l, Gfx *list, Mat4 matrix) {
+    const u32 *words = (const u32 *) matrix; /* its first row and its last tell */
+    bool first = l == &sLists[sListCount], moves = false;
+    bool same = sLast != NULL && words[0] == sLastPlace[0] && words[1] == sLastPlace[1] && words[2] == sLastPlace[2] && words[12] == sLastPlace[3] && words[13] == sLastPlace[4] && words[14] == sLastPlace[5];
+    if (same && !first && l->like == sLast->like) { return sLast->moves; }
+    Vec3f place, across; /* those rows, but for the camera's */
+    for (u32 i = 0; i < 3; i++) {
+        place[i] = matrix[3][0] * sToLevel[0][i] + matrix[3][1] * sToLevel[1][i] + matrix[3][2] * sToLevel[2][i] + sToLevel[3][i];
+        across[i] = matrix[0][0] * sToLevel[0][i] + matrix[0][1] * sToLevel[1][i] + matrix[0][2] * sToLevel[2][i];
+        sLastPlace[i] = words[i], sLastPlace[3 + i] = words[12 + i];
     }
-    u32 least = as_kept((s32) (s->farthest - s->perNear * atNear)); /* its nearest; what's before it is less */
-    s32 first = left, count = (s32) right - first + 1, last = bottom;
-    for (s32 row = top; row <= last; row++) {
-        const u16 *d = &s->depths[row][first], *end = d + count;
-        do {
-            if (*d >= least) { return false; }
-        } while (++d != end);
+    if (first) {
+        find_list(l, list, matrix);
+        vec3f_copy(l->place, place);
+        vec3f_copy(l->across, across);
+        l->like = same ? sLast->like : l - sLists;
     }
-    return true;
+    for (u32 i = 0; i < 3; i++) { moves |= __builtin_fabsf(place[i] - l->place[i]) > 4 || __builtin_fabsf(across[i] - l->across[i]) > 0.01f; }
+    return moves;
 }
 
 /* A list of the level's, drawn with that matrix: its hidden pieces left out, the others there. */
 void n64_hidden_list(const void *drawn, Mat4 matrix) {
     const Gfx *list = (const Gfx *) PHYSICAL_TO_VIRTUAL(drawn);
     if (!sLevel || sNow.frame != gGlobalTimer || (u32) list < REGION_07 || (u32) list >= REGION_08) { return; } /* (not one of its block's) */
-    Vec3f place, across; /* the matrix's last row and its first, but for the camera's */
-    for (u32 i = 0; i < 3; i++) {
-        place[i] = matrix[3][0] * sToLevel[0][i] + matrix[3][1] * sToLevel[1][i] + matrix[3][2] * sToLevel[2][i] + sToLevel[3][i];
-        across[i] = matrix[0][0] * sToLevel[0][i] + matrix[0][1] * sToLevel[1][i] + matrix[0][2] * sToLevel[2][i];
+    u32 i = sNextList; /* (they're drawn in one order) */
+    if (i >= sListCount || sLists[i].list != list) {
+        i = 0;
+        while (i < sListCount && sLists[i].list != list) { i++; }
+        if (i == ARRAY_COUNT(sLists)) { return; }
     }
-    u32 i = 0;
-    while (i < sListCount && sLists[i].list != list) { i++; }
-    if (i == sListCount) {
-        if (sListCount == ARRAY_COUNT(sLists)) { return; }
-        struct List *l = &sLists[sListCount++];
-        Mat4 whole;
-        mtxf_mul(whole, matrix, sToLevel);
-        l->list = list, l->from = sCount, l->moves = false;
-        vec3f_copy(l->place, place);
-        vec3f_copy(l->across, across);
-        find((Gfx *) list, whole);
-        l->to = sCount;
-        return;
-    }
+    sNextList = i + 1;
     struct List *l = &sLists[i];
-    for (u32 j = 0; j < 3; j++) { l->moves |= __builtin_fabsf(place[j] - l->place[j]) > 4 || __builtin_fabsf(across[j] - l->across[j]) > 0.01f; }
+    if (i < sListCount && l->from == l->to) { return; } /* (nothing in it to look at) */
+    if (i == sListCount || ((gGlobalTimer + i) & TURNS) == 0 || gGlobalTimer - sLevelFrame < 30) { /* (one that moves does from the level's start) */
+        if (has_moved(l, (Gfx *) list, matrix) && !l->moves) {
+            l->moves = true;
+            put_all_back(l->from, l->to);
+        }
+        sLast = l;
+    }
+
     const struct Seen *s = &sSeen[gGlobalTimer & 1];
-    u32 begin = osGetCount();
-    for (u32 at = l->from; at < l->to;) {
+    bool still = sSeenBefore && !l->moves; /* it can be told what's hidden */
+    u32 begin = osGetCount(), step = l->hidden != 0 ? 1 : TURNS + 1; /* those that are, and those whose turn it is */
+    for (u32 at = l->from + (step == 1 ? 0 : -(gGlobalTimer + l->from) & TURNS); at < l->to;) {
         struct Piece *p = &sPieces[at];
-        bool look = sSeenBefore && !l->moves && (p->hidden || ((gGlobalTimer + at) & AWAY) == 0);
-        bool hidden = look && behind(s, p);
-        gN64HiddenLooks += look;
-        gN64HiddenOut += hidden;
+        if (still && p->hidden && ((gGlobalTimer + at) & sHalf) != 0) { /* (not its turn) */
+            at = p->next;
+            continue;
+        }
+        bool turn = ((gGlobalTimer + at) & TURNS) == 0, looks = still && (p->hidden || turn);
+        enum Look how = looks ? look(s, p->box, 0) : LOOK_AWAY;
+        bool hidden = how == LOOK_BEHIND && p->boxed;
+        gN64HiddenLooks += looks;
         if (hidden != p->hidden) {
             p->hidden = hidden;
-            sAnyHidden |= hidden;
+            l->hidden += hidden ? 1 : -1;
             *UNCACHED(p->list) = hidden ? (u32) G_ENDDL << 24 : BOX_LOAD;
+            if (hidden) { put_all_back(at, p->next); }
         }
-        at = hidden ? p->next : at + 1;
+        if (turn && !hidden && how != LOOK_AWAY) { look_through(s, at); }
+        at = hidden && step == 1 ? p->next : at + step;
     }
+    gN64HiddenOut += l->hidden;
     gN64HiddenCycles += osGetCount() - begin;
 }
 
@@ -373,13 +628,27 @@ enum Hidden n64_hidden_sea(const Gfx *list, const Mtx *matrix, s32 part[4]) {
     static const struct { u32 shift, add; } sFrom[8] = { { 10, 0 }, { 9, 0x200000 }, { 8, 0x300000 }, { 7, 0x380000 }, { 6, 0x3C0000 }, { 5, 0x3E0000 }, { 4, 0x3F0000 }, { 4, 0x3F8000 } };
     s32 left = COLUMNS, right = -1, top = ROWS, bottom = -1;
     for (s32 row = 0; row < ROWS; row++, start += down) {
+        if (row % BLOCK == 0) { /* four rows at once, if all of what's drawn there is nearer than the nearest of it */
+            s32 nearest = start + MIN(0, across * (COLUMNS - 1)) + MIN(0, down * (BLOCK - 1)), column = 0;
+            u32 least = as_kept(MAX(nearest / 16 - 32, 0));
+            while (column < COLUMNS / BLOCK && sFarthest[row / BLOCK][column] < least) { column++; }
+            if (column == COLUMNS / BLOCK) {
+                row += BLOCK - 1, start += down * (BLOCK - 1);
+                continue;
+            }
+        }
         const u16 *d = s->depths[row];
         s32 depth = start, one = -1, last = -1, end = start + across * (COLUMNS - 1);
         if (MAX(start, end) <= 0 || MIN(start, end) >= farthest) { continue; } /* (nearer than can be drawn, or none of it there) */
         if (__builtin_fabsf(across) < 8) { /* as good as level, most often: the same all along */
             u32 least = as_kept(MAX(MIN(start, end) / 16 - 32, 0));
-            const u16 *begin = d, *stop = d + COLUMNS;
-            while (d != stop && *d < least) { d++; }
+            const u16 *blocks = sFarthest[row / BLOCK], *begin = d, *stop = d + COLUMNS;
+            while (d != stop) { /* the first that's no less, by the blocks and then in one */
+                if (*blocks++ < least) { d += BLOCK; continue; }
+                const u16 *after = d + BLOCK;
+                while (d != after && *d < least) { d++; }
+                if (d != after) { break; }
+            }
             if (d == stop) { continue; }
             one = d - begin;
             while (*--stop < least) {}
@@ -399,7 +668,7 @@ enum Hidden n64_hidden_sea(const Gfx *list, const Mtx *matrix, s32 part[4]) {
         bottom = row;
     }
 
-    return part_now(s, left, top, right, bottom, part);
+    return part_now(left, top, right, bottom, part);
 }
 
 /* The scene drawn (area.c's render_game): its depths copied, a row of 40 texels at a time, for the frame after next. */

@@ -6,6 +6,8 @@
  * pixel tried in a mode that reads the picture (IM_RD), seen or not, and 6.3 ms a frame besides. -k: hidden is what the whole
  * frame hides, not what was drawn before. -o: a pack's level's pieces left out that are behind the frame's own depths, every 8th pixel's, MARGIN
  * (8) about them, as n64/src/hidden.c does. -t: the N lists of the master list with the most. F3DEX3's commands.
+ * n64sim has it too (RDPSIM_IN, its RDP=1): each frame's list drawn as its task begins, for how long that takes and for the depths
+ * that hidden.c has copied.
  * cc -O2 -o build/icache/rdpsim n64/tools/icache/rdpsim.c -lm; DUMPS=6 AFTER="fps level 127: measuring" DUMP="frames:=build/scene" FAST=1
  * build/icache/n64sim boot ROM; build/icache/rdpsim build/scene.1 $(sed -n 's/^f*\(8.*\) . gGfxPools$/\1/p' ROM.syms) -t 9 */
 #include <math.h>
@@ -85,6 +87,12 @@ static Sum *sum_of(Sum *sums, int *count, u32 key) {
     sums[*count].key = key;
     return &sums[(*count)++];
 }
+#ifdef RDPSIM_IN
+static Sum noList;
+#define SUM_OF_LIST (&noList) /* (looking each triangle's up is most of the time) */
+#else
+#define SUM_OF_LIST sum_of(lists, &listCount, list)
+#endif
 static u32 mode_key(void) { return (modeLow & ~7) | (modeHigh >> 20 & 3); }
 
 static void triangle_drawn(const Vertex *p, Sum *a, Sum *b) {
@@ -125,7 +133,7 @@ static void triangle_drawn(const Vertex *p, Sum *a, Sum *b) {
 }
 
 static void triangle(u32 w) {
-    Sum *a = sum_of(modes, &modeCount, mode_key()), *b = sum_of(lists, &listCount, list);
+    Sum *a = sum_of(modes, &modeCount, mode_key()), *b = SUM_OF_LIST;
     Vertex in[3] = {vertices[w >> 17 & 63], vertices[w >> 9 & 63], vertices[w >> 1 & 63]}, out[4];
     int n = 0, away = 31;
     for (int i = 0; i < 3; i++) {
@@ -153,7 +161,7 @@ static void rectangle(u32 w0, u32 w1) {
     int x0 = (w1 >> 12 & 0xFFF) / 4, y0 = (w1 & 0xFFF) / 4, x1 = (w0 >> 12 & 0xFFF) / 4 + more, y1 = (w0 & 0xFFF) / 4 + more;
     x0 = x0 < left ? left : x0, y0 = y0 < top ? top : y0, x1 = x1 > right ? right : x1, y1 = y1 > bottom ? bottom : y1;
     if (x1 <= x0 || y1 <= y0) { return; }
-    Sum *sums[2] = {sum_of(modes, &modeCount, mode_key() | 4), sum_of(lists, &listCount, list)};
+    Sum *sums[2] = {sum_of(modes, &modeCount, mode_key() | 4), SUM_OF_LIST};
     for (int i = 0; i < 2; i++) { sums[i]->rects++, sums[i]->rows += y1 - y0, sums[i]->tried += (x1 - x0) * (y1 - y0), sums[i]->drawn += (x1 - x0) * (y1 - y0); }
 }
 
@@ -181,6 +189,23 @@ static void set_mode(u32 *mode, u32 w0, u32 w1) {
     u32 n = (w0 & 0xFF) + 1, shift = 32 - (w0 >> 8 & 0xFF) - n, mask = (n == 32 ? ~0u : (1u << n) - 1) << shift;
     *mode = (*mode & ~mask) | (w1 & mask);
 }
+
+#ifdef RDPSIM_IN
+void n64sim_newer(u32 line); /* the RDP wrote there */
+/* hidden.c's copy of every STEPth pixel's depth, 16 bits each as the RDP keeps them */
+static void copy_depths(u32 to) {
+    for (int y = STEP / 2; y < HEIGHT; y += STEP) {
+        for (int x = STEP / 2; x < WIDTH; x += STEP, to += 2) {
+            float z = depths[y][x] * 131072 / viewScale[2];
+            u32 depth = z < 0 ? 0 : (u32) z, ones = 0;
+            while (ones < 7 && (depth & 0x20000 >> ones)) { ones++; }
+            u32 kept = depths[y][x] > 1e8f ? 0xFFFC : (ones << 11 | (depth << (ones < 6 ? ones : 6) >> 6 & 0x7FF)) << 2;
+            ram[to] = kept >> 8, ram[to + 1] = kept;
+            if ((to & 15) == 0) { n64sim_newer(to); }
+        }
+    }
+}
+#endif
 
 static void run(u32 at, int depth) {
     while (budget-- > 0 && depth < 18) {
@@ -242,7 +267,12 @@ static void run(u32 at, int depth) {
                 break;
             case 0xED: left = (w0 >> 12 & 0xFFF) / 4, top = (w0 & 0xFFF) / 4, right = (w1 >> 12 & 0xFFF) / 4, bottom = (w1 & 0xFFF) / 4; break;
             case 0xFE: depthImage = physical(w1); break;
-            case 0xFF: colorImage = physical(w1); break;
+            case 0xFF:
+                colorImage = physical(w1);
+#ifdef RDPSIM_IN
+                if ((w0 & 0xFFF) == WIDTH / STEP - 1) { copy_depths(colorImage); }
+#endif
+                break;
         }
     }
 }
@@ -256,6 +286,22 @@ static int by_cycles(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : 0;
 }
 
+#ifdef RDPSIM_IN
+/* A frame's list drawn: how many ms the RDP takes, as it does alone. */
+double rdpsim_frame(u8 *memory, u32 root) {
+    ram = memory;
+    memset(modes, 0, sizeof(modes)), memset(segments, 0, sizeof(segments));
+    modeCount = model = 0;
+    geometry = modeLow = modeHigh = list = 0;
+    left = top = 0, right = WIDTH, bottom = HEIGHT;
+    stale = true;
+    budget = 400000;
+    run(root, 0);
+    double whole = 393816;
+    for (int i = 0; i < modeCount; i++) { whole += cycles(&modes[i], true); }
+    return whole / 62500;
+}
+#else
 int main(int argc, char **argv) {
     int most = 0;
     bool all = false, pieces = false;
@@ -303,3 +349,4 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+#endif

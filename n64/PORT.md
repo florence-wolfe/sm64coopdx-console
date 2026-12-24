@@ -1540,6 +1540,16 @@ Open:
     frame's depths, and two frames on the CPU leaves out the pieces of a pack's level (the app's `Pieces`) whose boxes were behind all of
     them, by the command that begins a piece's list; what a turn of the camera brings in is drawn. 5-15 ms of the heaviest seconds,
     for some 0.4 ms of the CPU's. A frame with them left out has the same picture (5 of CO's 76,800 pixels in Ares).
+  - Nor are the big triangles of a piece that's seen, if they're behind what was: a command, one or two of them, at a time. The console
+    finds those of 500 units or more as a level is first drawn (CO 2,082 of 4,996 commands, AP 1,417 of 1,810; 16 bytes each), looks at
+    those that face the camera, a piece's every 8th frame and half of them each time, and makes the hidden ones that would take the RDP
+    25 us or more a command that does nothing. AP has 10 to 40 out at once, for 2 to 6 ms of the RDP's in its heaviest seconds, CO as many
+    in its first four. Alone on a console, frame for frame the same: the RDP 0.9 ms less a frame in CO, 1.2 in AP, 0.8 in CS.
+  - What that takes: the farthest depth of each block of 4 by 4 of those copied is found first, 0.2 ms, and most boxes are told by those
+    alone, however big; the sky's sides and the flood's are too, which took as long before. One that's hidden is looked at every other
+    frame unless the camera's quick. With all of it the CPU has 0.2 ms less to do than before in CO and AP.
+    Two frames late, as it is, what the camera's way uncovers was at most 18 pixels of a frame's 76,800, in 20 moments of rounds as they
+    were played, with the camera turning up to 88 pixels in two frames; and 15 of those were the pieces'.
   - A mod's sea, Flood's flood, lies under most of a level: it's drawn where it was in front of anything, by the same depths, and not at all
     where it's nowhere (`n64_hidden_sea`). 2-4 ms a frame, in every level.
   - The sky was drawn over all of the screen, and then the level over most of that: 1.5 ms. It's drawn where nothing was, by the same
@@ -1548,8 +1558,7 @@ Open:
   - DJUI's texts are rectangles, a glyph each, as mods' (`n64/src/djui_gfx.c`'s pen), in the same pixels: a popup's took 5 ms of a frame, and
     a round begins with one for each player, 6 seconds long. 2 ms now.
   Not done: a better order, near before far, would save the RDP 1-4 ms of the pixels it draws twice (`rdpsim.c`); 8 lines at the top and
-  the bottom left black, as vanilla has them, 1 ms, but they're seen. Nor each big triangle left out that's hidden, a
-  piece of its own: 3-7 ms of the RDP's in CO and AP, by `rdpsim.c`'s model. What's left of a frame with three is the CPU's, 20-28% more of
+  the bottom left black, as vanilla has them, 1 ms, but they're seen. What's left of a frame with three is the CPU's, 20-28% more of
   it than in Ares where the RDP is busy.
 
   Every mode's, all but Flood's on 22 December, before most of what's below, the slowest console's average in each of five levels, their mean (and
@@ -1621,6 +1630,9 @@ Open:
   `n64sim boot ROM` runs one from its start, with no window, picture or sound, as fast as it goes or at a console's speed, and
   answers what the tests' tools ask of Ares's debug server: `ARES_RUN=n64/tools/icache/boot.sh` in front of `trace.sh`,
   `link_test.sh` or the others has it in Ares's place, linked consoles too. What looks at pictures or listens needs Ares.
+  With `RDP=1` each frame's list is drawn by `rdpsim.c`, whose estimate of a console's RDP is how long its task takes, and which gives
+  `hidden.c` the depths it asks for: what's hidden is left out as on a console, which it isn't in Ares, whose RDP takes no time.
+  With `COSTS=console` too a round's frames are a console's to within a millisecond or two. The places are learned with it.
   Not done: under 30 fps the game runs slower, as vanilla does. Drawing every second frame when it's behind would keep its
   speed (three players: some 28 of the game's frames a second, 14 pictures).
 

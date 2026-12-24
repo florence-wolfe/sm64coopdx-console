@@ -145,9 +145,9 @@ static void frame_stats(void) {
         gN64MariosDrawn = gN64BodiesAgain = 0;
         void link_report(void); /* n64/src/link.h */
         link_report();
-        extern u32 gN64HiddenOut, gN64HiddenLooks, gN64HiddenCycles; /* n64/src/hidden.c */
-        if (gN64HiddenCycles != 0) { printf("hidden: per frame: %u pieces left out, %u looked at, %u us\n", gN64HiddenOut / 60, gN64HiddenLooks / 60, gN64HiddenCycles / 60 / 47); }
-        gN64HiddenOut = gN64HiddenLooks = gN64HiddenCycles = 0;
+        extern u32 gN64HiddenOut, gN64HiddenLooks, gN64HiddenPairs, gN64HiddenCycles; /* n64/src/hidden.c */
+        if (gN64HiddenCycles != 0) { printf("hidden: per frame: %u pieces left out, %u looked at, %u pairs left out, %u us\n", gN64HiddenOut / 60, gN64HiddenLooks / 60, gN64HiddenPairs / 60, gN64HiddenCycles / 60 / 47); }
+        gN64HiddenOut = gN64HiddenLooks = gN64HiddenPairs = gN64HiddenCycles = 0;
 #ifdef N64_DLCOUNT
         void dlcount_report(void); /* n64/src/dlcount.c */
         dlcount_report();
