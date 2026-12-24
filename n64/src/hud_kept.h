@@ -25,12 +25,10 @@ void n64_hud_kept_update(void);
 Gfx *n64_hud_keep(const Gfx *from, const u8 *pool, u32 most);
 void n64_hud_let_go(Gfx *list);
 
-/* What's drawn while a function that only draws is (n64/src/draws.c): the elements whose lists its own calls, and the
- * cells of mods' textures; and them drawn again, by its list */
-#define N64_USED 32
-struct N64Used { u32 count; u32 cells[2]; Gfx *lists[N64_USED]; u8 at[N64_USED]; };
-extern struct N64Used gN64Used;
-void n64_hud_used_again(const struct N64Used *used);
+/* While a function that only draws does, for a list of its own of all it draws (n64/src/draws.c): its elements are in that,
+ * none of them drawn by a list of theirs, which may go before it. And the cells of mods' textures it draws, a bit each */
+extern bool gN64HudWhole;
+extern u32 gN64CellsUsed[2];
 
 /* the cells of mods' textures (n64/src/mod_assets.c) drawn since `count` was 0 */
 #define N64_CELLS_DRAWN 6

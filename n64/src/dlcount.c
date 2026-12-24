@@ -239,6 +239,8 @@ void dlcount_frame(void *root) {
     bzero(sSegments, sizeof(sSegments));
     sTexelHalves = 4;
     sBudget = 200000;
+    /* (commands and matrices are written past the data cache: nothing of it older than they are) */
+    for (u32 line = 0x80000000; line < 0x80002000; line += 16) { __asm__ volatile("cache 0x01, 0(%0)" : : "r"(line)); }
     walk((u32) root & 0x1FFFFFFF, 0, top_entry(1));
     sWindowFrames++;
     sTopFrames++;

@@ -24,7 +24,7 @@ rm -rf "$out"
 # the instances in the background keep running.
 # Hotkey/ResetSystem: a key the user has it on, pressed in any app, restarted every console running.
 debug="--setting DebugServer/Enabled=true --setting Input/Defocus=Allow --setting Audio/Blocking=true --setting Hotkey/ResetSystem=;;"
-caffeinate -u -t 2
+caffeinate -u -t 2 || true  # (it wakes the display; one that's on all day may refuse it)
 caffeinate -d -t $((seconds + 30)) &
 pids=() ports=()
 for ((k = 0; k < consoles; k++)); do

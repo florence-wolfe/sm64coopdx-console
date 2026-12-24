@@ -329,6 +329,10 @@ static u16 chunk_of(const struct ScrollVertex *v, u16 i) {
     return i;
 }
 
+#ifndef G_TRI2
+#define G_TRI2 0x100 /* (Fast3D has none, nor are mods' lists its: those of netplay/app are F3DEX3's) */
+#endif
+
 /* Each triangle's vertices of list gfx: the lowest and highest, or joined, each then of the chunk of its first */
 static void scroll_triangles(struct Scroll *s, const Gfx *gfx, u32 length, Vtx **low, Vtx **high) {
     Vtx *slots[64] = { NULL };

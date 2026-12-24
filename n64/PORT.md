@@ -383,21 +383,39 @@ near a player would need coopdx's network spawning, so their ids agree between c
   22 KB): `luaD_call` raises "C stack overflow" with 6 KB left (`LUAI_CSTACKLOW`). The compiler's conversions between
   doubles and 64-bit integers are `n64/src/libc.c`'s, and libultra's `__moddi3` divides signed now (it was wrong for a
   negative number; the game had none). The console's FPU takes denormals as zero, and so Lua does there.
+  Each function has a second, typed form (`convert/typed.rs`), which is the one that's run: its values are C's, an int, a
+  float, an address of one of the game's objects, as far as the script says what they are, and what isn't so is seen as it
+  runs: then the function goes on in its other form, from that instruction on (`luaV_aotbail`; a function that does so 200
+  times is only run in its other form from then on, half of its times forgotten every few seconds). What the app knows for
+  that is `n64/tools/lua_known.txt`: where each field of coopdx's objects is on the console and its type, and which 147 of its
+  functions can be called as C's, with what they take (made by `make -f n64/Makefile N64_F3DEX3=1 N64_AUTOPLAY=1 lua_known`,
+  `n64/tools/lua_known.py`, of the console's own build: none of them reaches Lua); a pack's number for it must be the ROM's, or
+  its functions are run in their other forms. An argument is taken for the kind of object that has the fields it's looked in for
+  (a player's Mario if several do); a script's own `local m = gMarioStates[0]` for what it was made. A global that's one of
+  coopdx's constants or functions, or a mod's own that's set once to a number, is taken for that: looked at once the scripts
+  have run, and as such a name gets another value (`luaV_aotready`, `luaV_aotwrites`). `m.pos.y + 100 > gLevelValues.x` so is a
+  dozen instructions where it was as many calls: a round of Flood's scripts took 14.1 ms of a host's frame before, 9.5 since.
+  Its tests: random scripts, each compiled so and run by the console's runtime on the machine they're on, against Lua's own
+  (`SEED`, `SCRIPTS`; some 1,000 of a seed's functions' runs, a tenth of which go on in the other form).
   A global's name was looked for in the mod's `_ENV`, then by its metatable in coopdx's `_G`, each time: now a script keeps,
-  by each global it names, the slot it was found in last (`lvm.c`'s `luaV_aotglobal`), forgotten once either table has
-  another name or moves (`ltable.h`'s `aotchanges`). A script's strings, over half of what the
+  by each global it names, the slot it was found in last (`lvm.c`'s `luaV_aotglobal`). As one of those tables has a name more,
+  or some of it moves, those of them that are elsewhere now are found again (`luaV_aotreplace` and those by it), no others: with
+  all forgotten, each name of coopdx's a script used for the first time was a few frames of 100 ms and more. A script's strings, over half of what the
   collector went through, are out of its way once all are loaded (`luaC_fixaot`), and it starts again only as half of
   what Lua's chunks have free and of what the heap has to spare is garbage, 192 KB at most, or a quarter of the first if the
   heap has none to spare (`n64_lua_garbage`): with
   50 KB, every 7 frames of a round, 2 ms of each. Lua's state and stack have places of their own, not the heap's
-  (`lua_host.c`), a table's entries start a line of the data cache, and a hook's call is one function (`ldo.c`'s
-  `luaD_handledcall`), its error handler not on the stack.
+  (`lua_host.c`), a table's entries start a line of the data cache, and a hook's call is one function (`n64/src/lua_hooks.c`,
+  with `ldo.c`'s `luaD_handledcall`), its error handler not on the stack; an event's functions are protected from an error
+  together, by one `setjmp` (`n64/tools/lua_hook_events.py`): one that fails is logged and the next goes on.
   A function that only draws needn't run each frame for its picture (`n64/src/draws.c`). The app finds those of a mod that do
   nothing else, whatever they're called with: `convert/draws.rs` follows each through all its paths and all that it calls, and
   takes for not what it isn't sure of (Flood's scoreboard, its rankings, its pause menu and its HUD's parts are). One that
-  draws all it did where it did the last time (its texts may be others) isn't run for the next 6 frames: what it drew is kept
-  as a list and drawn. What the app took for granted, that the globals it calls are what the scripts or the console made
-  them, is looked at each time it runs. Flood's scoreboard took 3 ms a player of each frame. `n64/tools/lua_tests/draws`.
+  draws all it did where it did the last time (its texts may be others) isn't run for the next 6 frames, or 30, the longer it
+  takes: what it drew is kept as a list and drawn. All of it is in that list: with calls of its texts' own (`hud_kept.c`, below)
+  one of those that went, for another text of the HUD, took the whole with it, and late in a game Flood's scoreboard ran every
+  frame, 9 ms of it. What the app took for granted, that the globals it calls are what the scripts or the console made
+  them, is looked at each time it runs. `n64/tools/lua_tests/draws`.
   `N64_AUTOPLAY_DO=lua` (BOB): the test's programs, compiled by the app into a pack (`LUA_TEST_OUT=build/lua_test
   MIPS_GCC=.../mips-elf-gcc cargo test programs_for_the_console -- --ignored`, in `netplay/app`; then the ROM built, and
   `n64/tools/characters.py append ROM build/lua_test/lua_test.pack OUT`), run paged on the console, each in a state of
@@ -925,7 +943,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   mod's game modes from the app, December 2026): a mod's level (its `levels/NAME.lvl`, DynOS's) made a block in a
   pack, `sm64coopdx-console-online convert-level LEVEL.lvl OUT.pack` (then `characters.py append` or `deliver`).
   Its display lists, textures and geo layouts are converted as a character's (with the area's screen, camera and
-  background geo commands; fast64's `G_CULLDL` left out, each mesh drawn), its collision, macro objects, objects'
+  background geo commands; its meshes in pieces, below), its collision, macro objects, objects'
   paths and moving textures are the game's 16-bit words, and its level scripts are each command's words packed as
   the console's macros pack them (a PC packs a command's fields in another order), pointers into the block made
   relocations and the game's own (`bhvMario`, the camera's geo functions, `lvl_init_or_update`) imports from
@@ -944,6 +962,12 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `geo_skybox_main`), the effect segment for its weather (`geo_envfx_main` with a mode), and the actors' segments its
   objects' models are in (common0, a group of 1-11 and one of 12-17, the app's build script finding each `E_MODEL_*`'s
   from coopdx's sources) with their models' scripts (`script_func_global_N`), each the game's to give by name.
+  A level is one mesh, or a few that are each as long as it is, and the RSP went through all of it each frame, most of it
+  behind the camera (CO's 17,000 vertices, 34 ms). So its lists of triangles are made lists of those near each other, two or
+  three loads of vertices each, which are only gone through if the box they're in is on the screen (`G_CULLDL`; model.rs's
+  `Pieces`): CO's 14-19 ms, with 160 bytes a piece. In the layers drawn through, where which comes first shows, a piece is of
+  triangles that follow each other. A level whose block then leaves no room for its collision's cells in the level region has
+  bigger ones (level.rs's `made_with`).
   Display lists: fast64's `G_CULLDL` left out; fog and coopdx's fresnel words, and its packed normals and fresnel
   geometry modes, as F3DEX3 has them (coopdx copied them from it, under other bits); its lighting engine, light map
   and inverted culling left out (F3DEX3 hasn't them, and their bits are others of its). The RSP has 16 bits for where the camera
@@ -1462,21 +1486,23 @@ Open:
   | | At first | Now |
   |---|---|---|
   | Alone: BOB, AP, Casino, CO | 24.3, 22.1, 24.0, 10.0 | 29.9, 29.7, 29.9, 29.7 |
-  | Alone: all 32 levels | | 28 of them 29 or more; HMC 27.0, CTT 27.8, CCM2 28.4, RR 28.6 |
-  | Three players, the host and the guests: BOB | 13.2, 13.6 | 23.8, 24.3 |
-  | AP | 11.0, 11.7 | 20.7, 21.9 |
-  | CO; HMC | | 22.2, 23.4; 20.1, 21.0 |
-  | Five players: BOB; CO | | 17.9, 19.8; 17.2, 19.2 |
+  | Alone: all 32 levels | | 29.8 or more (`n64sim`) |
+  | Three players, the host and the guests: BOB | 13.2, 13.6 | 29.7, 29.9 |
+  | AP | 11.0, 11.7 | 29.7, 29.7 |
+  | WF; CO | | 29.9, 29.9; 29.8, 29.7 |
+  | HMC; BitFS; CCM's slide, the three slowest | | 28.0, 28.6; 28.5, 29.2; 28.6, 29.3 |
+  | All 32, the slowest console's | | 29.5, their mean; 29 or more in 27, the others these three, JRB 28.6 and TTC 28.9 (the seven above in Ares, the rest in `n64sim`) |
+  | Five players: BOB; CO; HMC (`n64sim`) | | 25.0, 26.8; 25.5, 27.7; 23.5, 24.6 |
 
-  Every mode's, the slowest console's average in each of five levels, their mean (and the slowest level's), Hide & Seek's in
-  rounds as they're played (`N64_AUTOPLAY_DO=fps`, `N64_AUTOPLAY_MOD`: BOB, JRB, DDD, WDW, RR; Flood's BOB, WF, HMC, CO, AP):
+  Every mode's, all but Flood's on 22 December, before most of what's below, the slowest console's average in each of five levels, their mean (and
+  the slowest level's), Hide & Seek's in rounds as they're played (`N64_AUTOPLAY_DO=fps`, `N64_AUTOPLAY_MOD`: BOB, JRB, DDD, WDW, RR; Flood's BOB, WF, HMC, CO, AP):
 
   | | 1 player | 3 players | 5 players |
   |---|---|---|---|
   | The courses | 29.9 | 29.9 | 29.4 (WDW 27.9) |
   | HORSE | | 29.9 | 29.9 |
   | Hide & Seek | | 29.9 | 29.3 (DDD 28.4) |
-  | Flood | 29.3 (HMC 27.4) | 22.2 (HMC 20.2) | 17.1 (HMC 16.0) |
+  | Flood | 29.9 | 29.4 (HMC 28.0) | 25.1 (HMC 23.5) |
 
   And vanilla's ten slowest courses with three: 29.9 on each console, no second under 29.7. Other mods' frames
   are shorter too (the host's work a frame, BOB, WDW and JRB with three): HORSE's 23.9 ms, 20.0 now, Hide & Seek's 28.8, 23.5
@@ -1490,23 +1516,53 @@ Open:
     `n64/tools/icache/order.py` writes the linker's lists that put each at its place in the cache, what has none between them;
     a function that grows so moves only what's between. The least used give up their places where the gaps they'd leave come to
     more than 16 KB.
+  - What frames don't run of a function, out of the way of what they do (`n64/tools/icache/cold.py`): 1,000 of the game's have
+    some, 190 KB of them, an object's other states or what fails, which had been in the lines of what's run. As a file is
+    compiled the assembler's is taken apart, each function that `n64/cold_code.txt` names in two sections; `order.py` has the
+    second within a branch's reach of the first, a turn of the cache of them at a time. It's what frames ran that says which,
+    from builds with `N64_WHOLE=1`; a function that has changed since is left whole, and what one does is the same however that
+    file is (`cold.py check`, and the tour's sums).
   - An object's fields in the order of what's read together (`include/types.h`, `include/object_fields.h`), Lua's tables'
-    too (`n64/lua/lobject.h`).
-  - Lua: its globals remembered, functions that only draw not run, a frame's garbage let be (Mods' Lua, above).
+    too (`n64/lua/lobject.h`), and a sound's channel's and layer's (`src/audio/internal.h`).
+  - Lua: its functions' typed forms, its globals remembered, functions that only draw not run, a frame's garbage let be (Mods'
+    Lua, above); what a mod shares read with no call, and set to what it is already with none either (`n64/lua/lvm.c`'s
+    `synctable`, `syncsame`).
   - A mod's HUD's elements kept as lists (above).
   - An object's surfaces, which are made anew each frame, in one function that does what four did (`load_dynamic_surface`,
-    `src/engine/surface_load.c`): 23 us each to 12, and some levels have 150 (HMC's Dorrie's, from wherever Mario is). And as
-    they go each frame, Lua's objects are only looked through for what Lua may have had (`n64/src/lua_fields.c`'s
-    `n64_lua_object_may`): 6 us each.
+    `src/engine/surface_load.c`): 23 us each to 12. And as they go each frame, Lua's objects are only looked through for what
+    Lua may have had (`n64/src/lua_fields.c`'s `n64_lua_object_may`): 6 us each. A big object's (32 or more: Dorrie's 152 from
+    wherever Mario is in HMC, 3 ms) are left till something looks at a cell they may be in, and then are as they'd have been:
+    their places in the pool kept for them, the object's matrix too, and those left before them, or put in those cells after
+    them, in the same order (`leave_for_later`, `n64_surfaces_look`).
+  - Floors, ceilings and walls (`src/engine/surface_collision.c`). Flood turns coopdx's `fixCollisionBugs` on, with which a
+    search looks through all of a cell's list for the highest floor, not for the first. So a list's node says how high anything
+    from it on goes (`reach`), and the search ends once that's lower than what it has. It also has its box in the cell, a wall's
+    too, in 4 bytes, and a pack's level's lists are turned down by it as vanilla's are; its tests there are in floats, which
+    a sliver may pass outside its box by their rounding, so one that could has all of the cell (`box_holds`, `wall_box_holds`).
+    And a level's own floor under a point is kept, 128 of them, as half of those looked for had just been (`level_floor`):
+    forgotten when a surface comes, goes or is written to, by Lua too (`gN64FloorsChanged`).
+  - What only the RCP reads, written past the data cache: a frame's commands and matrices and the sound's commands, 40 KB a
+    frame where the cache has 8, put out what the game had there, and each 16 bytes were read in and written back (`N64_PAST_CACHE`,
+    `src/game/memory.h`). 2 to 3 ms a frame. What reads one back (a HUD's part kept as a list, `reach_shift`) has it from the
+    memory (`n64_read_back`); `n64sim boot` says when something reads, or writes back, a line older than its memory (`CACHE:`).
+  - The players' hitboxes against every object's from a list of what most of them need for it, 16 bytes each, made as the
+    collisions of the last frame are cleared (`src/game/object_collision.c`).
+  - The answers to the packets that came sent together (`network_send_acks`, `src/pc/network/packets/packet_reliable.c`), and
+    those that wait for one looked at only once one may be due again.
   - The network's packets not zeroed whole nor kept whole (`PACKET_NEW`, `src/pc/network/packets/packet.h`), the sound
     player's channels looked at as far as there have been any (`src/audio/internal.h`), a shadow's corners' floor the one its
     middle has if it's under them (`src/game/shadow.c`; its height the same).
   To place them again, once the code has changed a lot: `n64/tools/icache/trace.sh` runs a ROM in Ares, takes its RAM and
   registers as some frames begin (`snap.py`) and runs a few frames from there in `n64sim.c`, the console's CPU with its caches
-  and times as Ares has them (its frames some 8% shorter than Ares's); `rep.py` says where their time goes, function by
+  and times as Ares v148 has them, whose rounds of Flood come out within 1 fps of Ares's: a load or store that's in the cache is
+  a cycle more, an addition of floats 5 cycles, and a line of code that a branch goes to the middle of isn't waited for. A
+  console's own are others (`COSTS=console` has what's known of them); `N64_AUTOPLAY_DO=costs` measures each kind of
+  instruction wherever it's run (`n64/src/costs.c`). `rep.py` says where the frames' time goes, function by
   function, and `place.py`, `dplace.py` and `paged.py` make the three lists (`n64/lua_paged_functions.ld` the last) from as many
-  such frames as they're given.
-  What each further player takes is some 4 ms: 1.5 of it drawing, 1.3 its Mario's update, the rest Flood's HUD and the network.
+  such frames as they're given; `cold.py learn` its own first, from builds with `N64_WHOLE=1`.
+  `n64sim boot ROM` runs one from its start, with no window, picture or sound, as fast as it goes or at a console's speed, and
+  answers what the tests' tools ask of Ares's debug server: `ARES_RUN=n64/tools/icache/boot.sh` in front of `trace.sh`,
+  `link_test.sh` or the others has it in Ares's place, linked consoles too. What looks at pictures or listens needs Ares.
   Not done: under 30 fps the game runs slower, as vanilla does. Drawing every second frame when it's behind would keep its
   speed (three players: some 28 of the game's frames a second, 14 pictures).
 

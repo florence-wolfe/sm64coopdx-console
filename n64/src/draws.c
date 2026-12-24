@@ -2,8 +2,9 @@
  * but draw (netplay/app/src/convert/draws.rs): a scoreboard is one, which looks at each player, sorts them, and puts
  * together, takes apart and measures each one's text. Flood's took 3 ms a player of each frame, for a picture that is
  * nearly always the last one's, or has another number in it. So one that draws all it did where it did the last time (only
- * its texts may be others) isn't run again for KEPT_FOR frames: what it drew is kept as a list (n64/src/hud_kept.c), which
- * is drawn, and the HUD left set as it leaves it. One that moves something runs each frame.
+ * its texts may be others, and where one goes on after another on its line) isn't run again for some frames, the more the
+ * longer it takes: what it drew is kept as a list (n64/src/hud_kept.c), which is drawn, and the HUD left set as it leaves
+ * it. One that moves something runs each frame.
  *
  * All that it takes for granted, that the functions it calls are still those the app looked at, is looked at as it runs. */
 #include <ultra64.h>
@@ -26,8 +27,13 @@
 #include "draws.h"
 
 #define KEPT 16
-#define KEPT_FOR 6   /* frames, with the one it ran in: a scoreboard some 5 times a second */
-#define MOST 0x2000  /* bytes of a list */
+/* how many frames one's list is drawn, with the one it ran in: some 5 times a second at most, and so few that what it takes
+ * comes to EACH of a frame's time, but once a second at least (Flood's scoreboard takes 12 ms) */
+#define KEPT_LEAST 6
+#define KEPT_MOST 30
+#define EACH (46875 / 2) /* half a millisecond, by the CPU's counter */
+#define LONG (46875 * 7) /* one that takes this long makes its frame a late one: as seldom as any */
+#define MOST 0x4000  /* bytes of a list */
 #define NONE 0xFF
 
 /* lua_AotAssumed as Lua has it, in RAM: the mod's own is paged in from the cartridge, and would be each time */
@@ -37,19 +43,22 @@ static struct Kept {
     Proto *p;
     u32 given;  /* its arguments' sum, and what the HUD was set to as it was called */
     u32 where;  /* the sum of all it drew but its texts */
-    u32 frame;  /* the last it was called in, and the one its list is of */
+    u32 frame;  /* the last it was called in, the one its list is of, and how many it's drawn for */
     u32 made;
+    u32 lasts;
     Gfx *list;  /* NULL: none */
     f32 z;      /* what it adds to the HUD's depth */
     u32 state[N64_HUD_STATE]; /* what the HUD's set to after it */
     struct N64TextEnd end;
-    struct N64Used used;
+    u32 cells[2]; /* of mods' textures, that it draws */
+    bool steady; /* it drew all it did where it had, the last time it ran: all of it goes in its list the next */
     struct Assumed *assumed; /* what it takes for granted (NULL: not looked at yet) */
     u32 count;
     Table *own; /* its mod's globals, those of all behind them (coopdx's _ENV and _G) */
 } sKept[KEPT];
 
 bool gN64DrawsNoted, gN64HudModFont;
+u32 gN64CellsUsed[2];
 TValue *gN64LuaPrelude;
 static u8 sNoted = NONE;  /* the one running: since when, what it drew (0: nothing), and where the frame's list and pool were */
 static u32 sNotedFrame, sWhere;
@@ -57,13 +66,22 @@ static bool sNoMore;
 static Gfx *sFrom;
 static u8 *sPool;
 static f32 sZ;
+static u32 sBegan; /* the CPU's counter's */
+static f32 sLine;  /* the last text's top, if there was one */
+static bool sText;
 
 #define SUM(sum, x) (((sum) ^ (u32) (x)) * 0x01000193)
 
 void n64_drew(u32 what, const void *of, const f32 *args, u32 count) {
-    u32 sum = SUM(sWhere, what + 1);
-    if (what != N64_DREW_TEXT) { sum = SUM(sum, of); }
-    for (u32 i = 0; i < count; i++) { sum = SUM(sum, ((const u32 *) args)[i]); }
+    u32 sum = SUM(sWhere, what + 1), i = 0;
+    if (what != N64_DREW_TEXT) {
+        sum = SUM(sum, of);
+    } else { /* (its left, its top, its scales) */
+        i = sText && args[1] == sLine; /* one on the last one's line is where that ended */
+        sText = true;
+        sLine = args[1];
+    }
+    for (; i < count; i++) { sum = SUM(sum, ((const u32 *) args)[i]); }
     sWhere = sum;
 }
 
@@ -73,11 +91,15 @@ void n64_drew_no_more(void) {
 
 static void draw_again(const struct Kept *k) {
     gSPDisplayList(gDisplayListHead++, k->list);
+    for (u32 i = 0; i < ARRAY_COUNT(k->cells); i++) {
+        for (u32 bits = k->cells[i], cell = 32 * i; bits != 0; bits >>= 1, cell++) {
+            if (bits & 1) { n64_mod_texture_drawn(cell); }
+        }
+    }
     gDjuiHudUtilsZ += k->z;
     djui_hud_state_set(k->state);
     gN64HudModFont = false;
     gN64TextEnd = k->end;
-    n64_hud_used_again(&k->used);
 }
 
 static void drop(struct Kept *k) {
@@ -111,7 +133,7 @@ static u32 given(const CallInfo *ci, const Proto *p) {
 int n64_draws_again(CallInfo *ci, Proto *p) {
     if (sNoted != NONE && sNotedFrame == gGlobalTimer) { return N64_DRAWS_RUN; } /* (inside another) */
     sNoted = NONE;
-    gN64DrawsNoted = false;
+    gN64DrawsNoted = gN64HudWhole = false;
     u32 sum = given(ci, p), oldest = 0, i = 0;
     while (i < KEPT && (sKept[i].p != p || sKept[i].given != sum)) {
         if (gGlobalTimer - sKept[i].frame > gGlobalTimer - sKept[oldest].frame) { oldest = i; }
@@ -129,7 +151,7 @@ int n64_draws_again(CallInfo *ci, Proto *p) {
         if (since != 0) { drop(k); }
         return N64_DRAWS_RUN;
     }
-    if (k->list != NULL && gGlobalTimer - k->made < KEPT_FOR) {
+    if (k->list != NULL && gGlobalTimer - k->made < k->lasts) {
         draw_again(k);
         return N64_DRAWS_DRAWN;
     }
@@ -140,8 +162,11 @@ int n64_draws_again(CallInfo *ci, Proto *p) {
     sFrom = gDisplayListHead;
     sPool = gGfxPoolEnd;
     sZ = gDjuiHudUtilsZ;
-    bzero(&gN64Used, sizeof(gN64Used));
+    sText = false;
+    sBegan = osGetCount();
+    bzero(gN64CellsUsed, sizeof(gN64CellsUsed));
     gN64DrawsNoted = true;
+    gN64HudWhole = k->steady;
     return N64_DRAWS_NOTED;
 }
 
@@ -163,12 +188,14 @@ static bool is_still(Table *own, Table *all, const struct Assumed *a) {
 
 void n64_draws_done(lua_State *L, Proto *p) {
     struct Kept *k = &sKept[sNoted];
+    u32 took = osGetCount() - sBegan;
+    bool whole = gN64HudWhole;
     sNoted = NONE;
-    gN64DrawsNoted = false;
+    gN64DrawsNoted = gN64HudWhole = false;
     drop(k);
-    bool same = k->where == sWhere && sWhere != 0 && !sNoMore && gN64Used.count <= N64_USED;
+    k->steady = k->where == sWhere && sWhere != 0 && !sNoMore;
     k->where = sWhere;
-    if (!same) { return; }
+    if (!k->steady || !whole) { return; }
     if (k->assumed == NULL) {
         const lua_AotDraws *d = luaV_aotdrawsof(p);
         lua_getfield(L, LUA_REGISTRYINDEX, gLuaActiveMod->relativePath);
@@ -188,15 +215,16 @@ void n64_draws_done(lua_State *L, Proto *p) {
     }
     k->list = n64_hud_keep(sFrom, sPool, MOST);
     k->made = gGlobalTimer;
+    k->lasts = took > LONG ? KEPT_MOST : MAX(took / EACH, KEPT_LEAST);
     k->z = gDjuiHudUtilsZ - sZ;
     djui_hud_state_get(k->state);
     k->end = gN64TextEnd;
-    k->used = gN64Used;
+    memcpy(k->cells, gN64CellsUsed, sizeof(k->cells));
 }
 
 /* Lua's closed, and its prototypes with it */
 void n64_draws_stop(void) {
     for (u32 i = 0; i < KEPT; i++) { forget(&sKept[i]); }
     sNoted = NONE;
-    gN64DrawsNoted = false;
+    gN64DrawsNoted = gN64HudWhole = false;
 }

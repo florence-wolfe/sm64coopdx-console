@@ -65,14 +65,43 @@ static void give_back(u32 i) {
     *k = (struct Kept) { 0 };
 }
 
-/* A function's code in the cartridge, by which it's known */
+/* A function's code in the cartridge, by which it's known (whichever of its forms is run) */
 lua_AotFunction n64_lua_code_home(Proto *p) {
+    const lua_AotTyped *typed = aotstringsof(p->k)->typed;
+    if (typed != NULL) { return typed->functions[p->aotnumber]; }
     return p->aotkept != 0 ? sKept[p->aotkept - 1].home : p->aot;
+}
+
+/* A function's typed code took for granted too often what isn't so (n64/lua/lvm.c's luaV_aotbail): its `other` code, `size`
+ * bytes, is its own from the next frame on (it's running) */
+static struct { Proto *p; lua_AotFunction other; u32 size; } sOthers[16];
+static u32 sOtherCount;
+void luaV_aotgiveup(Proto *p, lua_AotFunction other, unsigned int size) {
+    if (sOtherCount == ARRAY_COUNT(sOthers)) {
+        p->aotbails /= 2; /* (some other time) */
+        return;
+    }
+    sOthers[sOtherCount].p = p;
+    sOthers[sOtherCount].other = other;
+    sOthers[sOtherCount++].size = size;
+}
+static void give_others(void) {
+    for (u32 i = 0; i < sOtherCount; i++) {
+        Proto *p = sOthers[i].p;
+        if (p == NULL) { continue; }
+        if (p->aotkept != 0) { give_back(p->aotkept - 1); }
+        p->aot = sOthers[i].other;
+        p->aotsize = sOthers[i].size;
+    }
+    sOtherCount = 0;
 }
 
 /* From luaF_freeproto */
 void n64_lua_code_forget(Proto *p) {
     if (p->aotkept != 0) { give_back(p->aotkept - 1); }
+    for (u32 i = 0; i < sOtherCount; i++) {
+        if (sOthers[i].p == p) { sOthers[i].p = NULL; }
+    }
     for (u32 i = 0; i < sRanCount; i++) {
         if (sRan[i] == p) { sRan[i] = NULL; }
     }
@@ -126,9 +155,13 @@ static bool give_one(void) {
 
 /* each frame, none of Lua's functions running */
 void n64_lua_code_update(void) {
+    give_others();
     while (heap_left() < LEFT && give_one()) {}
     u32 i = gN64LuaFrame % FUNCTIONS; /* (one looked at a frame) */
-    if (i < sKeptCount && sKept[i].block != NULL && (u16) (gN64LuaFrame - sKept[i].p->aotframe) > COLD) { give_back(i); }
+    if (i < sKeptCount && sKept[i].block != NULL) {
+        sKept[i].p->aotbails /= 2;
+        if ((u16) (gN64LuaFrame - sKept[i].p->aotframe) > COLD) { give_back(i); }
+    }
     for (i = 0; i < sRanCount; i++) {
         Proto *p = sRan[i];
         if (p == NULL || p->aotkept != 0) { continue; }
@@ -153,7 +186,7 @@ void n64_lua_code_stop(void) {
         sKept[i] = (struct Kept) { 0 };
     }
     gN64LuaCodeHeap = 0;
-    sKeptCount = sRanCount = 0;
+    sKeptCount = sRanCount = sOtherCount = 0;
 }
 
 void n64_lua_code_log(void) {

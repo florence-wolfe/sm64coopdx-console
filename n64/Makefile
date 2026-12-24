@@ -37,7 +37,7 @@ ifeq ($(N64_AUDIO),1)
 endif
 # N64_AUTOPLAY=1: controller 1 plays a script (n64/src/autoplay.c), for testing in an emulator. For a test
 # of a few levels, N64_AUTOPLAY_LEVELS="17 30" visits only those, from the boot (no intro or door tour), and
-# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; luapacks: Lua mods in packs a computer delivers, each where the one before was, likewise (deliver ROM textures.pack -- sounds.pack OUT, the app's convert-lua's of n64/tools/lua_tests); modspanel: the pause menu's Mods panel, where a mod that can't be on beside one that is is greyed, likewise (append ROM textures.pack OUT); modstorage: packs' mods' storage in the save, mods coming as they do from packs, one console, in BOB (9), its save blank; paging: code paged in from the cartridge through the TLB as it's run, one console, in BOB (9); lua: Lua programs compiled by the app, a pack's (its test programs_for_the_console, LUA_TEST_OUT=build/lua_test; the pack put after the ROM by n64/tools/characters.py append), run by the console's Lua, one console, in BOB (9); flood: Flood Expanded's rounds, a pack's put after the ROM, alone or linked, in the levels its gLevels numbers, their frame rates checked by n64/tools/fps_check.py; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
+# N64_AUTOPLAY_DO=metal|star_exit|credits does that 300 frames into each (credits: the credits' scenes, from their first; star: King Bob-omb's, in BOB; klepto: hit Klepto, in SSL; coins: coin formations' coins, in BOB; goomba: a goomba's moves and death on two linked consoles, in BOB, n64/tools/link_test.sh; djui: the menus, player list, nametags and popups, likewise; fps: the frame rate in each course's heaviest views, likewise, checked by n64/tools/fps_check.py; coop: coins and a star shared, in BOB, likewise, checked by n64/tools/checks.py; leave: players leaving, likewise; vanish: going offline instead, likewise; kick: the host kicking one, likewise; menus: the host's Return to Menu, then R in the menus, likewise; horse: HORSE's word and timer stop, its game's start and save, likewise; horsegame: a game of HORSE, likewise; horseroutes: a Bowser course's route, a 100 coins' star's second, a star's DATA and retry, and a watcher following its runner to another area, likewise (two consoles); horselate: a player joining a HORSE game under way, to watch it, likewise (RELAY_LATE=join2=70); hideseek: a round of Hide & Seek, started from its panel, likewise (three consoles); bubble: coopdx's bubble in RR, likewise; characters: every character in turn, loaded into the character pool, standing, running and metal, one console, in BOB (9); packs: the packs a computer delivers had and no longer, one console, in BOB (9), its ROM made by n64/tools/characters.py deliver; luapacks: Lua mods in packs a computer delivers, each where the one before was, likewise (deliver ROM textures.pack -- sounds.pack OUT, the app's convert-lua's of n64/tools/lua_tests); modspanel: the pause menu's Mods panel, where a mod that can't be on beside one that is is greyed, likewise (append ROM textures.pack OUT); modstorage: packs' mods' storage in the save, mods coming as they do from packs, one console, in BOB (9), its save blank; paging: code paged in from the cartridge through the TLB as it's run, one console, in BOB (9); costs: what the CPU takes for each kind of instruction, in the log, one console, in BOB (9); lua: Lua programs compiled by the app, a pack's (its test programs_for_the_console, LUA_TEST_OUT=build/lua_test; the pack put after the ROM by n64/tools/characters.py append), run by the console's Lua, one console, in BOB (9); flood: Flood Expanded's rounds, a pack's put after the ROM, alone or linked, in the levels its gLevels numbers, their frame rates checked by n64/tools/fps_check.py; lobby: the title screen and file select, which only this boots into, one console, checked by n64/tools/checks.py); N64_AUTOPLAY_CHARACTER=1 plays as Luigi (2 Toad,
 # 3 Waluigi, 4 Wario). N64_AUTOPLAY_STALL=1 stops the game's thread 2.5 seconds every 180 frames from frame 1000, a
 # long level load for the link (a SummerCart64 drops what the console doesn't read within a second).
 # N64_AUTOPLAY_PLAYERS=3: the linked tests' host starts once three players are in (by default two; 1 alone).
@@ -128,7 +128,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter sc64,$(LINK)),-sc64)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter 1,$(N64_WHOLE)),-whole)$(if $(filter sc64,$(LINK)),-sc64)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -178,7 +178,8 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
                      $(wildcard src/pc/network/packets/*.c))
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \
-                     _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c src/pc/lua/utils/smlua_anim_utils.c \
+                     _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c $(BUILD_DIR)/n64gen/lua_natives.c \
+                   src/pc/lua/utils/smlua_anim_utils.c \
                    $(addprefix src/pc/network/packets/packet_lua_,custom.c sync_table.c)
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
@@ -298,10 +299,12 @@ ALL_DIRS := $(BUILD_DIR) $(addprefix $(BUILD_DIR)/,$(SRC_DIRS) $(GODDARD_SRC_DIR
             $(BIN_DIRS) $(TEXTURE_DIRS) $(addprefix levels/,$(LEVEL_DIRS)) data sound rsp include text/us \
             rom_assets n64gen n64gen/actors pack_mods lua_test) $(MIO0_DIR)
 DUMMY != mkdir -p $(ALL_DIRS)
-# Every object made again when the compiler's flags change, which make doesn't see: one made with others than the
+# Every object made again when the compiler's flags change (or n64/cold_code.txt), which make doesn't see: one made with others than the
 # rest's (-ffixed-fp's register, -G's small data) breaks the game.
 CFLAGS_STAMP := $(BUILD_DIR)/cflags.txt
-DUMMY != echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' | cmp -s - $(CFLAGS_STAMP) || echo '$(OPT_FLAGS) $(ARCH_CFLAGS)' > $(CFLAGS_STAMP)
+COLD := $(if $(filter 1,$(N64_WHOLE)),/dev/null,$(N64)/cold_code.txt)
+COMPILED_WITH := $(OPT_FLAGS) $(ARCH_CFLAGS) $(shell cat $(COLD) $(TOOLS_DIR)/icache/cold.py | cksum)
+DUMMY != echo '$(COMPILED_WITH)' | cmp -s - $(CFLAGS_STAMP) || echo '$(COMPILED_WITH)' > $(CFLAGS_STAMP)
 $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES): $(CFLAGS_STAMP)
 N64_RELEASE := $(shell sed -n 's/^version = "\(.*\)"/\1/p' netplay/Cargo.toml | head -1)
 RELEASE_STAMP := $(BUILD_DIR)/release.txt
@@ -347,6 +350,9 @@ $(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJ
 # coopdx's hooks' dispatchers, calling the built-in mods' (n64/tools/mod_hooks.py, n64/src/mods.h).
 $(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/mod_hooks.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/mod_hooks.py $< $@ $(BUILD_DIR)/n64gen/lua_event_names.h
+# and coopdx's own calls of its Lua mods' (n64/src/lua_hooks.c)
+$(BUILD_DIR)/n64gen/lua_hook_events.inl: src/pc/lua/smlua_hook_events_autogen.inl $(TOOLS_DIR)/lua_hook_events.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/lua_hook_events.py $< $@
 # coopdx's bank of instruments for mods' music (n64/src/mod_audio.c)
 $(BUILD_DIR)/n64gen/extended_bank.c: $(TOOLS_DIR)/extended_bank.py $(wildcard sound/sound_data_compressed.*) sound/samples_offsets.h sound/samples_assets.c
 	$(V)$(PYTHON) $(TOOLS_DIR)/extended_bank.py $@
@@ -357,6 +363,17 @@ $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c: src/pc/lua/smlua_cobject_autogen.c 
 LUA_BIND_FILES := $(addprefix src/pc/lua/smlua_,functions_autogen.c functions.c hooks.c cobject.c) $(N64)/src/mod_gfx.c
 $(BUILD_DIR)/n64gen/lua_globals.s: src/pc/lua/smlua_constants_autogen.c $(TOOLS_DIR)/lua_functions.txt $(LUA_BIND_FILES) $(TOOLS_DIR)/lua_globals.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/lua_globals.py $< $(TOOLS_DIR)/lua_functions.txt $@ $(LUA_BIND_FILES)
+# What a mod's compiled code takes for granted of the game (n64/tools/lua_known.txt, n64/lua/laot.h), the console's half of
+# it, each checked; and that list made anew (make lua_known, after a build), as coopdx's functions or objects change.
+LUA_KNOWN_FILES := $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c src/pc/lua/smlua_functions_autogen.c $(TOOLS_DIR)/lua_functions.txt
+$(BUILD_DIR)/n64gen/lua_natives.c: $(TOOLS_DIR)/lua_known.txt src/pc/lua/smlua_constants_autogen.c $(LUA_KNOWN_FILES) $(TOOLS_DIR)/lua_known.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/lua_known.py table $(TOOLS_DIR)/lua_known.txt src/pc/lua/smlua_constants_autogen.c $(LUA_KNOWN_FILES) $@
+lua_known: $(LUA_KNOWN_FILES)
+	$(V)$(PYTHON) $(TOOLS_DIR)/lua_known.py probe $(LUA_KNOWN_FILES) $(BUILD_DIR)/n64gen/lua_known_probe.c
+	$(V)$(CC) -S $(GAME_CFLAGS) -Isrc/pc/lua -include $(N64)/src/lua_names.h -o $(BUILD_DIR)/n64gen/lua_known_probe.s $(BUILD_DIR)/n64gen/lua_known_probe.c
+	$(V)$(PYTHON) $(TOOLS_DIR)/lua_known.py write $(LUA_KNOWN_FILES) src/pc/lua/smlua_cobject_autogen.h \
+	    $(BUILD_DIR)/n64gen/lua_known_probe.s $(ELF) $(TOOLS_DIR)/lua_known.txt
+.PHONY: lua_known
 $(BUILD_DIR)/n64gen/custom_font_%.i4.inc.c: textures/custom_font/custom_font_%.rgba32.png $(TOOLS_DIR)/djui_fonts.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/djui_fonts.py $< 48 $@
 # and the console's own small ones (n64/src/djui_gfx.c)
@@ -623,12 +640,13 @@ $(BUILD_DIR)/include/level_headers.h: levels/level_headers.h.in
 #==============================================================================#
 
 # coopdx's C: first a scan for its ROM assets (n64/override/pc/rom_assets.h), whose data
-# n64/tools/rom_assets.py writes into a header that the compile includes first.
+# n64/tools/rom_assets.py writes into a header that the compile includes first. What frames don't run of a function is put
+# apart from the rest of it as it's assembled (n64/tools/icache/cold.py).
 define compile_game
 	$(call print,Compiling:,$<,$@)
 	$(V)$(CC) -E $(GAME_CFLAGS) -DROM_ASSETS_SCAN -o $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $<
 	$(V)$(ROM_ASSETS) $(BASEROM) $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h
-	$(V)$(CC) -c $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) \
+	$(V)$(CC) -c -wrapper $(PYTHON),$(TOOLS_DIR)/icache/cold.py,$(COLD) $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) \
 	    -include $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h -o $@ $<
 endef
 
@@ -646,7 +664,8 @@ LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA
                      $(BUILD_DIR)/src/pc/mods/mods_utils.o
 $(LUA_PAGED_O_FILES): GAME_CFLAGS += -mlong-calls -include $(N64)/src/lua_names.h
 $(LUA_PAGED_O_FILES): $(BUILD_DIR)/n64gen/mod_hooks.c
-$(BUILD_DIR)/n64gen/smlua_cobject_autogen.o: GAME_CFLAGS += -Isrc/pc/lua
+$(BUILD_DIR)/src/pc/lua/smlua_hooks.o: $(BUILD_DIR)/n64gen/lua_hook_events.inl
+$(BUILD_DIR)/n64gen/smlua_cobject_autogen.o $(BUILD_DIR)/n64gen/lua_natives.o: GAME_CFLAGS += -Isrc/pc/lua
 # These' strings (names, mostly) not merged with the others paged (n64/sm64.ld): a frame's "texture" was the end of
 # one's "djui_hud_render_texture", on a page of its own.
 $(LUA_PAGED_O_FILES) $(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib): GAME_CFLAGS += -fno-merge-constants
@@ -754,8 +773,9 @@ $(BUILD_DIR)/sm64coopdx-console.bps: $(ROM) $(BASEROM) $(TOOLS_DIR)/bps.py
 compile-check: $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES)
 
 # The test build's options aren't in its file names: its script is compiled each time (and the paging test's code).
-$(BUILD_DIR)/$(N64)/src/autoplay.o $(BUILD_DIR)/$(N64)/src/paging_test.o: GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
-$(BUILD_DIR)/$(N64)/src/autoplay.o $(BUILD_DIR)/$(N64)/src/paging_test.o: FORCE
+AUTOPLAY_OBJS := $(foreach file,autoplay paging_test costs,$(BUILD_DIR)/$(N64)/src/$(file).o)
+$(AUTOPLAY_OBJS): GAME_CFLAGS += $(AUTOPLAY_CFLAGS)
+$(AUTOPLAY_OBJS): FORCE
 FORCE:
 
 .PHONY: all clean default compile-check patch FORCE

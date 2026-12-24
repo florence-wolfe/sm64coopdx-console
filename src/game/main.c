@@ -456,6 +456,13 @@ void send_sp_task_message(OSMesg *msg) {
 
 void dispatch_audio_sptask(struct SPTask *spTask) {
     if (sAudioEnabled && spTask != NULL) {
+#ifdef TARGET_N64
+        // Its commands are written past the data cache (src/audio/external.c), and what else the RSP reads for it is written back
+        // where it's made: banks, voices and waves as they're loaded, the rest as the sound's memory is set up (src/audio/heap.c).
+        // But for a reverb of fewer samples a second, whose samples the CPU picks each frame (prepare_reverb_ring_buffer)
+        extern s8 gReverbDownsampleRate; // src/audio/heap.c
+        if (gReverbDownsampleRate != 1)
+#endif
         osWritebackDCacheAll();
         osSendMesg(&gSPTaskMesgQueue, spTask, OS_MESG_NOBLOCK);
     }

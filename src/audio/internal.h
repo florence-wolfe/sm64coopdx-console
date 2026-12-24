@@ -363,10 +363,13 @@ struct SequencePlayer
 
 // How many of a player's channels to look at each update: on the console as far as there have been any, 16 for nearly every
 // sequence. All 72 of three players, 240 times a second, were a tenth of the sound engine's time.
+// And of a channel's layers: coopdx has room for 8, vanilla's sequences have 4 at most and the effects' one or two.
 #ifdef TARGET_N64
 #define CHANNELS_TO_LOOK_AT(seqPlayer) (seqPlayer)->channelsEnd
+#define LAYERS_TO_LOOK_AT(seqChannel) (seqChannel)->layersEnd
 #else
 #define CHANNELS_TO_LOOK_AT(seqPlayer) CHANNELS_MAX
+#define LAYERS_TO_LOOK_AT(seqChannel) LAYERS_MAX
 #endif
 
 struct AdsrSettings
@@ -454,6 +457,88 @@ struct NoteAttributes
 #endif
 }; // size = 0x10
 
+#ifdef TARGET_N64
+// The console's, the same fields: what each of a sequence's channels and layers is looked at for, 240 times a second, in as
+// few lines of the data cache (16 bytes) as it takes. They were on five of a channel's twelve, and four of a layer's eight.
+struct SequenceChannel
+{
+    u8 enabled : 1; // each update
+    u8 finished : 1;
+    u8 stopScript : 1;
+    u8 stopSomething2 : 1; // sets SequenceChannelLayer.stopSomething
+    u8 hasInstrument : 1;
+    u8 stereoHeadsetEffects : 1;
+    u8 largeNotes : 1; // notes specify duration and velocity
+    u8 unused : 1; // never read, set to 0
+    u8 muteBehavior;
+    u8 layersEnd; // from it on, `layers` are all NULL (LAYERS_TO_LOOK_AT)
+    u8 reverb; // or dry/wet mix
+    u16 delay;
+    s16 instOrWave; // either 0 (none), instrument index + 1, or 0x80..0x83 for sawtooth/triangle/sine/square waves.
+    struct SequencePlayer *seqPlayer;
+    struct Instrument *instrument;
+    struct SequenceChannelLayer *layers[LAYERS_MAX];
+    f32 volumeScale; // with a note
+    f32 volume;
+    f32 pan;
+    f32 panChannelWeight; // proportion of pan that comes from the channel (0..1)
+    f32 freqScale;
+    u8 noteAllocPolicy;
+    u8 notePriority; // 0-3
+    u8 bankId;
+    u8 updatesPerFrameUnused;
+    u16 vibratoRateStart; // initially 0x800
+    u16 vibratoExtentStart;
+    u16 vibratoRateTarget; // initially 0x800
+    u16 vibratoExtentTarget;
+    u16 vibratoRateChangeDelay;
+    u16 vibratoExtentChangeDelay;
+    u16 vibratoDelay;
+    s16 transposition;
+    struct M64ScriptState scriptState;
+    u8 (*dynTable)[][2];
+    struct Note *noteUnused; // never read
+    struct SequenceChannelLayer *layerUnused; // never read
+    s8 soundScriptIO[8]; // bridge between sound script and audio lib. For player 2,
+    // [0] contains enabled, [4] contains sound ID, [5] contains reverb adjustment
+    struct AdsrSettings adsr;
+    struct NotePool notePool;
+} __attribute__((aligned(16)));
+
+struct SequenceChannelLayer
+{
+    u8 enabled : 1; // each update
+    u8 finished : 1;
+    u8 stopSomething : 1; // ?
+    u8 continuousNotes : 1; // keep the same note for consecutive notes with the same sound
+    u8 status;
+    u8 noteDuration; // set to 0x80
+    u8 portamentoTargetNote;
+    s16 delay;
+    s16 duration;
+    struct Note *note;
+    struct SequenceChannel *seqChannel;
+    f32 freqScale; // with a note
+    f32 velocitySquare;
+    f32 pan; // 0..1
+    f32 noteVelocity;
+    f32 notePan;
+    f32 noteFreqScale;
+    struct Instrument *instrument;
+    struct AudioBankSound *sound;
+    struct Portamento portamento;
+    struct AdsrSettings adsr;
+    u16 portamentoTime;
+    s16 transposition; // #semitones added to play commands
+    // (m64 instruction encoding only allows referring to the limited range
+    // 0..0x3f; this makes 0x40..0x7f accessible as well)
+    s16 shortNoteDefaultPlayPercentage;
+    s16 playPercentage; // it's not really a percentage...
+    s16 delayUnused; // set to 'delay', never read
+    struct M64ScriptState scriptState;
+    struct AudioListItem listItem;
+} __attribute__((aligned(16)));
+#else
 // Also known as a SubTrack, according to debug strings.
 // Confusingly, a SubTrack is a container of Tracks.
 struct SequenceChannel
@@ -596,6 +681,7 @@ struct SequenceChannelLayer
     u8 pad2[4];
 #endif
 }; // size = 0x80
+#endif
 
 #if defined(VERSION_EU) || defined(VERSION_SH)
 struct NoteSynthesisState

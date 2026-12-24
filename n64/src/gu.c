@@ -25,6 +25,13 @@ void guMtxIdent(Mtx *m) {
     guMtxIdentF(m->m);
 }
 
+/* Two words in one write, by a double's two registers: past the data cache (n64_alloc_past_cache) each write is as long as any */
+static inline void put(s32 *at, s32 first, s32 second) {
+    f64 both;
+    __asm__(".set push\n\t.set fp=32\n\tmtc1 %2, %0\n\tmtc1 %1, %D0\n\t.set pop" : "=f"(both) : "r"(first), "r"(second));
+    *(f64 *) at = both;
+}
+
 /* The decomp's guMtxF2L: the integer halves of the 16.16 values, then the fractions. */
 static void to_fixed(Mtx_Fixed *dst, float mf[4][4]) {
     s32 *ints = &dst->m[0][0];
@@ -39,16 +46,20 @@ static void to_fixed(Mtx_Fixed *dst, float mf[4][4]) {
     }
 }
 
+/* A value in 16.16: its float's exponent 16 more, where multiplying it by 65536 took the FPU 5 cycles (0 becomes 2^-111, whole 0 too) */
+static inline s32 fixed(const f32 *value) {
+    union { s32 word; f32 value; } more = { .word = *(const s32 *) value + (16 << 23) };
+    return more.value;
+}
+
 /* The same of a node's in the scene, whose last column is always 0, 0, 0, 1 (mtxf_mul leaves it so) */
 static void to_fixed_node(Mtx_Fixed *dst, float mf[4][4]) {
     s32 *ints = &dst->m[0][0];
     s32 *fracs = &dst->m[2][0];
     for (s32 r = 0; r < 4; r++) {
-        s32 a = mf[r][0] * 65536.0f, b = mf[r][1] * 65536.0f, c = mf[r][2] * 65536.0f;
-        ints[0] = (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF);
-        fracs[0] = (a << 16) | (b & 0xFFFF);
-        ints[1] = (c & 0xFFFF0000) | (r == 3);
-        fracs[1] = c << 16;
+        s32 a = fixed(&mf[r][0]), b = fixed(&mf[r][1]), c = fixed(&mf[r][2]);
+        put(ints, (a & 0xFFFF0000) | ((b >> 16) & 0xFFFF), (c & 0xFFFF0000) | (r == 3));
+        put(fracs, (a << 16) | (b & 0xFFFF), c << 16);
         ints += 2;
         fracs += 2;
     }
@@ -76,7 +87,7 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
             return sMemo[slot].dst;
         }
     }
-    Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
+    Mtx_Fixed *dst = n64_alloc_past_cache(sizeof(Mtx_Fixed));
     gMtxFixedConverted++;
     to_fixed(dst, src->m);
     if (sMemo[slot].frame != gN64Frame) { /* remembered if the probe ended at a free slot */
@@ -92,7 +103,7 @@ uintptr_t n64_mtx_fixed(uintptr_t mtx) {
  * nodes get (src/game/rendering_graph_node.c), made once from the matrix stack instead of a float copy
  * converted at each load. Typed Mtx, as coopdx's pointers to it are, but nothing reads it as floats. */
 Mtx *n64_mtx_fixed_from(float mf[4][4]) {
-    Mtx_Fixed *dst = n64_alloc_display_list_uninit(sizeof(Mtx_Fixed));
+    Mtx_Fixed *dst = n64_alloc_past_cache(sizeof(Mtx_Fixed));
     to_fixed_node(dst, mf);
     gMtxFixedConverted++;
     return (Mtx *) dst;

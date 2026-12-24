@@ -878,6 +878,25 @@ static int digits (double x, int count, int fixed, char *out, int *e) {
   int first = WHOLE, end = WHOLE, rest = 0, shift, n, i, power;
   u64 m;
   u32 p;
+  if (fixed && count <= 3 && x < 2147483648.0 && x >= 1.0 / 2048) {
+    /* as most are (a time's "%.2f"): x * 10^count, whole, in 64 bits */
+    static const u32 tens[4] = { 1, 10, 100, 1000 };
+    union { double d; u64 u; } bits;
+    char all[20];
+    u64 whole, part, half;
+    bits.d = x;
+    shift = 1075 - (int)(bits.u >> 52);  /* (22 to 63) */
+    m = ((bits.u & (((u64)1 << 52) - 1)) | ((u64)1 << 52)) * tens[count];
+    whole = m >> shift;
+    part = m & (((u64)1 << shift) - 1);
+    half = (u64)1 << (shift - 1);
+    if (part > half || (part == half && (whole & 1))) whole++;
+    for (n = 0; whole >> 32 != 0; whole /= 10) all[n++] = (char)('0' + whole % 10);
+    for (p = (u32)whole; p != 0; p /= 10) all[n++] = (char)('0' + p % 10);
+    for (i = 0; i < n; i++) out[i] = all[n - 1 - i];
+    *e = n - 1 - count;
+    return n;
+  }
   x = laot_frexp(x, &shift);
   shift -= 53;  /* x = m * 2^shift */
   m = (u64)(x * 9007199254740992.0);

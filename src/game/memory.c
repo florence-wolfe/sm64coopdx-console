@@ -435,27 +435,50 @@ void alloc_display_list_reset(void) {
 #ifdef TARGET_N64
 // vanilla's: from the end of the frame's gfx pool, which the RSP still reads while the next frame is
 // built in the other one. Not zeroed, for what's written whole (n64/src/gu.c's matrices).
-void *n64_alloc_display_list_uninit(u32 size) {
-    size = (size + 7) & ~7;
-    if (gGfxPoolEnd - size < (u8 *) gDisplayListHead) {
+static u8 *sEnd, *sClaimed; // the pool's end as it was left, and the last line claimed (below)
+
+static void pool_room(u32 size) {
+    if (gGfxPoolEnd - size < (u8 *) N64_IN_CACHE(gDisplayListHead) + 16) { // (no line of the cache with some of each)
         // coopdx's callers mostly don't expect NULL (its PC pool grows): say so rather than crash later
         void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
         n64_fatal("alloc_display_list: the frame's gfx pool is full (size, pool)", size, sizeof(gGfxPool->buffer));
     }
+}
+
+void *n64_alloc_display_list_uninit(u32 size) {
+    size = (size + 7) & ~7;
+    pool_room(size);
     // The data cache's lines (16 bytes) this is the first to take are claimed without their read from RAM
     // (the CPU's Create Dirty Exclusive): what they'd read is an earlier frame's, and gets written over. Not the
-    // line the pool's end is in, which what follows the pool may share, nor one the commands have reached.
-    static u8 *sEnd, *sClaimed;
+    // line the pool's end is in, which what follows the pool may share.
     if (gGfxPoolEnd != sEnd) { sClaimed = (u8 *) ((uintptr_t) gGfxPoolEnd & ~15); } // a new frame's pool
     gGfxPoolEnd -= size;
     sEnd = gGfxPoolEnd;
     u8 *first = (u8 *) ((uintptr_t) gGfxPoolEnd & ~15);
-    if (first < (u8 *) gDisplayListHead) { first += 16; }
     while (sClaimed > first) {
         sClaimed -= 16;
         __asm__ volatile("cache 0xD, 0(%0)" : : "r"(sClaimed));
     }
     return gGfxPoolEnd;
+}
+
+// The same past the data cache, in lines of it of its own (16 bytes)
+void *n64_alloc_past_cache(u32 size) {
+    size = (size + 15) & ~15;
+    gGfxPoolEnd = (u8 *) ((uintptr_t) gGfxPoolEnd & ~15);
+    pool_room(size);
+    gGfxPoolEnd -= size;
+    sEnd = sClaimed = gGfxPoolEnd;
+    return N64_PAST_CACHE(gGfxPoolEnd);
+}
+
+// What was written past it, to be read: its address in the data cache, which has nothing older of it now
+void *n64_read_back(const void *past, u32 size) {
+    u8 *at = (u8 *) N64_IN_CACHE(past);
+    for (u8 *line = (u8 *) ((uintptr_t) at & ~15); line < at + size; line += 16) {
+        __asm__ volatile("cache 0x15, 0(%0)" : : "r"(line)); // (what's in it only written back first: Hit Writeback Invalidate)
+    }
+    return at;
 }
 #endif
 

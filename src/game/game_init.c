@@ -229,7 +229,11 @@ void make_viewport_clip_rect(Vp *viewport) {
  * other microcodes (i.e. S2DEX).
  */
 void create_task_structure(void) {
+#ifdef TARGET_N64
+    s32 entries = N64_IN_CACHE(gDisplayListHead) - gGfxPool->buffer;
+#else
     s32 entries = gDisplayListHead - gGfxPool->buffer;
+#endif
 
     gGfxSPTask->msgqueue = &D_80339CB8;
     gGfxSPTask->msg = (OSMesg) 2;
@@ -287,7 +291,11 @@ void rendering_init(void) {
     gGfxPool = &gGfxPools[0];
     set_segment_base_addr(1, gGfxPool->buffer);
     gGfxSPTask = &gGfxPool->spTask;
+#ifdef TARGET_N64
+    gDisplayListHead = N64_PAST_CACHE(&gGfxPool->buffer[0]);
+#else
     gDisplayListHead = gGfxPool->buffer;
+#endif
     gGfxPoolEnd = (u8 *) (gGfxPool->buffer + GFX_POOL_SIZE);
     alloc_display_list_reset();
     init_render_image();
@@ -303,7 +311,11 @@ void config_gfx_pool(void) {
     gGfxPool = &gGfxPools[gGlobalTimer % GFX_NUM_POOLS];
     set_segment_base_addr(1, gGfxPool->buffer);
     gGfxSPTask = &gGfxPool->spTask;
+#ifdef TARGET_N64
+    gDisplayListHead = N64_PAST_CACHE(&gGfxPool->buffer[0]);
+#else
     gDisplayListHead = gGfxPool->buffer;
+#endif
     gGfxPoolEnd = (u8 *) (gGfxPool->buffer + GFX_POOL_SIZE);
     alloc_display_list_reset();
 }
@@ -770,7 +782,11 @@ void game_loop_one_iteration(void) {
     if (gShowDebugText) {
         // subtract the end of the gfx pool with the display list to obtain the
         // amount of free space remaining.
+#ifdef TARGET_N64
+        print_text_fmt_int(180, 20, "BUF %d", gGfxPoolEnd - (u8 *) N64_IN_CACHE(gDisplayListHead));
+#else
         print_text_fmt_int(180, 20, "BUF %d", gGfxPoolEnd - (u8 *) gDisplayListHead);
+#endif
     }
 
     // custom coop hooks

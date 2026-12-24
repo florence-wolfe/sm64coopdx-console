@@ -492,6 +492,16 @@ void network_send(struct Packet* p) {
 void network_receive(u8 localIndex, void* addr, u8* data, u16 dataLength) {
 
     // receive packet
+#ifdef TARGET_N64
+    // all but its buffer 0, a kilobyte: that is what came, and 0s for a little after it
+    struct Packet p;
+    memset(&p, 0, offsetof(struct Packet, buffer));
+    p.localIndex = localIndex;
+    p.cursor = 3;
+    p.addr = addr;
+    p.dataLength = dataLength;
+    if (dataLength < PACKET_LENGTH) { memset(&p.buffer[dataLength], 0, MIN(PACKET_LENGTH - dataLength, 32)); }
+#else
     struct Packet p = {
         .localIndex = localIndex,
         .cursor = 3,
@@ -499,6 +509,7 @@ void network_receive(u8 localIndex, void* addr, u8* data, u16 dataLength) {
         .buffer = { 0 },
         .dataLength = dataLength,
     };
+#endif
     if (!packet_decompress(&p, data, dataLength)) {
         LOG_ERROR("Failed to decompress!");
         return;

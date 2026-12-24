@@ -15,12 +15,17 @@ struct SurfaceNode
     struct Surface *surface;
 #ifdef TARGET_N64
     /* What a search turns most of a list's surfaces down by, here in the node's cache line (16 bytes with
-     * these: the node is one) where the surface's own were two more misses each. A floor's or ceiling's: the
-     * bounds of its x and z, which hold every point its three edge tests pass (they're the signs of the point's
-     * barycentric coordinates, and exact in integers), or every x and z when a vertex is past the level's
-     * boundary, where the tests could overflow. A wall's: its lowerY and upperY. */
+     * these: the node is one) where the surface's own were two more misses each. A floor's or ceiling's: its box in the
+     * cell, in 256ths of a cell's side, which holds every point its three edge tests pass (they're the signs of the point's
+     * barycentric coordinates, and exact in integers), or all of the cell when a vertex is past the level's
+     * boundary, where the tests could overflow, or when they aren't exact enough for it (surface_load.c's
+     * box_holds); how high it and all those after it in the list go at most (surface_load.c's reach_of), as with
+     * gLevelValues.fixCollisionBugs a search looks for the highest floor, not the list's first; and its first vertex's y,
+     * by which what's added after it finds its place: a ceiling's both the other way up. A wall's: its box, likewise (all of the
+     * cell if it isn't exact enough: wall_box_holds), lowerY and upperY. */
+    u8 fromX, toX, fromZ, toZ;
     union {
-        struct { s16 minX, maxX, minZ, maxZ; };
+        struct { s16 reach, first; };
         struct { s16 lowerY, upperY; };
     };
 #endif
@@ -53,6 +58,9 @@ extern SpatialPartitionCell *gDynamicSurfacePartition;
 /* a coordinate's cell, and its place in it, the boundary added (so never negative: the shift is the division) */
 #define CELL_OF(coord) ((coord) >> gN64CellShift)
 #define IN_CELL(coord) ((coord) & (CELL_SIZE - 1))
+/* a point's place in its cell as its nodes' boxes have it (struct SurfaceNode), and whether it's in one's */
+#define N64_PLACE_IN_CELL(coord) (IN_CELL((coord) + LEVEL_BOUNDARY_MAX) >> (gN64CellShift - 8))
+#define N64_IN_BOX(node, x, z) ((x) >= (node)->fromX && (x) <= (node)->toX && (z) >= (node)->fromZ && (z) <= (node)->toZ)
 /* A level's cells, cells a side of 1 << shift (16 and 10: vanilla's), the static and dynamic partitions' at those (NULL:
  * vanilla's own), cleared. */
 void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells);
@@ -68,6 +76,20 @@ extern SpatialPartitionCell gDynamicSurfacePartition[NUM_CELLS][NUM_CELLS];
 #define PARTITION_CELL(partition, z, x) ((partition)[z][x])
 #define CELL_OF(coord) ((coord) / CELL_SIZE)
 #define IN_CELL(coord) ((coord) % CELL_SIZE)
+#endif
+
+/* A cell of the dynamic surfaces about to be looked at, or added to: those of big objects there, left for later till now, are
+ * made first (surface_load.c's leave_for_later) */
+#ifdef TARGET_N64
+extern u32 gN64Laters;
+void n64_surfaces_look(s32 cellX, s32 cellZ);
+#define N64_SURFACES_LOOK(cellX, cellZ) do { if (gN64Laters != 0) { n64_surfaces_look(cellX, cellZ); } } while (0)
+/* The level's own surfaces aren't as they were: what's known of its floors (surface_collision.c's level_floor) is forgotten. And
+ * the memory they're in, for what a mod writes there (n64/src/lua_fields.c) */
+extern bool gN64FloorsChanged;
+extern u8 *gN64SurfacesFrom, *gN64SurfacesTo;
+#else
+#define N64_SURFACES_LOOK(cellX, cellZ)
 #endif
 
 extern s32 gSurfaceNodesAllocated;

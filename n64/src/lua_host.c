@@ -19,6 +19,7 @@
 #include "ldo.h"
 #include "lvm.h"
 #include "draws.h"
+#include "lua_hooks.h"
 #include "laottable.h"
 #include "laotmod.h"
 #include "pc/mods/mods.h"
@@ -251,6 +252,7 @@ void n64_lua_collect(void) {
     lua_gc(gLuaState, LUA_GCSETSTEPMUL, SPEED);
     lua_gc(gLuaState, LUA_GCCOLLECT, 0);
     luaC_fixaot(gLuaState);
+    luaV_aotready(gLuaState);
     n64_lua_objects_made(gLuaState);
     trim();
 }
@@ -371,6 +373,7 @@ void n64_lua_close(lua_State *L) {
     void n64_lua_code_stop(void); /* n64/src/lua_code.c */
     n64_lua_code_stop();
     n64_draws_stop();
+    n64_lua_hooks_stop();
     while (sChunks != NULL) {
         struct Chunk *next = sChunks->next;
         free(sChunks);

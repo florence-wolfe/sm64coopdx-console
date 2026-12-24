@@ -99,6 +99,10 @@
 int n64_lua_field_get (const TValue *t, const TString *key, TValue *val);
 int n64_lua_field_set (const TValue *t, const TString *key, const TValue *v);
 void n64_lua_fields_clear (void);
+/* what coopdx's _G's metatable has for a name it hasn't, the cartridge's, and
+   whether that has it (n64/src/lua_globals.c) */
+int n64_lua_global (lua_State *L);
+LUAI_COLD int n64_lua_global_is (const char *name);
 /* coopdx's sync tables (gGlobalSyncTable, gPlayerSyncTable[i], n64/src/
    lua_fields.c): their metatables' functions, whose reads are of the table
    in their field '_table' */
@@ -196,11 +200,58 @@ LUAI_FUNC void luaV_aottforcall (lua_State *L, StkId ra, int c);
 LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
                             const lua_AotFunction *functions, int count,
                             const char *texts, const unsigned int *lengths,
-                            int nstrings, int nglobals, const char *name);
+                            int nstrings, int nglobals,
+                            const lua_AotTyped *typed, const char *name);
 LUAI_FUNC void luaV_aotdraws (lua_State *L, const lua_AotDraws *draws, int count);
 LUAI_FUNC const lua_AotDraws *luaV_aotdrawsof (const Proto *p);
 LUAI_FUNC void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
                                StkId val);
+/* the typed forms' (laot.h) */
+LUAI_FUNC void luaV_aotstart (lua_State *L, LClosure *cl);
+LUAI_FUNC int luaV_aotready (lua_State *L);
+LUAI_FUNC void luaV_aotbail (lua_State *L, CallInfo *ci, int pc);
+LUAI_FUNC void luaV_aotunready (lua_State *L, CallInfo *ci, int pc);
+LUAI_FUNC StkId luaV_aotcall (lua_State *L, StkId ra, int b, int results);
+LUAI_FUNC const TValue *luaV_aotindex (lua_State *L, const TValue *t,
+                                       TString *s, StkId to);
+LUAI_FUNC const TValue *luaV_aotindexint (lua_State *L, const TValue *t,
+                                          int i, StkId to);
+LUAI_FUNC const TValue *luaV_aotindexkey (lua_State *L, const TValue *t,
+                                          TValue *key, StkId to);
+LUAI_FUNC int luaV_aoteqint (const TValue *o, int i);
+LUAI_FUNC int luaV_aoteqnum (const TValue *o, lua_Number n);
+LUAI_FUNC int luaV_aotnumber (const TValue *o, lua_Number *n);
+LUAI_FUNC int luaV_aotinteger (const TValue *o, int *i);
+/* the game's objects (on the console, n64/src/lua_fields.c): the address of
+   the one 'o' is, if it's one of kind 'lot' and there still, else NULL; and
+   Lua's object of one (nil: NULL) */
+LUAI_FUNC void *luaV_aotobject (const TValue *o, int lot);
+LUAI_FUNC void luaV_aotpushobject (lua_State *L, StkId to, void *p, int lot);
+/* what its functions take: a texture as coopdx's have one (NULL: it's none),
+   a table's or an object's x, y and z (0: it hasn't those), and them back */
+LUAI_FUNC void *luaV_aottexture (const TValue *o);
+LUAI_FUNC int luaV_aotvec (const TValue *o, float *v);
+LUAI_FUNC void luaV_aotvecback (const TValue *o, const float *v);
+LUAI_FUNC int luaV_aotlength (const TValue *o);
+LUAI_FUNC int luaV_aotinsert (lua_State *L, const TValue *t, const TValue *v);
+/* what the console has of n64/tools/lua_known.txt (made by lua_known.py) */
+extern const void *const gN64LuaNatives[];
+extern const unsigned int gN64LuaNativeCount, gN64LuaKnown;
+/* whether global 'name', which has 'v' (nil: it isn't in Lua's tables yet),
+   is coopdx's own, as 'g' has it (n64/src/lua_globals.c) */
+LUAI_FUNC LUAI_COLD int luaV_aotcoopdxs (const TValue *v, const char *name,
+                               const lua_AotGranted *g);
+/* what isn't as it's taken for, in the tests' log */
+#if defined(N64_AUTOPLAY)
+int printf (const char *format, ...);
+#define luai_aotrefused(name)	printf("lua: %s isn't what it was taken for\n", name)
+#elif !defined(luai_aotrefused)
+#define luai_aotrefused(name)	((void)0)
+#endif
+/* the function's other form is the one that's run from now on (n64/src/
+   lua_code.c) */
+LUAI_FUNC void luaV_aotgiveup (Proto *p, lua_AotFunction other,
+                               unsigned int size);
 #endif
 
 #endif

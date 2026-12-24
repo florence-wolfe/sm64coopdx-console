@@ -41,7 +41,7 @@ static u8 sFieldsTo;
 u32 gN64LuaBehind = 0;
 
 bool network_lua_sync_table_behind(u8 localIndex) {
-    if (network_reliable_waiting(localIndex, PACKET_LUA_SYNC_TABLE) >= MOST_WAITING) { gN64LuaBehind |= 1u << localIndex; }
+    if (network_sync_tables_waiting(localIndex) >= MOST_WAITING) { gN64LuaBehind |= 1u << localIndex; }
     return (gN64LuaBehind >> localIndex) & 1;
 }
 
@@ -67,7 +67,7 @@ void network_send_lua_sync_table_again(UNUSED struct Packet* p) {
     for (u8 i = 1; i < MAX_PLAYERS; i++) {
         if (!((gN64LuaBehind >> i) & 1)) { continue; }
         bool connected = gNetworkPlayers[i].connected;
-        if (connected && network_reliable_waiting(i, PACKET_LUA_SYNC_TABLE) != 0) { continue; }
+        if (connected && network_sync_tables_waiting(i) != 0) { continue; }
         gN64LuaBehind &= ~(1u << i);
         if (connected) { smlua_sync_table_send_all_again(gNetworkType == NT_SERVER ? i : 0); }
     }

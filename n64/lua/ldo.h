@@ -47,6 +47,28 @@ LUAI_FUNC void luaD_callnoyield (lua_State *L, StkId func, int nResults);
 extern lua_CFunction luaD_handler;
 int luaD_handledcall (lua_State *L, int nargs, int nresults,
                       lua_CFunction handler);
+#if !defined(LAOT_PACK)
+#include <setjmp.h>
+struct lua_longjmp {
+  struct lua_longjmp *previous;
+  jmp_buf b;
+  volatile int status;  /* error code */
+};
+/* several such calls together (ldo.c's 'luaD_callsbegin') */
+typedef struct luaD_Calls {
+  struct lua_longjmp jump;
+  CallInfo *ci;
+  ptrdiff_t errfunc;
+  ptrdiff_t top;
+  unsigned short nny;
+  unsigned short nCcalls;
+  lu_byte allowhook;
+} luaD_Calls;
+void luaD_callsbegin (lua_State *L, luaD_Calls *c, lua_CFunction handler);
+void luaD_callsone (lua_State *L, int nargs, int nresults);
+void luaD_callsfailed (lua_State *L, luaD_Calls *c);
+void luaD_callsend (lua_State *L, luaD_Calls *c);
+#endif
 #endif
 LUAI_FUNC int luaD_pcall (lua_State *L, Pfunc func, void *u,
                                         ptrdiff_t oldtop, ptrdiff_t ef);

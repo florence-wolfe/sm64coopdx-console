@@ -294,6 +294,8 @@ impl Block<'_> {
                         _ => return Err(bad()),
                     }
                 }
+                // the list's end if some vertices' box is off the screen
+                0x03 if w0 & 0x00FF_FF01 == 0 && w1 & 1 == 0 && w0 & 0xFF <= w1 && w1 / 2 < VERTICES => {}
                 0x05 if tri(w0) => {}
                 0x06 if tri(w0) && tri(w1) => {}
                 // texture, geometry and other modes; syncs but the full one; tiles, loads and their sizes; colors and

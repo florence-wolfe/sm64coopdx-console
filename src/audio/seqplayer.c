@@ -115,6 +115,9 @@ s32 seq_channel_set_layer(struct SequenceChannel *seqChannel, s32 layerIndex) {
             seqChannel->layers[layerIndex] = NULL;
             return -1;
         }
+#ifdef TARGET_N64
+        if (layerIndex >= seqChannel->layersEnd) { seqChannel->layersEnd = layerIndex + 1; }
+#endif
     } else {
         seq_channel_layer_note_decay(seqChannel->layers[layerIndex]);
     }
@@ -1679,7 +1682,7 @@ void sequence_channel_process_script(struct SequenceChannel *seqChannel) {
     }
 
     if (seqChannel->stopScript) {
-        for (i = 0; i < LAYERS_MAX; i++) {
+        for (i = 0; i < LAYERS_TO_LOOK_AT(seqChannel); i++) {
             if (seqChannel->layers[i] != NULL) {
                 seq_channel_layer_process_script(seqChannel->layers[i]);
             }
@@ -2405,7 +2408,7 @@ void sequence_channel_process_script(struct SequenceChannel *seqChannel) {
     out:
 #endif
 
-    for (i = 0; i < LAYERS_MAX; i++) {
+    for (i = 0; i < LAYERS_TO_LOOK_AT(seqChannel); i++) {
         if (seqChannel->layers[i] != 0) {
             seq_channel_layer_process_script(seqChannel->layers[i]);
         }
@@ -3033,6 +3036,9 @@ void init_sequence_players(void) {
         for (j = 0; j < LAYERS_SIZE; j++) {
             gSequenceChannels[i].layers[j] = NULL;
         }
+#ifdef TARGET_N64
+        gSequenceChannels[i].layersEnd = 0;
+#endif
     }
 
     init_layer_freelist();

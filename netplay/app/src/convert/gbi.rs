@@ -81,6 +81,8 @@ pub enum Cmd {
     // Written only: what the commands are written as (Converter::lines) and rdp_models.py adds.
     /// gsSPN64PlayerColor of the player color with that index.
     PlayerColor(usize),
+    /// gsSPCullDisplayList: the list ends here if what's within those vertices is off the screen.
+    Cull { first: i64, last: i64 },
     CopyLightsPlayerPart(i64),
     BlenderPassFirstCycle,
     /// n64/port.h's gsSPMarkBlenderChanged, or N64_LIST_REACH's no-op, or both: a list's first.
@@ -317,6 +319,7 @@ pub fn encode(c: &Cmd, out: &mut Object) -> Result<(), String> {
             out.pointer(ptr);
         }
         Cmd::End => gfx(out, 0xDF << 24, 0),
+        Cmd::Cull { first, last } => gfx(out, 0x03 << 24 | shl(first * 2, 0, 16), shl(last * 2, 0, 16)),
         Cmd::OtherMode { high, shift, n, data } => other_mode(out, *high, *shift, *n, *data),
         Cmd::LoadSync => load_sync(out),
         Cmd::PipeSync => gfx(out, 0xE7 << 24, 0),

@@ -56,7 +56,10 @@ class Console:
                 self.stops.append(answer)
 
     def word(self, at):
-        return struct.unpack(">I", bytes.fromhex(self.ask(f"m{at:x},4")))[0]
+        while True:  # (what it had still to say to the relay before may come first)
+            answer = self.ask(f"m{at:x},4")
+            if len(answer) == 8 and all(c in "0123456789abcdefABCDEF" for c in answer):
+                return int(answer, 16)
 
     def pc(self):
         return int(self.ask("p37"), 16) & 0xFFFFFFFF

@@ -157,6 +157,8 @@ typedef struct lua_TValue {
 #define ttisfulluserdata(o)	checktag((o), ctb(LUA_TUSERDATA))
 #define ttisthread(o)		checktag((o), ctb(LUA_TTHREAD))
 #define ttisdeadkey(o)		checktag((o), LUA_TDEADKEY)
+#define LUA_TAOTNONE	0x2F  /* no value's: lvm.c's 'aotnone' */
+#define ttisaotnone(o)		checktag((o), LUA_TAOTNONE)
 
 
 /* Macros to access values */
@@ -436,6 +438,33 @@ typedef struct lua_AotDraws {
   int count;
   const lua_AotAssumed *assumed;
 } lua_AotDraws;
+
+/* A compiled script's functions that have a typed form (the app's convert/
+   typed.rs), which takes for granted what the console's game has (its
+   objects' fields and functions: n64/tools/lua_known.txt) and what some
+   globals are: looked at once the scripts have run (lvm.c's luaV_aotready) */
+enum { LUA_AOTINTEGER, LUA_AOTFLOAT, LUA_AOTBOOLEAN,
+       LUA_AOTNATIVE,  /* the console's function or object 'i' */
+       LUA_AOTMISSING,  /* a function of coopdx's it hasn't */
+       LUA_AOTLIBRARY };  /* a library, with its own 'of', or its number 'n' */
+typedef struct lua_AotGranted {
+  unsigned short name;  /* where it is among its script's strings */
+  unsigned char kind;
+  unsigned char own;  /* its scripts': not coopdx's, there from the start */
+  lua_Integer i;
+  lua_Number n;
+  const char *of;  /* what coopdx has it as, if that's another name */
+} lua_AotGranted;
+typedef struct lua_AotTyped {
+  unsigned int known;  /* the number of what it was compiled with */
+  const lua_AotFunction *functions;  /* each function's code */
+  const lua_AotFunction *others;  /* and its other form; NULL: it has but one */
+  const unsigned short *links;  /* which of the console's it uses */
+  int nlinks;
+  const lua_AotGranted *granted;
+  int ngranted;
+  int count;  /* of its functions */
+} lua_AotTyped;
 #endif
 
 /*
@@ -446,6 +475,11 @@ typedef struct Proto {
   lu_byte numparams;  /* number of fixed parameters */
   lu_byte is_vararg;
   lu_byte maxstacksize;  /* number of registers needed by this function */
+#if defined(LUA_AOT)
+  lu_byte aotbails;  /* how often its typed code went on in its other form,
+     as something wasn't as it took for granted (lvm.c's luaV_aotbail) */
+  unsigned short aotnumber;  /* which of its script's it is, depth first */
+#endif
   int sizeupvalues;  /* size of 'upvalues' */
   int sizek;  /* size of 'k' */
   int sizecode;
@@ -583,6 +617,11 @@ typedef struct Table {
   Node *node;
   Node *lastfree;  /* any free position is before this position */
   struct Table *metatable;
+#endif
+#if defined(LUA_AOT)
+  struct Table *synced;  /* one of coopdx's sync tables: its own table, in its
+     field '_table', which a field not in it itself is read of (lvm.c's
+     'synctable'), once that's been found; else NULL */
 #endif
   GCObject *gclist;
 } Table;

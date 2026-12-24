@@ -8,6 +8,7 @@ use super::Source;
 use super::code::Paged;
 use super::draws::{self, Assumed};
 use super::luac::{self, Constant, Function, Op, Rk, rk};
+use super::typed::{self, Granted};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ pub struct Target {
 pub const CONSOLE: Target = Target { big_endian: true, size_t: 4 };
 
 /// Lua's LUAI_MAXSHORTLEN: strings this long at most are short (interned, looked for by luaH_getshortstr).
-const MAX_SHORT: usize = 40;
+pub(super) const MAX_SHORT: usize = 40;
 
 /// A script's strings: each one once, its globals' names first, in the order its functions (depth first) first have them.
 #[derive(Default)]
@@ -70,12 +71,12 @@ impl Strings {
 }
 
 /// Which of the upvalues of `g`, made by a function whose `env` is its script's _ENV, is that.
-fn env_of(g: &Function, env: Option<u32>) -> Option<u32> {
+pub(super) fn env_of(g: &Function, env: Option<u32>) -> Option<u32> {
     g.upvalues.iter().position(|u| !u.in_stack && Some(u32::from(u.index)) == env).map(|i| i as u32)
 }
 
 /// The global an instruction gets, if it does by its name: GETTABUP of its script's _ENV (its upvalue `env`).
-fn global(f: &Function, env: Option<u32>, i: luac::Instruction) -> Option<&[u8]> {
+pub(super) fn global(f: &Function, env: Option<u32>, i: luac::Instruction) -> Option<&[u8]> {
     match (i.op(), rk(i.c())) {
         (Op::GetTabUp, Rk::Constant(k)) if Some(i.b()) == env => match &f.constants[k as usize] {
             Constant::String(s) if s.len() <= MAX_SHORT => Some(s),
@@ -90,18 +91,30 @@ type Draws = Vec<(usize, Vec<Assumed>)>;
 
 /// The C of a script, `main` (read by luac.rs): its functions, then `int entry(lua_State *L)`, which loads the
 /// script (named `name` in its errors) as lua_load does and pushes its main function, or its error. `entries`: its
-/// mod's scripts', coopdx's own first, by which their functions are named.
-pub fn script(main: &Function, name: &str, entry: &str, target: Target, draws: &Draws, entries: &[String]) -> String {
+/// mod's scripts', coopdx's own first, by which their functions are named. `typed`: what the console's game has, and its
+/// mod's scripts' globals are, for its functions' quicker forms (typed.rs); None: without those.
+pub fn script(main: &Function, name: &str, entry: &str, target: Target, draws: &Draws, entries: &[String], typed: Option<(&typed::Known, &typed::Globals)>) -> String {
     let strings = Strings::of(main);
     let mut out = String::from("/* made by the app of a script's Lua (netplay/app/src/convert/lua_c.rs) */\n#include \"laot.h\"\n");
     let mut n = 0;
-    function(main, Some(0), &strings, entry, &mut n, &mut out);
+    let at = |s: &[u8]| strings.at(s);
+    let mut forms = typed.map(|(known, globals)| Forms {
+        typed: typed::Script { known, globals, strings: &at, links: vec![], granted: Default::default(), objects: vec![] },
+        others: String::new(),
+        has: BTreeSet::new(),
+    });
+    function(main, Some(0), &strings, entry, &mut n, &mut out, &mut forms);
+    let forms = forms.filter(|f| !f.has.is_empty());
     out += "\nstatic const lua_AotFunction functions[] = {";
     for i in 0..n {
         out += if i % 8 == 0 { "\n  " } else { " " };
         write!(out, "{entry}_f{i},").unwrap();
     }
-    out += "\n};\n\nstatic const char texts[] =";
+    out += "\n};\n";
+    if let Some(f) = &forms {
+        out += &f.list(entry, n);
+    }
+    out += "\nstatic const char texts[] =";
     for s in &strings.all {
         write!(out, "\n  {}", c_string(s)).unwrap();
     }
@@ -123,13 +136,16 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target, draws: &
     }
     out += "\n};\n";
     let load = format!(
-        "luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      texts, lengths, {}, {}, {})",
+        "luaV_aotload(L, (const char *)protos, sizeof protos, functions, {n},\n                      texts, lengths, {}, {}, {}, {})",
         strings.all.len(),
         strings.globals,
+        if forms.is_some() { "&typed" } else { "0" },
         c_string(name.as_bytes())
     );
+    // (after its own code, not between: those that run often are side by side)
+    let others = forms.map_or(String::new(), |f| f.others);
     if draws.is_empty() {
-        write!(out, "\nint {entry} (lua_State *L) {{\n  return {load};\n}}\n").unwrap();
+        write!(out, "\nint {entry} (lua_State *L) {{\n  return {load};\n}}\n{others}").unwrap();
         return out;
     }
     for (function, assumed) in draws {
@@ -154,11 +170,57 @@ pub fn script(main: &Function, name: &str, entry: &str, target: Target, draws: &
     }
     write!(
         out,
-        "}};\n\nint {entry} (lua_State *L) {{\n  int status = {load};\n  if (status == LUA_OK)\n    luaV_aotdraws(L, draws, {});\n  return status;\n}}\n",
+        "}};\n\nint {entry} (lua_State *L) {{\n  int status = {load};\n  if (status == LUA_OK)\n    luaV_aotdraws(L, draws, {});\n  return status;\n}}\n{others}",
         draws.len()
     )
     .unwrap();
     out
+}
+
+/// A script's functions' typed forms (typed.rs), as they're made.
+struct Forms<'a> {
+    typed: typed::Script<'a>,
+    /// the C of the other forms of those that have one
+    others: String,
+    has: BTreeSet<usize>,
+}
+
+impl Forms<'_> {
+    /// What the script has of them (lobject.h's lua_AotTyped), its functions `n` in all.
+    fn list(&self, entry: &str, n: usize) -> String {
+        let mut out = String::from("\n");
+        self.has.iter().for_each(|i| writeln!(out, "void {entry}_g{i} (lua_State *L, CallInfo *ci);").unwrap());
+        out += "static const lua_AotFunction others[] = {";
+        for i in 0..n {
+            out += if i % 8 == 0 { "\n  " } else { " " };
+            out += &if self.has.contains(&i) { format!("{entry}_g{i},") } else { "0,".into() };
+        }
+        out += "\n};\nstatic const unsigned short links[] = {";
+        self.typed.links.iter().for_each(|l| write!(out, " {l},").unwrap());
+        out += " 0 };\nstatic const lua_AotGranted granted[] = {\n";
+        for ((name, _), g) in &self.typed.granted {
+            let (kind, i, x, of) = match g {
+                Granted::Constant(Constant::Integer(i)) => ("LUA_AOTINTEGER", c_integer(*i), 0.0, None),
+                Granted::Constant(Constant::Float(x)) => ("LUA_AOTFLOAT", "0".into(), *x, None),
+                Granted::Constant(Constant::Boolean(b)) => ("LUA_AOTBOOLEAN", (*b as u8).to_string(), 0.0, None),
+                Granted::Native(at, of) => ("LUA_AOTNATIVE", at.to_string(), 0.0, of.as_ref()),
+                Granted::Missing => ("LUA_AOTMISSING", "0".into(), 0.0, None),
+                Granted::Library(of, x) => ("LUA_AOTLIBRARY", "0".into(), x.unwrap_or(0.0), Some(of)),
+                Granted::Constant(_) => unreachable!(),
+            };
+            let (name, own, of) = ((self.typed.strings)(name), self.typed.globals.sets(name) as u8, of.map_or("0".into(), |of| c_string(of)));
+            writeln!(out, "  {{ {name}, {kind}, {own}, {i}, {x:?}, {of} }},").unwrap();
+        }
+        writeln!(
+            out,
+            "  {{ 0 }}\n}};\nstatic const lua_AotTyped typed = {{ {:#x}, functions, others, links, {}, granted, {}, {n} }};",
+            self.typed.known.stamp,
+            self.typed.links.len(),
+            self.typed.granted.len()
+        )
+        .unwrap();
+        out
+    }
 }
 
 /// What a mod's main.lua says of it in its first lines, as coopdx reads them (src/pc/mods/mod.c's mod_extract_fields).
@@ -373,8 +435,9 @@ const HEADERS: &[(&str, &str)] = &[
     ("lzio.h", include_str!("../../../../n64/lua/lzio.h")),
 ];
 
-/// GCC's arguments for them: the console's CPU's code, small, calling the runtime by address (n64/lua/laot.h).
-const GCC_ARGS: &[&str] = &["-c", "-Os", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK"];
+/// GCC's arguments for them: the console's CPU's code, small, its functions in their order (each one's size is by the next's
+/// address: lvm.c's aotattach), calling the runtime by address (n64/lua/laot.h).
+const GCC_ARGS: &[&str] = &["-c", "-Os", "-fno-toplevel-reorder", "-G", "0", "-mno-abicalls", "-fno-PIC", "-mlong-calls", "-ffixed-fp", "-mfix4300", "-ffreestanding", "-DLAOT_PACK"];
 
 /// A folder of ours for a while, gone with this.
 struct Scratch(PathBuf);
@@ -431,10 +494,11 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     }
     let entries: Vec<String> = read.iter().map(|(_, entry, _)| entry.clone()).collect();
     let mut sources: Vec<(String, String)> = vec![];
+    let globals = typed::Globals::of(&read.iter().map(|(_, _, main)| main).collect::<Vec<_>>());
     for ((file, entry, main), mut draws) in read.iter().zip(draws) {
         draws.sort_by_key(|(function, _)| *function);
         draws.truncate(MOST_DRAWS);
-        sources.push((entry.clone(), script(main, &format!("={file}"), entry, CONSOLE, &draws, &entries)));
+        sources.push((entry.clone(), script(main, &format!("={file}"), entry, CONSOLE, &draws, &entries, Some((console(), &globals)))));
     }
     let (textures, mut assets, left_out) = super::textures::textures(source);
     issues.extend(left_out);
@@ -456,6 +520,35 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     Ok((Paged { name, assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
 }
 
+/// What the console's game has for its mods' typed functions (n64/tools/lua_known.txt), and coopdx's constants.
+fn console() -> &'static typed::Known {
+    static KNOWN: std::sync::OnceLock<typed::Known> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let text = include_str!("../../../../n64/tools/lua_known.txt");
+        let script = include_str!("../../../../src/pc/lua/smlua_constants_autogen.c");
+        // the number the console has of the two (n64/tools/lua_known.py's fnv)
+        let bytes = [text, script].into_iter().flat_map(|t| t.bytes().filter(|b| *b != b'\r'));
+        let stamp = bytes.fold(0x811C_9DC5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        typed::Known::read(text, constant_values(), MISSING.lines().map(String::from).collect(), stamp)
+    })
+}
+
+/// coopdx's constants' values: its own Lua run, what it calls of coopdx's C nothing.
+fn constant_values() -> HashMap<String, Constant> {
+    let lua = mlua::Lua::new();
+    let globals = lua.globals();
+    let before: HashSet<String> = globals.pairs::<String, mlua::Value>().filter_map(|p| Some(p.ok()?.0)).collect();
+    lua.load("setmetatable(_G, {__index = function() return function() return 0 end end})").exec().unwrap();
+    lua.load(constants()).exec().unwrap();
+    let all = globals.pairs::<String, mlua::Value>().filter_map(|p| p.ok()).filter(|(name, _)| !before.contains(name));
+    all.filter_map(|(name, v)| match v {
+        mlua::Value::Integer(i) => Some((name, Constant::Integer(i))),
+        mlua::Value::Number(n) if n.is_finite() => Some((name, Constant::Float(n))),
+        _ => None,
+    })
+    .collect()
+}
+
 /// coopdx's functions the console hasn't (n64/tools/lua_functions.txt), a line each.
 const MISSING: &str = include_str!(concat!(env!("OUT_DIR"), "/coopdx_functions_missing.txt"));
 
@@ -467,6 +560,9 @@ const MOST_DRAWS: usize = 255;
 
 /// The console's SYS_MAX_PATH (src/pc/platform.h), less what coopdx's require puts after a path (".luac").
 const MAX_PATH: usize = 120;
+
+#[cfg(test)]
+thread_local!(static KEPT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
 
 /// C sources, each named, compiled by `gcc`: their objects, as many at a time as there are processors.
 fn compiled(sources: &[(String, String)], gcc: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -506,6 +602,14 @@ fn compiled(sources: &[(String, String)], gcc: &Path) -> Result<Vec<(String, Vec
         workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
     });
     done.sort_by_key(|(i, _)| *i);
+    #[cfg(test)]
+    KEPT.with(|k| {
+        if let Some(to) = &*k.borrow() {
+            for f in std::fs::read_dir(&dir.0).unwrap().map(|f| f.unwrap().path()) {
+                std::fs::copy(&f, to.join(f.file_name().unwrap())).unwrap();
+            }
+        }
+    });
     done.into_iter().map(|(_, object)| object).collect()
 }
 
@@ -524,23 +628,35 @@ fn c_string(s: &[u8]) -> String {
 }
 
 /// An integer constant in C (a lua_Integer: long long).
-fn c_integer(x: i64) -> String {
+pub(super) fn c_integer(x: i64) -> String {
     if x == i64::MIN { "(-9223372036854775807LL - 1)".into() } else { format!("{x}LL") }
 }
 
 /// Lua's luaO_fb2int: a table's size as NEWTABLE has it ("floating point byte": eeeeexxx).
-fn fb2int(x: u32) -> u32 {
+pub(super) fn fb2int(x: u32) -> u32 {
     if x < 8 { x } else { ((x & 7) + 8) << ((x >> 3) - 1) }
 }
 
 /// `f`'s C, as function `*n` of `script` (then the functions it makes, depth first, as luaV_aotload gives them their
-/// code). `env`: which of its upvalues is its script's _ENV.
-fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: &mut usize, out: &mut String) {
+/// code). `env`: which of its upvalues is its script's _ENV. With `forms`, its typed form if it can have one, which goes on
+/// in this one when it has to: this is among the others then.
+fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: &mut usize, out: &mut String, forms: &mut Option<Forms>) {
     let me = *n;
     *n += 1;
     let code = &f.code;
+    // where its typed form goes on in it (a script's own function runs but once)
+    let mut resumed = BTreeSet::new();
+    let mut name = format!("{script}_f{me}");
+    if let Some(forms) = forms.as_mut().filter(|_| me != 0)
+        && let Some((c, at)) = typed::function(f, env, &mut forms.typed, &name)
+    {
+        *out += &c;
+        resumed = at;
+        forms.has.insert(me);
+        name = format!("{script}_g{me}");
+    }
     // the instructions jumped to: by jumps and loops, and past the jump after a test
-    let mut targets = BTreeSet::new();
+    let mut targets = resumed.clone();
     for (pc, i) in code.iter().enumerate() {
         match i.op() {
             Op::Jmp | Op::ForLoop | Op::ForPrep | Op::TForLoop => {
@@ -711,22 +827,39 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
             writeln!(c, "  {s}").unwrap();
         }
     }
+    let mut start = String::new();
+    if me == 0 && forms.is_some() {
+        start += "  luaV_aotstart(L, cl);\n";
+    }
+    if !resumed.is_empty() {
+        start += "  if (ci->u.l.savedpc != NULL) {\n    int pc = (int)(size_t)ci->u.l.savedpc;\n    ci->u.l.savedpc = NULL;\n    switch (pc) {";
+        resumed.iter().filter(|pc| **pc != 0).for_each(|pc| write!(start, " case {pc}: goto L{pc};").unwrap());
+        start += " }\n  }\n";
+    }
+    let to = match forms {
+        Some(forms) if !resumed.is_empty() => &mut forms.others,
+        _ => &mut *out,
+    };
     writeln!(
-        out,
-        "\n/* lines {}-{} */\nvoid {script}_f{me} (lua_State *L, CallInfo *ci) {{\n  \
+        to,
+        "\n/* lines {}-{} */\nvoid {name} (lua_State *L, CallInfo *ci) {{\n  \
          LClosure *cl = clLvalue(ci->func);\n  StkId base = ci->u.l.base;\n  \
-         TString **strs = (TString **)cl->p->k;\n  (void)strs;\n{c}}}",
+         TString **strs = (TString **)cl->p->k;\n  (void)strs;\n{start}{c}}}",
         f.line_defined,
         f.last_line_defined
     )
     .unwrap();
+    let own = forms.as_ref().map_or(vec![], |forms| forms.typed.objects.clone());
     for g in &f.functions {
-        function(g, env_of(g, env), strings, script, n, out);
+        if let Some(forms) = forms {
+            forms.typed.objects = typed::objects(f, env, &own, g, forms.typed.known);
+        }
+        function(g, env_of(g, env), strings, script, n, out, forms);
     }
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Lua programs of ours, each instruction's every way in them (constant folding kept out by locals).
@@ -1105,6 +1238,10 @@ print(7 ^ 13, 2 ^ 0.5, 2 ^ 1023, 2 ^ 1024, (-8) ^ 3, (-8) ^ (1 / 3) ~= (-8) ^ (1
 print(0.1, 1 / 3, 100 / 3, 1e15, 1e14, 123456789012345.0, 1e100, 5e-300, 2 ^ 53, 2 ^ 63, -1e15 / 7, 1e15 / 7, 3.0)
 print(("%5.1f|%-8.3f|%+.2e|%g|%G|%#x|%08.3f|%.0f|%.0f|%.14g|%.17g"):format(2.25, 1.0005, 12345.678, 1e-5, 1e-10, 255, -3.14159, 0.5, 1.5, 0.1, 0.1))
 print(("%d|%5d|%-5d|%05d|%+d|%x|%X|%o|%c|%s|%10s|%-10s|%.2s|%i|%u"):format(3, 42, 42, 42, 42, 3735928559, 48879, 8, 65, "s", "right", "left", "cut", -7, 7))
+for _, x in ipairs({ 0.5, 1.5, 2.5, 0.125, 0.375, 1 / 30, 29 / 30, 59.995, 59.9949999, 0.0005, 0.00048828125, 0.0004, 0.004999, 99.995, 1234567.8915, 2147483647.9995, 2147483648.5, 0.9995, 1.0005, 0.0009765625 }) do
+  print(("%.0f %.1f %.2f %.3f %.4f %7.2f %+.1f"):format(x, x, x, x, x, x, -x))
+end
+for i = 1, 400 do local x = i * i / 30 + i / 7 print(("%.2f %.3f %.1f"):format(x, x / 64, x * 1000)) end
 print(("%.3f %.20f %f"):format(2 / 3, 0.1, 1e15), ("%5.1f"):format(-0.04), ("%.99f"):format(1 / 3))
 print(tonumber("0x.8p3"), tonumber("1e-3"), tonumber(".5"), tonumber("5."), tonumber("1e400"), tonumber("123456789012345678901"), tonumber("-1.5E+2"), tonumber("1e"), tonumber("0x"), tonumber(""), tonumber("nan"), tonumber("7fff", 16))
 local within = true
@@ -1126,7 +1263,7 @@ print(within, first == math.random(1000000))"#,
     }
 
     /// What Lua (the app's, mlua's 5.3) prints running `source`, and its error if it ends in one.
-    fn lua(source: &str) -> String {
+    pub fn lua(source: &str) -> String {
         let lua = mlua::Lua::new();
         let run: mlua::Function = lua
             .load(
@@ -1144,71 +1281,126 @@ end"#,
             )
             .eval()
             .unwrap();
+        run.call(own(&lua, source)).unwrap()
+    }
+
+    /// `source`'s function, its globals a table of its own, as coopdx gives a mod's scripts, _G's behind it.
+    pub fn own(lua: &mlua::Lua, source: &str) -> mlua::Function {
         let f = lua.load(source).set_name("=test").into_function().unwrap();
-        run.call(f).unwrap()
+        f.set_environment(lua.load("setmetatable({}, { __index = _G })").eval().unwrap()).unwrap();
+        f
     }
 
     /// Program `i`, `source`, made C for `target`, its entry aot_i.
     fn c_of(source: &str, i: usize, target: Target) -> String {
         let bytecode = mlua::Lua::new().load(source).set_name("=test").into_function().unwrap().dump(false);
-        script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target, &vec![], &[])
+        script(&luac::read(&bytecode).unwrap(), "=test", &format!("aot_{i}"), target, &vec![], &[], None)
     }
+
+    pub const HERE: Target = Target { big_endian: cfg!(target_endian = "big"), size_t: std::mem::size_of::<usize>() };
+
+    /// The console's half of what typed functions need (n64/lua/lvm.h), here without a game.
+    const NO_GAME: &str = "#include \"laot.h\"\nconst void *const gN64LuaNatives[] = { 0 };\nconst unsigned int gN64LuaNativeCount = 0, gN64LuaKnown = 0;\n\
+        int luaV_aotcoopdxs (const TValue *v, const char *name, const lua_AotGranted *g) { return 0; }\n\
+        void luaV_aotgiveup (Proto *p, lua_AotFunction other, unsigned int size) { p->aot = other; }\nstatic void game (lua_State *L) { }\n";
 
     /// What `programs` compiled here print, each run by the console's Lua (n64/lua) built for this machine.
     fn printed(programs: &[String]) -> Vec<String> {
-        let dir = std::env::temp_dir().join(format!("lua_c-{}", std::process::id()));
+        run(NO_GAME, &programs.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), &["-O1"])
+    }
+
+    /// What scripts' C prints, `game` (C too) giving Lua's state what it has of its own (its function `game`), all of it
+    /// and the console's Lua compiled with `args`.
+    pub fn run(game: &str, scripts: &[String], args: &[&str]) -> Vec<String> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("lua_c-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
-        let native = Target { big_endian: cfg!(target_endian = "big"), size_t: std::mem::size_of::<usize>() };
-        let mut main = String::from("#include <stdio.h>\n#include \"lua.h\"\n#include \"lauxlib.h\"\n#include \"lualib.h\"\n");
+        let mut main = format!("{game}\n#include <stdio.h>\n#include \"lauxlib.h\"\n#include \"lualib.h\"\n");
         let mut files = vec![];
-        for (i, p) in programs.iter().enumerate() {
+        for (i, c) in scripts.iter().enumerate() {
             files.push(dir.join(format!("aot_{i}.c")));
-            std::fs::write(&files[i], c_of(p, i, native)).unwrap();
+            std::fs::write(&files[i], c).unwrap();
             main += &format!("int aot_{i} (lua_State *L);\n");
         }
         main += "static int (*const scripts[])(lua_State *L) = {";
-        main += &(0..programs.len()).map(|i| format!("aot_{i}")).collect::<Vec<_>>().join(", ");
+        main += &(0..scripts.len()).map(|i| format!("aot_{i}")).collect::<Vec<_>>().join(", ");
+        // (its globals as `own` has them)
+        main += "};\nstatic void own (lua_State *L) { lua_newtable(L); lua_newtable(L); lua_pushglobaltable(L); lua_setfield(L, -2, \"__index\"); \
+                 lua_setmetatable(L, -2); lua_setupvalue(L, -2, 1); }\n";
         main += &format!(
-            "}};\nint main (void) {{\n  int i;\n  for (i = 0; i < {}; i++) {{\n    lua_State *L = luaL_newstate();\n    \
+            "int main (void) {{\n  int i;\n  for (i = 0; i < {}; i++) {{\n    lua_State *L = luaL_newstate();\n    \
              luaL_requiref(L, \"_G\", luaopen_base, 1);\n    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);\n    \
              luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);\n    luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);\n    \
-             luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);\n    lua_settop(L, 0);\n    printf(\"== %d\\n\", i);\n    \
-             if (scripts[i](L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK)\n      printf(\"error: %s\\n\", luaL_tolstring(L, -1, NULL));\n    \
+             luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);\n    game(L);\n    lua_settop(L, 0);\n    printf(\"== %d\\n\", i);\n    \
+             if (scripts[i](L) != LUA_OK || (own(L), lua_pcall(L, 0, 0, 0)) != LUA_OK)\n      printf(\"error: %s\\n\", luaL_tolstring(L, -1, NULL));\n    \
              fflush(stdout);\n    lua_close(L);\n  }}\n  return 0;\n}}\n",
-            programs.len()
+            scripts.len()
         );
+        files.push(dir.join("main.c"));
         std::fs::write(dir.join("main.c"), main).unwrap();
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua");
-        let mut cc = Command::new("cc");
-        cc.args(["-std=gnu99", "-O1", "-w", "-I"]).arg(&runtime);
-        for entry in std::fs::read_dir(&runtime).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "c") {
-                cc.arg(path);
-            }
-        }
         let program = dir.join("aot");
-        let built = cc.args(&files).arg(dir.join("main.c")).args(["-lm", "-o"]).arg(&program).output().unwrap();
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let objects = [objects(&files, &dir, args), runtime(args)].concat();
+        let linked = Command::new("cc").args(args).args(&objects).args(["-lm", "-o"]).arg(&program).output().unwrap();
+        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
         // a minute at most (one looping for ever fails the test rather than hang it)
-        let mut child = Command::new(&program).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // (into a file: a pipe takes so much and no more till it's read)
+        let to = std::fs::File::create(dir.join("out")).unwrap();
+        let mut child = Command::new(&program).stdout(to).spawn().unwrap();
         let start = std::time::Instant::now();
         while child.try_wait().unwrap().is_none() {
             if start.elapsed().as_secs() > 60 {
                 child.kill().unwrap();
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let ran = child.wait_with_output().unwrap();
-        assert!(ran.status.success(), "the compiled programs didn't end: {}", String::from_utf8_lossy(&ran.stdout));
+        let ended = child.wait().unwrap();
+        let out = String::from_utf8_lossy(&std::fs::read(dir.join("out")).unwrap()).into_owned();
+        let last = out.rfind("== ").map_or("", |at| &out[at..]);
+        assert!(ended.success(), "the compiled programs didn't end ({ended}, in {}): {last}", dir.display());
         let _ = std::fs::remove_dir_all(&dir);
-        let out = String::from_utf8_lossy(&ran.stdout).into_owned();
         out.split("== ").skip(1).map(|s| s.split_once('\n').unwrap().1.to_string()).collect()
     }
 
+    /// C files compiled with `args` into `dir`, as many at a time as half of the processors.
+    fn objects(files: &[PathBuf], dir: &Path, args: &[&str]) -> Vec<PathBuf> {
+        let next = AtomicUsize::new(0);
+        let object = |i: usize| dir.join(format!("{}.o", files[i].file_stem().unwrap().to_string_lossy()));
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2)) {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(file) = files.get(i) else { return };
+                        let mut cc = Command::new("cc");
+                        cc.args(["-std=gnu99", "-w", "-c"]).args(args).arg("-I").arg(LUA).arg(file).arg("-o").arg(object(i));
+                        let built = cc.output().unwrap();
+                        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+                    }
+                });
+            }
+        });
+        (0..files.len()).map(object).collect()
+    }
+    const LUA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../n64/lua");
+
+    /// The console's Lua compiled with `args`, once for all the tests of a run.
+    fn runtime(args: &[&str]) -> Vec<PathBuf> {
+        static MADE: std::sync::Mutex<Vec<(String, Vec<PathBuf>)>> = std::sync::Mutex::new(vec![]);
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, objects)) = made.iter().find(|(a, _)| *a == args.join(" ")) {
+            return objects.clone();
+        }
+        let dir = std::env::temp_dir().join(format!("lua_c-{}-runtime-{}", std::process::id(), made.len()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let all = std::fs::read_dir(LUA).unwrap().map(|e| e.unwrap().path());
+        let files: Vec<PathBuf> = all.filter(|p| p.extension().is_some_and(|e| e == "c")).collect();
+        made.push((args.join(" "), objects(&files, &dir, args)));
+        made.last().unwrap().1.clone()
+    }
+
     /// `out` without what compiled code can't tell an error: where it was (its line), and the variable it was in.
-    fn without_wheres(out: &str) -> String {
+    pub fn without_wheres(out: &str) -> String {
         let mut s = out.to_string();
         while let Some(at) = s.find("test:") {
             let rest = &s[at + 5..];
@@ -1345,6 +1537,18 @@ end"#,
         assert_eq!(theirs, ours);
     }
 
+    /// A mod's (MOD its folder) scripts' C and what GCC makes of it, into OUT, to look at.
+    #[test]
+    #[ignore]
+    fn a_mods_c() {
+        let out = PathBuf::from(std::env::var("OUT").expect("OUT: where to"));
+        let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
+        let folder = std::env::var("MOD").expect("MOD: a mod's folder");
+        std::fs::create_dir_all(&out).unwrap();
+        KEPT.with(|k| *k.borrow_mut() = Some(out));
+        mod_block("mod", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc)).unwrap();
+    }
+
     /// Flood (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): one block, and how big.
     #[test]
     #[ignore]
@@ -1441,7 +1645,7 @@ end"#,
                 b
             };
             let file = dir.join(format!("s{i}.c"));
-            std::fs::write(&file, script(&luac::read(&b).unwrap(), "=script", &format!("s{i}"), native, &vec![], &[])).unwrap();
+            std::fs::write(&file, script(&luac::read(&b).unwrap(), "=script", &format!("s{i}"), native, &vec![], &[], None)).unwrap();
             sources.push(file);
             main += &format!("int s{i} (lua_State *L);\n");
         }
@@ -1451,7 +1655,7 @@ end"#,
              printf(\"%d bytes\\n\", lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0) - before);\n  return 0;\n}}\n",
             (0..files.len()).map(|i| format!("  if (s{i}(L) != LUA_OK) return 1;\n")).collect::<String>()
         );
-        std::fs::write(dir.join("main.c"), main).unwrap();
+        std::fs::write(dir.join("main.c"), main + NO_GAME).unwrap();
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/lua");
         let mut cc = Command::new("cc");
         cc.args(["-std=gnu99", "-O1", "-w", "-I"]).arg(&runtime);

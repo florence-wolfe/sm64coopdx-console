@@ -91,7 +91,7 @@ static void sequence_channel_process_sound(struct SequenceChannel *seqChannel) {
     panLayerWeight = US_FLOAT(1.0) - seqChannel->panChannelWeight;
 #endif
 
-    for (s32 i = 0; i < 4; i++) {
+    for (s32 i = 0; i < 4 && i < LAYERS_TO_LOOK_AT(seqChannel); i++) {
         struct SequenceChannelLayer *layer = seqChannel->layers[i];
         if (layer != NULL && layer->enabled && layer->note != NULL) {
 #ifdef TARGET_N64

@@ -1,15 +1,30 @@
 /* n64sim SNAP ROM SYMS TREE [FRAMES] [WARM] [ITRACE] [GFX_MS] [DP_MS]: the console's CPU run from a snapshot of it
  * (snap.py: its registers, TLB and RAM as a frame begins), for WARM frames and then FRAMES that are counted, with its
- * caches and times as Ares has them, and where the time goes: the tree of calls, each with its instructions and what it
- * waited for (rep.py). Some 8% below what Ares takes for the same frames, evenly. ITRACE gets the runs of code, the
- * environment's DTRACE each word read and written: what the placing tools read. The RCP's timing is made up (a graphics
- * task takes GFX_MS); its interrupts and DMA come, so the OS's threads run as they do. For trace.sh. */
+ * caches and times as Ares has them (n64/src/costs.c measures them; COSTS=console: every line of code that isn't in the cache
+ * waited for, a word that's in it had at once), and where the time goes: the tree of calls, each with its instructions and what it
+ * waited for (rep.py). ITRACE gets the runs of code, the
+ * environment's DTRACE each word read and written: what the placing tools read. PACKETS (its lots by packets.py) is what the
+ * link gives it each frame, MAILBOX where. The RCP's timing is made up (a graphics
+ * task takes GFX_MS); its interrupts and DMA come, so the OS's threads run as they do. For trace.sh.
+ *
+ * n64sim boot ROM [PORT]: a ROM from its start, as run_ares.sh would, but with no window, picture or sound: its log on the
+ * standard output, at a console's speed, a debug server at PORT with what the tests' tools ask of Ares's (n64/tools/relay.py,
+ * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE. Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
+ * launcher for ARES_RUN. */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -43,7 +58,9 @@ typedef struct Node {
 } Node;
 static Node *cur, root;
 static bool measuring;
-static u32 ICOST = 48, DCOST = 40, WCOST = 40;
+static bool ares = true;
+static u32 *blockOf, *blockEnd; /* by word of RAM: the block it's a way into (where that begins, and 1), a block's end (compile) */
+static u32 ICOST = 48, DCOST = 44, WCOST = 40;
 static void cost(int k, u32 n) {
     cyc += n;
     if (measuring) { cur->c[k] += n; }
@@ -93,6 +110,7 @@ static Stack exc;
 static Stack *before;
 static bool inTlb;
 static u32 runningThread; /* &__osRunningThread */
+static bool booted;       /* (run from its start: no tree of calls) */
 static Node *kid(Node *n, int fn) {
     for (Node **k = &n->kids; *k; k = &(*k)->next) {
         if ((*k)->fn == fn) {
@@ -111,6 +129,7 @@ static Node *kid(Node *n, int fn) {
     return x;
 }
 static void push(u32 ra, int fn) {
+    if (booted) { return; }
     if (st->n == 512) {
         memmove(st->s, st->s + 1, sizeof(Frame) * 511);
         st->n--;
@@ -134,6 +153,7 @@ static Stack *stack_of(u32 thread) {
     return &stacks[nstacks++];
 }
 static void went(u32 from, u32 to, bool link, u32 ra) { /* a jump taken */
+    if (booted) { return; }
     if (link) {
         push(ra, fn_of(to));
         return;
@@ -226,8 +246,31 @@ static void timer_set(void) {
     evTimer = cyc + 2 * (u64)d;
     sched();
 }
+static u8 sram[0x8000];
+static u8 pif[64];
+static void joybus(void) { /* what the PIF's 64 bytes ask of the controllers: the first is there, nothing pressed */
+    int channel = 0;
+    for (int i = 0; i < 62 && pif[i] != 0xFE;) {
+        int sent = pif[i] & 0x3F, wanted = pif[i + 1] & 0x3F;
+        if (pif[i] == 0 || pif[i] >= 0xFD) {
+            channel += pif[i] == 0;
+            i++;
+            continue;
+        }
+        u8 *answer = &pif[i + 2 + sent];
+        if (channel == 0 && i + 2 + sent + wanted <= 64 && (pif[i + 2] == 0 || pif[i + 2] == 0xFF || pif[i + 2] == 1)) {
+            memset(answer, 0, wanted);
+            if (pif[i + 2] != 1) { answer[0] = 5; }
+        } else {
+            pif[i + 1] |= 0x80;
+        }
+        channel++;
+        i += 2 + sent + wanted;
+    }
+}
 static u32 io_read(u32 a) {
     cost(C_UNC, 20);
+    if (a >= 0x08000000 && a < 0x08000000 + sizeof(sram)) { return B32(*(u32 *)(sram + a - 0x08000000)); }
     if (a >= 0x10000000 && a < 0x1FC00000) {
         cost(C_UNC, 100);
         if (a - 0x10000000 + 4 <= romsize) { return B32(*(u32 *)(rom + a - 0x10000000)); }
@@ -235,6 +278,7 @@ static u32 io_read(u32 a) {
         return 0;
     }
     switch (a) {
+        case 0x04000FC0: return taskType; /* (snap.py asks) */
         case 0x04040010: return spStatus;
         case 0x04040014: return 0;
         case 0x04040018: return 0;
@@ -264,14 +308,43 @@ static void sp_start(void) {
     spRunning = true;
     sched();
 }
+static u32 itag[512], dtag[512];
+static u8 ddirty[512], dold[512]; /* old: RAM has something newer, by a DMA or a write past the cache */
+static void newer(u32 p) {
+    if (dtag[p >> 4 & 511] == p >> 4) { dold[p >> 4 & 511] = 1; }
+}
+static const char *dumpAt; /* DUMP=TEXT=FILE: the RAM to FILE, and the end, once the log has TEXT */
+static void dump_at(u32 n) {
+    static char tail[1024];
+    size_t had = strlen(tail);
+    const char *file = strrchr(dumpAt, '=');
+    char text[256];
+    snprintf(text, sizeof(text), "%.*s", (int)(file - dumpAt), dumpAt);
+    if (had + n >= sizeof(tail)) {
+        memmove(tail, tail + had - 256, 257);
+        had = 256;
+    }
+    snprintf(tail + had, sizeof(tail) - had, "%.*s", (int)n, (const char *)isv);
+    if (!strstr(tail, text)) { return; }
+    FILE *o = fopen(file + 1, "wb");
+    fwrite(ram, 1, RAMSIZE, o);
+    fclose(o);
+    exit(0);
+}
 static void io_write(u32 a, u32 v) {
     cost(C_UNC, 10);
+    if (a >= 0x08000000 && a < 0x08000000 + sizeof(sram)) {
+        *(u32 *)(sram + a - 0x08000000) = B32(v);
+        return;
+    }
     if (a >= 0x13FF0020 && a < 0x13FF0020 + sizeof(isv)) {
         *(u32 *)(isv + (a - 0x13FF0020)) = B32(v);
         return;
     }
     if (a == 0x13FF0014) {
         if (!quiet) { fwrite(isv, 1, v < sizeof(isv) ? v : sizeof(isv), logf_); }
+        if (booted) { fflush(logf_); }
+        if (dumpAt) { dump_at(v < sizeof(isv) ? v : sizeof(isv)); }
         return;
     }
     if (a >= 0x10000000) { return; }
@@ -351,6 +424,8 @@ static void io_write(u32 a, u32 v) {
             if (from < romsize && piDram + n <= RAMSIZE) {
                 u32 m = from + n <= romsize ? n : (u32)(romsize - from);
                 memcpy(ram + piDram, rom + from, m);
+                memset(blockOf + (piDram >> 2), 0, m & ~3u);
+                for (u32 k = piDram & ~15u; k < piDram + m; k += 16) { newer(k); }
             }
             evPi = cyc + (u64)n * 20;
             sched();
@@ -362,7 +437,11 @@ static void io_write(u32 a, u32 v) {
         case 0x04800000: siDram = v & 0x7FFFFF; return;
         case 0x04800004: {
             u8 *p = ram + siDram;
-            for (int i = 0; i + 8 <= 32; i += 8) {
+            if (booted) {
+                joybus();
+                memcpy(p, pif, 64);
+            }
+            for (int i = 0; !booted && i + 8 <= 32; i += 8) {
                 if (p[i + 1] == 1 && p[i + 2] == 4) { memset(p + i + 4, 0, 4); }
             }
             evSi = cyc + 60000;
@@ -370,6 +449,7 @@ static void io_write(u32 a, u32 v) {
             return;
         }
         case 0x04800010:
+            memcpy(pif, ram + siDram, 64);
             evSi = cyc + 14000;
             sched();
             return;
@@ -378,11 +458,13 @@ static void io_write(u32 a, u32 v) {
 }
 
 /* ---- memory ---- */
-static u32 itag[512], dtag[512];
-static u8 ddirty[512];
-static bool delay;
 static u32 excPc; /* the instruction running, for an exception */
-static bool excepted;
+static void old(const char *what, u32 a) { /* the console would have had something else there than here, where RAM is all there is */
+    static int told;
+    if (told++ < 40) { fprintf(stderr, "CACHE: %s at %08x, by %08x\n", what, a, excPc); }
+}
+static bool delay;
+static bool excepted, jumped;
 static FILE *itrace;
 static u32 *dpc; /* misses of the data cache by instruction (RAM), and the window's */
 static u32 *dpcw, *ipcm;
@@ -397,7 +479,8 @@ static void exception(int code, u32 vec) {
     cp0[13] = (cp0[13] & ~0x7Cu) | code << 2;
     cp0[12] |= 2;
     pc = vec;
-    excepted = true;
+    excepted = jumped = true;
+    if (booted) { return; }
     if (vec == 0x80000000u || (code == 2 && (cp0[8] >> 24) == 0x7F)) {
         inTlb = true;
         push(0, name_id("(TLB miss)"));
@@ -409,6 +492,41 @@ static void exception(int code, u32 vec) {
         if (measuring) { cur->calls++; }
         st->s[st->n++] = (Frame){0, cur};
     }
+}
+/* ---- Ares's compiled code (v148) ----
+ * It looks a line of the code cache up where one begins and where a block of its code does, so what isn't waited for is a line
+ * that a branch goes to the middle of, in its own block, or that a call comes back to the middle of. A block is from where a jump
+ * goes to (or a branch out of its own) to the next j or jr, or the 4 KB's end. */
+static u32 blockAt, blockTo;    /* the one running */
+static void compile(u32 p) {
+    static u32 ways[2050];
+    u32 to = (p | 4095) + 1, n = 0;
+    for (u32 q = p; q < to; q += 4) {
+        u32 w = B32(*(u32 *)(ram + q)), op = w >> 26, rs = w >> 21 & 31;
+        if (op == 2 || (op == 0 && (w & 63) == 8)) {
+            if (q + 8 < to) { to = q + 8; }
+        } else if (op == 1 || (op >= 4 && op < 8) || (op >= 20 && op < 24) || (op == 17 && rs == 8)) {
+            ways[n++] = q + 4 + (s16)w * 4;
+            ways[n++] = q + 8;
+        } else if (op == 3) {
+            ways[n++] = q + 8;
+        }
+    }
+    blockOf[p >> 2] = p + 1;
+    blockEnd[p >> 2] = to;
+    while (n--) {
+        if (ways[n] > p && ways[n] < to && !blockOf[ways[n] >> 2]) { blockOf[ways[n] >> 2] = p + 1; }
+    }
+}
+static bool looks_up(u32 p) {
+    bool into = jumped || p < blockAt || p >= blockTo;
+    jumped = false;
+    if (into) {
+        if (!blockOf[p >> 2]) { compile(p); }
+        blockAt = blockOf[p >> 2] - 1;
+        blockTo = blockEnd[blockAt >> 2];
+    }
+    return !(p & 31) || (into && p == blockAt);
 }
 static u32 tlbMiss;
 static bool translate(u32 a, u32 *p, bool *cached, bool store) {
@@ -447,11 +565,19 @@ static void dtouch(u32 a, u32 p, bool store) {
         fwrite(x, 4, 2, dtrace);
     }
     u32 i = a >> 4 & 511, t = p >> 4;
-    if (dtag[i] != t) {
+    if (dtag[i] == t) {
+        if (ares) { cost(C_INS, 1); }
+        if (dold[i]) {
+            old(store ? "an old line written to" : "an old line read", a);
+            dold[i] = 0;
+        }
+    } else {
         if (ddirty[i]) {
             cost(C_WB, WCOST);
             ddirty[i] = 0;
+            if (dold[i]) { old("an old line written back over what's newer", dtag[i] << 4); }
         }
+        dold[i] = 0;
         cost(C_DMISS, DCOST);
         dtag[i] = t;
         if (measuring) {
@@ -474,7 +600,7 @@ static void dtouch(u32 a, u32 p, bool store) {
             if (c) {                                                                                                   \
                 dtouch(a, p, false);                                                                                   \
             } else {                                                                                                   \
-                cost(C_UNC, 30);                                                                                       \
+                cost(C_UNC, ares ? 4 : 30);                                                                                     \
             }                                                                                                          \
             T x;                                                                                                       \
             memcpy(&x, ram + p, sizeof(T));                                                                            \
@@ -503,7 +629,7 @@ LOADER(u16, l16, B16) LOADER(u32, l32, B32) LOADER(u64, l64, B64)
             if (c) {                                                                                                   \
                 dtouch(a, p, true);                                                                                    \
             } else {                                                                                                   \
-                cost(C_UNC, 5);                                                                                        \
+                cost(C_UNC, ares ? 4 : 5); newer(p);                                                                                  \
             }                                                                                                          \
             T x = conv(v);                                                                                             \
             memcpy(ram + p, &x, sizeof(T));                                                                            \
@@ -558,6 +684,20 @@ static double rnd(double x, int mode) {
 
 #define SX(v) ((u64)(s64)(s32)(v))
 static u32 ZframeBegin;
+/* What the link's mailbox in RAM (n64/src/link_ares.c, at MAILBOX) is given as each frame begins: PACKETS' next lot (its
+ * bytes' count, then its bytes), from the first again after the last; and what the console sent is taken. */
+static u8 *packets;
+static size_t packetsSize, packetsAt;
+static u32 mailbox;
+static void link_frame(void) {
+    if (packets == NULL) { return; }
+    u32 *m = (u32 *)(ram + mailbox), head = B32(m[3]), n = B32(*(u32 *)(packets + packetsAt));
+    m[2] = m[1];
+    for (u32 k = 0; k < n; k++) { ram[mailbox + 32 + 0x4000 + (head + k) % 0x4000] = packets[packetsAt + 4 + k]; }
+    m[3] = B32(head + n);
+    packetsAt += 4 + n;
+    if (packetsAt >= packetsSize) { packetsAt = 0; }
+}
 static int frames, warm;
 static u64 frameStart[256];
 static int nbegun;
@@ -570,11 +710,172 @@ static void bad(u32 w, const char *why) {
     exit(1);
 }
 
+/* ---- the debug server, as much as the tests' tools ask of Ares's (GDB's protocol) ---- */
+static int listener = -1, client = -1;
+static char asked[1 << 16];
+static size_t nasked;
+static u32 breaks[8];
+static int nbreaks;
+static bool halted, step;
+static u64 looked, began; /* when it last looked, in cycles; the clock's time as it started, in ns */
+static u64 clock_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+static void serve_at(int port) {
+    struct sockaddr_in6 a = {.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = in6addr_loopback};
+    int on = 1;
+    listener = socket(AF_INET6, SOCK_STREAM, 0);
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    if (bind(listener, (struct sockaddr *)&a, sizeof(a)) || listen(listener, 4)) {
+        perror("the debug server's port");
+        exit(1);
+    }
+    fcntl(listener, F_SETFL, O_NONBLOCK);
+}
+static void answer(const char *body) {
+    static char out[1 << 16];
+    u8 sum = 0;
+    for (const char *c = body; *c; c++) { sum += *c; }
+    size_t n = snprintf(out, sizeof(out), "$%s#%02x", body, sum), at = 0;
+    while (at < n) {
+        ssize_t k = write(client, out + at, n - at);
+        if (k > 0) {
+            at += k;
+        } else if (errno != EAGAIN) {
+            return;
+        }
+    }
+}
+static u8 peek(u32 a) {
+    a &= 0x1FFFFFFF;
+    return a < RAMSIZE ? ram[a] : 0;
+}
+static void request(char *q) {
+    static char out[1 << 16];
+    u32 a = 0, n = 0;
+    char *o = out;
+    *o = 0;
+    switch (q[0]) {
+        case 'c': halted = false; return;
+        case 's':
+            halted = false;
+            step = true;
+            return;
+        case 'q': answer("PacketSize=4000"); return;
+        case 'm':
+            sscanf(q, "m%x,%x", &a, &n);
+            if ((a & 0x1FFFFFFF) >= RAMSIZE && n == 4) {
+                sprintf(out, "%08x", io_read(a & 0x1FFFFFFF));
+            } else {
+                for (u32 k = 0; k < n && k < 0x4000; k++) { o += sprintf(o, "%02x", peek(a + k)); }
+            }
+            answer(out);
+            return;
+        case 'M': {
+            char *d = strchr(q, ':');
+            sscanf(q, "M%x,%x", &a, &n);
+            for (u32 k = 0; d && k < n; k++) {
+                unsigned v;
+                sscanf(d + 1 + 2 * k, "%2x", &v);
+                if ((a + k & 0x1FFFFFFF) < RAMSIZE) { ram[a + k & 0x1FFFFFFF] = v; }
+            }
+            answer("OK");
+            return;
+        }
+        case 'Z':
+            sscanf(q, "Z0,%x", &a);
+            if (nbreaks < 8) { breaks[nbreaks++] = a; }
+            answer("OK");
+            return;
+        case 'z':
+            sscanf(q, "z0,%x", &a);
+            for (int k = 0; k < nbreaks; k++) {
+                if (breaks[k] == a) { breaks[k--] = breaks[--nbreaks]; }
+            }
+            answer("OK");
+            return;
+        case 'p': /* (only its place is asked) */
+            sprintf(out, "%016llx", SX(pc));
+            answer(out);
+            return;
+        case 'g': {
+            u64 x[71];
+            for (int k = 0; k < 32; k++) { x[k] = r[k]; }
+            u64 others[] = {cp0[12], lo, hi, SX(cp0[8]), cp0[13], SX(pc)};
+            for (int k = 0; k < 6; k++) { x[32 + k] = others[k]; }
+            for (int k = 0; k < 32; k++) { x[38 + k] = k % 2 == 0 ? fl(k) : 0; }
+            x[70] = fcsr;
+            for (int k = 0; k < 71; k++) { o += sprintf(o, "%016llx", x[k]); }
+            answer(out);
+            return;
+        }
+        default: answer("");
+    }
+}
+/* what has come; and the console no faster than it is */
+static void look(void) {
+    looked = cyc;
+    do {
+        int next = accept(listener, NULL, NULL);
+        if (next >= 0) {
+            int on = 1;
+            if (client >= 0) { close(client); }
+            client = next;
+            nasked = 0;
+            setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+            fcntl(client, F_SETFL, O_NONBLOCK);
+        }
+        ssize_t n = client >= 0 ? read(client, asked + nasked, sizeof(asked) - 1 - nasked) : -1;
+        if (n == 0) { /* gone: it runs on */
+            close(client);
+            client = -1;
+            halted = false;
+        } else if (n > 0) {
+            nasked += n;
+            asked[nasked] = 0;
+            for (;;) {
+                char *a = memchr(asked, '$', nasked), *z = a ? memchr(a, '#', asked + nasked - a) : NULL;
+                if (z == NULL || z + 3 > asked + nasked) { break; }
+                *z = 0;
+                request(a + 1);
+                nasked -= z + 3 - asked;
+                memmove(asked, z + 3, nasked + 1);
+            }
+        } else if (halted) {
+            usleep(200);
+        }
+    } while (halted);
+    if (step || getenv("FAST")) { return; }
+    s64 ahead = (s64)((double)cyc / 0.09375) - (s64)(clock_ns() - began);
+    if (ahead > 1000000) {
+        usleep(ahead / 1000);
+    } else if (ahead < -100000000) { /* (it was held up: no hurrying after) */
+        began -= ahead;
+    }
+}
+
 static void run(void) {
-    bool take = false, pendingLink = false;
+    bool take = false, pendingLink = false, pendingJump = false;
     u32 target = 0, pendingRa = 0; /* a branch's, its delay slot running */
     for (;;) {
         if (cyc >= now_next) { events(); }
+        if (listener >= 0 && !take) {
+            bool stop = step;
+            step = false;
+            for (int k = 0; k < nbreaks; k++) { stop |= pc == breaks[k]; }
+            if (stop) {
+                halted = true;
+                answer("S05");
+            }
+            if (stop || cyc - looked > 30000) {
+                u32 was = pc;
+                look();
+                if (stop && step && was == pc) { /* one instruction, wherever it leads, and then this again */
+                }
+            }
+        }
         if (cyc > limit) {
             fprintf(stderr,
                     "past the limit: at %08x %s, thread %s, frames %d; mi %x mask %x status %08x cause %08x; events pi "
@@ -599,6 +900,7 @@ static void run(void) {
             if (nbegun < 256) { frameStart[nbegun] = cyc; }
             nbegun++;
             gFrameNo = nbegun;
+            link_frame();
             if (itrace && measuring) {
                 u32 z[2] = {0, 0};
                 fwrite(z, 4, 2, itrace);
@@ -619,7 +921,7 @@ static void run(void) {
             continue;
         }
         u32 ii = pc >> 5 & 511;
-        if (itag[ii] != p >> 5) {
+        if ((!ares || looks_up(p)) && itag[ii] != p >> 5) {
             itag[ii] = p >> 5;
             cost(C_IMISS, ICOST);
             if (measuring && pc >= 0x80000000u) { ipcm[(pc & 0x7FFFFF) >> 2]++; }
@@ -643,6 +945,12 @@ static void run(void) {
         bool linked = false;
 #define BR(cond)                                                                                                       \
     { br = (cond); }
+        if ((op == 17 || op == 49 || op == 53 || op == 57 || op == 61) && !(cp0[12] & 0x20000000)) {
+            exception(11, 0x80000180u); /* a thread's first use of the FPU, by which its registers are kept from then */
+            cp0[13] = (cp0[13] & ~0x30000000u) | 0x10000000;
+            take = false;
+            continue;
+        }
         switch (op) {
             case 0:
                 switch (w & 63) {
@@ -869,8 +1177,10 @@ static void run(void) {
                             }
                             case 24:
                                 pc = cp0[14];
+                                jumped = true;
                                 cp0[12] &= ~2u;
                                 take = false;
+                                if (booted) { continue; }
                                 if (inTlb) {
                                     inTlb = false;
                                     st->n--;
@@ -928,11 +1238,11 @@ static void run(void) {
                     switch (fn) {
                         case 0:
                             fsset(fdr, a + b);
-                            cost(C_SLOW, 2);
+                            cost(C_SLOW, ares ? 4 : 2);
                             break;
                         case 1:
                             fsset(fdr, a - b);
-                            cost(C_SLOW, 2);
+                            cost(C_SLOW, ares ? 4 : 2);
                             break;
                         case 2:
                             fsset(fdr, a * b);
@@ -977,6 +1287,7 @@ static void run(void) {
                                 bool un = a != a || b != b, eq = !un && a == b, lt = !un && a < b;
                                 bool v = ((fn & 1) && un) || ((fn & 2) && eq) || ((fn & 4) && lt);
                                 fcsr = v ? fcsr | 1u << 23 : fcsr & ~(1u << 23);
+                                if (ares) { cost(C_SLOW, 2); }
                                 break;
                             }
                             bad(w, "unknown fpu s");
@@ -988,15 +1299,15 @@ static void run(void) {
                     switch (fn) {
                         case 0:
                             fdset(fdr, a + b);
-                            cost(C_SLOW, 2);
+                            cost(C_SLOW, ares ? 4 : 2);
                             break;
                         case 1:
                             fdset(fdr, a - b);
-                            cost(C_SLOW, 2);
+                            cost(C_SLOW, ares ? 4 : 2);
                             break;
                         case 2:
                             fdset(fdr, a * b);
-                            cost(C_SLOW, 7);
+                            cost(C_SLOW, ares ? 9 : 7);
                             break;
                         case 3:
                             fdset(fdr, a / b);
@@ -1053,6 +1364,7 @@ static void run(void) {
                                 bool un = a != a || b != b, eq = !un && a == b, lt = !un && a < b;
                                 bool v = ((fn & 1) && un) || ((fn & 2) && eq) || ((fn & 4) && lt);
                                 fcsr = v ? fcsr | 1u << 23 : fcsr & ~(1u << 23);
+                                if (ares) { cost(C_SLOW, 2); }
                                 break;
                             }
                             bad(w, "unknown fpu d");
@@ -1216,7 +1528,11 @@ static void run(void) {
                         if (dtag[i] != p2 >> 4 && how != 3) { break; }
                     }
                     if (how == 0 || how == 5 || how == 6) {
-                        if (ddirty[i]) { cost(C_WB, WCOST); }
+                        if (ddirty[i]) {
+                            cost(C_WB, WCOST);
+                            if (dold[i]) { old("an old line written back over what's newer", dtag[i] << 4); }
+                            dold[i] = 0;
+                        }
                         ddirty[i] = 0;
                         if (how != 6) { dtag[i] = ~0u; }
                     } else if (how == 4) {
@@ -1224,7 +1540,11 @@ static void run(void) {
                         dtag[i] = ~0u;
                     } else if (how == 3) {
                         if (translate(ea, &p2, &c2, false)) {
-                            if (dtag[i] != p2 >> 4 && ddirty[i]) { cost(C_WB, WCOST); }
+                            if (dtag[i] != p2 >> 4 && ddirty[i]) {
+                                cost(C_WB, WCOST);
+                                if (dold[i]) { old("an old line written back over what's newer", dtag[i] << 4); }
+                            }
+                            dold[i] = 0;
                             dtag[i] = p2 >> 4;
                             ddirty[i] = 1;
                         }
@@ -1234,7 +1554,10 @@ static void run(void) {
                     if (how == 0) {
                         itag[i] = ~0u;
                     } else if (how == 4) {
-                        if (translate(ea, &p2, &c2, false) && itag[i] == p2 >> 5) { itag[i] = ~0u; }
+                        if (translate(ea, &p2, &c2, false)) {
+                            if (itag[i] == p2 >> 5) { itag[i] = ~0u; }
+                            memset(blockOf + ((p2 & 0x7FFFE0) >> 2), 0, 32);
+                        }
                     }
                 }
                 break;
@@ -1262,6 +1585,7 @@ static void run(void) {
             u32 from = pc;
             pc = target;
             take = false;
+            jumped = pendingJump;
             went(from, target, pendingLink, pendingRa);
             continue;
         }
@@ -1269,6 +1593,7 @@ static void run(void) {
             take = true;
             target = bt;
             pendingLink = linked;
+            pendingJump = op == 2 || op == 3 || op == 0;
             pendingRa = pc + 8;
             pc = next;
             continue;
@@ -1294,7 +1619,53 @@ static u64 g64(FILE *i) {
     if (fread(&v, 8, 1, i) != 1) { exit(1); }
     return v;
 }
+static void costs_set(void) {
+    blockOf = calloc(RAMSIZE / 4, 4);
+    blockEnd = calloc(RAMSIZE / 4, 4);
+    if (getenv("COSTS") && !strcmp(getenv("COSTS"), "console")) {
+        ares = false;
+        DCOST = 40;
+    }
+}
+static int boot(const char *path, int port) { /* as the boot code leaves it: the ROM's first megabyte at its entry point */
+    FILE *i = fopen(path, "rb");
+    if (i == NULL) { return 1; }
+    fseek(i, 0, SEEK_END);
+    romsize = ftell(i);
+    rewind(i);
+    rom = malloc(romsize + 8);
+    if (fread(rom, 1, romsize, i) != romsize) { return 1; }
+    fclose(i);
+    ram = calloc(1, RAMSIZE + 16);
+    fn_win = calloc(WINSIZE / 4, 4);
+    costs_set();
+    dpc = calloc(RAMSIZE / 4, 4);
+    dpcw = calloc(WINSIZE / 4, 4);
+    ipcm = calloc(RAMSIZE / 4, 4);
+    name_id("?");
+    booted = true;
+    logf_ = stdout;
+    limit = ~0ull;
+    pc = B32(*(u32 *)(rom + 8));
+    memcpy(ram + (pc & 0x7FFFFF), rom + 0x1000, 0x100000);
+    u32 globals[] = {1, 0, 0xB0000000, 0, 0, 0, RAMSIZE}; /* osTvType on */
+    for (int k = 0; k < 7; k++) { *(u32 *)(ram + 0x300 + 4 * k) = B32(globals[k]); }
+    r[20] = 1;
+    r[29] = SX(0xA4001FF0u);
+    cp0[12] = 0x34000000;
+    for (int k = 0; k < 512; k++) { itag[k] = dtag[k] = ~0u; }
+    for (int k = 0; k < 32; k++) { tlb[k].hi = 0x80000000u + k * 0x2000; }
+    cyc = 2;
+    evVi = cyc + viPeriod + (getenv("SKEW") ? atoi(getenv("SKEW")) : 0);
+    dumpAt = getenv("DUMP");
+    sched();
+    if (port) { serve_at(port); }
+    began = clock_ns();
+    run();
+    return 0;
+}
 int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itrace] [gfx ms] [dp ms] */
+    if (argc > 2 && !strcmp(argv[1], "boot")) { return boot(argv[2], argc > 3 ? atoi(argv[3]) : 0); }
     FILE *i = fopen(argv[1], "rb");
     ram = malloc(RAMSIZE + 16);
     for (int k = 0; k < 32; k++) { r[k] = g64(i); }
@@ -1336,6 +1707,7 @@ int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itr
     if (fread(rom, 1, romsize, i) != romsize) { return 1; }
     fclose(i);
     fn_win = calloc(WINSIZE / 4, 4);
+    costs_set();
     entry_ram = calloc(RAMSIZE / 4, 1);
     entry_win = calloc(WINSIZE / 4, 1);
     dpc = calloc(RAMSIZE / 4, 4);
@@ -1368,6 +1740,13 @@ int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itr
     if (argc > 8) { gfxCost = (u64)(atof(argv[8]) * 93750); }
     if (argc > 9) { dpAfter = (u64)(atof(argv[9]) * 93750); }
     if (getenv("DTRACE")) { dtrace = fopen(getenv("DTRACE"), "wb"); }
+    if (getenv("PACKETS") && (i = fopen(getenv("PACKETS"), "rb"))) {
+        mailbox = strtoul(getenv("MAILBOX"), NULL, 16) & 0x7FFFFF;
+        packets = malloc(1 << 20);
+        packetsSize = fread(packets, 1, 1 << 20, i);
+        fclose(i);
+        if (packetsSize == 0) { packets = NULL; }
+    }
     logf_ = stderr;
     for (int k = 0; k < 512; k++) { itag[k] = dtag[k] = ~0u; }
     for (int k = 0; k < 32; k++) {

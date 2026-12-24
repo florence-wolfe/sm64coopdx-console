@@ -102,6 +102,16 @@ const FORCE: [i16; 7] = [0x04, 0x0E, 0x24, 0x25, 0x27, 0x2C, 0x2D];
 const SURFACE: usize = 56;
 const NODE: usize = 16;
 const CELL: usize = 48;
+/// A level's bytes in the console's level region (n64/src/levels.c): its block with its tables, and its cells if they're past
+/// 16 a side, each of them twice (its own surfaces' and moving objects').
+fn in_the_region(block: &Block, cells: i32) -> usize {
+    (block.data.len() + block.relocs.len() * 4 + block.imports.len() * 8).next_multiple_of(16) + cells_bytes(cells)
+}
+
+fn cells_bytes(cells: i32) -> usize {
+    if cells > 16 { 2 * (cells * cells) as usize * CELL } else { 0 }
+}
+
 /// The heap the console may give a level's surfaces past the memory the level lends them.
 const HEAP_FOR_SURFACES: usize = 320 << 10;
 
@@ -169,8 +179,21 @@ fn constants() -> HashMap<&'static str, i64> {
 }
 
 /// A level's file (levels/NAME.lvl) made a block: its script is the one named after the file, as level_register
-/// names a level by its script.
+/// names a level by its script. Its meshes are in pieces as small as leaves its collision the cells it'd have without them.
 pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
+    let mut made = Err(String::new());
+    for loads in [2, 4, 8, 16] {
+        made = made_with(file, raw, loads);
+        if let Ok((_, true)) = made {
+            break;
+        }
+    }
+    made.map(|(level, _)| level)
+}
+
+/// The same with its meshes' pieces of some `loads` of the RSP's vertices each; and whether its cells are those it'd have if the
+/// console's level region had room for any.
+fn made_with(file: &str, raw: &[u8], loads: usize) -> Result<(Level, bool), String> {
     let name = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".lvl").to_string();
     let mut model = Model::read(raw).map_err(|e| format!("{file}: {e}"))?;
     let collisions = std::mem::take(&mut model.collisions);
@@ -283,6 +306,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     let shift = inserted.len() as u32;
     // its geo layouts' file named apart from its script (the converter names a file's last geo layout by it)
     let mut c = Converter::new(vec![(format!("{name}_area"), model)], None)?;
+    c.pieces(loads)?;
     let mut objects = c.write()?;
     issues.extend(std::mem::take(&mut c.issues));
     let values = constants();
@@ -405,7 +429,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     }
     let block = block::link(&objects)?;
     let script = block.symbols[&name];
-    let need = (block.data.len() + block.relocs.len() * 4 + block.imports.len() * 8).next_multiple_of(16);
+    let need = in_the_region(&block, 0);
     if need > super::level_memory() {
         return Err(format!("{file}: too big for the console: {} KB, its level memory {} KB", need / 1024, super::level_memory() / 1024));
     }
@@ -425,10 +449,13 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
     let mut fits = vec![];
     for (cells, shift) in candidates.into_iter().filter(|&(c, s)| (c << s) >> 1 > farthest) {
         let (nodes, floors) = cell_lists(&terrain, cells, shift);
-        let bytes = terrain.len() * SURFACE + nodes * NODE + if cells > 16 { 2 * (cells * cells) as usize * CELL } else { 0 };
+        let bytes = terrain.len() * SURFACE + nodes * NODE + cells_bytes(cells);
         fits.push((bytes > lent, floors, bytes, cells, shift));
     }
     fits.sort();
+    let best = fits.first().copied();
+    fits.retain(|&(.., cells, _)| in_the_region(&block, cells) <= super::level_memory());
+    let all_fit = fits.first() == best.as_ref();
     let &(too_big, floors, bytes, cells, shift) = fits.first().ok_or_else(|| format!("{file}: collision past the console's cells' reach ({farthest})"))?;
     let nodes = cell_lists(&terrain, cells, shift).0;
     let surfaces = u16::try_from(terrain.len()).map_err(|_| format!("{file}: {} collision triangles, more than the console counts", terrain.len()))?;
@@ -436,7 +463,7 @@ pub fn convert(file: &str, raw: &[u8]) -> Result<Level, String> {
         issues.entry("collision past the memory it lends (the rest from the heap)").or_default().insert(format!("{} KB of {} KB", bytes / 1024, lent / 1024));
     }
     issues.entry("collision cells").or_default().insert(format!("{cells} a side of {} (its longest list {floors} floors, {} KB)", 1 << shift, bytes / 1024));
-    Ok(Level { name, block, script, cells: cells as u8, cell_shift: shift as u8, segments, surfaces, nodes: nodes as u32, issues })
+    Ok((Level { name, block, script, cells: cells as u8, cell_shift: shift as u8, segments, surfaces, nodes: nodes as u32, issues }, all_fit))
 }
 
 #[cfg(test)]
@@ -469,13 +496,18 @@ mod tests {
             let raw = std::fs::read(path).unwrap();
             let file = path.file_name().unwrap().to_string_lossy();
             match convert(&file, &raw) {
-                Ok(l) => println!(
-                    "{file}: {} KB, {} relocs, imports {:?}, left out {:?}",
-                    l.block.data.len() / 1024,
-                    l.block.relocs.len(),
-                    l.block.imports.iter().map(|i| i.1.as_str()).collect::<BTreeSet<_>>(),
-                    l.issues
-                ),
+                Ok(l) => {
+                    println!(
+                        "{file}: {} KB, {} relocs, imports {:?}, left out {:?}",
+                        l.block.data.len() / 1024,
+                        l.block.relocs.len(),
+                        l.block.imports.iter().map(|i| i.1.as_str()).collect::<BTreeSet<_>>(),
+                        l.issues
+                    );
+                    // the console stops at one whose block and cells aren't within its level region
+                    let need = in_the_region(&l.block, l.cells.into());
+                    assert!(need <= crate::convert::level_memory(), "{file}: {need} bytes of {}", crate::convert::level_memory());
+                }
                 Err(e) => println!("{file}: {e}"),
             }
         }

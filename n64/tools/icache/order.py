@@ -7,7 +7,8 @@ game has and how big it is (n64/Makefile links twice): so each is at its place i
 The caches hold 16 KB in lines of 32 bytes and 8 KB in lines of 16, each at the one place in it that it shares with those 16 KB,
 or 8, before and after. After each that has a place comes the one whose place is the nearest on, and between them what has none,
 the biggest that fits first. There's not enough of that for all the gaps: CODE_PLACES has the functions frames use most
-first, and as many of them have their places as leave no more than MOST_EMPTY."""
+first, and as many of them have their places as leave no more than MOST_EMPTY. What no frame runs of a function (cold.py) comes
+before all others', so that it's as near as a branch reaches."""
 import bisect
 import collections
 import re
@@ -18,6 +19,7 @@ CODE = 0x4000, 32
 DATA = 0x2000, 16
 MAIN = 0x80000400  # n64/sm64.ld's .main
 MOST_EMPTY = 0x4000
+REACH = 0x20000  # a branch's, either way
 
 
 def sections(path):
@@ -67,6 +69,10 @@ def key(section, obj):
     if m:
         return f"{m.group(1)}:{m.group(2)}" + ("" if text else ":" + section)
     return f"{re.sub('^build/[^/]*/', '', obj)}:{section[6:] if text else section}"
+
+
+def is_cold(section):
+    return section.startswith(".text.") and section.endswith(".cold")
 
 
 def pattern(section, obj):
@@ -121,7 +127,10 @@ def order(items, wanted, start, cache, together=False):
     those of fewer, several to 16; and then all of them are in it"""
     size, line = cache
     placed, rest, few = collections.defaultdict(list), collections.defaultdict(list), []
+    cold = {(section[:-5], obj): (z + 15 & ~15, section, obj) for section, obj, _, z in items if is_cold(section)}
     for section, obj, _, z in items:
+        if is_cold(section):
+            continue
         at, byte = wanted.get(key(section, obj), (None, None))
         if at is not None:
             group = placed[at * line]
@@ -132,6 +141,8 @@ def order(items, wanted, start, cache, together=False):
                 group.append([(byte, section, obj, z)])
         elif together and z < 16:
             few.append((alignment(section, obj), z, section, obj))
+        elif (section, obj) in cold:
+            rest[(z + 15 & ~15) + cold[section, obj][0]].append([(section, obj), cold[section, obj][1:]])
         else:
             rest[z + 15 & ~15].append([(section, obj)])
     bunch, taken = [], 0
@@ -143,12 +154,20 @@ def order(items, wanted, start, cache, together=False):
         taken = (taken + on - 1) // on * on + z
     if bunch:
         rest[16].append(bunch)
-    sizes, spots, out, at = sorted(rest), sorted(placed), [], start
+    sizes, spots, out, at, near = sorted(rest), sorted(placed), [], start, []
     while spots:
         spot = spots[bisect.bisect_left(spots, at % size) % len(spots)]
         gap = (spot - at) % size
+        if near and (sum(x[0] for x in near) >= size or at - near[0][3] > REACH // 2):
+            gap += size  # (the same place, a turn of them between)
         at += gap
         while gap:
+            i = next((i for i, x in enumerate(near) if x[0] <= gap), None)
+            if i is not None:
+                z, section, obj, _ = near.pop(i)
+                out.append((section, obj, None))
+                gap -= z
+                continue
             i = bisect.bisect_right(sizes, gap) - 1
             if i < 0:
                 break
@@ -161,10 +180,15 @@ def order(items, wanted, start, cache, together=False):
         for _, on, z, section, obj in sorted((x[0] or 0, alignment(x[1], x[2]) if together else 16, x[3], x[1], x[2]) for x in placed[spot].pop()):
             end = (end + on - 1) // on * on
             out.append((section, obj, end))
+            if (section, obj) in cold:
+                near.append((*cold[section, obj], end))
             end += z
         if not placed[spot]:
             spots.remove(spot)
         at = end + 15 & ~15
+    for z, section, obj, _ in near:
+        out.append((section, obj, None))
+        at += z
     if together:
         for z in reversed(sorted(rest)):
             for bunch in rest[z]:

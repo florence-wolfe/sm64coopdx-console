@@ -81,11 +81,13 @@
 
 
 /* chain list of long jump buffers */
+#if !defined(LUA_AOT)  /* (else ldo.h's) */
 struct lua_longjmp {
   struct lua_longjmp *previous;
   luai_jmpbuf b;
   volatile int status;  /* error code */
 };
+#endif
 
 
 static void seterrorobj (lua_State *L, int errcode, StkId oldtop) {
@@ -496,6 +498,43 @@ static void cstackerror (lua_State *L) {
 #endif
 
 
+#if defined(LUA_AOT)
+/*
+** A compiled function, but for a vararg one, called with room for its
+** frame: what 'luaD_precall' and 'luaV_execute' do of it, in one. Returns
+** 0 if it's another, not called.
+*/
+static inline int aotcall (lua_State *L, StkId func, int nresults) {
+  Proto *p = clLvalue(func)->p;
+  CallInfo *ci = L->ci->next;
+  StkId base = func + 1;
+  StkId top = L->top;
+  if (p->is_vararg || ci == NULL || L->hookmask != 0 ||
+      L->stack_last - top <= p->maxstacksize || p->aot == NULL)
+    return 0;
+  for (; top < base + p->numparams; top++)
+    setnilvalue(top);  /* complete missing arguments */
+  L->ci = ci;
+  ci->func = func;
+  ci->u.l.base = base;
+  ci->u.l.savedpc = NULL;  /* (it has no instructions) */
+  L->top = ci->top = base + p->maxstacksize;
+  ci->nresults = nresults;
+  ci->callstatus = CIST_LUA | CIST_FRESH;
+#if defined(TARGET_N64)
+  if (p->aotdraws != 0) {
+    luaV_execute(L);
+    return 1;
+  }
+#endif
+  n64_pages_called(p->aot);
+  luai_ran(p);
+  p->aot(L, ci);
+  return 1;
+}
+#endif
+
+
 /*
 ** Call a function (C or Lua). The function to be called is at *func.
 ** The arguments are on the stack, right after the function.
@@ -532,11 +571,43 @@ void luaD_call (lua_State *L, StkId func, int nResults) {
     L->nCcalls--;
     return;
   }
+  if (ttisLclosure(func) && aotcall(L, func, nResults)) {
+    L->nCcalls--;
+    return;
+  }
 #endif
   if (!luaD_precall(L, func, nResults))  /* is a Lua function? */
     luaV_execute(L);  /* call it */
   L->nCcalls--;
 }
+
+
+#if defined(LUA_AOT)
+/*
+** OP_CALL of a typed function (the app's convert/typed.rs): the one at 'ra'
+** called with 'b' - 1 arguments (0: up to the top), 'results' wanted; its
+** caller's 'base' after it. A mod's own functions, most of them, at once.
+*/
+StkId luaV_aotcall (lua_State *L, StkId ra, int b, int results) {
+  CallInfo *ci = L->ci;
+  if (b != 0) L->top = ra + b;
+  if (ttisLclosure(ra) && L->nCcalls < LUAI_MAXCCALLS - 1
+#if defined(LUAI_CSTACKLOW)
+      && luai_cstackleft() >= LUAI_CSTACKLOW
+#endif
+     ) {
+    int called;
+    L->nCcalls++;
+    called = aotcall(L, ra, results);
+    L->nCcalls--;
+    if (called) goto done;
+  }
+  luaD_call(L, ra, results);
+ done:
+  if (results >= 0) L->top = ci->top;
+  return ci->u.l.base;
+}
+#endif
 
 
 /*
@@ -788,6 +859,19 @@ int luaD_pcall (lua_State *L, Pfunc func, void *u,
 */
 lua_CFunction luaD_handler;
 
+/* most often a compiled function, the stack far from its end */
+static inline int handled (lua_State *L, StkId func, int nresults) {
+  if (!ttisLclosure(func)) return 0;
+#if defined(LUAI_CSTACKLOW)
+  if (luai_cstackleft() < LUAI_CSTACKLOW) return 0;
+#endif
+  if (L->nCcalls + 1 >= LUAI_MAXCCALLS) return 0;
+  L->nCcalls++;
+  if (aotcall(L, func, nresults)) return 1;
+  L->nCcalls--;
+  return 0;
+}
+
 int luaD_handledcall (lua_State *L, int nargs, int nresults,
                       lua_CFunction handler) {
   StkId func = L->top - (nargs + 1);
@@ -804,23 +888,77 @@ int luaD_handledcall (lua_State *L, int nargs, int nresults,
   L->errfunc = LUA_HANDLED;
   luaD_handler = handler;
   LUAI_TRY(L, &lj,
-    luaD_callnoyield(L, func, nresults);
+    L->nny++;
+    if (!handled(L, func, nresults))
+      luaD_call(L, func, nresults);
   );
   L->errorJmp = lj.previous;
   L->nCcalls = oldnCcalls;
+  L->nny = old_nny;
   if (lj.status != LUA_OK) {
     StkId oldtop = restorestack(L, old_top);
     luaF_close(L, oldtop);
     seterrorobj(L, lj.status, oldtop);
     L->ci = old_ci;
     L->allowhook = old_allowhooks;
-    L->nny = old_nny;
     luaD_shrinkstack(L);
   }
   L->errfunc = old_errfunc;
   if (nresults == LUA_MULTRET && L->ci->top < L->top)
     L->ci->top = L->top;
   return lj.status;
+}
+#endif
+
+
+#if defined(LUA_AOT)
+/*
+** Some calls one after another, each as 'luaD_handledcall' makes one, what
+** that saves and sets again but once: after 'luaD_callsbegin' its caller
+** calls 'setjmp(c->jump.b)', which returns again, not 0, as one of them has
+** an error ('luaD_callsfailed' then, and it's the next one's turn);
+** 'luaD_callsend' after them.
+*/
+void luaD_callsbegin (lua_State *L, luaD_Calls *c, lua_CFunction handler) {
+  c->ci = L->ci;
+  c->allowhook = L->allowhook;
+  c->nny = L->nny;
+  c->nCcalls = L->nCcalls;
+  c->errfunc = L->errfunc;
+  c->top = savestack(L, L->top);
+  c->jump.status = LUA_OK;
+  c->jump.previous = L->errorJmp;
+  L->errorJmp = &c->jump;
+  L->errfunc = LUA_HANDLED;
+  L->nny++;
+  luaD_handler = handler;
+}
+
+/* the function and its 'nargs' arguments on the top, called */
+void luaD_callsone (lua_State *L, int nargs, int nresults) {
+  StkId func = L->top - (nargs + 1);
+  unsigned short nCcalls = L->nCcalls;
+  if (!handled(L, func, nresults))
+    luaD_call(L, func, nresults);
+  L->nCcalls = nCcalls;
+}
+
+void luaD_callsfailed (lua_State *L, luaD_Calls *c) {
+  StkId oldtop = restorestack(L, c->top);
+  luaF_close(L, oldtop);
+  L->ci = c->ci;
+  L->allowhook = c->allowhook;
+  L->nny = c->nny + 1;
+  L->nCcalls = c->nCcalls;
+  L->top = oldtop;
+  luaD_shrinkstack(L);
+  c->jump.status = LUA_OK;
+}
+
+void luaD_callsend (lua_State *L, luaD_Calls *c) {
+  L->errorJmp = c->jump.previous;
+  L->errfunc = c->errfunc;
+  L->nny = c->nny;
 }
 #endif
 

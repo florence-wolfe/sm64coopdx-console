@@ -161,13 +161,33 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
 ** "return rawget(t, '_table')[k]" (the table to look in, or NULL: another
 ** function, called), and '__newindex' nothing if the value is what's there.
 */
+/* whether all a sync table has of its own are names with a '_' first: then a
+   name without isn't looked for among them (shortstrof) */
+static int ownnames (const Table *h) {
+  int i;
+  if (h->sizearray != 0) return 0;
+  for (i = 0; i < sizenode(h); i++) {
+    const Node *n = gnode(h, i);
+    TValue aux;
+    const TValue *key = nodekey(n, &aux);
+    if (!ttisnil(gval(n)) &&
+        !(ttisshrstring(key) && (tsvalue(key)->extra & AOT_UNDERSCORE)))
+      return 0;
+  }
+  return 1;
+}
+
 static const TValue *synctable (const TValue *t, const TValue *tm) {
   const struct n64_LuaSyncTables *s = &gN64LuaSyncTables;
   const void *f = gcvalue(tm);
   if (ttisLclosure(tm) && (f == s->index || f == s->readonly_index) &&
       ttistable(t)) {
     const TValue *in = luaH_getshortstr(hvalue(t), s->table);
-    if (ttistable(in)) return in;
+    if (ttistable(in)) {
+      if (hvalue(in)->metatable == NULL && ownnames(hvalue(t)))
+        hvalue(t)->synced = hvalue(in);
+      return in;
+    }
   }
   return NULL;
 }
@@ -176,7 +196,10 @@ static int syncsame (const TValue *t, const TValue *tm, const TValue *key,
                      const TValue *val) {
   const struct n64_LuaSyncTables *s = &gN64LuaSyncTables;
   if (ttisLclosure(tm) && gcvalue(tm) == s->newindex && ttistable(t)) {
-    const TValue *in = luaH_getshortstr(hvalue(t), s->table);
+    const TValue *in;
+    if (hvalue(t)->synced != NULL)
+      return luaV_rawequalobj(luaH_get(hvalue(t)->synced, key), val);
+    in = luaH_getshortstr(hvalue(t), s->table);
     if (ttistable(in) && hvalue(in)->metatable == NULL)
       return luaV_rawequalobj(luaH_get(hvalue(in), key), val);
   }
@@ -208,6 +231,12 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
     }
     else {  /* 't' is a table */
       lua_assert(ttisnil(slot));
+#if defined(LUA_AOT)
+      if (hvalue(t)->synced != NULL) {  /* a sync table (synctable) */
+        setobj2s(L, val, luaH_get(hvalue(t)->synced, key));
+        return;
+      }
+#endif
       tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
       if (tm == NULL) {  /* no metamethod? */
         setnilvalue(val);  /* result is nil */
@@ -251,6 +280,11 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
       lua_assert(ttisnil(slot));  /* old value must be nil */
       tm = fasttm(L, h->metatable, TM_NEWINDEX);  /* get metamethod */
       if (tm == NULL) {  /* no metamethod? */
+#if defined(LUA_AOT)
+        if (ttisnil(val)) return;  /* (it has nil, and still would) */
+        if (slot != luaO_nilobject && aotkept(h))
+          luaV_aotgets(L, h, key, slot, 0);
+#endif
         if (slot == luaO_nilobject)  /* no previous entry? */
           slot = luaH_newkey(L, h, key);  /* create one */
         /* no metamethod and (now) there is an entry with given key */
@@ -883,74 +917,263 @@ void luaV_aotget (lua_State *L, const TValue *t, TValue *key, StkId val) {
   luaV_gettable(L, t, key, val);
 }
 
+/* 'luaH_getshortstr' in place */
+static inline const TValue *shortstr (const Table *h, const TString *key) {
+  const Node *n = gnode(h, lmod(key->hash, sizenode(h)));
+  while (!keyisshrstr(n, key)) {
+    int nx = gnext(n);
+    if (nx == 0) return luaO_nilobject;
+    n += nx;
+  }
+  return gval(n);
+}
+
+/* a table's own, or a sync table's in its other; whose value is nil: neither's
+   (nor its metatable's, if it's a sync table) */
+static inline const TValue *shortstrof (const Table *h, const TString *key) {
+  const TValue *slot;
+  if (h->synced != NULL && !(key->extra & AOT_UNDERSCORE))
+    return shortstr(h->synced, key);
+  slot = shortstr(h, key);
+  if (ttisnil(slot) && h->synced != NULL) slot = shortstr(h->synced, key);
+  return slot;
+}
+
+/* most of a mod's reads: a table's field, one of a sync table's, or one of
+   an object of the game's; the rest of them 'luaV_finishget' */
 void luaV_aotgetstr (lua_State *L, const TValue *t, TString *s, StkId val) {
   const TValue *slot;
-  if (luaV_fastget(L, t, s, slot, luaH_getshortstr)) { setobj2s(L, val, slot); }
-  else {
-    TValue key;
-    setsvalue(L, &key, s);
-    luaV_finishget(L, t, &key, val, slot);
+  TValue key;
+  if (ttistable(t)) {
+    const Table *h = hvalue(t);
+    slot = shortstrof(h, s);
+    if (!ttisnil(slot) || h->metatable == NULL || h->synced != NULL) {
+      setobj2s(L, val, slot);
+      return;
+    }
+    slot = luaO_nilobject;
   }
+  else {
+#if defined(TARGET_N64)
+    if (ttisfulluserdata(t) && n64_lua_field_get(t, s, val)) return;
+#endif
+    slot = NULL;
+  }
+  setsvalue(L, &key, s);
+  luaV_finishget(L, t, &key, val, slot);
+}
+
+/* where a name's value is when that isn't known: a value of no type, which
+   typed code tells from any (laot.h's ttisaotnone) */
+static const TValue aotnone = { { NULL }, LUA_TAOTNONE };
+
+/* whether the function 'f', a metatable's '__index', has something for 's':
+   AOT_NOTCOOPDX if it's coopdx's _G's, and this is none of coopdx's names */
+static int aotcoopdxs (const TValue *f, TString *s) {
+#if defined(TARGET_N64)
+  if (ttislcf(f) && fvalue(f) == n64_lua_global) {
+    if (!(s->extra & (AOT_COOPDX | AOT_NOTCOOPDX)))
+      s->extra |= n64_lua_global_is(getstr(s)) ? AOT_COOPDX : AOT_NOTCOOPDX;
+    return s->extra & (AOT_COOPDX | AOT_NOTCOOPDX);
+  }
+#endif
+  UNUSED(f); UNUSED(s);
+  return 0;
 }
 
 /*
 ** OP_GETTABUP of a script's _ENV, 't', by a name of its (AotStrings'): it's
 ** where it was found last while neither 't' nor what its metatable has for
 ** the rest (coopdx's _G) has had a name more, or moved (AOT_KEPT).
-** luaO_nilobject: in none.
+** luaO_nilobject: in none. One of 't''s own that's had something and has nil
+** now stays its place, for as long as it's nowhere else.
 */
+/* where that is, with nothing called: 't''s own place for it though it has
+   nil now, if it's nowhere; NULL: that would take a call */
+static const TValue *aotplace (lua_State *L, Table *t, TString *name) {
+  const TValue *own = luaO_nilobject;
+  int loop;
+  for (loop = 0; loop < MAXTAGLOOP; loop++) {
+    const TValue *slot = shortstr(t, name), *tm;
+    t->flags |= AOT_KEPT;
+    if (!ttisnil(slot)) return slot;
+    if (loop == 0) own = slot;
+    tm = fasttm(L, t->metatable, TM_INDEX);
+    if (tm == NULL ||
+        (!ttistable(tm) && aotcoopdxs(tm, name) == AOT_NOTCOOPDX)) {
+      name->extra |= AOT_NIL;
+      return own;
+    }
+    if (!ttistable(tm)) return NULL;
+    t = hvalue(tm);
+  }
+  return NULL;
+}
+
+/* whether 't''s metatable has something for 's', by which it isn't nil if
+   't' has nothing for it */
+static int aotelsewhere (lua_State *L, const Table *t, TString *s) {
+  const TValue *tm = fasttm(L, t->metatable, TM_INDEX);
+  if (tm == NULL) return 0;
+  if (ttistable(tm)) {
+    const TValue *slot = aotplace(L, hvalue(tm), s);
+    return slot == NULL || !ttisnil(slot);
+  }
+  return aotcoopdxs(tm, s) != AOT_NOTCOOPDX;
+}
+
+/* a name of a script's: its place, or none (NULL) till it's wanted */
+static void aotkeep (TString **name, Table *t, const TValue *slot) {
+  name[1] = (slot != NULL) ? (TString *)t : NULL;
+  name[2] = (TString *)((slot != NULL) ? slot : &aotnone);
+}
+
+#define aotnames(L,a,i,name) \
+  for (a = G(L)->aotstrings; a != NULL; a = a->next) \
+    for (i = 0; i < a->globals && (name = &a->s[AOT_GLOBAL * i], 1); i++) \
+      if (name[1] != NULL)
+
+void luaV_aotreplaceall (lua_State *L) {
+  AotStrings *a;
+  TString **name;
+  int i;
+  aotnames(L, a, i, name)
+    aotkeep(name, (Table *)name[1], aotplace(L, (Table *)name[1], *name));
+}
+
+void luaV_aotreplace (lua_State *L, const TString *s) {
+  AotStrings *a;
+  TString **name;
+  int i;
+  aotnames(L, a, i, name)
+    if (*name == s)
+      aotkeep(name, (Table *)name[1], aotplace(L, (Table *)name[1], *name));
+}
+
+/* A script's own table's place for a name comes before one its metatable has,
+   and that before none: which some script may have kept if it has looked for
+   it when there was no other (AOT_NIL; its own table's is kept as it's made,
+   and stays so while it has nil). */
+void luaV_aotgets (lua_State *L, const Table *t, const TValue *key,
+                   const TValue *slot, int fresh) {
+  AotStrings *a;
+  TString **name, *s;
+  const TValue *tm;
+  int i, kept;
+  if (!ttisshrstring(key)) return;
+  s = tsvalue(key);
+  kept = (s->extra & AOT_NIL) &&
+         (fresh || t == hvalue(luaH_getint(hvalue(&G(L)->l_registry),
+                                           LUA_RIDX_GLOBALS)));
+  tm = fasttm(L, t->metatable, TM_INDEX);
+  if (!kept && tm != NULL && ttistable(tm)) {
+    const TValue *other = aotplace(L, hvalue(tm), s);
+    kept = (other != NULL && !ttisnil(other));
+  }
+  if (!kept) return;
+  aotnames(L, a, i, name)
+    if (*name == s && (name[1] == (TString *)t ||
+                       ttisnil((const TValue *)name[2])))
+      name[2] = (TString *)slot;
+}
+
 static void aotfind (lua_State *L, const TValue *t, TString **name,
                      StkId val) {
-  const TValue *in = t;
-  ptrdiff_t to = savestack(L, val);
-  TValue key;
-  int loop;
-  for (loop = 0; ttistable(in) && loop < MAXTAGLOOP; loop++) {
-    Table *h = hvalue(in);
-    const TValue *slot = luaH_getshortstr(h, *name);
-    h->flags |= AOT_KEPT;
-    if (ttisnil(slot)) {
-      const TValue *tm = fasttm(L, h->metatable, TM_INDEX);
-      if (tm != NULL) {
-        in = tm;
-        continue;
-      }
-      slot = luaO_nilobject;
-    }
-    name[1] = (TString *)hvalue(t);
-    name[2] = (TString *)slot;
+  Table *h = hvalue(t);
+  const TValue *slot = aotplace(L, h, *name);
+  if (slot != NULL) {
     setobj2s(L, val, slot);
-    return;
   }
-  setsvalue(L, &key, *name);
-  luaV_gettable(L, t, &key, val);
-#if defined(TARGET_N64)
-  /* (one that isn't coopdx's either stays so) */
-  if (ttislcf(in) && fvalue(in) == n64_lua_global &&
-      ttisnil(restorestack(L, to))) {
-    name[1] = (TString *)hvalue(t);
-    name[2] = (TString *)luaO_nilobject;
+  else {  /* one of coopdx's, the first time: its _G has it from then on */
+    TValue key;
+    setsvalue(L, &key, *name);
+    luaV_gettable(L, t, &key, val);
+    slot = aotplace(L, h, *name);
   }
-#endif
-  (void)to;
+  aotkeep(name, h, slot);
+}
+
+/* a script's names whose places were forgotten, found again, all of them */
+static void aotfindall (lua_State *L, AotStrings *a) {
+  int i;
+  for (i = 0; i < a->globals; i++) {
+    TString **name = &a->s[AOT_GLOBAL * i];
+    if (name[1] == NULL) aotkeep(name, a->env, aotplace(L, a->env, *name));
+  }
 }
 
 void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
                      StkId val) {
   const TValue *slot = (const TValue *)name[2];
-  if (name[1] == (TString *)gcvalue(t) &&
-      (!ttisnil(slot) || slot == luaO_nilobject)) {
+  if (name[1] == (TString *)gcvalue(t)) {
     setobj2s(L, val, slot);
   }
   else aotfind(L, t, name, val);
 }
 
-void luaV_aotforget (lua_State *L) {
+void luaV_aotforget (lua_State *L, const Table *t) {
   AotStrings *a;
+  TString **name;
   int i;
   for (a = G(L)->aotstrings; a != NULL; a = a->next)
-    for (i = 0; i < a->globals; i++)
-      a->s[AOT_GLOBAL * i + 1] = NULL;
+    if (a->env == t) a->env = NULL;
+  aotnames(L, a, i, name)
+    if (name[1] == (TString *)t) aotkeep(name, NULL, NULL);
+}
+
+/* whether 'v' is what a global is taken for; -1: a script's own isn't there
+   yet */
+static int aotis (lua_State *L, const TValue *v, const TString *name,
+                  const lua_AotGranted *g) {
+  if (g->own && ttisnil(v)) return -1;
+  if (g->kind == LUA_AOTLIBRARY) {  /* one of its functions, or its number */
+    if (!ttistable(v)) return 0;
+    v = luaH_getstr(hvalue(v), luaS_new(L, g->of));
+    return (g->n == 0) ? ttislcf(v)
+                       : ttisfloat(v) && luai_numeq(fltvalue(v), g->n);
+  }
+  if (!g->own || g->of != NULL)
+    return luaV_aotcoopdxs(v, g->of != NULL ? g->of : getstr(name), g);
+  switch (g->kind) {
+    case LUA_AOTINTEGER: return ttisinteger(v) && ivalue(v) == g->i;
+    case LUA_AOTFLOAT: return ttisfloat(v) && luai_numeq(fltvalue(v), g->n);
+    default: return ttisboolean(v) && bvalue(v) == (int)g->i;
+  }
+}
+
+/* 't' is getting 'v' for 's': another table for coopdx's sync tables' own;
+   nil, its value may be what 't''s metatable has from now on; and if it's
+   one of the globals typed functions take for something else, none of those
+   functions is run any more (in their typed form) */
+void luaV_aotwrites (lua_State *L, Table *t, TString *s,
+                     const TValue *v) {
+  if (s->extra & AOT_TABLE) t->synced = NULL;
+  if (ttisnil(v) && aotkept(t)) {
+    if (aotelsewhere(L, t, s)) {  /* (looked for again as it's wanted) */
+      AotStrings *a;
+      TString **name;
+      int i;
+      aotnames(L, a, i, name)
+        if (*name == s) aotkeep(name, NULL, NULL);
+    }
+    else s->extra |= AOT_NIL;
+  }
+  if (s->extra & AOT_GRANTED) {
+    AotStrings *a;
+    int i;
+    int all = (t == hvalue(luaH_getint(hvalue(&G(L)->l_registry),
+                                       LUA_RIDX_GLOBALS)));
+    for (a = G(L)->aotstrings; a != NULL; a = a->next) {
+      if (a->ready != AOT_READY || !(all || a->env == t)) continue;
+      for (i = 0; i < a->typed->ngranted; i++) {
+        const lua_AotGranted *g = &a->typed->granted[i];
+        if (a->s[g->name] == s && aotis(L, v, s, g) != 1) {
+          luai_aotrefused(getstr(s));
+          a->ready = AOT_REFUSED;
+        }
+      }
+    }
+  }
 }
 
 void luaV_aotgetint (lua_State *L, const TValue *t, lua_Integer i,
@@ -967,13 +1190,18 @@ void luaV_aotgetint (lua_State *L, const TValue *t, lua_Integer i,
 
 /* and 'luaV_settable' */
 void luaV_aotset (lua_State *L, const TValue *t, TValue *key, StkId val) {
+  aotwritesto(L, t, key, val);
   luaV_settable(L, t, key, val);
 }
 
 void luaV_aotsetstr (lua_State *L, const TValue *t, TString *s, StkId val) {
   const TValue *slot;
-  if (!luaV_fastset(L, t, s, slot, luaH_getshortstr, val)) {
+  if (luaV_fastset(L, t, s, slot, luaH_getshortstr, val)) {
+    aotwrites(L, hvalue(t), s, val);
+  }
+  else {
     TValue key;
+    if (ttistable(t) && !ttisnil(val)) aotwrites(L, hvalue(t), s, val);
     setsvalue(L, &key, s);
     luaV_finishset(L, t, &key, val, slot);
   }
@@ -1158,6 +1386,7 @@ static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
     const char *next = (n + 1 < count) ? (const char *)functions[n + 1] : end;
     p->aot = functions[n];
     p->aotsize = (next > code) ? (unsigned int)(next - code) : 0;
+    p->aotnumber = cast(unsigned short, n);
   }
   p->k = (TValue *)strings;
   n++;
@@ -1166,24 +1395,56 @@ static int aotattach (Proto *p, const lua_AotFunction *functions, int count,
   return n;
 }
 
+/* function 'n''s other form, and its size (0: it isn't known) */
+static lua_AotFunction aotother (const lua_AotTyped *typed, int n,
+                                 unsigned int *size) {
+  const char *code = (const char *)typed->others[n];
+  const char *next = NULL;
+  for (n++; next == NULL && n < typed->count; n++)
+    next = (const char *)typed->others[n];
+  *size = (next > code) ? (unsigned int)(next - code) : 0;
+  return (lua_AotFunction)code;
+}
+
+/* all that have another form have it */
+static void aotothers (Proto *p, const lua_AotTyped *typed) {
+  int i;
+  if (typed->others[p->aotnumber] != NULL)
+    p->aot = aotother(typed, p->aotnumber, &p->aotsize);
+  for (i = 0; i < p->sizep; i++)
+    aotothers(p->p[i], typed);
+}
+
 typedef struct AotStringsMade {
   const char *texts;
   const unsigned int *lengths;
   int n;
   int globals;
+  const lua_AotTyped *typed;
 } AotStringsMade;
 
 /* a script's strings made, kept by the collector from the first */
 static int aotstrings (lua_State *L) {
   AotStringsMade *m = (AotStringsMade *)lua_touserdata(L, 1);
   global_State *g = G(L);
-  size_t size = sizeaotstrings(m->n, m->globals);
+  size_t size = sizeaotstrings(m->n, m->globals, m->typed ? m->typed->nlinks : 0);
   AotStrings *a = (AotStrings *)luaM_malloc(L, size);
   const char *text = m->texts;
+  int i;
   memset(a, 0, size);
   a->size = m->n;
   a->globals = m->globals;
   a->fixed = 0;
+  a->typed = m->typed;
+  a->ready = AOT_LOADING;
+  for (i = 0; i < m->globals; i++)
+    a->s[AOT_GLOBAL * i + 2] = (TString *)&aotnone;
+  if (m->typed != NULL) {
+    const void **links = (const void **)&a->s[aotstringat(a, m->n)];
+    a->links = links;
+    for (i = 0; i < m->typed->nlinks; i++)
+      links[i] = gN64LuaNatives[m->typed->links[i]];
+  }
   a->next = g->aotstrings;
   g->aotstrings = a;
   for (; a->n < m->n; a->n++) {
@@ -1198,12 +1459,15 @@ static int aotstrings (lua_State *L) {
 ** long: its constants, which its prototypes don't keep), then its functions' prototypes (its bytecode without
 ** its instructions, constants or debug information) loaded as lua_load
 ** does, each given its code (all its functions', in their order, depth
-** first); pushes its main function (else the error).
+** first); pushes its main function (else the error). 'typed': what those
+** of its functions that have a typed form need, if it's of this game (its
+** other forms are run, if it isn't).
 */
 int luaV_aotload (lua_State *L, const char *protos, size_t size,
                   const lua_AotFunction *functions, int count,
                   const char *texts, const unsigned int *lengths,
-                  int nstrings, int nglobals, const char *name) {
+                  int nstrings, int nglobals, const lua_AotTyped *typed,
+                  const char *name) {
   AotBuffer b;
   AotStringsMade m;
   TString **strings;
@@ -1212,6 +1476,7 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
   m.lengths = lengths;
   m.n = nstrings;
   m.globals = nglobals;
+  m.typed = (typed != NULL && typed->known == gN64LuaKnown) ? typed : NULL;
   lua_pushcfunction(L, aotstrings);
   lua_pushlightuserdata(L, &m);
   status = lua_pcall(L, 1, 0, 0);
@@ -1228,6 +1493,8 @@ int luaV_aotload (lua_State *L, const char *protos, size_t size,
     lua_pushfstring(L, "%s: its functions and their code don't match", name);
     status = LUA_ERRSYNTAX;
   }
+  if (status == LUA_OK && typed != NULL && m.typed == NULL)
+    aotothers(clLvalue(L->top - 1)->p, typed);
   return status;
 }
 
@@ -1251,9 +1518,189 @@ void luaV_aotdraws (lua_State *L, const lua_AotDraws *draws, int count) {
 }
 
 const lua_AotDraws *luaV_aotdrawsof (const Proto *p) {
-  AotStrings *a = (AotStrings *)((char *)p->k - offsetof(AotStrings, s));
-  return &a->draws[p->aotdraws - 1];
+  return &aotstringsof(p->k)->draws[p->aotdraws - 1];
 }
+
+
+/*
+** {======================================================
+** Typed forms (the app's convert/typed.rs): what they call, and when they
+** are run
+** =======================================================
+*/
+
+/* a script's main function is run: its _ENV */
+void luaV_aotstart (lua_State *L, LClosure *cl) {
+  AotStrings *a = aotstringsof(cl->p->k);
+  UNUSED(L);
+  if (cl->nupvalues > 0 && ttistable(cl->upvals[0]->v))
+    a->env = hvalue(cl->upvals[0]->v);
+}
+
+static int aotgranted (lua_State *L, AotStrings *a, const lua_AotGranted *g) {
+  Table *globals = hvalue(luaH_getint(hvalue(&G(L)->l_registry),
+                                      LUA_RIDX_GLOBALS));
+  const TString *name = a->s[g->name];
+  const TValue *v = shortstr(a->env, name);
+  if (ttisnil(v)) v = shortstr(globals, name);
+  return aotis(L, v, name, g);
+}
+
+/*
+** The scripts loaded have run: those of whose typed functions take nothing
+** for granted that isn't so have them run from now on. Whether all have.
+*/
+int luaV_aotready (lua_State *L) {
+  AotStrings *a;
+  int i, all = 1;
+  for (a = G(L)->aotstrings; a != NULL; a = a->next) {
+    if (a->typed == NULL || a->ready != AOT_LOADING) continue;
+    if (a->env == NULL) { all = 0; continue; }  /* (it hasn't run) */
+    a->ready = AOT_READY;
+    for (i = 0; i < a->typed->ngranted; i++) {
+      const lua_AotGranted *g = &a->typed->granted[i];
+      int is = aotgranted(L, a, g);
+      if (is <= 0) {  /* (not there yet: perhaps of a script to come) */
+        if (is == 0) luai_aotrefused(getstr(a->s[g->name]));
+        a->ready = (is == 0) ? AOT_REFUSED : AOT_LOADING;
+        all = 0;
+        break;
+      }
+      a->s[g->name]->extra |= AOT_GRANTED;
+    }
+  }
+  return all;
+}
+
+/* the function goes on in its other form from instruction 'pc', as something
+   wasn't what it took it for: too often, and that form is its only one from
+   then on (each some seconds, half of the times are forgotten: n64/src/
+   lua_code.c) */
+#define AOT_BAILS	200
+void luaV_aotbail (lua_State *L, CallInfo *ci, int pc) {
+  Proto *p = clLvalue(ci->func)->p;
+  const lua_AotTyped *typed = aotstringsof(p->k)->typed;
+  ci->u.l.savedpc = (const Instruction *)(size_t)pc;
+  if (p->aotbails < AOT_BAILS && ++p->aotbails == AOT_BAILS) {
+    unsigned int size;
+    lua_AotFunction other = aotother(typed, p->aotnumber, &size);
+    luaV_aotgiveup(p, other, size);
+  }
+  typed->others[p->aotnumber](L, ci);
+}
+
+/* and as its script is still loading, or a global isn't found yet; or as
+   what its script took for granted isn't so (any more) */
+void luaV_aotunready (lua_State *L, CallInfo *ci, int pc) {
+  Proto *p = clLvalue(ci->func)->p;
+  AotStrings *a = aotstringsof(p->k);
+  if (a->ready == AOT_REFUSED) {
+    if (p->aotbails < AOT_BAILS) p->aotbails = AOT_BAILS - 1;
+    luaV_aotbail(L, ci, pc);
+    return;
+  }
+  if (a->ready == AOT_READY) aotfindall(L, a);
+  ci->u.l.savedpc = (const Instruction *)(size_t)pc;
+  a->typed->others[p->aotnumber](L, ci);
+}
+
+/* where t[key] is, till anything's done to Lua's tables: in one, or 'to' */
+const TValue *luaV_aotindex (lua_State *L, const TValue *t, TString *s,
+                             StkId to) {
+  ptrdiff_t at;
+  if (ttistable(t)) {
+    const Table *h = hvalue(t);
+    const TValue *slot = shortstrof(h, s);
+    if (!ttisnil(slot) || h->metatable == NULL || h->synced != NULL)
+      return slot;
+  }
+  at = savestack(L, to);
+  luaV_aotgetstr(L, t, s, to);
+  return restorestack(L, at);
+}
+
+const TValue *luaV_aotindexint (lua_State *L, const TValue *t, int i,
+                                StkId to) {
+  ptrdiff_t at;
+  if (ttistable(t)) {
+    const Table *h = hvalue(t);
+    const TValue *slot;
+    /* (a sync table has no numbers of its own) */
+    if (h->synced != NULL) return luaH_getint(h->synced, i);
+    slot = luaH_getint(hvalue(t), i);
+    if (!ttisnil(slot) || h->metatable == NULL) return slot;
+  }
+  at = savestack(L, to);
+  luaV_aotgetint(L, t, i, to);
+  return restorestack(L, at);
+}
+
+const TValue *luaV_aotindexkey (lua_State *L, const TValue *t, TValue *key,
+                                StkId to) {
+  ptrdiff_t at;
+  if (ttistable(t)) {
+    const TValue *slot = luaH_get(hvalue(t), key);
+    if (!ttisnil(slot) || hvalue(t)->metatable == NULL) return slot;
+  }
+  at = savestack(L, to);
+  luaV_aotget(L, t, key, to);
+  return restorestack(L, at);
+}
+
+/* '#o' of a table with no metatable, or a string; -1: something else's */
+int luaV_aotlength (const TValue *o) {
+  if (ttistable(o)) {
+    if (hvalue(o)->metatable == NULL) return cast_int(luaH_getn(hvalue(o)));
+  }
+  else if (ttisstring(o)) return cast_int(vslen(o));
+  return -1;
+}
+
+/* 'table.insert(t, v)'; 0: it isn't a plain table */
+int luaV_aotinsert (lua_State *L, const TValue *t, const TValue *v) {
+  TValue what;
+  Table *h;
+  if (!ttistable(t) || hvalue(t)->metatable != NULL) return 0;
+  h = hvalue(t);
+  setobj(L, &what, v);  /* (it may be in this one, which may grow) */
+  luaH_setint(L, h, luaH_getn(h) + 1, &what);
+  luaC_barrierback(L, h, &what);
+  return 1;
+}
+
+int luaV_aoteqint (const TValue *o, int i) {
+  if (ttisinteger(o)) return ivalue(o) == i;
+  return ttisfloat(o) && luai_numeq(fltvalue(o), cast_num(i));
+}
+
+int luaV_aoteqnum (const TValue *o, lua_Number n) {
+  lua_Integer i;
+  if (ttisfloat(o)) return luai_numeq(fltvalue(o), n);
+  return ttisinteger(o) && n == l_floor(n) &&
+         lua_numbertointeger(n, &i) && i == ivalue(o);
+}
+
+/* a number, as a float that's just that */
+int luaV_aotnumber (const TValue *o, lua_Number *n) {
+  if (ttisfloat(o)) *n = fltvalue(o);
+  else if (!ttisinteger(o)) return 0;
+  else if (ivalue(o) == (int)ivalue(o)) *n = cast_num((int)ivalue(o));
+  else if (!l_intfitsf(ivalue(o))) return 0;
+  else *n = cast_num(ivalue(o));
+  return 1;
+}
+
+/* a number, as coopdx's functions take one for an integer of 32 bits */
+int luaV_aotinteger (const TValue *o, int *i) {
+  if (ttisinteger(o)) *i = (int)(unsigned int)l_castS2U(ivalue(o));
+  else if (ttisfloat(o) && fltvalue(o) > -2147483648.0 &&
+           fltvalue(o) < 2147483648.0)
+    *i = (int)fltvalue(o);
+  else return 0;
+  return 1;
+}
+
+/* }====================================================== */
 
 #else
 /*

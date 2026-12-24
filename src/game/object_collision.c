@@ -165,12 +165,56 @@ void check_collision_in_list(struct Object *a, struct Object *b, struct Object *
     }
 }
 
+#ifdef TARGET_N64
+// Each list's objects that can be touched, with what says that most aren't near: every player is checked against all of them,
+// each three lines of the data cache away from the next. Gathered as their collisions are cleared, before any is checked.
+static struct Near { struct Object *object; f32 x, z, radius; } sNear[OBJECT_POOL_CAPACITY];
+static u16 sNearFrom[NUM_OBJ_LISTS], sNearTo[NUM_OBJ_LISTS], sNearCount;
+
+static void clear_and_gather(u32 list) {
+    struct Object *a = (struct Object *) &gObjectLists[list], *o = (struct Object *) a->header.next;
+    sNearFrom[list] = sNearCount;
+    while (o && o != a) {
+        o->numCollidedObjs = 0;
+        o->collidedObjInteractTypes = 0;
+        if (o->oIntangibleTimer > 0) {
+            o->oIntangibleTimer--;
+        }
+        if (o->oIntangibleTimer == 0) {
+            sNear[sNearCount++] = (struct Near) { o, o->oPosX, o->oPosZ, o->hitboxRadius };
+        }
+        if (o == (struct Object *) o->header.next) { break; }
+        o = (struct Object *) o->header.next;
+    }
+    sNearTo[list] = sNearCount;
+}
+
+// check_collision_in_list, of all of a list's
+static void check_collision_near(struct Object *a, u32 list) {
+    if (a->oIntangibleTimer != 0) { return; }
+    f32 x = a->oPosX, z = a->oPosZ, radius = a->hitboxRadius;
+    for (const struct Near *b = &sNear[sNearFrom[list]], *end = &sNear[sNearTo[list]]; b < end; b++) {
+        f32 dx = x - b->x, dz = z - b->z, collisionRadius = radius + b->radius;
+        if (!(collisionRadius > 0 && collisionRadius * collisionRadius > dx * dx + dz * dz)) { continue; }
+        if (detect_object_hitbox_overlap(a, b->object) && b->object->hurtboxRadius != 0.0f) {
+            detect_object_hurtbox_overlap(a, b->object);
+        }
+    }
+}
+#endif
+
 void check_player_object_collision(void) {
     struct Object *sp1C = (struct Object *) &gObjectLists[OBJ_LIST_PLAYER];
     struct Object *sp18 = (struct Object *) sp1C->header.next;
 
     while (sp18 && sp18 != sp1C) {
         check_collision_in_list(sp18, (struct Object *) sp18->header.next, sp1C);
+#ifdef TARGET_N64
+        static const u8 sLists[] = { OBJ_LIST_POLELIKE, OBJ_LIST_LEVEL, OBJ_LIST_GENACTOR, OBJ_LIST_PUSHABLE, OBJ_LIST_SURFACE, OBJ_LIST_DESTRUCTIVE };
+        for (u32 i = 0; i < ARRAY_COUNT(sLists); i++) { check_collision_near(sp18, sLists[i]); }
+        sp18 = (struct Object *) sp18->header.next;
+        continue;
+#endif
         check_collision_in_list(sp18, (struct Object *) gObjectLists[OBJ_LIST_POLELIKE].next,
                       (struct Object *) &gObjectLists[OBJ_LIST_POLELIKE]);
         check_collision_in_list(sp18, (struct Object *) gObjectLists[OBJ_LIST_LEVEL].next,
@@ -234,6 +278,11 @@ void check_destructive_object_collision(void) {
 }
 
 void detect_object_collisions(void) {
+#ifdef TARGET_N64
+    static const u8 sLists[] = { OBJ_LIST_POLELIKE, OBJ_LIST_PLAYER, OBJ_LIST_PUSHABLE, OBJ_LIST_GENACTOR, OBJ_LIST_LEVEL, OBJ_LIST_SURFACE, OBJ_LIST_DESTRUCTIVE };
+    sNearCount = 0;
+    for (u32 i = 0; i < ARRAY_COUNT(sLists); i++) { clear_and_gather(sLists[i]); }
+#else
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_POLELIKE]);
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_PLAYER]);
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_PUSHABLE]);
@@ -241,6 +290,7 @@ void detect_object_collisions(void) {
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_LEVEL]);
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_SURFACE]);
     clear_object_collision((struct Object *) &gObjectLists[OBJ_LIST_DESTRUCTIVE]);
+#endif
     check_player_object_collision();
     check_destructive_object_collision();
     check_pushable_object_collision();

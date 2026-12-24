@@ -3119,6 +3119,11 @@ void cur_obj_enable_rendering_if_mario_in_room(void) {
     // check if any player character can "see" the object's room
     for (s32 i = 0; i < MAX_PLAYERS; i++) {
         if (network_player_slot_empty(i)) { continue; } // never active
+#ifdef TARGET_N64
+        // one in another room makes no difference, active or not, which takes longer to tell: most objects' rooms have no one
+        s16 room = gMarioStates[i].currentRoom;
+        if (room != 0 && room != o->oRoom && gDoorAdjacentRooms[room][0] != o->oRoom && gDoorAdjacentRooms[room][1] != o->oRoom) { continue; }
+#endif
         if (is_player_active(&gMarioStates[i])) {
             // TODO: separate rendering and activation
             if (gMarioStates[i].currentRoom == 0) { return; }

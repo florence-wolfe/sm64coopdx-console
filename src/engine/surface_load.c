@@ -103,6 +103,10 @@ static void free_static_object_collision(void *ptr) {
 #ifdef TARGET_N64
 #define DYNAMIC_SURFACE 64 /* a dynamic one's bytes in its pool: whole lines of the data cache (load_dynamic_surface) */
 
+u32 gN64Laters; /* the objects whose surfaces are left for later (leave_for_later) */
+static u32 sLaterModelCount;
+static void surfaces_all(void); /* theirs made, all of them */
+
 static void *arena_alloc(size_t size);
 
 /* The static surfaces' nodes: all of them are in the cells' lists or, done with, in this one, and the pool has only
@@ -215,8 +219,10 @@ static void count_object_surfaces(struct Object *obj) {
  * emptied by remove_surface_from_partition is put down again when it's next filled; a vanilla level's cells' count,
  * which a pack's level's more cells may pass), all of them again. */
 /* And the last node of a dynamic cell's walls, or one before it (NULL: not known), after which the next goes
- * (load_dynamic_surface): in their list's head, whose surface nothing reads. */
-#define LAST_WALL(cell) (*(struct SurfaceNode **) &(cell)[SPATIAL_PARTITION_WALLS].surface)
+ * (load_dynamic_surface), and the one put last in its floors and its ceilings (put_in_dynamic_list): in their lists' heads,
+ * whose surface nothing reads. */
+#define LAST_IN(head) (*(struct SurfaceNode **) &(head)->surface)
+#define LAST_WALL(cell) LAST_IN(&(cell)[SPATIAL_PARTITION_WALLS])
 static SpatialPartitionCell *sFilled[16 * 16];
 static u32 sFilledCount;
 static bool sFilledOverflow;
@@ -242,7 +248,7 @@ static void clear_spatial_partition(SpatialPartitionCell *cells) {
 
     while (i--) {
 #ifdef TARGET_N64
-        LAST_WALL(*cells) = NULL;
+        LAST_WALL(*cells) = LAST_IN(&(*cells)[SPATIAL_PARTITION_FLOORS]) = LAST_IN(&(*cells)[SPATIAL_PARTITION_CEILS]) = NULL;
 #endif
         (*cells)[SPATIAL_PARTITION_FLOORS].next = NULL;
         (*cells)[SPATIAL_PARTITION_CEILS].next = NULL;
@@ -263,6 +269,7 @@ struct SurfaceArena {
     u32 surfaces; /* the pool's size */
 };
 static struct SurfaceArena sArena, sNextArena;
+u8 *gN64SurfacesFrom, *gN64SurfacesTo;
 static u32 sArenaSpan; /* the next to use */
 static u8 *sArenaAt, *sArenaEnd;
 #define ARENA_CHUNK 0x1FF0
@@ -286,6 +293,8 @@ static void *arena_alloc(size_t size) {
         u8 *at = (u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1));
         if (at + size <= sArenaEnd) {
             sArenaAt = at + size;
+            if (gN64SurfacesFrom == NULL || at < gN64SurfacesFrom) { gN64SurfacesFrom = at; }
+            if (sArenaAt > gN64SurfacesTo) { gN64SurfacesTo = sArenaAt; }
             return at;
         }
         if (sArenaSpan < sArena.count) {
@@ -352,22 +361,51 @@ static struct SurfaceNode *order_list(struct SurfaceNode *head, s32 listIndex) {
     }
 }
 
+/* The y a floor is nowhere above, or (its negative) a ceiling below: its corners', and 5 for what's rounded finding its height */
+static inline s16 reach_of(const struct Surface *s, bool ceiling) {
+    s32 a = s->vertex1[1], b = s->vertex2[1], c = s->vertex3[1];
+    return MIN((ceiling ? -MIN(MIN(a, b), c) : MAX(MAX(a, b), c)) + 5, 0x7FFF);
+}
+
+static struct SurfaceNode *reversed(struct SurfaceNode *head) {
+    struct SurfaceNode *out = NULL;
+    while (head != NULL) {
+        struct SurfaceNode *next = head->next;
+        head->next = out;
+        out = head;
+        head = next;
+    }
+    return out;
+}
+
 static void sort_static_cells(void) {
+    gN64FloorsChanged = true;
     for (s32 i = 0; i < NUM_CELLS * NUM_CELLS; i++) {
         for (s32 k = 0; k < 3; k++) {
             struct SurfaceNode *list = &gStaticSurfacePartition[i][k];
             list->next = order_list(list->next, k);
+            if (k == SPATIAL_PARTITION_WALLS) { continue; }
+            /* what's after each reaches (struct SurfaceNode), from the last */
+            list->next = reversed(list->next);
+            s16 reach = -0x8000;
+            for (struct SurfaceNode *n = list->next; n != NULL; n = n->next) {
+                n->reach = reach = MAX(reach, reach_of(n->surface, k == SPATIAL_PARTITION_CEILS));
+                n->first = k == SPATIAL_PARTITION_CEILS ? -n->surface->vertex1[1] : n->surface->vertex1[1];
+            }
+            list->next = reversed(list->next);
         }
     }
 }
 
 void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells) {
+    gN64FloorsChanged = true;
     gN64Cells = cells;
     gN64CellShift = shift;
     gStaticSurfacePartition = staticCells != NULL ? staticCells : sVanillaStaticCells;
     gDynamicSurfacePartition = dynamicCells != NULL ? dynamicCells : sVanillaDynamicCells;
     clear_spatial_partition(gStaticSurfacePartition);
     clear_spatial_partition(gDynamicSurfacePartition);
+    gN64Laters = 0;
     sFilledCount = 0;
     sFilledOverflow = false;
 }
@@ -377,6 +415,9 @@ void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, 
  * Clears the static (level) surface partitions for new use.
  */
 static void clear_static_surfaces(void) {
+#ifdef TARGET_N64
+    gN64FloorsChanged = true;
+#endif
     clear_spatial_partition(&PARTITION_CELL(gStaticSurfacePartition, 0, 0));
 
     // Invalidate Lua CObjects for surfaces that are about to be recycled
@@ -404,9 +445,58 @@ static void clear_static_surfaces(void) {
 }
 
 #ifdef TARGET_N64
-/* The bounds for the nodes of the surface that add_surface is adding (struct SurfaceNode's, a floor's or
+/* The bounds of the surface that add_surface is adding, for its nodes' boxes (struct SurfaceNode's, a floor's or
  * ceiling's): found once for all its cells. */
 static s16 sNodeMinX, sNodeMaxX, sNodeMinZ, sNodeMaxZ;
+
+/* A coordinate's place in cell `cell`, in 256ths of its side, that of one outside it the nearest */
+static inline u8 place_in_cell(s32 coord, s32 cell) {
+    s32 place = (coord + LEVEL_BOUNDARY_MAX - (cell << gN64CellShift)) >> (gN64CellShift - 8);
+    return place < 0 ? 0 : place > 255 ? 255 : place;
+}
+
+/* A floor's or ceiling's node, its first and reach set, put in a list (from `list` on), before the first of a lower priority: those
+ * before it reach as far as it does, and it as far as those after it */
+static inline void put_in_list(struct SurfaceNode *list, struct SurfaceNode *node, s16 priority) {
+    struct SurfaceNode *next;
+    s16 reach = node->reach;
+    while ((next = list->next) != NULL && priority <= next->first) {
+        list = next;
+        if (list->reach < reach) { list->reach = reach; }
+    }
+    if (next != NULL && next->reach > reach) { node->reach = next->reach; }
+    node->next = next;
+    list->next = node;
+}
+
+/* The same in a list of moving objects' surfaces, made anew each frame, those of an object mostly of a few heights: from the last
+ * one put there on (LAST_IN), if none up to it is of a lower priority (the head's `first`) and it reaches as far. */
+static inline void put_in_dynamic_list(struct SurfaceNode *head, struct SurfaceNode *node, s16 priority) {
+    struct SurfaceNode *last = LAST_IN(head);
+    bool from = last != NULL && priority <= head->first && node->reach <= last->reach;
+    LAST_IN(head) = node;
+    head->first = MIN(priority, node->first);
+    put_in_list(from ? last : head, node, priority);
+}
+
+/* Whether no point past a floor's box, `width` its longer side, passes its three edge tests. In a pack's level they're in
+ * floats (find_floor_from_list_float), and a product past 2^24 is rounded. The three edges' functions add up to twice the
+ * triangle's area whatever the point, so for one a unit past the box or more one of them is -area2 / (2 * width) or less;
+ * and the products are of a side and of how far a corner is from the point, which is in a cell the box is in: rounded, 2^-23
+ * of that off together. So all but slivers. (Twice the area it takes.) */
+static bool box_holds(s32 x1, s32 z1, s32 x2, s32 z2, s32 x3, s32 z3, s32 width) {
+    if (LEVEL_BOUNDARY_MAX == 0x2000) { return true; } /* a vanilla level's are in integers */
+    f32 wide = width, area2 = absf((f32) (z1 - z2) * (x3 - x2) - (f32) (x1 - x2) * (z3 - z2));
+    return area2 > (wide + CELL_SIZE + 64) * wide * wide * (1.0f / (1 << 21));
+}
+
+/* The same of a wall's, whose tests are of its y and its x, or its z, in floats in any level */
+static bool wall_box_holds(const struct Surface *s, bool byZ) {
+    s32 k = byZ ? 2 : 0, a = s->vertex1[k], b = s->vertex2[k], c = s->vertex3[k], ya = s->vertex1[1], yb = s->vertex2[1], yc = s->vertex3[1];
+    f32 wide = MAX(MAX(MAX(a, b), c) - MIN(MIN(a, b), c), MAX(MAX(ya, yb), yc) - MIN(MIN(ya, yb), yc));
+    f32 area2 = absf((f32) (a - b) * (yc - yb) - (f32) (ya - yb) * (c - b));
+    return area2 > (wide + CELL_SIZE + 64) * wide * wide * (1.0f / (1 << 21));
+}
 #endif
 
 /**
@@ -453,24 +543,27 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
 
     newNode->surface = surface;
 #ifdef TARGET_N64
+    newNode->fromX = place_in_cell(sNodeMinX, cellX);
+    newNode->toX = place_in_cell(sNodeMaxX, cellX);
+    newNode->fromZ = place_in_cell(sNodeMinZ, cellZ);
+    newNode->toZ = place_in_cell(sNodeMaxZ, cellZ);
     if (listIndex == SPATIAL_PARTITION_WALLS) {
         newNode->lowerY = surface->lowerY;
         newNode->upperY = surface->upperY;
-    } else {
-        newNode->minX = sNodeMinX;
-        newNode->maxX = sNodeMaxX;
-        newNode->minZ = sNodeMinZ;
-        newNode->maxZ = sNodeMaxZ;
     }
 #endif
 
     if (surface->poolType == SURFACE_POOL_DYNAMIC) {
+        N64_SURFACES_LOOK(cellX, cellZ);
 #ifdef TARGET_N64
         fill_dynamic_cell(&PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX));
 #endif
         list = &PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[listIndex];
     } else {
         list = &PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[listIndex];
+#ifdef TARGET_N64
+        gN64FloorsChanged = true;
+#endif
     }
 
 #ifdef TARGET_N64
@@ -485,6 +578,12 @@ static void add_surface_to_cell(s16 cellX, s16 cellZ, struct Surface *surface) {
         while (list->next != NULL) {
             list = list->next;
         }
+    } else {
+        newNode->first = surface->vertex1[1] * sortDir;
+        newNode->reach = reach_of(surface, listIndex == SPATIAL_PARTITION_CEILS);
+        if (surface->poolType == SURFACE_POOL_DYNAMIC) { LAST_IN(list) = NULL; }
+        put_in_list(list, newNode, surfacePriority);
+        return;
     }
 #endif
 
@@ -603,9 +702,16 @@ void add_surface(struct Surface *surface) {
     maxZ = max_3(surface->vertex1[2], surface->vertex2[2], surface->vertex3[2]);
 
 #ifdef TARGET_N64
-    // Past the level's boundary the searches' edge tests, whose products these keep under 2^31, could overflow
-    if (minX < -LEVEL_BOUNDARY_MAX || maxX > LEVEL_BOUNDARY_MAX || minZ < -LEVEL_BOUNDARY_MAX
-        || maxZ > LEVEL_BOUNDARY_MAX) {
+    bool holds;
+    if (surface->normal.y > gLevelValues.floorNormalMinY || surface->normal.y < gLevelValues.ceilNormalMaxY) {
+        // Past the level's boundary the searches' edge tests, whose products these keep under 2^31, could overflow
+        holds = minX >= -LEVEL_BOUNDARY_MAX && maxX <= LEVEL_BOUNDARY_MAX && minZ >= -LEVEL_BOUNDARY_MAX && maxZ <= LEVEL_BOUNDARY_MAX
+                && box_holds(surface->vertex1[0], surface->vertex1[2], surface->vertex2[0], surface->vertex2[2], surface->vertex3[0],
+                             surface->vertex3[2], MAX(maxX - minX, maxZ - minZ));
+    } else {
+        holds = wall_box_holds(surface, surface->normal.x < -0.707 || surface->normal.x > 0.707);
+    }
+    if (!holds) {
         sNodeMinX = sNodeMinZ = -0x8000;
         sNodeMaxX = sNodeMaxZ = 0x7FFF;
     } else {
@@ -643,6 +749,9 @@ void add_surface_without_hook(struct Surface *surface) {
  * Does not touch counters or partitions; the caller is responsible.
  */
 bool swap_and_pop_surface_pool(s32 poolType, struct Surface *surface) {
+#ifdef TARGET_N64
+    surfaces_all();
+#endif
     switch (poolType) {
         case SURFACE_POOL_DYNAMIC: return growing_array_swap_and_pop(sSurfaceDynamicPool, surface);
         case SURFACE_POOL_SOC:     return growing_array_swap_and_pop(sSurfaceSOCPool,     surface);
@@ -655,6 +764,10 @@ bool swap_and_pop_surface_pool(s32 poolType, struct Surface *surface) {
  */
 void remove_surface_from_partition(struct Surface *surface) {
     if (surface == NULL) { return; }
+#ifdef TARGET_N64
+    surfaces_all();
+    gN64FloorsChanged = true;
+#endif
 
     s32 poolType = surface->poolType;
     bool isDynamic = (poolType == SURFACE_POOL_DYNAMIC);
@@ -692,7 +805,7 @@ void remove_surface_from_partition(struct Surface *surface) {
                     if (free_surface_node(nodePool, node)) {
                         prev->next = next;
 #ifdef TARGET_N64
-                        if (isDynamic) { LAST_WALL(PARTITION_CELL(partition, cellZ, cellX)) = NULL; }
+                        if (isDynamic) { LAST_IN(&PARTITION_CELL(partition, cellZ, cellX)[listIndex]) = NULL; }
 #endif
                         gSurfaceNodesAllocated--;
                         node = next;
@@ -1007,7 +1120,7 @@ void alloc_surface_pools(void) {
     sArena = sNextArena;
     sNextArena.count = sNextArena.surfaces = 0;
     sArenaSpan = 0;
-    sArenaAt = sArenaEnd = NULL;
+    sArenaAt = sArenaEnd = gN64SurfacesFrom = gN64SurfacesTo = NULL;
 
     // (from their blocks: src/game/memory.h's struct GrowingArray)
     sSurfaceSOCNodePool     = growing_array_init(sSurfaceSOCNodePool, 0x800, NULL, NULL);
@@ -1015,6 +1128,7 @@ void alloc_surface_pools(void) {
 
     sSurfaceDynamicNodePool = growing_array_init(sSurfaceDynamicNodePool, 0x1000, NULL, NULL);
     sSurfaceDynamicPool     = growing_array_init(sSurfaceDynamicPool, 0x400, NULL, smlua_invalidate_surface);
+    gN64Laters = sLaterModelCount = 0;
 #else
     sSurfaceStaticNodePool  = growing_array_init(sSurfaceStaticNodePool, 0x1000, malloc, free);
     sSurfaceStaticPool      = growing_array_init(sSurfaceStaticPool, 0x400, malloc, smlua_free_surface);
@@ -1161,6 +1275,9 @@ void load_area_terrain(s16 index, s16 *data, s8 *surfaceRooms, s16 *macroObjects
  */
 void clear_dynamic_surfaces(void) {
     if (gTimeStopState & TIME_STOP_ACTIVE) { return; }
+#ifdef TARGET_N64
+    gN64Laters = 0;
+#endif
 
     if (sSurfaceDynamicPool) {
         // Invalidate Lua CObjects for dynamic surfaces being recycled
@@ -1185,8 +1302,8 @@ void clear_dynamic_surfaces(void) {
 #ifdef TARGET_N64
     if (!sFilledOverflow) {
         for (u32 i = 0; i < sFilledCount; i++) {
-            (*sFilled[i])[SPATIAL_PARTITION_FLOORS].next = NULL;
-            (*sFilled[i])[SPATIAL_PARTITION_CEILS].next = NULL;
+            (*sFilled[i])[SPATIAL_PARTITION_FLOORS].next = LAST_IN(&(*sFilled[i])[SPATIAL_PARTITION_FLOORS]) = NULL;
+            (*sFilled[i])[SPATIAL_PARTITION_CEILS].next = LAST_IN(&(*sFilled[i])[SPATIAL_PARTITION_CEILS]) = NULL;
             (*sFilled[i])[SPATIAL_PARTITION_WALLS].next = NULL;
             LAST_WALL(*sFilled[i]) = NULL;
         }
@@ -1266,8 +1383,8 @@ static inline void *dynamic_element(struct GrowingArray *pool, u32 size) {
 
 /* One of the current object's surfaces, all that load_object_surfaces does of it, as read_surface_data, add_surface and
  * add_surface_to_cell do it (when no mod has a hook on it): platforms are made anew each frame, some hundreds of surfaces in
- * places (in HMC Dorrie's 152 were 4 ms of each frame, from wherever Mario is). FALSE: it's no surface. */
-static bool load_dynamic_surface(const s16 *vertexData, const s16 *indices, s32 type, s32 flags, s32 room, s32 force) {
+ * places. FALSE: it's no surface. `surface`: where, of the pool's (make_later); NULL: its next. */
+static bool load_dynamic_surface(struct Surface *surface, const s16 *vertexData, const s16 *indices, s32 type, s32 flags, s32 room, s32 force) {
     const s16 *v1 = vertexData + 3 * indices[0], *v2 = vertexData + 3 * indices[1], *v3 = vertexData + 3 * indices[2];
     s32 x1 = v1[0], y1 = v1[1], z1 = v1[2];
     s32 x2 = v2[0], y2 = v2[1], z2 = v2[2];
@@ -1282,9 +1399,11 @@ static bool load_dynamic_surface(const s16 *vertexData, const s16 *indices, s32 
     ny *= mag;
     nz *= mag;
 
-    gSurfacesAllocated++;
-    struct Surface *surface = dynamic_element(sSurfaceDynamicPool, DYNAMIC_SURFACE);
-    if (surface == NULL) { return false; }
+    if (surface == NULL) {
+        gSurfacesAllocated++;
+        surface = dynamic_element(sSurfaceDynamicPool, DYNAMIC_SURFACE);
+        if (surface == NULL) { return false; }
+    }
     surface->poolType = SURFACE_POOL_DYNAMIC;
     surface->type = type;
     surface->room = room;
@@ -1326,8 +1445,12 @@ static bool load_dynamic_surface(const s16 *vertexData, const s16 *indices, s32 
         if ((nx <= -0.707f || nx >= 0.707f) && minCellX <= maxCellX && minCellZ <= maxCellZ) { flags |= SURFACE_FLAG_X_PROJECTION; }
     }
     surface->flags = flags;
-    s16 surfacePriority = (gLevelValues.fixCollisionBugs ? surface->upperY : y1) * sortDir;
-    if (minX < -LEVEL_BOUNDARY_MAX || maxX > LEVEL_BOUNDARY_MAX || minZ < -LEVEL_BOUNDARY_MAX || maxZ > LEVEL_BOUNDARY_MAX) {
+    s16 surfacePriority = (gLevelValues.fixCollisionBugs ? surface->upperY : y1) * sortDir, first = y1 * sortDir;
+    // (as far as any, if no search asks: struct SurfaceNode's reach)
+    s16 reach = gLevelValues.fixCollisionBugs ? reach_of(surface, listIndex == SPATIAL_PARTITION_CEILS) : 0x7FFF;
+    if (listIndex == SPATIAL_PARTITION_WALLS ? !wall_box_holds(surface, (flags & SURFACE_FLAG_X_PROJECTION) != 0)
+        : minX < -LEVEL_BOUNDARY_MAX || maxX > LEVEL_BOUNDARY_MAX || minZ < -LEVEL_BOUNDARY_MAX || maxZ > LEVEL_BOUNDARY_MAX
+              || !box_holds(x1, z1, x2, z2, x3, z3, MAX(maxX - minX, maxZ - minZ))) {
         minX = minZ = -0x8000; /* (add_surface) */
         maxX = maxZ = 0x7FFF;
     }
@@ -1339,8 +1462,13 @@ static bool load_dynamic_surface(const s16 *vertexData, const s16 *indices, s32 
             struct SurfaceNode *newNode = dynamic_element(sSurfaceDynamicNodePool, sizeof(struct SurfaceNode));
             if (newNode == NULL) { continue; }
             newNode->surface = surface;
+            N64_SURFACES_LOOK(cellX, cellZ);
             fill_dynamic_cell(cell);
             struct SurfaceNode *list = &(*cell)[listIndex];
+            newNode->fromX = place_in_cell(minX, cellX);
+            newNode->toX = place_in_cell(maxX, cellX);
+            newNode->fromZ = place_in_cell(minZ, cellZ);
+            newNode->toZ = place_in_cell(maxZ, cellZ);
             if (listIndex == SPATIAL_PARTITION_WALLS) {
                 newNode->lowerY = surface->lowerY;
                 newNode->upperY = surface->upperY;
@@ -1348,17 +1476,182 @@ static bool load_dynamic_surface(const s16 *vertexData, const s16 *indices, s32 
                 while (list->next != NULL) { list = list->next; }
                 LAST_WALL(*cell) = newNode;
             } else {
-                newNode->minX = minX;
-                newNode->maxX = maxX;
-                newNode->minZ = minZ;
-                newNode->maxZ = maxZ;
-                while (list->next != NULL && surfacePriority <= (s16) (list->next->surface->vertex1[1] * sortDir)) { list = list->next; }
+                newNode->first = first;
+                newNode->reach = reach;
+                put_in_dynamic_list(list, newNode, surfacePriority);
+                continue;
             }
             newNode->next = list->next;
             list->next = newNode;
         }
     }
     return true;
+}
+#endif
+
+#ifdef TARGET_N64
+/* The surfaces of a big moving object (Dorrie's 152, 3 ms of each of HMC's frames from wherever Mario is) are left until
+ * something looks at a cell they may be in, which mostly nothing does. All is then as if they'd been made at once: they have
+ * their places in the pool, and their corners are where the object was (its matrix kept); and those left before them are made
+ * first, as they are before a surface is put in a cell of theirs, so the cells' lists have the same order. */
+#define LATER_LEAST 32 /* surfaces */
+static struct LaterModel { /* a collision model: how many surfaces, its box, and its triangles' least altitude, squared */
+    const s16 *data;
+    s32 surfaces;
+    f32 middle[3], half[3], altitude;
+} sLaterModels[16];
+static struct Later {
+    struct Object *object;
+    const s16 *data;
+    u32 first; /* of the pool's */
+    s16 fromX, toX, fromZ, toZ; /* cells */
+    Mat4 m;
+} sLaters[8];
+
+static f32 length_squared(const s16 *a, const s16 *b) {
+    f32 x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return x * x + y * y + z * z;
+}
+
+static const struct LaterModel *later_model(const s16 *data) {
+    struct LaterModel *model = sLaterModels;
+    while (model < sLaterModels + sLaterModelCount && model->data != data) { model++; }
+    if (model < sLaterModels + sLaterModelCount) { return model; }
+    if (sLaterModelCount == ARRAY_COUNT(sLaterModels)) { return NULL; }
+    sLaterModelCount++;
+    model->data = data;
+    model->surfaces = 0;
+    model->altitude = 1e30f;
+    s32 count = *data++;
+    const s16 *corners = data;
+    for (s32 k = 0; k < 3; k++) {
+        s32 from = 0x7FFF, to = -0x8000;
+        for (s32 i = 0; i < count; i++) {
+            from = MIN(from, corners[3 * i + k]);
+            to = MAX(to, corners[3 * i + k]);
+        }
+        model->middle[k] = (from + to) * 0.5f;
+        model->half[k] = (to - from) * 0.5f;
+    }
+    for (data += 3 * count; *data != TERRAIN_LOAD_CONTINUE;) {
+        s32 each = surface_has_force(data[0]) ? 4 : 3, triangles = data[1];
+        data += 2;
+        for (s32 i = 0; i < triangles; i++, data += each) {
+            const s16 *a = corners + 3 * data[0], *b = corners + 3 * data[1], *c = corners + 3 * data[2];
+            f32 ab = length_squared(a, b), bc = length_squared(b, c), ca = length_squared(c, a), most = MAX(MAX(ab, bc), ca);
+            f32 area = (2.0f * (ab * bc + bc * ca + ca * ab) - ab * ab - bc * bc - ca * ca) * 0.25f; /* twice it, squared (Heron) */
+            model->altitude = MIN(model->altitude, most > 0.0f ? area / most : 0.0f);
+        }
+        model->surfaces += triangles;
+    }
+    return model;
+}
+
+/* The current object's, whose collision model has its corners at `data`: FALSE if they're to be made now */
+static bool leave_for_later(const s16 *data) {
+    bool n64_add_surface_hooked(void); // n64/src/mods.c
+    struct Object *o = gCurrentObject;
+    if (2 * data[0] < LATER_LEAST || gN64Laters == ARRAY_COUNT(sLaters) || n64_add_surface_hooked()
+        || o->behavior == segmented_to_virtual(smlua_override_behavior(bhvDddWarp))) { return false; }
+    const struct LaterModel *model = later_model(data);
+    if (model == NULL || model->surfaces < LATER_LEAST) { return false; }
+
+    struct Later *l = &sLaters[gN64Laters];
+    f32 (*m)[4] = l->m;
+    if (o->header.gfx.throwMatrix == NULL) { // (transform_object_vertices)
+        o->header.gfx.throwMatrix = &o->transform;
+        obj_build_transform_from_pos_and_angle(o, O_POS_INDEX, O_FACE_ANGLE_INDEX);
+    }
+    obj_apply_scale_to_matrix(o, m, o->transform);
+    // One that's no surface (load_dynamic_surface) would have no place in the pool: none can be, its corners put on whole
+    // numbers, that is 8 or more high. The matrix makes no length shorter than by the square root of this
+    f32 xy = absf(vec3f_dot(m[0], m[1])), yz = absf(vec3f_dot(m[1], m[2])), zx = absf(vec3f_dot(m[2], m[0]));
+    f32 shortens = MIN(MIN(vec3f_dot(m[0], m[0]) - xy - zx, vec3f_dot(m[1], m[1]) - xy - yz), vec3f_dot(m[2], m[2]) - yz - zx);
+    if (!(shortens > 0.0f && model->altitude * shortens >= 64.0f)) { return false; }
+    s16 cells[3][2];
+    for (s32 k = 0; k < 3; k++) {
+        f32 middle = m[0][k] * model->middle[0] + m[1][k] * model->middle[1] + m[2][k] * model->middle[2] + m[3][k];
+        f32 half = absf(m[0][k]) * model->half[0] + absf(m[1][k]) * model->half[1] + absf(m[2][k]) * model->half[2] + 2.0f;
+        if (!(absf(middle) + half < 32000.0f)) { return false; }
+        cells[k][0] = lower_cell_index(middle - half);
+        cells[k][1] = upper_cell_index(middle + half);
+    }
+
+    struct GrowingArray *pool = sSurfaceDynamicPool;
+    u32 end = pool->count + model->surfaces;
+    l->first = pool->count;
+    while (pool->count < end) {
+        if (end <= pool->capacity && pool->buffer[end - 1] != NULL) { // (and so all before it)
+            pool->count = end;
+        } else if (growing_array_alloc(pool, DYNAMIC_SURFACE) == NULL) {
+            pool->count = l->first;
+            return false;
+        }
+    }
+    gSurfacesAllocated += model->surfaces;
+    if (o->numSurfaces == 0) { count_object_surfaces(o); }
+    o->numSurfaces += model->surfaces;
+    l->object = o;
+    l->data = data;
+    l->fromX = cells[0][0];
+    l->toX = cells[0][1];
+    l->fromZ = cells[2][0];
+    l->toZ = cells[2][1];
+    gN64Laters++;
+    return true;
+}
+
+static void make_later(struct Later *l) {
+    static s16 *sCorners;
+    static s32 sRoom;
+    const s16 *data = l->data;
+    s32 count = *data++;
+    if (count > sRoom) {
+        free(sCorners);
+        sCorners = malloc(3 * count * sizeof(s16));
+        sRoom = count;
+    }
+    f32 (*m)[4] = l->m;
+    for (s16 *to = sCorners; to < sCorners + 3 * count; to += 3, data += 3) { // (transform_object_vertices)
+        f32 vx = data[0], vy = data[1], vz = data[2];
+        to[0] = (s16)(vx * m[0][0] + vy * m[1][0] + vz * m[2][0] + m[3][0]);
+        to[1] = (s16)(vx * m[0][1] + vy * m[1][1] + vz * m[2][1] + m[3][1]);
+        to[2] = (s16)(vx * m[0][2] + vy * m[1][2] + vz * m[2][2] + m[3][2]);
+    }
+    struct Object *current = gCurrentObject;
+    gCurrentObject = l->object;
+    void **places = sSurfaceDynamicPool->buffer + l->first;
+    while (*data != TERRAIN_LOAD_CONTINUE) { // (load_object_surfaces)
+        s32 type = data[0], triangles = data[1];
+        bool force = surface_has_force(type);
+        s32 flags = (surf_has_no_cam_collision(type) ? SURFACE_FLAG_NO_CAM_COLLISION : 0) | SURFACE_FLAG_DYNAMIC;
+        data += 2;
+        for (s32 i = 0; i < triangles; i++, data += force ? 4 : 3) {
+            load_dynamic_surface(*places++, sCorners, data, type, flags, 0, force ? data[3] : 0);
+        }
+    }
+    gCurrentObject = current;
+}
+
+static void make_laters(u32 made) {
+    u32 count = gN64Laters;
+    gN64Laters = 0; // (what they put in their cells doesn't look there first)
+    for (u32 i = 0; i < made; i++) { make_later(&sLaters[i]); }
+    for (u32 i = made; i < count; i++) { sLaters[i - made] = sLaters[i]; }
+    gN64Laters = count - made;
+}
+
+static void surfaces_all(void) {
+    if (gN64Laters != 0) { make_laters(gN64Laters); }
+}
+
+void n64_surfaces_look(s32 cellX, s32 cellZ) {
+    u32 made = 0;
+    for (u32 i = 0; i < gN64Laters; i++) {
+        struct Later *l = &sLaters[i];
+        if (cellX >= l->fromX && cellX <= l->toX && cellZ >= l->fromZ && cellZ <= l->toZ) { made = i + 1; }
+    }
+    if (made != 0) { make_laters(made); }
 }
 #endif
 
@@ -1400,7 +1693,7 @@ void load_object_surfaces(s16** data, s16* vertexData, bool isSOC) {
     if (!isSOC && !n64_add_surface_hooked()) {
         u32 added = 0;
         for (i = 0; i < numSurfaces; i++, *data += hasForce ? 4 : 3) {
-            added += load_dynamic_surface(vertexData, *data, surfaceType, flags, room, hasForce ? (*data)[3] : 0);
+            added += load_dynamic_surface(NULL, vertexData, *data, surfaceType, flags, room, hasForce ? (*data)[3] : 0);
         }
         if (gCurrentObject->numSurfaces == 0 && added != 0) { count_object_surfaces(gCurrentObject); }
         gCurrentObject->numSurfaces += added;
@@ -1514,11 +1807,17 @@ static void load_object_collision_model_internal(bool isSOC) {
         && !(gCurrentObject->activeFlags & ACTIVE_FLAG_IN_DIFFERENT_ROOM))
     ) {
         collisionData++;
-        transform_object_vertices(&collisionData, sVertexData);
+        bool later = false;
+#ifdef TARGET_N64
+        later = !isSOC && leave_for_later(collisionData);
+#endif
+        if (!later) {
+            transform_object_vertices(&collisionData, sVertexData);
 
-        // TERRAIN_LOAD_CONTINUE acts as an "end" to the terrain data.
-        while (*collisionData != TERRAIN_LOAD_CONTINUE) {
-            load_object_surfaces(&collisionData, sVertexData, isSOC);
+            // TERRAIN_LOAD_CONTINUE acts as an "end" to the terrain data.
+            while (*collisionData != TERRAIN_LOAD_CONTINUE) {
+                load_object_surfaces(&collisionData, sVertexData, isSOC);
+            }
         }
     }
 
@@ -1568,6 +1867,9 @@ struct StaticObjectCollision *load_static_object_collision() {
 
 void toggle_static_object_collision(struct StaticObjectCollision *col, bool tangible) {
     if (!col || !sSurfaceSOCPool) { return; }
+#ifdef TARGET_N64
+    gN64FloorsChanged = true;
+#endif
 
     for (u32 i = 0; i < sSurfaceSOCPool->count; i++) {
         struct Surface *surf = sSurfaceSOCPool->buffer[i];
@@ -1622,6 +1924,9 @@ void remove_static_object_collision(struct StaticObjectCollision *col) {
 
 struct Surface *obj_get_surface_from_index(struct Object *o, u32 index) {
     if (!o || !sSurfaceDynamicPool) { return NULL; }
+#ifdef TARGET_N64
+    surfaces_all();
+#endif
 
     u32 count = 0;
     for (u32 i = 0; i < sSurfaceDynamicPool->count; i++) {

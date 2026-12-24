@@ -365,13 +365,19 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   unsigned int oldasize = t->sizearray;
   int oldhsize = allocsizenode(t);
   Node *nold = t->node;  /* save old hash ... */
-  aotchanges(L, t);
+#if defined(LUA_AOT)
+  int kept = aotkept(t);
+  t->flags &= ~AOT_KEPT;
+#endif
   if (nasize > oldasize)  /* array part must grow? */
     setarrayvector(L, t, nasize);
   /* create new hash part with appropriate size */
   asn.t = t; asn.nhsize = nhsize;
   if (luaD_rawrunprotected(L, auxsetnode, &asn) != LUA_OK) {  /* mem. error? */
     setarrayvector(L, t, oldasize);  /* array back to its original size */
+#if defined(LUA_AOT)
+    t->flags |= kept;
+#endif
     luaD_throw(L, LUA_ERRMEM);  /* rethrow memory error */
   }
   if (nasize < oldasize) {  /* array part must shrink? */
@@ -396,6 +402,9 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   }
   if (oldhsize > 0)  /* not the dummy node? */
     luaM_freearray(L, nold, cast(size_t, oldhsize)); /* free old hash */
+#if defined(LUA_AOT)
+  if (kept) luaV_aotreplaceall(L);
+#endif
 }
 
 
@@ -463,6 +472,7 @@ Table *luaH_new (lua_State *L) {
   Table *t = gco2t(o);
   t->metatable = NULL;
   t->flags = 0x7F;  /* (but AOT_KEPT) */
+  t->synced = NULL;
   t->array = NULL;
   t->sizearray = 0;
   setnodevector(L, t, 0);
@@ -471,7 +481,9 @@ Table *luaH_new (lua_State *L) {
 
 
 void luaH_free (lua_State *L, Table *t) {
-  aotchanges(L, t);
+#if defined(LUA_AOT)
+  if (aotkept(t)) luaV_aotforget(L, t);
+#endif
   if (!isdummy(t))
     luaM_freearray(L, t->node, cast(size_t, sizenode(t)));
   luaM_freearray(L, t->array, t->sizearray);
@@ -502,7 +514,11 @@ static Node *getfreepos (Table *t) {
 TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   Node *mp;
   TValue aux;
-  aotchanges(L, t);
+#if defined(LUA_AOT)
+  const TString *moved = NULL;  /* a name whose place the new one takes */
+  TValue was;
+  t->synced = NULL;  /* (it may have other names than its own now) */
+#endif
   if (ttisnil(key)) luaG_runerror(L, "table index is nil");
   else if (ttisfloat(key)) {
     lua_Integer k;
@@ -536,6 +552,9 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
         gnext(mp) = 0;  /* now 'mp' is free */
       }
       setnilvalue(gval(mp));
+#if defined(LUA_AOT)
+      if (ttisshrstring(&okey)) moved = tsvalue(&okey);
+#endif
     }
     else {  /* colliding node is in its own main position */
       /* new node will go into free position */
@@ -546,6 +565,15 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
       mp = f;
     }
   }
+#if defined(LUA_AOT)
+  if (aotkept(t)) {
+    if (moved == NULL && ttisshrstring(nodekey(mp, &was)))
+      moved = tsvalue(&was);
+    setnodekey(L, mp, key);
+    if (moved != NULL) luaV_aotreplace(L, moved);
+    luaV_aotgets(L, t, key, gval(mp), 1);
+  }
+#endif
   setnodekey(L, mp, key);
   luaC_barrierback(L, t, key);
   lua_assert(ttisnil(gval(mp)));

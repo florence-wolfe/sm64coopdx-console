@@ -18,6 +18,7 @@ mod pack;
 mod sounds;
 mod source;
 mod textures;
+mod typed;
 mod voice;
 
 use gbi::Pointer;

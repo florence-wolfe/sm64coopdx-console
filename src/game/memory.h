@@ -128,6 +128,13 @@ void alloc_display_list_reset(void);
 void *alloc_display_list(u32 size);
 #ifdef TARGET_N64
 void *n64_alloc_display_list_uninit(u32 size);
+// An address past the data cache, and that in it. What's written once, a word at a time, and only the RCP reads (the frame's
+// commands and matrices, the sound's commands: 40 KB a frame, five times the cache) is written past it: it doesn't put out
+// what the game has there, nor is it read in and written back 16 bytes at a time
+#define N64_PAST_CACHE(p) ((__typeof__(p)) ((uintptr_t) (p) | 0x20000000))
+#define N64_IN_CACHE(p) ((__typeof__(p)) ((uintptr_t) (p) & ~0x20000000))
+void *n64_alloc_past_cache(u32 size);
+void *n64_read_back(const void *past, u32 size);
 // for what its caller then writes every byte of: not zeroed first on the console
 #define alloc_display_list_whole(size) n64_alloc_display_list_uninit(size)
 #else

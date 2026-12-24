@@ -744,6 +744,8 @@ static void auxsetstr (lua_State *L, const TValue *t, const char *k) {
   const TValue *slot;
   TString *str = luaS_new(L, k);
   api_checknelems(L, 1);
+  if (ttistable(t) && str->tt == LUA_TSHRSTR)
+    aotwrites(L, hvalue(t), str, L->top - 1);
   if (luaV_fastset(L, t, str, slot, luaH_getstr, L->top - 1))
     L->top--;  /* pop value */
   else {
@@ -768,6 +770,7 @@ LUA_API void lua_settable (lua_State *L, int idx) {
   lua_lock(L);
   api_checknelems(L, 2);
   t = index2addr(L, idx);
+  aotwritesto(L, t, L->top - 2, L->top - 1);
   luaV_settable(L, t, L->top - 2, L->top - 1);
   L->top -= 2;  /* pop index and value */
   lua_unlock(L);
@@ -805,6 +808,14 @@ LUA_API void lua_rawset (lua_State *L, int idx) {
   api_checknelems(L, 2);
   o = index2addr(L, idx);
   api_check(L, ttistable(o), "table expected");
+  aotwritesto(L, o, L->top - 2, L->top - 1);
+#if defined(LUA_AOT)
+  if (aotkept(hvalue(o)) && !ttisnil(L->top - 1)) {
+    const TValue *was = luaH_get(hvalue(o), L->top - 2);
+    if (was != luaO_nilobject && ttisnil(was))
+      luaV_aotgets(L, hvalue(o), L->top - 2, was, 0);
+  }
+#endif
   slot = luaH_set(L, hvalue(o), L->top - 2);
   setobj2t(L, slot, L->top - 1);
   invalidateTMcache(hvalue(o));
@@ -857,8 +868,10 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
   }
   switch (ttnov(obj)) {
     case LUA_TTABLE: {
-      aotchanges(L, hvalue(obj));
       hvalue(obj)->metatable = mt;
+#if defined(LUA_AOT)
+      if (aotkept(hvalue(obj))) luaV_aotreplaceall(L);
+#endif
       if (mt) {
         luaC_objbarrier(L, gcvalue(obj), mt);
         luaC_checkfinalizer(L, gcvalue(obj), mt);

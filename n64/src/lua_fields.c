@@ -12,6 +12,7 @@
 #include "macros.h"
 #include "lprefix.h"
 #include "lua.h"
+#include "ldo.h"
 #include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
@@ -19,6 +20,7 @@
 #include "lvm.h"
 #include "pc/lua/smlua.h"
 #include "pc/mods/mod.h"
+#include "engine/surface_load.h"
 #include "lua_host.h"
 
 /* A field, a data cache line's 16 bytes. `mod`: 0, or a mod's own field (define_custom_obj_fields), its index and 1 */
@@ -128,6 +130,7 @@ int n64_lua_field_set(const TValue *t, const TString *key, const TValue *v) {
     const struct Field *f = find(t, key, &o);
     if (f == NULL || f->immutable) { return 0; }
     u8 *p = (u8 *) o->pointer + f->offset;
+    if (o->lot == LOT_SURFACE || (u32) (p - gN64SurfacesFrom) < (u32) (gN64SurfacesTo - gN64SurfacesFrom)) { gN64FloorsChanged = true; }
     s32 i;
     switch (f->type) {
         case LVT_F32:
@@ -243,6 +246,63 @@ void n64_lua_object_keep(lua_State *L) {
     for (u32 i = WAYS - 1; i > 0; i--) { place[i] = place[i - 1]; }
     *place = u;
 }
+/* A mod's typed functions' (n64/lua/lvm.h): where the game has the object `v` is, if it's one of a `lot`; and Lua's object of
+ * the game's `p` to `to`, nil for none */
+void *luaV_aotobject(const TValue *v, int lot) {
+    if (!ttisfulluserdata(v) || uvalue(v)->metatable != sObjects) { return NULL; }
+    const CObject *o = OBJECT(uvalue(v));
+    return o->lot == lot && !o->freed ? o->pointer : NULL;
+}
+void luaV_aotpushobject(lua_State *L, StkId to, void *p, int lot) {
+    if (p == NULL) {
+        setnilvalue(to);
+        return;
+    }
+    Udata **u = object_find(p, lot);
+    if (u != NULL) {
+        setuvalue(L, to, *u);
+        return;
+    }
+    ptrdiff_t at = savestack(L, to);
+    luaD_checkstack(L, LUA_MINSTACK); /* (a C function's room: its caller is a Lua function) */
+    smlua_push_object(L, lot, p, NULL);
+    setobjs2s(L, restorestack(L, at), L->top - 1);
+    L->top--;
+}
+/* What its functions take of Lua's: a texture (smlua_to_texture_info), and a vector's three, which go back to where they
+ * were (smlua_get_vec3f, smlua_push_vec3f) */
+static const TString *sTexture, *sAxes[3]; /* "texture"; "x", "y" and "z" */
+bool n64_lua_texture_of(const TValue *v, struct TextureInfo *info);
+void *luaV_aottexture(const TValue *v) {
+    static struct TextureInfo sInfo;
+    return n64_lua_texture_of(v, &sInfo) ? &sInfo : NULL;
+}
+int luaV_aotvec(const TValue *v, float *out) {
+    if (ttisfulluserdata(v)) {
+        const f32 *p = luaV_aotobject(v, LOT_VEC3F);
+        if (p == NULL) { return 0; }
+        for (u32 i = 0; i < 3; i++) { out[i] = p[i]; }
+        return 1;
+    }
+    if (!ttistable(v) || hvalue(v)->metatable != NULL || sAxes[0] == NULL) { return 0; }
+    for (u32 i = 0; i < 3; i++) {
+        lua_Number n;
+        if (!luaV_aotnumber(luaH_getshortstr(hvalue(v), (TString *) sAxes[i]), &n)) { return 0; }
+        out[i] = n;
+    }
+    return 1;
+}
+void luaV_aotvecback(const TValue *v, const float *in) {
+    if (ttisfulluserdata(v)) {
+        f32 *p = luaV_aotobject(v, LOT_VEC3F);
+        for (u32 i = 0; i < 3; i++) { p[i] = in[i]; }
+        return;
+    }
+    for (u32 i = 0; i < 3; i++) { /* (each is there: luaV_aotvec) */
+        TValue *slot = (TValue *) luaH_getshortstr(hvalue(v), (TString *) sAxes[i]);
+        setfltvalue(slot, in[i]);
+    }
+}
 /* one that's freed (smlua_cobject_invalidate): a new object of the game's there has another */
 void n64_lua_object_forget(const void *p, u16 lot) {
     if (sObjects == NULL) { return; }
@@ -313,19 +373,22 @@ struct n64_LuaSyncTables gN64LuaSyncTables;
 
 /* coopdx's own Lua has run (src/pc/lua/smlua_constants_autogen.c, which makes the metatables): the functions the runtime
  * does itself, kept from the collector */
-static const TString *sTexture; /* "texture", and coopdx's pointers' metatable (smlua_cobject.c) */
-static const Table *sPointers;
+static const Table *sPointers; /* coopdx's pointers' metatable (smlua_cobject.c) */
 
 /* coopdx's smlua_to_texture_info of a table get_texture_info gave (or one with its `texture`); FALSE: it's something else,
  * for coopdx's own to look at */
 bool n64_lua_texture(lua_State *L, int index, struct TextureInfo *info) {
     const TValue *v = L->ci->func + index;
-    if (index <= 0 || v >= L->top || !ttistable(v) || sTexture == NULL) { return false; }
+    if (index <= 0 || v >= L->top) { return false; }
     if (sPointers == NULL) { /* (made after its libraries) */
         luaL_getmetatable(L, "CPointer");
         if (ttistable(L->top - 1)) { sPointers = hvalue(L->top - 1); }
         lua_pop(L, 1);
     }
+    return n64_lua_texture_of(v, info);
+}
+bool n64_lua_texture_of(const TValue *v, struct TextureInfo *info) {
+    if (!ttistable(v) || sTexture == NULL || sPointers == NULL) { return false; }
     v = luaH_getshortstr(hvalue(v), (TString *) sTexture);
     if (!ttisfulluserdata(v) || uvalue(v)->metatable != sPointers) { return false; }
     const CPointer *p = (const CPointer *) getudatamem(uvalue(v));
@@ -344,6 +407,12 @@ void n64_lua_sync_tables_start(lua_State *L) {
     lua_pushstring(L, "texture");
     sTexture = tsvalue(L->top - 1);
     luaL_ref(L, LUA_REGISTRYINDEX);
+    static const char *const sNames[3] = { "x", "y", "z" };
+    for (u32 i = 0; i < 3; i++) {
+        lua_pushstring(L, sNames[i]);
+        sAxes[i] = tsvalue(L->top - 1);
+        luaL_ref(L, LUA_REGISTRYINDEX);
+    }
     sPointers = NULL;
     static const char *const sWhich[3][2] = { { "_SyncTable", "__index" }, { "_ReadOnlyTable", "__index" }, { "_SyncTable", "__newindex" } };
     const void *f[3] = { NULL };
@@ -357,6 +426,7 @@ void n64_lua_sync_tables_start(lua_State *L) {
     }
     lua_pushstring(L, "_table");
     gN64LuaSyncTables = (struct n64_LuaSyncTables) { f[0], f[1], f[2], tsvalue(L->top - 1) };
+    tsvalue(L->top - 1)->extra |= AOT_TABLE; /* (n64/lua/lvm.c's luaV_aotwrites) */
     luaL_ref(L, LUA_REGISTRYINDEX);
 }
 
@@ -365,7 +435,7 @@ void n64_lua_fields_start(lua_State *L) {
     sObjects = NULL;
     if (L == NULL) { /* (they start before this: n64_lua_prelude) */
         bzero(&gN64LuaSyncTables, sizeof(gN64LuaSyncTables));
-        sTexture = NULL;
+        sTexture = sAxes[0] = NULL;
     }
     free(sBlock);
     sBlock = NULL;

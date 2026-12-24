@@ -441,6 +441,85 @@ fn lies_on(top: &[[[i64; 3]; 3]], base: &[[[i64; 3]; 3]]) -> bool {
     on * 2 >= top.len() && !top.is_empty()
 }
 
+/// A list's triangles as they're put in pieces (Converter::pieces), each with its place in the list.
+struct Pieces {
+    name: String,
+    /// a piece's vertices, at most
+    most: usize,
+    /// drawn through: in the order they're in
+    through: bool,
+    vertices: Vec<Vertex>,
+    lists: Vec<(String, Vec<Cmd>)>,
+}
+
+type Placed = Vec<(usize, [Vertex; 3])>;
+
+impl Pieces {
+    fn array(&self) -> String {
+        format!("{}_vertices", self.name)
+    }
+
+    fn load(&mut self, vertices: impl IntoIterator<Item = Vertex>) -> Cmd {
+        let at = self.vertices.len();
+        self.vertices.extend(vertices);
+        Cmd::Vtx { ptr: Pointer::Read(Some(Ptr::To(self.array(), at as u32))), n: (self.vertices.len() - at) as i64, v0: 0 }
+    }
+
+    fn different(tris: &Placed) -> usize {
+        tris.iter().flat_map(|(_, t)| t).collect::<HashSet<_>>().len()
+    }
+
+    /// Two halves, across the longest way they lie.
+    fn halves(&self, mut tris: Placed) -> [Placed; 2] {
+        let middle = |t: &[Vertex; 3], k: usize| t.iter().map(|v| v.pos[k]).sum::<i64>();
+        if !self.through {
+            let long = |k: usize| {
+                let of = || tris.iter().map(|(_, t)| middle(t, k));
+                of().max().unwrap_or(0) - of().min().unwrap_or(0)
+            };
+            let k = (0..3).rev().max_by_key(|&k| long(k)).unwrap();
+            tris.sort_by_key(|(i, t)| (middle(t, k), *i));
+        }
+        let mut other = tris.split_off(tris.len() / 2);
+        tris.sort_by_key(|(i, _)| *i);
+        other.sort_by_key(|(i, _)| *i);
+        [tris, other]
+    }
+
+    /// The list of them: their box, the test, and them, or the lists of a quarter of them each.
+    fn list(&mut self, tris: Placed) -> Vec<Cmd> {
+        let along = |k: usize| {
+            let of = || tris.iter().flat_map(|(_, t)| t).map(|v| v.pos[k].clamp(i16::MIN.into(), i16::MAX.into()));
+            [of().min().unwrap(), of().max().unwrap()]
+        };
+        let (x, y, z) = (along(0), along(1), along(2));
+        let corner = |i: usize| Vertex { pos: [x[i & 1], y[i >> 1 & 1], z[i >> 2]], flag: 0, st: [0; 2], color: [0; 4] };
+        let mut out = vec![self.load((0..8).map(corner)), Cmd::Cull { first: 0, last: 7 }];
+        if Pieces::different(&tris) <= self.most {
+            self.batches(tris, &mut out);
+        } else {
+            for quarter in self.halves(tris).into_iter().flat_map(|half| self.halves(half)).collect::<Vec<_>>() {
+                let list = self.list(quarter);
+                let name = format!("{}_{}", self.name, self.lists.len());
+                out.push(Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(name.clone(), 0))), raw: 0, branch: false });
+                self.lists.push((name, list));
+            }
+        }
+        out.push(Cmd::End);
+        out
+    }
+
+    fn batches(&mut self, tris: Placed, out: &mut Vec<Cmd>) {
+        if Pieces::different(&tris) > VERTEX_BUFFER as usize {
+            return self.halves(tris).into_iter().for_each(|half| self.batches(half, out));
+        }
+        let slots: IndexSet<Vertex> = tris.iter().flat_map(|(_, t)| t).cloned().collect();
+        let slotted: Vec<[i64; 3]> = tris.iter().map(|(_, t)| std::array::from_fn(|k| slots.get_index_of(&t[k]).unwrap() as i64)).collect();
+        out.push(self.load(slots));
+        out.extend(slotted.chunks(2).map(|pair| Cmd::Tri(pair.to_vec())));
+    }
+}
+
 impl Converter {
     /// The files' models (each a file's name and what it has: a character's body, then its caps), converted.
     /// `cap`: every texture made smaller until its bytes are at most that many (cap_textures).
@@ -1755,6 +1834,89 @@ impl Converter {
         Ok(())
     }
 
+    /// A level's meshes in pieces, each drawn only if the box it's in is on the screen. A level is one mesh, or a few that are
+    /// each as long as it is: CO's has 17,000 vertices, 34 ms of the RSP's for each frame, most of them behind the camera or
+    /// beside it. So a list of triangles (fast64 has those of a texture together, with no other command) becomes the lists of
+    /// those near each other; in the layers drawn through, where which comes first shows, of those that follow each other.
+    /// Each some `loads` of the RSP's vertices: 2 are best, its box's test taking as long as a dozen vertices; and 160 bytes.
+    pub(super) fn pieces(&mut self, loads: usize) -> Result<(), String> {
+        let mut through: HashMap<String, bool> = HashMap::new();
+        let mut nodes = vec![];
+        for root in self.roots()? {
+            self.geo_tree(&root, &mut nodes)?;
+        }
+        for node in &nodes {
+            let mut units = vec![];
+            if let Some(dl) = node.dl.as_ref().filter(|dl| self.cmds.contains_key(*dl)) {
+                self.units(dl, &mut units, 0)?;
+            }
+            units.into_iter().for_each(|u| *through.entry(u).or_default() |= node.layer >= 5);
+        }
+        let mut arrays = HashSet::new();
+        for (name, through) in through.into_iter().collect::<BTreeMap<_, _>>() {
+            let cmds = &self.cmds[&name];
+            if self.inherited.get(&name).is_some_and(|slots| !slots.is_empty()) || self.keep.contains_key(&name) || cmds.iter().any(|c| !matches!(c, Cmd::Vtx { .. } | Cmd::Tri(_) | Cmd::End)) {
+                continue;
+            }
+            let mut tris = vec![];
+            for t in drawn(cmds, &BTreeSet::new(), None).map_err(|e| format!("{name}: {e}"))?.0 {
+                let mut tri = vec![];
+                for v in &t {
+                    let Slot::At(array, i) = v else { unreachable!() };
+                    arrays.insert(array.clone());
+                    tri.push(self.vertex(array, *i)?.clone());
+                }
+                tris.push(tri.try_into().unwrap());
+            }
+            if tris.len() < 12 {
+                continue;
+            }
+            let mut p = Pieces { name: name.clone(), most: loads * VERTEX_BUFFER as usize, through, vertices: vec![], lists: vec![] };
+            let list = p.list(tris.iter().cloned().enumerate().collect());
+            let array = p.array();
+            for (list, cmds) in p.lists.into_iter().chain([(name.clone(), list)]) {
+                self.cmds.insert(list, cmds);
+            }
+            self.vertices.insert(array, p.vertices);
+            let mut after = vec![];
+            self.vertices_of(&name, &mut after)?;
+            if !through {
+                tris.sort();
+                after.sort();
+            }
+            if tris != after {
+                return Err(format!("{name}: its pieces draw other triangles than it did (a bug here)"));
+            }
+        }
+        for c in self.cmds.values().flatten() {
+            if let Cmd::Vtx { ptr, .. } = c
+                && let Some((array, _)) = vtx_at(ptr)
+            {
+                arrays.remove(&array);
+            }
+        }
+        self.vertices.retain(|name, _| !arrays.contains(name));
+        Ok(())
+    }
+
+    /// The triangles list `name` and those it calls draw, by their vertices.
+    fn vertices_of(&self, name: &str, out: &mut Vec<[Vertex; 3]>) -> Result<(), String> {
+        for t in drawn(&self.cmds[name], &BTreeSet::new(), None)?.0 {
+            let mut tri = vec![];
+            for v in &t {
+                let Slot::At(array, i) = v else { unreachable!() };
+                tri.push(self.vertex(array, *i)?.clone());
+            }
+            out.push(tri.try_into().unwrap());
+        }
+        for c in &self.cmds[name] {
+            if let Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(t, _))), .. } = c {
+                self.vertices_of(t, out)?;
+            }
+        }
+        Ok(())
+    }
+
     // --- Writing ---------------------------------------------------------------------------------------------
 
     /// p as the block has it (dynos_to_c.py's pointer).
@@ -2434,6 +2596,62 @@ mod tests {
         let written = c.write().unwrap();
         assert_eq!(first(&written, "flood"), [0xE0, 0, 0x38, 0xC9, 0, 0, 0, 0]);
         assert_eq!(first(&written, "room")[0], 0xDE);
+    }
+
+    #[test]
+    fn a_level_s_mesh_is_drawn_in_pieces_each_only_if_its_box_is_on_the_screen() {
+        // hills of 1,800 triangles, and as many of water, each triangle's vertices its own load's as fast64 has them
+        let mut c = Converter::default();
+        let mut geo = vec![];
+        for (name, layer) in [("hills", 1), ("water", 5)] {
+            let height = |x: i64, z: i64| (x * 37 + z * 91) % 13 * 60;
+            let (mut vertices, mut cmds) = (vec![], vec![]);
+            for (x, z) in (0..30).flat_map(|z| (0..30).map(move |x| (x, z))) {
+                let at = |x: i64, z: i64| Vertex { pos: [x * 500 - 7500, height(x, z), z * 500 - 7500], flag: 0, st: [x as i16, z as i16], color: [0; 4] };
+                cmds.push(Cmd::Vtx { ptr: Pointer::Read(Some(Ptr::To(format!("{name}_vtx"), vertices.len() as u32))), n: 4, v0: 0 });
+                cmds.push(Cmd::Tri(vec![[0, 1, 2], [2, 1, 3]]));
+                vertices.extend([at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z + 1)]);
+            }
+            cmds.push(Cmd::End);
+            c.vertices.insert(format!("{name}_vtx"), vertices);
+            c.cmds.insert(format!("{name}_tri"), cmds);
+            c.cmds.insert(name.into(), vec![Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(format!("{name}_tri"), 0))), raw: 0, branch: false }, Cmd::End]);
+            geo.extend([(0x15 | layer << 8, None), (0, Some(Ptr::To(name.into(), 0)))]);
+        }
+        geo.push((0x01, None));
+        c.geos.insert("area".into(), geo);
+        let drawn_by = |c: &Converter, name: &str| {
+            let mut out = vec![];
+            c.vertices_of(name, &mut out).unwrap();
+            out
+        };
+        let (hills, water) = (drawn_by(&c, "hills"), drawn_by(&c, "water"));
+        c.pieces(2).unwrap();
+        let mut now = drawn_by(&c, "hills");
+        assert!(now != hills);
+        now.sort();
+        let mut was = hills;
+        was.sort();
+        assert!(now == was);
+        assert!(drawn_by(&c, "water") == water); // (drawn through: in its order)
+        assert_eq!(c.vertices.keys().collect::<Vec<_>>(), ["hills_tri_vertices", "water_tri_vertices"]);
+        // each list of triangles, or of such lists, tests a box that has all it draws, and the smallest are a few loads
+        let (mut tested, mut small) = (0, 0);
+        for (name, cmds) in c.cmds.iter().filter(|(name, _)| name.contains("_tri")) {
+            let [Cmd::Vtx { ptr, n: 8, v0: 0 }, Cmd::Cull { first: 0, last: 7 }, rest @ ..] = &cmds[..] else { panic!("{name}: {cmds:?}") };
+            let (array, at) = vtx_at(ptr).unwrap();
+            let corners: Vec<_> = (0..8).map(|i| c.vertex(&array, at + i).unwrap().pos).collect();
+            for v in drawn_by(&c, name).iter().flatten() {
+                assert!((0..3).all(|k| corners.iter().any(|p| p[k] <= v.pos[k]) && corners.iter().any(|p| p[k] >= v.pos[k])), "{name}");
+            }
+            assert!(rest.iter().all(|c| !matches!(c, Cmd::Vtx { n, .. } if *n > VERTEX_BUFFER)));
+            tested += 1;
+            small += rest.iter().any(|c| matches!(c, Cmd::Tri(_))) as usize;
+        }
+        assert!(tested > small && (30..=140).contains(&small), "{small} of {tested}");
+        for o in c.write().unwrap() {
+            assert!(!o.name.ends_with("_tri") || o.bytes[8..16] == [3, 0, 0, 0, 0, 0, 0, 14]);
+        }
     }
 
     #[test]

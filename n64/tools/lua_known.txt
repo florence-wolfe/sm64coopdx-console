@@ -1,0 +1,2481 @@
+# made by n64/tools/lua_known.py (make -f n64/Makefile lua_known): the console's objects for Lua and the functions a mod's compiled code calls as C's
+# object NUMBER NAME, then its fields: NAME KIND PLACE [an object's kind] [! can't be written]; or NAME alone, for coopdx's own ways only
+object 1 VEC2F
+ x f32 0
+ y f32 4
+object 2 VEC3F
+ x f32 0
+ y f32 4
+ z f32 8
+object 3 VEC4F
+ w f32 12
+ x f32 0
+ y f32 4
+ z f32 8
+object 4 VEC2I
+ x s32 0
+ y s32 4
+object 5 VEC3I
+ x s32 0
+ y s32 4
+ z s32 8
+object 6 VEC4I
+ w s32 12
+ x s32 0
+ y s32 4
+ z s32 8
+object 7 VEC2S
+ x s16 0
+ y s16 2
+object 8 VEC3S
+ x s16 0
+ y s16 2
+ z s16 4
+object 9 VEC4S
+ w s16 6
+ x s16 0
+ y s16 2
+ z s16 4
+object 10 MAT4
+ a f32 0
+ b f32 4
+ c f32 8
+ d f32 12
+ e f32 16
+ f f32 20
+ g f32 24
+ h f32 28
+ i f32 32
+ j f32 36
+ k f32 40
+ l f32 44
+ m f32 48
+ m00 f32 0
+ m01 f32 4
+ m02 f32 8
+ m03 f32 12
+ m10 f32 16
+ m11 f32 20
+ m12 f32 24
+ m13 f32 28
+ m20 f32 32
+ m21 f32 36
+ m22 f32 40
+ m23 f32 44
+ m30 f32 48
+ m31 f32 52
+ m32 f32 56
+ m33 f32 60
+ n f32 52
+ o f32 56
+ p f32 60
+object 11 COLOR
+ b u8 2
+ g u8 1
+ r u8 0
+object 1001 ANIMINFO
+ animAccel s32 24
+ animFrame s16 12
+ animFrameAccelAssist s32 20
+ animID s16 8
+ animTimer u16 28
+ animYTrans s16 30
+ curAnim to 0 1002
+ prevAnimFrame s16 14
+ prevAnimFrameTimestamp u32 16
+ prevAnimID s16 10
+ prevAnimPtr to 4 1002
+object 1002 ANIMATION
+ animYTransDivisor s16 2 !
+ flags s16 0 !
+ index
+ indexLength u32 28 !
+ length u32 20 !
+ loopEnd s16 8 !
+ loopStart s16 6 !
+ startFrame s16 4 !
+ values
+ valuesLength u32 24 !
+object 1003 AREA
+ camera to 36 1007
+ dialog
+ flags s8 1
+ index s8 0
+ instantWarps to 28 1053
+ localAreaTimer u32 64 !
+ macroObjects
+ macroObjectsAltered
+ musicParam u16 60
+ musicParam2 u16 62
+ nextSyncID u32 76 !
+ numRedCoins u8 72
+ numSecrets u8 73
+ objectSpawnInfos to 32 1076 !
+ paintingWarpNodes to 24 1085 !
+ root to 4 1043
+ surfaceRooms
+ terrainData
+ terrainType u16 2
+ warpNodes to 20 1068 !
+ whirlpools
+object 1004 BEHAVIORDIALOGS
+ BobombBuddyBob1Dialog s32 0
+ BobombBuddyBob2Dialog s32 4
+ BobombBuddyOther1Dialog s32 8
+ BobombBuddyOther2Dialog s32 12
+ Bowser1DefeatedDialog s32 16
+ Bowser1Dialog s32 20
+ Bowser2DefeatedDialog s32 24
+ Bowser2Dialog s32 28
+ Bowser3Defeated120StarsDialog s32 32
+ Bowser3DefeatedDialog s32 36
+ Bowser3Dialog s32 40
+ CapswitchBaseDialog s32 44
+ CapswitchMetalDialog s32 48
+ CapswitchVanishDialog s32 52
+ CapswitchWingDialog s32 56
+ CastleEnterDialog s32 60
+ CollectedStarDialog s32 64
+ DefaultCutsceneDialog s32 68
+ DoorNeed1StarDialog s32 72
+ DoorNeed30StarsDialog s32 76
+ DoorNeed3StarsDialog s32 80
+ DoorNeed50StarsDialog s32 84
+ DoorNeed70StarsDialog s32 88
+ DoorNeed8StarsDialog s32 92
+ DoorNeedKeyDialog s32 96
+ EyerokDefeatedDialog s32 100
+ EyerokIntroDialog s32 104
+ GhostHuntAfterDialog s32 108
+ GhostHuntDialog s32 112
+ HootIntroDialog s32 116
+ HootTiredDialog s32 120
+ HundredCoinsDialog s32 124
+ IntroPipeDialog s32 128
+ KeyDoor1DontHaveDialog s32 132
+ KeyDoor1HaveDialog s32 136
+ KeyDoor2DontHaveDialog s32 140
+ KeyDoor2HaveDialog s32 144
+ KingBobombCheatDialog s32 148
+ KingBobombDefeatDialog s32 152
+ KingBobombIntroDialog s32 156
+ KingWhompDefeatDialog s32 160
+ KingWhompDialog s32 164
+ KoopaQuickBobStartDialog s32 168
+ KoopaQuickBobWinDialog s32 172
+ KoopaQuickCheatedDialog s32 176
+ KoopaQuickLostDialog s32 180
+ KoopaQuickThiStartDialog s32 184
+ KoopaQuickThiWinDialog s32 188
+ LakituIntroDialog s32 192
+ MetalCourseDialog s32 196
+ Mips1Dialog s32 200
+ Mips2Dialog s32 204
+ PeachLetterDialog s32 208
+ RacingPenguinBigStartDialog s32 212
+ RacingPenguinCheatDialog s32 216
+ RacingPenguinLostDialog s32 220
+ RacingPenguinStartDialog s32 224
+ RacingPenguinWinDialog s32 228
+ SnowmanHeadAfterDialog s32 232
+ SnowmanHeadBodyDialog s32 236
+ SnowmanHeadDialog s32 240
+ SnowmanWindDialog s32 244
+ StarCollectionBaseDialog s32 248
+ StarDoorDialog s32 252
+ ToadStar1AfterDialog s32 256
+ ToadStar1Dialog s32 260
+ ToadStar2AfterDialog s32 264
+ ToadStar2Dialog s32 268
+ ToadStar3AfterDialog s32 272
+ ToadStar3Dialog s32 276
+ TuxieMotherBabyFoundDialog s32 284
+ TuxieMotherBabyWrongDialog s32 288
+ TuxieMotherDialog s32 280
+ UkikiCageDialog s32 292
+ UkikiCapGiveDialog s32 296
+ UkikiCapStealDialog s32 300
+ UkikiHeldDialog s32 304
+ VanishCourseDialog s32 308
+ WigglerAttack1Dialog s32 312
+ WigglerAttack2Dialog s32 316
+ WigglerAttack3Dialog s32 320
+ WigglerDialog s32 324
+ WingCourseDialog s32 328
+ YoshiDialog s32 332
+object 1005 BEHAVIORTRAJECTORIES
+ BowlingBallBob2Trajectory
+ BowlingBallBobTrajectory
+ BowlingBallThiLargeTrajectory
+ BowlingBallThiSmallTrajectory
+ BowlingBallTtmTrajectory
+ KoopaBobTrajectory
+ KoopaThiTrajectory
+ Mips10Trajectory
+ Mips2Trajectory
+ Mips3Trajectory
+ Mips4Trajectory
+ Mips5Trajectory
+ Mips6Trajectory
+ Mips7Trajectory
+ Mips8Trajectory
+ Mips9Trajectory
+ MipsTrajectory
+ PlatformBitfsTrajectory
+ PlatformCcmTrajectory
+ PlatformHmcTrajectory
+ PlatformLll2Trajectory
+ PlatformLllTrajectory
+ PlatformRr2Trajectory
+ PlatformRr3Trajectory
+ PlatformRr4Trajectory
+ PlatformRrTrajectory
+ RacingPenguinTrajectory
+ SnowmanHeadTrajectory
+ Unagi2Trajectory
+ UnagiTrajectory
+object 1006 BEHAVIORVALUES
+ BowlingBallBob2Speed f32 56
+ BowlingBallBobSpeed f32 52
+ BowlingBallThiLargeSpeed f32 64
+ BowlingBallThiSmallSpeed f32 68
+ BowlingBallTtmSpeed f32 60
+ ChillBullyDeathPosY f32 76
+ CourtyardBoosRequirement s16 86
+ GrateStarRequirement u16 72
+ InfiniteRenderDistance u8 84
+ KingBobombFVel f32 36
+ KingBobombHealth s16 42
+ KingBobombYawVel s16 40
+ KingWhompHealth s16 44
+ KoopaBobAgility f32 0
+ KoopaCatchupAgility f32 4
+ KoopaThiAgility f32 8
+ MipsStar1Requirement s16 46
+ MipsStar2Requirement s16 48
+ MultipleCapCollection u8 83
+ ProcessLODs u8 85
+ RacingPenguinBigHeight f32 12
+ RacingPenguinBigRadius f32 16
+ RacingPenguinHeight f32 20
+ RacingPenguinRadius f32 24
+ RespawnShellBoxes u8 82
+ ShowStarDialog u8 81
+ ShowStarMilestones u8 80
+ ToadStar1Requirement u16 28
+ ToadStar2Requirement u16 30
+ ToadStar3Requirement u16 32
+ dialogs in 100 1004 !
+ starsNeededForDialog in 88 1079 !
+ trajectories in 436 1005 !
+object 1007 CAMERA
+ areaCenX f32 40
+ areaCenY f32 104
+ areaCenZ f32 44
+ cutscene u8 48
+ defMode u8 1
+ doorStatus u8 100
+ filler31
+ filler3C
+ focus in 4 2 !
+ mode u8 0
+ mtx in 108 10 !
+ nextYaw s16 58
+ pos in 16 2 !
+ unusedVec1 in 28 2 !
+ yaw s16 2
+object 1008 CHAINSEGMENT
+ pitch s16 12
+ posX f32 0
+ posY f32 4
+ posZ f32 8
+ roll s16 16
+ yaw s16 14
+object 1009 CHARACTER
+ animAPose s32 144 !
+ animAirForwardKb s32 268 !
+ animAirKick s32 404 !
+ animAirborneOnStomach s32 172 !
+ animBackflip s32 104 !
+ animBackwardAirKb s32 96 !
+ animBackwardKb s32 580 !
+ animBackwardSpinning s32 536 !
+ animBackwardsWaterKb s32 720 !
+ animBeingGrabbed s32 440 !
+ animBendKnessRidingShell s32 424 !
+ animBottomStuckInGround s32 336 !
+ animBreakdance s32 540 !
+ animClimbDownLedge s32 200 !
+ animClimbUpPole s32 108 !
+ animCoughing s32 280 !
+ animCrawling s32 700 !
+ animCreditsLookBackThenRun s32 232 !
+ animCreditsLookUp s32 208 !
+ animCreditsLowerHand s32 220 !
+ animCreditsPeaceSign s32 244 !
+ animCreditsRaiseHand s32 216 !
+ animCreditsReturnFromLookUp s32 212 !
+ animCreditsStartWalkLookUp s32 228 !
+ animCreditsTakeOffCap s32 224 !
+ animCreditsWaving s32 204 !
+ animCrouchFromFastLongjump s32 156 !
+ animCrouchFromSlideKick s32 652 !
+ animCrouchFromSlowLongjump s32 160 !
+ animCrouching s32 696 !
+ animDive s32 632 !
+ animDoubleJumpFall s32 392 !
+ animDoubleJumpRise s32 408 !
+ animDrowningPart1 s32 748 !
+ animDrowningPart2 s32 752 !
+ animDyingFallOver s32 288 !
+ animDyingInQuicksand s32 560 !
+ animDyingOnBack s32 100 !
+ animDyingOnStomach s32 272 !
+ animElectrocution s32 572 !
+ animFallFromSlide s32 664 !
+ animFallFromSlideKick s32 420 !
+ animFallFromSlidingWithLightObj s32 360 !
+ animFallFromWater s32 764 !
+ animFallLandWithLightObj s32 352 !
+ animFallOverBackwards s32 92 !
+ animFallWithLightObj s32 356 !
+ animFastLedgeGrab s32 296 !
+ animFastLongjump s32 164 !
+ animFinalBowserRaiseHandSpin s32 236 !
+ animFinalBowserWingCapTakeOff s32 240 !
+ animFireLavaBurn s32 252 !
+ animFirstPerson s32 864 !
+ animFirstPunch s32 500 !
+ animFirstPunchFast s32 508 !
+ animFlutterkick s32 776 !
+ animFlutterkickWithObj s32 732 !
+ animFlyFromCannon s32 452 !
+ animForwardFlip s32 380 !
+ animForwardKb s32 584 !
+ animForwardSpinning s32 532 !
+ animForwardSpinningFlip s32 916 !
+ animGeneralFall s32 432 !
+ animGeneralLand s32 436 !
+ animGrabBowser s32 812 !
+ animGrabHeavyObject s32 444 !
+ animGrabPoleShort s32 112 !
+ animGrabPoleSwingPart1 s32 116 !
+ animGrabPoleSwingPart2 s32 120 !
+ animGroundBonk s32 640 !
+ animGroundKick s32 496 !
+ animGroundPound s32 332 !
+ animGroundPoundLanding s32 320 !
+ animGroundThrow s32 492 !
+ animHandstandIdle s32 124 !
+ animHandstandJump s32 128 !
+ animHandstandLeft s32 880 !
+ animHandstandRight s32 884 !
+ animHangOnCeiling s32 300 !
+ animHangOnOwl s32 260 !
+ animHeadStuckInGround s32 316 !
+ animHeavyThrow s32 828 !
+ animHoldingBowser s32 824 !
+ animIdleHeadCenter s32 876 !
+ animIdleHeadLeft s32 868 !
+ animIdleHeadRight s32 872 !
+ animIdleHeavyObj s32 588 !
+ animIdleInQuicksand s32 564 !
+ animIdleOnLedge s32 292 !
+ animIdleOnPole s32 140 !
+ animIdleWithLightObj s32 340 !
+ animJumpLandWithLightObj s32 344 !
+ animJumpRidingShell s32 384 !
+ animJumpWithLightObj s32 348 !
+ animLandFromDoubleJump s32 388 !
+ animLandFromSingleJump s32 400 !
+ animLandOnStomach s32 264 !
+ animLegsStuckInGround s32 428 !
+ animMissingCap s32 464 !
+ animMoveInQuicksand s32 568 !
+ animMoveOnWireNetLeft s32 460 !
+ animMoveOnWireNetRight s32 456 !
+ animOffsetEnabled u8 72 !
+ animOffsetFeet f32 80 !
+ animOffsetHand f32 84 !
+ animOffsetLowYPoint f32 76 !
+ animPickUpLightObj s32 516 !
+ animPlaceLightObj s32 528 !
+ animPullDoorWalkIn s32 468 !
+ animPushDoorWalkIn s32 472 !
+ animPushing s32 520 !
+ animPutCapOn s32 304 !
+ animQuicklyPutCapOn s32 312 !
+ animReachPocket s32 484 !
+ animReleaseBowser s32 820 !
+ animReturnFromHandstand s32 136 !
+ animReturnFromStarDance s32 912 !
+ animReturnFromWaterStarDance s32 808 !
+ animReturnStarApproachDoor s32 716 !
+ animRidingShell s32 372 !
+ animRunWithLightObj s32 180 !
+ animRunning s32 544 !
+ animRunningUnused s32 548 !
+ animSecondPunch s32 504 !
+ animSecondPunchFast s32 512 !
+ animShivering s32 196 !
+ animShiveringReturnToIdle s32 192 !
+ animShiveringWarmingHand s32 188 !
+ animShocked s32 576 !
+ animSidestepLeft s32 596 !
+ animSidestepRight s32 600 !
+ animSingleJump s32 396 !
+ animSkidOnGround s32 148 !
+ animSleepIdle s32 620 !
+ animSleepLying s32 628 !
+ animSleepStartLying s32 624 !
+ animSlide s32 668 !
+ animSlideDive s32 636 !
+ animSlideKick s32 648 !
+ animSlideMotionless s32 656 !
+ animSlideflip s32 852 !
+ animSlideflipLand s32 848 !
+ animSlidejump s32 900 !
+ animSlidingOnBottomWithLightObj s32 364 !
+ animSlowLandFromDive s32 448 !
+ animSlowLedgeGrab s32 88 !
+ animSlowLongjump s32 168 !
+ animSlowWalkWithLightObj s32 184 !
+ animSoftBackKb s32 552 !
+ animSoftFrontKb s32 556 !
+ animStandAgainstWall s32 592 !
+ animStandUpFromLavaBoost s32 248 !
+ animStandUpFromSlidingWithLightObj s32 368 !
+ animStarDance s32 908 !
+ animStartCrawling s32 708 !
+ animStartCrouching s32 692 !
+ animStartForwardSpinning s32 412 !
+ animStartGroundPound s32 328 !
+ animStartHandstand s32 132 !
+ animStartReachPocket s32 480 !
+ animStartRidingShell s32 524 !
+ animStartSleepIdle s32 604 !
+ animStartSleepScratch s32 608 !
+ animStartSleepSitting s32 616 !
+ animStartSleepYawn s32 612 !
+ animStartTiptoe s32 896 !
+ animStartTwirl s32 684 !
+ animStartWallkick s32 904 !
+ animStopCrawling s32 704 !
+ animStopCrouching s32 688 !
+ animStopGrabObjWater s32 740 !
+ animStopReachPocket s32 488 !
+ animStopSkid s32 152 !
+ animStopSlide s32 660 !
+ animStopSlideLightObj s32 644 !
+ animSuffocating s32 276 !
+ animSummonStar s32 712 !
+ animSwimPart1 s32 768 !
+ animSwimPart2 s32 772 !
+ animSwimWithObjPart1 s32 724 !
+ animSwimWithObjPart2 s32 728 !
+ animSwingingBowser s32 816 !
+ animTakeCapOffThenOn s32 308 !
+ animThrowCatchKey s32 284 !
+ animThrowLightObject s32 416 !
+ animTiptoe s32 672 !
+ animTripleJump s32 860 !
+ animTripleJumpFly s32 920 !
+ animTripleJumpGroundPound s32 324 !
+ animTripleJumpLand s32 856 !
+ animTurningPart1 s32 840 !
+ animTurningPart2 s32 844 !
+ animTwirl s32 680 !
+ animTwirlLand s32 676 !
+ animUnlockDoor s32 476 !
+ animWakeFromLying s32 892 !
+ animWakeFromSleep s32 888 !
+ animWalkPanting s32 832 !
+ animWalkWithHeavyObj s32 836 !
+ animWalkWithLightObj s32 176 !
+ animWalking s32 376 !
+ animWaterActionEnd s32 780 !
+ animWaterActionEndWithObj s32 736 !
+ animWaterDying s32 756 !
+ animWaterForwardKb s32 760 !
+ animWaterGrabObjPart1 s32 792 !
+ animWaterGrabObjPart2 s32 788 !
+ animWaterIdle s32 800 !
+ animWaterIdleWithObj s32 744 !
+ animWaterPickUpObj s32 784 !
+ animWaterStarDance s32 804 !
+ animWaterThrowObj s32 796 !
+ animWingCapFly s32 256 !
+ anims
+ cameraHudHead u32 32 !
+ capEnemyDecalGfx to 64 1023 !
+ capEnemyGfx to 60 1023 !
+ capEnemyLayer u8 56 !
+ capMetalModelId u32 44 !
+ capMetalWingModelId u32 52 !
+ capModelId u32 40 !
+ capWingModelId u32 48 !
+ hudHead u8 8 !
+ hudHeadTexture in 12 1082 !
+ modelId u32 36 !
+ name
+ soundAttacked s32 960 !
+ soundCoughing1 s32 1024 !
+ soundCoughing2 s32 1028 !
+ soundCoughing3 s32 1032 !
+ soundDoh s32 1064 !
+ soundDrowning s32 1052 !
+ soundDying s32 1012 !
+ soundEeuh s32 956 !
+ soundFreqScale f32 924 !
+ soundGameOver s32 1068 !
+ soundGroundPoundWah s32 1048 !
+ soundHaha s32 992 !
+ soundHaha_2 s32 996 !
+ soundHello s32 1072 !
+ soundHereWeGo s32 972 !
+ soundHoohoo s32 932 !
+ soundHrmm s32 944 !
+ soundImaTired s32 1092 !
+ soundLetsAGo s32 1096 !
+ soundMamaMia s32 1044 !
+ soundOkeyDokey s32 1100 !
+ soundOnFire s32 1008 !
+ soundOoof s32 964 !
+ soundOoof2 s32 968 !
+ soundPanting s32 1020 !
+ soundPantingCold s32 1016 !
+ soundPressStartToPlay s32 1076 !
+ soundPunchHoo s32 1040 !
+ soundPunchWah s32 1056 !
+ soundPunchYah s32 1036 !
+ soundSnoring1 s32 980 !
+ soundSnoring2 s32 984 !
+ soundSnoring3 s32 1084 !
+ soundSoLongaBowser s32 1088 !
+ soundTwirlBounce s32 1080 !
+ soundUh s32 940 !
+ soundUh2 s32 1000 !
+ soundUh2_2 s32 1004 !
+ soundWaaaooow s32 988 !
+ soundWah2 s32 948 !
+ soundWhoa s32 952 !
+ soundYahWahHoo s32 928 !
+ soundYahoo s32 936 !
+ soundYahooWahaYippee s32 1060 !
+ soundYawning s32 976 !
+ sounds
+ torsoRotMult f32 68 !
+ type s32 0 !
+object 1010 CONTROLLER
+ buttonDown u16 24
+ buttonPressed u16 26
+ buttonReleased u16 28
+ extStickX s16 20
+ extStickY s16 22
+ port s32 0
+ rawStickX s16 16
+ rawStickY s16 18
+ stickMag f32 12
+ stickX f32 4
+ stickY f32 8
+object 1011 CUSTOMLEVELINFO
+ acousticReach u32 20
+ courseNum s16 8
+ echoLevel1 u32 24
+ echoLevel2 u32 28
+ echoLevel3 u32 32
+ fullName
+ levelNum s16 10
+ modIndex s32 36
+ next to 40 1011 !
+ script
+ scriptEntryName
+ shortName
+object 1012 DATETIME
+ day s32 8
+ hour s32 12
+ minute s32 16
+ month s32 4
+ second s32 20
+ year s32 0
+object 1013 DIALOGENTRY
+ leftOffset s16 6 !
+ linesPerBox s8 4 !
+ replaced bool 20 !
+ text
+ unused u32 0 !
+ width s16 8 !
+object 1014 DISPLAYLISTNODE
+ displayList to 8 1023
+ next to 12 1014
+ usingCamSpace u8 16
+object 1015 DJUICOLOR
+ a u8 3
+ b u8 2
+ g u8 1
+ r u8 0
+object 1016 DJUIINTERACTABLETHEME
+ cursorDownBorderColor in 24 1015 !
+ cursorDownRectColor in 12 1015 !
+ defaultBorderColor in 20 1015 !
+ defaultRectColor in 8 1015 !
+ disabledTextColor in 4 1015 !
+ hoveredBorderColor in 28 1015 !
+ hoveredRectColor in 16 1015 !
+ textColor in 0 1015 !
+object 1017 DJUIPANELTHEME
+ hudFontHeader bool 0
+object 1018 DJUITHEME
+ id
+ interactables in 8 1016 !
+ name
+ panels in 48 1017 !
+ threePanels in 40 1019 !
+object 1019 DJUITHREEPANELTHEME
+ borderColor in 4 1015 !
+ rectColor in 0 1015 !
+object 1020 EXCLAMATIONBOXCONTENT
+ behavior s32 8
+ firstByte u8 2
+ id u8 0
+ model s32 4
+ unused u8 1
+object 1021 FIRSTPERSONCAMERA
+ centerL bool 4
+ crouch f32 12
+ enabled bool 0 !
+ forcePitch bool 1
+ forceRoll bool 3
+ forceYaw bool 2
+ fov f32 16
+ offset in 20 2 !
+ pitch s16 6
+ yaw s16 8
+object 1022 FNGRAPHNODE
+ node in 0 1027 !
+object 1023 GFX
+ w0 u32 0 !
+ w1 u32 4 !
+object 1024 GLOBALOBJECTANIMATIONS
+ amp_seg8_anims_08004034
+ birds_seg5_anims_050009E8
+ blargg_seg5_anims_0500616C
+ blue_fish_seg3_anims_0301C2B0
+ bobomb_seg8_anims_0802396C
+ bookend_seg5_anims_05002540
+ bowser_key_seg3_anims_list
+ bowser_seg6_anims_06057690
+ bub_seg6_anims_06012354
+ bully_seg5_anims_0500470C
+ butterfly_seg3_anims_030056B0
+ castle_grounds_seg7_anims_flags
+ chain_chomp_seg6_anims_06025178
+ chair_seg5_anims_05005784
+ chilly_chief_seg6_anims_06003994
+ chuckya_seg8_anims_0800C070
+ clam_shell_seg5_anims_05001744
+ cyan_fish_seg6_anims_0600E264
+ door_seg3_anims_030156C0
+ dorrie_seg6_anims_0600F638
+ eyerok_seg5_anims_050116E4
+ flyguy_seg8_anims_08011A64
+ goomba_seg8_anims_0801DA4C
+ heave_ho_seg5_anims_0501534C
+ hoot_seg5_anims_05005768
+ king_bobomb_seg5_anims_0500FE30
+ klepto_seg5_anims_05008CFC
+ koopa_flag_seg6_anims_06001028
+ koopa_seg6_anims_06011364
+ lakitu_enemy_seg5_anims_050144D4
+ lakitu_seg6_anims_060058F8
+ mad_piano_seg5_anims_05009B14
+ manta_seg5_anims_05008EB4
+ mips_seg6_anims_06015634
+ moneybag_seg6_anims_06005E5C
+ monty_mole_seg5_anims_05007248
+ peach_seg5_anims_0501C41C
+ penguin_seg5_anims_05008B74
+ piranha_plant_seg6_anims_0601C31C
+ scuttlebug_seg6_anims_06015064
+ seaweed_seg6_anims_0600A4D4
+ skeeter_seg6_anims_06007DE0
+ snowman_seg5_anims_0500D118
+ spindrift_seg5_anims_05002D68
+ spiny_egg_seg5_anims_050157E4
+ spiny_seg5_anims_05016EAC
+ sushi_seg5_anims_0500AE54
+ swoop_seg6_anims_060070D0
+ toad_seg6_anims_0600FB58
+ ukiki_seg5_anims_05015784
+ unagi_seg5_anims_05012824
+ water_ring_seg6_anims_06013F7C
+ whomp_seg6_anims_06020A04
+ wiggler_seg5_anims_0500C874
+ wiggler_seg5_anims_0500EC8C
+ yoshi_seg5_anims_05024100
+object 1025 GLOBALOBJECTCOLLISIONDATA
+ bbh_seg7_collision_coffin
+ bbh_seg7_collision_haunted_bookshelf
+ bbh_seg7_collision_merry_go_round
+ bbh_seg7_collision_mesh_elevator
+ bbh_seg7_collision_staircase_step
+ bbh_seg7_collision_tilt_floor_platform
+ bitdw_seg7_collision_moving_pyramid
+ bitfs_seg7_collision_inverted_pyramid
+ bitfs_seg7_collision_sinking_cage_platform
+ bitfs_seg7_collision_sinking_platform
+ bitfs_seg7_collision_squishable_platform
+ blue_coin_switch_seg8_collision_08000E98
+ bob_seg7_collision_chain_chomp_gate
+ bowser_2_seg7_collision_tilting_platform
+ breakable_box_seg8_collision_08012D70
+ cannon_lid_seg8_collision_08004950
+ capswitch_collision_050033D0
+ capswitch_collision_05003448
+ castle_grounds_seg7_collision_cannon_grill
+ castle_grounds_seg7_collision_moat_grills
+ checkerboard_platform_seg8_collision_0800D710
+ ddd_seg7_collision_bowser_sub_door
+ ddd_seg7_collision_submarine
+ door_seg3_collision_0301CE78
+ dorrie_seg6_collision_0600F644
+ dorrie_seg6_collision_0600FBB8
+ exclamation_box_outline_seg8_collision_08025F78
+ hmc_seg7_collision_controllable_platform
+ hmc_seg7_collision_controllable_platform_sub
+ hmc_seg7_collision_elevator
+ inside_castle_seg7_collision_floor_trap
+ inside_castle_seg7_collision_star_door
+ inside_castle_seg7_collision_water_level_pillar
+ jrb_seg7_collision_floating_box
+ jrb_seg7_collision_floating_platform
+ jrb_seg7_collision_in_sunken_ship
+ jrb_seg7_collision_in_sunken_ship_2
+ jrb_seg7_collision_in_sunken_ship_3
+ jrb_seg7_collision_pillar_base
+ jrb_seg7_collision_rock_solid
+ lll_hexagonal_mesh_seg3_collision_0301CECC
+ lll_seg7_collision_drawbridge
+ lll_seg7_collision_falling_wall
+ lll_seg7_collision_floating_block
+ lll_seg7_collision_hexagonal_platform
+ lll_seg7_collision_inverted_pyramid
+ lll_seg7_collision_octagonal_moving_platform
+ lll_seg7_collision_pitoune
+ lll_seg7_collision_puzzle_piece
+ lll_seg7_collision_rotating_fire_bars
+ lll_seg7_collision_rotating_platform
+ lll_seg7_collision_sinking_pyramids
+ lll_seg7_collision_slow_tilting_platform
+ lll_seg7_collision_wood_piece
+ metal_box_seg8_collision_08024C28
+ penguin_seg5_collision_05008B88
+ poundable_pole_collision_06002490
+ purple_switch_seg8_collision_0800C7A8
+ rr_seg7_collision_donut_platform
+ rr_seg7_collision_elevator_platform
+ rr_seg7_collision_pendulum
+ rr_seg7_collision_rotating_platform_with_fire
+ sl_seg7_collision_pound_explodes
+ sl_seg7_collision_sliding_snow_mound
+ springboard_collision_05001A28
+ ssl_seg7_collision_0702808C
+ ssl_seg7_collision_grindel
+ ssl_seg7_collision_pyramid_elevator
+ ssl_seg7_collision_pyramid_top
+ ssl_seg7_collision_spindel
+ ssl_seg7_collision_tox_box
+ thi_seg7_collision_top_trap
+ thwomp_seg5_collision_0500B7D0
+ thwomp_seg5_collision_0500B92C
+ ttc_seg7_collision_clock_main_rotation
+ ttc_seg7_collision_clock_pendulum
+ ttc_seg7_collision_clock_platform
+ ttc_seg7_collision_rotating_clock_platform2
+ ttc_seg7_collision_sliding_surface
+ ttm_seg7_collision_pitoune_2
+ ttm_seg7_collision_podium_warp
+ ttm_seg7_collision_ukiki_cage
+ unknown_seg8_collision_080262F8
+ warp_pipe_seg3_collision_03009AC8
+ wdw_seg7_collision_arrow_lift
+ wdw_seg7_collision_express_elevator_platform
+ wdw_seg7_collision_rect_floating_platform
+ wdw_seg7_collision_square_floating_platform
+ wf_seg7_collision_breakable_wall
+ wf_seg7_collision_breakable_wall_2
+ wf_seg7_collision_bullet_bill_cannon
+ wf_seg7_collision_clocklike_rotation
+ wf_seg7_collision_kickable_board
+ wf_seg7_collision_large_bomp
+ wf_seg7_collision_platform
+ wf_seg7_collision_sliding_brick_platform
+ wf_seg7_collision_small_bomp
+ wf_seg7_collision_tower
+ wf_seg7_collision_tower_door
+ whomp_seg6_collision_06020A0C
+ wooden_signpost_seg3_collision_0302DD80
+object 1026 GLOBALTEXTURES
+ apostrophe in 140 1082 !
+ arrow_down in 80 1082 !
+ arrow_up in 60 1082 !
+ camera in 0 1082 !
+ coin in 100 1082 !
+ double_quote in 160 1082 !
+ lakitu in 20 1082 !
+ luigi_head in 200 1082 !
+ mario_head in 180 1082 !
+ no_camera in 40 1082 !
+ star in 120 1082 !
+ toad_head in 220 1082 !
+ waluigi_head in 240 1082 !
+ wario_head in 260 1082 !
+object 1027 GRAPHNODE
+ children to 16 1027 !
+ extraFlags u8 24
+ flags s16 2
+ hookProcess u8 25
+ next to 8 1027 !
+ parent to 12 1027 !
+ prev to 4 1027 !
+ type s16 0 !
+object 1028 GRAPHNODEANIMATEDPART
+ displayList to 28 1023
+ node in 0 1027 !
+ translation in 32 8 !
+object 1029 GRAPHNODEBACKGROUND
+ background s32 40
+ fnNode in 0 1022 !
+ prevCameraFocus in 56 2 !
+ prevCameraPos in 44 2 !
+ prevCameraTimestamp u32 68 !
+ unused s32 36 !
+object 1030 GRAPHNODEBILLBOARD
+ displayList to 28 1023
+ node in 0 1027 !
+ translation in 32 8 !
+object 1031 GRAPHNODEBONE
+ displayList to 28 1023
+ node in 0 1027 !
+ rotation in 38 8 !
+ scale in 44 2 !
+ translation in 32 8 !
+object 1032 GRAPHNODECAMERA
+ fnNode in 0 1022 !
+ focus in 52 2 !
+ matrixPtr to 92 10
+ matrixPtrPrev to 96 10 !
+ pos in 40 2 !
+ prevFocus in 76 2 !
+ prevPos in 64 2 !
+ prevTimestamp u32 88 !
+ roll s16 100
+ rollScreen s16 102
+object 1033 GRAPHNODECULLINGRADIUS
+ cullingRadius s16 28
+ node in 0 1027 !
+ pad1E
+object 1034 GRAPHNODEDISPLAYLIST
+ displayList to 28 1023
+ node in 0 1027 !
+object 1035 GRAPHNODEGENERATED
+ fnNode in 0 1022 !
+ parameter u32 36
+object 1036 GRAPHNODEHELDOBJECT
+ fnNode in 0 1022 !
+ objNode to 40 1065
+ playerIndex s32 36
+ prevShadowPos in 52 2 !
+ prevShadowPosTimestamp u32 64 !
+ translation in 44 8 !
+object 1037 GRAPHNODELEVELOFDETAIL
+ maxDistance s16 30
+ minDistance s16 28
+ node in 0 1027 !
+object 1038 GRAPHNODEMASTERLIST
+ node in 0 1027 !
+object 1039 GRAPHNODEOBJECT
+ activeAreaIndex s8 97
+ angle in 136 8 !
+ animInfo in 104 1001 !
+ areaIndex s8 96
+ cameraToObject in 68 2 !
+ disableAutomaticShadowPos bool 99
+ inited bool 101
+ node in 0 1027 !
+ pos in 80 2 !
+ prevAngle in 142 8 !
+ prevPos in 156 2 !
+ prevScale in 180 2 !
+ prevScaleTimestamp u32 36 !
+ prevShadowPos in 168 2 !
+ prevShadowPosTimestamp u32 60 !
+ prevThrowMatrix in 204 10 !
+ prevThrowMatrixTimestamp u32 44 !
+ prevTimestamp u32 64 !
+ scale in 192 2 !
+ shadowInvisible bool 98
+ shadowPos in 48 2 !
+ sharedChild to 92 1027 !
+ skipInViewCheck bool 100
+ skipInterpolationTimestamp u32 28 !
+ throwMatrix to 40 10
+ throwMatrixPrev to 32 10 !
+ unk4C to 268 1076 !
+object 1040 GRAPHNODEOBJECTPARENT
+ node in 0 1027 !
+ sharedChild to 28 1027 !
+object 1041 GRAPHNODEORTHOPROJECTION
+ node in 0 1027 !
+ scale f32 28
+object 1042 GRAPHNODEPERSPECTIVE
+ far s16 46
+ fnNode in 0 1022 !
+ fov f32 40
+ near s16 44
+ prevFov f32 48
+ prevTimestamp f32 52
+ unused s32 36 !
+object 1043 GRAPHNODEROOT
+ areaIndex u8 28 !
+ height s16 36
+ node in 0 1027 !
+ numViews s16 38 !
+ width s16 34
+ x s16 30
+ y s16 32
+object 1044 GRAPHNODEROTATION
+ displayList to 28 1023
+ node in 0 1027 !
+ rotation in 32 8 !
+object 1045 GRAPHNODESCALE
+ displayList to 28 1023
+ node in 0 1027 !
+ scale f32 32
+object 1046 GRAPHNODESCALEXYZ
+ displayList to 28 1023
+ node in 0 1027 !
+ scale in 32 2 !
+object 1047 GRAPHNODESHADOW
+ node in 0 1027 !
+ shadowScale s16 28
+ shadowSolidity u8 30
+ shadowType u8 31
+object 1048 GRAPHNODESTART
+ node in 0 1027 !
+object 1049 GRAPHNODESWITCHCASE
+ fnNode in 0 1022 !
+ parameter s16 40
+ selectedCase s16 42
+ unused s32 36 !
+object 1050 GRAPHNODETRANSLATION
+ displayList to 28 1023
+ node in 0 1027 !
+ pad1E
+ translation in 32 8 !
+object 1051 GRAPHNODETRANSLATIONROTATION
+ displayList to 28 1023
+ node in 0 1027 !
+ rotation in 38 8 !
+ translation in 32 8 !
+object 1052 HUDDISPLAY
+ coins s16 2
+ flags s16 10
+ keys s16 8
+ lives s16 0
+ stars s16 4
+ timer u16 12
+ wedges s16 6
+object 1053 INSTANTWARP
+ area u8 1
+ displacement in 2 8 !
+ id u8 0
+object 1054 LAKITUSTATE
+ curFocus in 0 2 !
+ curPos in 12 2 !
+ defMode u8 61
+ filler30
+ filler3E
+ filler72
+ focHSpeed f32 164
+ focVSpeed f32 168
+ focus in 128 2 !
+ focusDistance f32 72
+ goalFocus in 24 2 !
+ goalPos in 36 2 !
+ keyDanceRoll s16 180
+ lastFrameAction u32 184
+ mode u8 60
+ nextYaw s16 126
+ oldPitch s16 76
+ oldRoll s16 80
+ oldYaw s16 78
+ pos in 140 2 !
+ posHSpeed f32 172
+ posVSpeed f32 176
+ roll s16 122
+ shakeMagnitude in 82 8 !
+ shakePitchDecay s16 92
+ shakePitchPhase s16 88
+ shakePitchVel s16 90
+ shakeRollDecay s16 156
+ shakeRollPhase s16 152
+ shakeRollVel s16 154
+ shakeYawDecay s16 162
+ shakeYawPhase s16 158
+ shakeYawVel s16 160
+ skipCameraInterpolationTimestamp u32 192
+ unused s16 188
+ unusedVec1 in 96 2 !
+ unusedVec2 in 108 8 !
+ yaw s16 124
+object 1055 LEVELVALUES
+ bubbleOnDeathBarrierInCapStages u8 20
+ ceilNormalMaxY f32 424
+ cellHeightLimit s16 392
+ coinsRequiredForCoinStar s16 48
+ disableActs u8 19
+ entryLevel s32 24
+ exitCastleArea s16 32
+ exitCastleLevel s32 28
+ exitCastleWarpNode u8 34
+ extendedPauseDisplay u8 17
+ fixCollisionBugs u8 0
+ fixCollisionBugsFalseLedgeGrab u8 2
+ fixCollisionBugsGroundPoundBonks u8 3
+ fixCollisionBugsPickBestWall u8 4
+ fixCollisionBugsRoundedCorners u8 1
+ fixInvalidShellRides u8 6
+ fixVanishFloors u8 5
+ floatingStarDance u8 12
+ floorLowerLimit s16 394
+ floorLowerLimitMisc s16 396
+ floorLowerLimitShadow s16 398
+ floorNormalMinY f32 420
+ hudCapTimer u8 7
+ hudRedCoinsRadar u8 8
+ hudSecretsRadar u8 9
+ infiniteStairsRequirement s16 50
+ jrbDarkenSkybox u8 414
+ maxCoins u16 402
+ maxLives u16 400
+ metalCapDuration u16 54
+ metalCapDurationCotmc u16 60
+ metalCapSequence s32 68
+ mushroom1UpHeal u8 11
+ numCoinsToLife u16 404
+ pauseExitAnywhere u8 18
+ previewBlueCoins u8 13
+ pssSlideStarIndex u8 46
+ pssSlideStarTime u16 44
+ respawnBlueCoinsSwitch u8 14
+ shellSequence s32 76
+ showStarNumber u8 16
+ skipCreditsAt s32 40
+ starHeal u8 10
+ starPositions in 80 1078 !
+ useGlobalStarIds u8 412
+ vanishCapDuration u16 56
+ vanishCapDurationVcutm u16 62
+ vanishCapSequence s32 72
+ visibleSecrets u8 15
+ wallMaxRadius f32 416
+ wdwWaterLevelSpeed f32 408
+ wingCapDuration u16 52
+ wingCapDurationTotwc u16 58
+ wingCapLookUpReq s16 36
+ wingCapSequence s32 64
+ zoomOutCameraOnPause u8 413
+object 1056 MARIOANIMATION
+ currentAnimAddr
+ targetAnim to 8 1002
+object 1057 MARIOBODYSTATE
+ action u32 452
+ allowPartRotation u8 6
+ animPartsPos
+ animPartsRot
+ capState s8 0
+ currAnimPart u32 440 !
+ eyeState s8 1
+ grabPos s8 7
+ handState s8 2
+ headAngle in 10 8 !
+ headPos in 24 2 !
+ heldObjLastPosition in 48 2 !
+ lightB u16 466
+ lightG u16 464
+ lightR u16 462
+ lightingDirX f32 468
+ lightingDirY f32 472
+ lightingDirZ f32 476
+ mirrorMario bool 9
+ modelState s16 4
+ punchState u8 3
+ shadeB u16 460
+ shadeG u16 458
+ shadeR u16 456
+ torsoAngle in 16 8 !
+ torsoPos in 36 2 !
+ updateHeadPosTime u32 448 !
+ updateTorsoTime u32 444 !
+ wingFlutter s8 8
+object 1058 MARIOSTATE
+ action u32 44
+ actionArg u32 52
+ actionState u16 58
+ actionTimer u16 56
+ angleVel in 150 8 !
+ animation to 196 1056
+ area to 236 1003 !
+ bounceSquishTimer u8 26
+ bubbleObj to 184 1065
+ cap u32 16
+ capTimer u16 20
+ ceil to 224 1081
+ ceilHeight f32 244
+ character to 76 1009
+ collidedObjInteractTypes u32 188
+ controller to 68 1010 !
+ curAnimOffset f32 212
+ currentRoom s16 272
+ dialogId s32 36 !
+ doubleJumpTimer u8 29
+ faceAngle in 144 8 !
+ fadeWarpOpacity u8 31
+ flags u32 60
+ floor to 228 1081
+ floorAngle s16 268
+ floorHeight f32 248
+ forwardVel f32 128
+ framesSinceA u8 142
+ framesSinceB u8 143
+ freeze u8 15
+ healCounter u8 13
+ health s16 10
+ heldByObj to 164 1065
+ heldObj to 160 1065
+ hurtCounter u8 12
+ input u16 2
+ intendedMag f32 136
+ intendedYaw s16 140
+ interactObj to 168 1065
+ invincTimer s16 22
+ isSnoring u8 14
+ knockbackTimer s8 27
+ marioBodyState to 72 1057 !
+ marioObj to 180 1065 !
+ minimumBoneY f32 216
+ nonInstantWarpPos in 96 2 !
+ numCoins s16 4
+ numKeys s8 9
+ numLives s8 8
+ numStars s16 6
+ particleFlags u32 192
+ peakHeight f32 132
+ playerIndex u16 0 !
+ pos in 84 2 !
+ prevAction u32 48
+ prevNumStarsForDialog s16 40
+ quicksandDepth f32 64
+ riddenObj to 172 1065
+ skipWarpInteractionsTimer u8 24
+ slideVelX f32 120
+ slideVelZ f32 124
+ slideYaw s16 156
+ spawnInfo to 232 1076
+ specialTripleJump u8 30
+ splineKeyframe to 200 9
+ splineKeyframeFraction f32 204
+ splineState s32 208
+ squishTimer u8 25
+ statusForCamera to 240 1071 !
+ terrainSoundAddend u32 80
+ twirlYaw s16 158
+ unkB0 s16 42
+ unkC4 f32 264
+ usedObj to 176 1065
+ vel in 108 2 !
+ visibleToObjects bool 32
+ wall to 220 1081
+ wallKickTimer u8 28
+ wallNormal in 252 2 !
+ wasNetworkVisible u8 33
+ waterLevel s16 270
+object 1059 MOD
+ basePath
+ category
+ customBehaviorIndex u16 360 !
+ description
+ enabled bool 349 !
+ fileCapacity u16 346 !
+ fileCount u16 344 !
+ ignoreScriptWarnings bool 353 !
+ incompatible
+ index s32 340 !
+ isDirectory bool 348 !
+ name
+ pausable bool 352 !
+ relativePath
+ renderBehindHud bool 351 !
+ selectable bool 350 !
+ size u32 356 !
+object 1060 MODAUDIO
+ baseVolume f32 28
+ channel
+ file
+ filepath
+ frequency
+ isStream bool 24 !
+ loaded bool 33 !
+ looping
+ position
+ relativePath
+ volume
+object 1061 MODFS
+ clear
+ copy_file
+ create_file
+ delete
+ delete_file
+ get_file
+ get_filename
+ isPublic bool 144 !
+ mod to 0 1059 !
+ modPath
+ move_file
+ numFiles u16 136 !
+ save
+ set_public
+ totalSize u32 140 !
+object 1062 MODFSFILE
+ compressionLevel s32 276 !
+ erase
+ filepath
+ fill
+ isPublic bool 281 !
+ isText bool 280 !
+ is_eof
+ modFs to 0 1061 !
+ offset u32 272 !
+ read_bool
+ read_bytes
+ read_integer
+ read_line
+ read_number
+ read_string
+ rewind
+ seek
+ set_compression
+ set_public
+ set_text_mode
+ size u32 264 !
+ write_bool
+ write_bytes
+ write_integer
+ write_line
+ write_number
+ write_string
+object 1063 NAMETAGSSETTINGS
+ showHealth bool 0
+ showSelfTag bool 1
+object 1064 NETWORKPLAYER
+ connected bool 0 !
+ currActNum s16 24 !
+ currAreaIndex s16 28 !
+ currAreaSyncValid bool 31 !
+ currCourseNum s16 22 !
+ currLevelAreaSeqId u16 20 !
+ currLevelNum s16 26 !
+ currLevelSyncValid bool 30 !
+ currPositionValid bool 32 !
+ description
+ descriptionA u8 155 !
+ descriptionB u8 154 !
+ descriptionG u8 153 !
+ descriptionR u8 152 !
+ fadeOpacity u8 33 !
+ globalIndex u8 3 !
+ lastPingSent f32 16 !
+ lastReceived f32 8 !
+ lastSent f32 12 !
+ localIndex u8 2 !
+ modelIndex u8 35 !
+ name
+ onRxSeqId u8 34 !
+ overrideLocation
+ overrideModelIndex u8 188
+ overridePalette in 189 1072
+ overridePaletteIndex u8 1049
+ overridePaletteIndexLp u8 1050 !
+ palette in 44 1072 !
+ paletteIndex u8 1048 !
+ ping u32 40 !
+ type u8 1 !
+object 1065 OBJECT
+ activeFlags s16 286
+ allowRemoteInteractions u8 542
+ areaTimer u32 488
+ areaTimerDuration u32 480
+ areaTimerType s32 372
+ behavior
+ bhvDelayTimer s16 284
+ bhvStack
+ bhvStackIndex u32 368 !
+ collidedObjInteractTypes u32 360
+ collidedObjs
+ collisionData
+ coopFlags u8 364 !
+ ctx u8 541
+ curBhvCommand
+ globalPlayerIndex u8 543
+ header in 0 1067 !
+ heldByPlayerIndex u32 532
+ hitboxDownOffset f32 452
+ hitboxHeight f32 448
+ hitboxRadius f32 456
+ hookRender u8 365
+ hurtboxHeight f32 504
+ hurtboxRadius f32 460
+ initBhvCommand
+ numCollidedObjs s16 356
+ numSurfaces u32 496 !
+ o1UpForceSpawn s32 564
+ o1UpHiddenUnkF4 s32 560
+ oAction s32 612
+ oActivatedBackAndForthPlatformCountdown s32 572
+ oActivatedBackAndForthPlatformFlipRotation s32 584
+ oActivatedBackAndForthPlatformMaxOffset f32 560
+ oActivatedBackAndForthPlatformOffset f32 564
+ oActivatedBackAndForthPlatformStartYaw s32 576
+ oActivatedBackAndForthPlatformVel f32 568
+ oActivatedBackAndForthPlatformVertical s32 580
+ oActiveParticleFlags u32 756
+ oAmpRadiusOfRotation f32 560
+ oAmpYPhase s32 564
+ oAngleToHome s32 828
+ oAngleToMario s32 684
+ oAngleVelPitch s32 788
+ oAngleVelRoll s32 796
+ oAngleVelYaw s32 792
+ oAnimState s32 672
+ oAnimations
+ oArrowLiftDisplacement f32 560
+ oArrowLiftUnk100 s32 572
+ oBBallSpawnerMaxSpawnDist f32 560
+ oBBallSpawnerPeriodMinus1 s32 568
+ oBBallSpawnerSpawnOdds f32 564
+ oBackAndForthPlatformDirection f32 560
+ oBackAndForthPlatformDistance f32 568
+ oBackAndForthPlatformPathLength f32 564
+ oBackAndForthPlatformVel f32 572
+ oBehParams s32 772
+ oBehParams2ndByte s32 816
+ oBetaTrampolineMarioOnTrampoline s32 588
+ oBigBooNumMinionBoosKilled s32 764
+ oBirdChirpChirpUnkF4 s32 560
+ oBirdSpeed f32 560
+ oBirdTargetPitch s32 564
+ oBirdTargetYaw s32 568
+ oBlackSmokeBowserUnkF4 f32 560
+ oBlueFishRandomAngle f32 572
+ oBlueFishRandomTime s32 564
+ oBlueFishRandomVel f32 560
+ oBlueFlameNextScale f32 564
+ oBobombBlinkTimer s32 560
+ oBobombBuddyBlinkTimer s32 560
+ oBobombBuddyCannonStatus s32 572
+ oBobombBuddyHasTalkedToMario s32 564
+ oBobombBuddyPosXCopy f32 580
+ oBobombBuddyPosYCopy f32 584
+ oBobombBuddyPosZCopy f32 588
+ oBobombBuddyRole s32 568
+ oBobombExpBubGfxExpRateX s32 576
+ oBobombExpBubGfxExpRateY s32 580
+ oBobombExpBubGfxScaleFacX s32 568
+ oBobombExpBubGfxScaleFacY s32 572
+ oBobombFuseLit s32 564
+ oBobombFuseTimer s32 568
+ oBooBaseScale f32 564
+ oBooDeathStatus s32 740
+ oBooInitialMoveYaw s32 588
+ oBooMoveYawBeforeHit f32 576
+ oBooMoveYawDuringHit s32 572
+ oBooNegatedAggressiveness f32 584
+ oBooOscillationTimer s32 568
+ oBooParentBigBoo to 1140 1065
+ oBooTargetOpacity s32 560
+ oBooTurningSpeed s16 640
+ oBookSwitchManagerUnkF4 s32 560
+ oBookSwitchManagerUnkF8 s32 564
+ oBookSwitchUnkF4 f32 560
+ oBookendUnkF4 s32 560
+ oBookendUnkF8 s32 564
+ oBounciness f32 812
+ oBouncingFireBallUnkF4 s32 560
+ oBowlingBallTargetYaw s32 560
+ oBowserAngleToCentre s16 590
+ oBowserDistToCentre f32 568
+ oBowserEyesShut s16 640
+ oBowserHeldAnglePitch s16 582
+ oBowserHeldAngleVelYaw s16 584
+ oBowserKeyScale f32 560
+ oBowserPuzzleCompletionFlags s32 560
+ oBowserPuzzlePieceContinuePerformingAction s32 580
+ oBowserPuzzlePieceOffsetX f32 568
+ oBowserPuzzlePieceOffsetY f32 572
+ oBowserPuzzlePieceOffsetZ f32 576
+ oBowserShockWaveUnkF4 f32 560
+ oBowserUnk106 s16 578
+ oBowserUnk108 s16 580
+ oBowserUnk10E s16 586
+ oBowserUnk110 s16 588
+ oBowserUnk1AC s16 764
+ oBowserUnk1AE s16 766
+ oBowserUnk1B2 s16 642
+ oBowserUnk88 s32 740
+ oBowserUnkF4 s32 560
+ oBowserUnkF8 s32 564
+ oBreakableBoxSmallFramesSinceReleased s32 568
+ oBreakableBoxSmallReleased s32 560
+ oBreakableWallForce s32 576
+ oBubbaUnk100 s32 572
+ oBubbaUnk104 s32 576
+ oBubbaUnk108 f32 580
+ oBubbaUnk10C f32 584
+ oBubbaUnk1AC s16 764
+ oBubbaUnk1AE s16 766
+ oBubbaUnk1B0 s16 640
+ oBubbaUnk1B2 s16 642
+ oBubbaUnkF4 f32 560
+ oBubbaUnkF8 s32 564
+ oBubbaUnkFC s32 568
+ oBulletBillInitialMoveYaw s32 564
+ oBullyKBTimerAndMinionKOCounter s32 576
+ oBullyLastNetworkPlayerIndex s16 584
+ oBullyMarioCollisionAngle s32 580
+ oBullyPrevX f32 564
+ oBullyPrevY f32 568
+ oBullyPrevZ f32 572
+ oBullySubtype s32 560
+ oBuoyancy f32 804
+ oButterflyYPhase s32 560
+ oCameraLakituBlinkTimer s32 560
+ oCameraLakituCircleRadius f32 568
+ oCameraLakituFinishedDialog s32 572
+ oCameraLakituMusicPlayed s32 576
+ oCameraLakituPitchVel s16 764
+ oCameraLakituSpeed f32 564
+ oCameraLakituYawVel s16 766
+ oCannonBarrelBubblesUnkF4 f32 560
+ oCannonPlayerIndex s32 588
+ oCannonUnk10C s32 584
+ oCannonUnkF4 s32 560
+ oCannonUnkF8 s32 564
+ oCapUnkF4 s32 560
+ oCapUnkF8 s32 564
+ oCelebStarDiameterOfRotation s32 580
+ oCelebStarUnkF4 s32 560
+ oChainChompDistToPivot f32 572
+ oChainChompHitGate s32 640
+ oChainChompMaxDistBetweenChainParts f32 568
+ oChainChompMaxDistFromPivotPerChainPart f32 564
+ oChainChompNumLunges s32 588
+ oChainChompReleaseStatus s32 764
+ oChainChompRestrictedByChain s32 580
+ oChainChompSegments to 1120 1008 !
+ oChainChompTargetPitch s32 584
+ oChainChompUnk104 f32 576
+ oCheckerBoardPlatformUnk1AC f32 764
+ oCheckerBoardPlatformUnkF8 s32 564
+ oCheckerBoardPlatformUnkFC s32 568
+ oCheepCheepUnk104 f32 576
+ oCheepCheepUnk108 f32 580
+ oCheepCheepUnkF4 f32 560
+ oCheepCheepUnkF8 f32 564
+ oCheepCheepUnkFC f32 568
+ oChuckyaUnk100 s32 572
+ oChuckyaUnk88 s32 740
+ oChuckyaUnkF8 s32 564
+ oChuckyaUnkFC s32 568
+ oClamUnkF4 s32 560
+ oCloudBlowing s32 568
+ oCloudCenterX f32 560
+ oCloudCenterY f32 564
+ oCloudFwooshMovementRadius s16 764
+ oCloudGrowSpeed f32 572
+ oCoinUnk110 f32 588
+ oCoinUnk1B0 s32 640
+ oCoinUnkF4 s32 560
+ oCoinUnkF8 s32 564
+ oCollisionDistance f32 680
+ oCollisionParticleUnkF4 f32 560
+ oControllablePlatformUnk100 s32 572
+ oControllablePlatformUnkF8 s32 564
+ oControllablePlatformUnkFC f32 568
+ oDDDPoleMaxOffset f32 564
+ oDDDPoleOffset f32 568
+ oDDDPoleVel f32 560
+ oDamageOrCoinValue s32 704
+ oDeathSound s32 800
+ oDialogResponse s16 836
+ oDialogState s16 838
+ oDistanceToMario f32 556
+ oDonutPlatformSpawnerSpawnedPlatforms s32 560
+ oDoorUnk100 s32 572
+ oDoorUnk88 s32 740
+ oDoorUnkF8 s32 564
+ oDoorUnkFC s32 568
+ oDorrieAngleToHome s16 766
+ oDorrieDistToHome f32 560
+ oDorrieForwardDistToMario f32 572
+ oDorrieGroundPounded s16 764
+ oDorrieHeadRaiseSpeed s16 642
+ oDorrieLiftingMario s32 584
+ oDorrieNeckAngle s16 640
+ oDorrieOffsetY f32 564
+ oDorrieVelY f32 568
+ oDorrieYawVel s32 576
+ oDragStrength f32 648
+ oDrawingDistance f32 676
+ oElevatorUnk100 s32 572
+ oElevatorUnkF4 f32 560
+ oElevatorUnkF8 f32 564
+ oElevatorUnkFC f32 568
+ oEndBirdUnk104 f32 576
+ oEnemyLakituBlinkTimer s32 564
+ oEnemyLakituFaceForwardCountdown s32 572
+ oEnemyLakituNumSpinies s32 560
+ oEnemyLakituSpinyCooldown s32 568
+ oExclamationBoxForce s32 764
+ oExclamationBoxUnkF4 f32 560
+ oExclamationBoxUnkF8 f32 564
+ oExclamationBoxUnkFC s32 568
+ oEyerokBossActiveHand s32 572
+ oEyerokBossNumHands s32 564
+ oEyerokBossUnk104 s32 576
+ oEyerokBossUnk108 f32 580
+ oEyerokBossUnk10C f32 584
+ oEyerokBossUnk110 f32 588
+ oEyerokBossUnk1AC s32 764
+ oEyerokBossUnkFC s32 568
+ oEyerokHandDead s32 576
+ oEyerokHandUnk100 s32 572
+ oEyerokHandUnkFC s32 568
+ oEyerokHandWakeUpTimer s32 560
+ oEyerokReceivedAttack s32 564
+ oFaceAnglePitch s32 628
+ oFaceAngleRoll s32 636
+ oFaceAngleYaw s32 632
+ oFallingPillarPitchAcceleration f32 560
+ oFirePiranhaPlantActive s32 568
+ oFirePiranhaPlantDeathSpinTimer s32 572
+ oFirePiranhaPlantDeathSpinVel f32 576
+ oFirePiranhaPlantNeutralScale f32 560
+ oFirePiranhaPlantScale f32 564
+ oFireSpitterLastWaterY f32 564
+ oFireSpitterScaleVel f32 560
+ oFishActiveDistance f32 588
+ oFishDepthDistance f32 584
+ oFishGoalVel f32 580
+ oFishGoalY f32 564
+ oFishHeightOffset f32 568
+ oFishRoamDistance f32 576
+ oFishWaterLevel f32 560
+ oFishYawVel s32 572
+ oFlags u32 620
+ oFlameBowser to 1132 1065
+ oFlameScale f32 560
+ oFlameSpeedTimerOffset s32 564
+ oFlameThowerFlameUnk110 s32 588
+ oFlameThowerUnk110 s32 588
+ oFlameUnkFC f32 568
+ oFloatingPlatformUnk100 s32 572
+ oFloatingPlatformUnkF4 s32 560
+ oFloatingPlatformUnkF8 f32 564
+ oFloatingPlatformUnkFC f32 568
+ oFloor to 1160 1081
+ oFloorHeight f32 656
+ oFloorRoom s16 666
+ oFloorSwitchPressAnimationUnk100 s32 572
+ oFloorSwitchPressAnimationUnkF4 s32 560
+ oFloorSwitchPressAnimationUnkF8 s32 564
+ oFloorSwitchPressAnimationUnkFC s32 568
+ oFloorType s16 664
+ oFlyGuyIdleTimer s32 560
+ oFlyGuyLungeTargetPitch s32 576
+ oFlyGuyLungeYDecel f32 572
+ oFlyGuyOscTimer s32 564
+ oFlyGuyScaleVel f32 584
+ oFlyGuyTargetRoll s32 580
+ oFlyGuyUnusedJitter s32 568
+ oForwardVel f32 768
+ oForwardVelS32 s32 768
+ oFriction f32 720
+ oGoombaBlinkTimer s32 576
+ oGoombaJumpCooldown u32 588
+ oGoombaRelativeSpeed f32 584
+ oGoombaScale f32 564
+ oGoombaSize s32 560
+ oGoombaTargetYaw s32 572
+ oGoombaTurningAwayFromWall s32 580
+ oGoombaWalkTimer s32 568
+ oGrandStarUnk108 s32 580
+ oGraphYOffset f32 624
+ oGravity f32 848
+ oHauntedBookshelfShouldOpen s32 740
+ oHauntedChairUnk100
+ oHauntedChairUnk104 s32 576
+ oHauntedChairUnkF4 s32 560
+ oHauntedChairUnkF8 f32 564
+ oHauntedChairUnkFC f32 568
+ oHealth s32 736
+ oHeaveHoUnk88 s32 740
+ oHeaveHoUnkF4 f32 560
+ oHeldState u32 824
+ oHiddenBlueCoinSwitch to 1124 1065
+ oHiddenObjectUnkF4 to 1120 1065
+ oHiddenStarTriggerCounter s32 560
+ oHomeX f32 688
+ oHomeY f32 692
+ oHomeZ f32 696
+ oHomingAmpAvgY f32 568
+ oHomingAmpLockedOn s32 560
+ oHootAvailability s32 560
+ oHootMarioReleaseTime s32 588
+ oHorizontalGrindelDistToHome f32 564
+ oHorizontalGrindelOnGround s32 568
+ oHorizontalGrindelTargetYaw s32 560
+ oHorizontalMovementUnk100 f32 572
+ oHorizontalMovementUnk104 s32 576
+ oHorizontalMovementUnk108 f32 580
+ oHorizontalMovementUnkF4 s32 560
+ oHorizontalMovementUnkF8 s32 564
+ oIntangibleTimer s32 552
+ oInteractStatus s32 544
+ oInteractType u32 604
+ oInteractionSubtype u32 840
+ oIntroLakituCloud to 1156 1065
+ oIntroLakituSplineSegment f32 568
+ oIntroLakituSplineSegmentProgress f32 564
+ oIntroLakituUnk100 f32 572
+ oIntroLakituUnk104 f32 576
+ oIntroLakituUnk108 f32 580
+ oIntroLakituUnk10C f32 584
+ oIntroLakituUnk110 f32 588
+ oIntroPeachDistToCamera f32 588
+ oIntroPeachPitchFromFocus f32 584
+ oIntroPeachYawFromFocus f32 580
+ oJrbSlidingBoxUnkF4 to 1120 1065
+ oJrbSlidingBoxUnkF8 s32 564
+ oJrbSlidingBoxUnkFC f32 568
+ oJumpingBoxUnkF4 s32 560
+ oJumpingBoxUnkF8 s32 564
+ oKickableBoardF4 s32 560
+ oKickableBoardF8 s32 564
+ oKingBobombUnk100 s32 572
+ oKingBobombUnk104 s32 576
+ oKingBobombUnk108 s32 580
+ oKingBobombUnk88 s32 740
+ oKingBobombUnkF8 s32 564
+ oKingBobombUnkFC s32 568
+ oKleptoDistanceToTarget f32 560
+ oKleptoSpeed f32 572
+ oKleptoStartPosX f32 576
+ oKleptoStartPosY f32 580
+ oKleptoStartPosZ f32 584
+ oKleptoTargetNumber s16 764
+ oKleptoTimeUntilTargetChange s32 588
+ oKleptoUnk1AE s16 766
+ oKleptoUnk1B0 s16 640
+ oKleptoUnkF8 f32 564
+ oKleptoUnkFC f32 568
+ oKleptoYawToTarget s16 642
+ oKoopaAgility f32 560
+ oKoopaAngleToMario s32 584
+ oKoopaBlinkTimer s32 588
+ oKoopaCountdown s16 764
+ oKoopaDistanceToMario f32 580
+ oKoopaMovementType s32 564
+ oKoopaRaceEndpointKoopaFinished s32 564
+ oKoopaRaceEndpointRaceBegun s32 560
+ oKoopaRaceEndpointRaceEnded s32 576
+ oKoopaRaceEndpointRaceStatus s32 568
+ oKoopaRaceEndpointUnk100 s32 572
+ oKoopaShellFlameUnkF4 f32 560
+ oKoopaShellFlameUnkF8 f32 564
+ oKoopaTargetYaw s32 568
+ oKoopaTheQuickInitTextboxCooldown s16 640
+ oKoopaTheQuickRaceIndex s16 766
+ oKoopaTurningAwayFromWall s32 576
+ oKoopaUnshelledTimeUntilTurn s32 572
+ oLightID s32 560
+ oLllRotatingHexFlameUnkF4 f32 560
+ oLllRotatingHexFlameUnkF8 f32 564
+ oLllRotatingHexFlameUnkFC f32 568
+ oLllWoodPieceOscillationTimer s32 560
+ oMacroUnk108 f32 580
+ oMacroUnk10C f32 584
+ oMacroUnk110 f32 588
+ oMantaTargetPitch s32 560
+ oMantaTargetYaw s32 564
+ oMarioBurnTimer s32 588
+ oMarioCannonInputYaw s32 588
+ oMarioCannonObjectYaw s32 584
+ oMarioJumboStarCutscenePosZ f32 588
+ oMarioLongJumpIsSlow s32 588
+ oMarioParticleFlags s32 560
+ oMarioPolePos f32 588
+ oMarioPoleUnk108 s32 580
+ oMarioPoleYawVel s32 584
+ oMarioReadingSignDPosX f32 584
+ oMarioReadingSignDPosZ f32 588
+ oMarioReadingSignDYaw s32 580
+ oMarioSteepJumpYaw s32 588
+ oMarioTornadoPosY f32 588
+ oMarioTornadoYawVel s32 584
+ oMarioWalkingPitch s32 588
+ oMarioWhirlpoolPosY f32 588
+ oMenuButtonActionPhase s32 584
+ oMenuButtonIsCustom s32 588
+ oMenuButtonOrigPosX f32 568
+ oMenuButtonOrigPosY f32 572
+ oMenuButtonOrigPosZ f32 576
+ oMenuButtonScale f32 580
+ oMenuButtonState s32 560
+ oMenuButtonTimer s32 564
+ oMerryGoRoundBooManagerNumBoosKilled s32 740
+ oMerryGoRoundBooManagerNumBoosSpawned s32 568
+ oMerryGoRoundMarioIsOutside s32 568
+ oMerryGoRoundMusicShouldPlay s32 564
+ oMerryGoRoundStopped s32 740
+ oMipsForwardVelocity f32 764
+ oMipsStarStatus s32 560
+ oMipsStartWaypointIndex s32 564
+ oMoneybagJumpState s32 560
+ oMontyMoleCurrentHole to 1120 1065
+ oMontyMoleHeightRelativeToFloor f32 564
+ oMontyMoleHoleCooldown s32 560
+ oMontyMoleHoleX f32 568
+ oMontyMoleHoleY f32 572
+ oMontyMoleHoleZ f32 576
+ oMoveAnglePitch s32 776
+ oMoveAngleRoll s32 784
+ oMoveAngleYaw s32 780
+ oMoveFlags u32 668
+ oMovingFlameTimer s32 560
+ oMrBlizzardChangeInDizziness f32 580
+ oMrBlizzardDistFromHome s32 588
+ oMrBlizzardDizziness f32 576
+ oMrBlizzardGraphYOffset f32 584
+ oMrBlizzardGraphYVel f32 568
+ oMrBlizzardHeldObj to 1124 1065
+ oMrBlizzardScale f32 560
+ oMrBlizzardTargetMoveYaw s32 764
+ oMrBlizzardTimer s32 572
+ oMrISize f32 584
+ oMrIUnk100 s32 572
+ oMrIUnk104 s32 576
+ oMrIUnk108 s32 580
+ oMrIUnk110 s32 588
+ oMrIUnkF4 s32 560
+ oMrIUnkFC s32 568
+ oNumLootCoins s32 752
+ oOpacity s32 832
+ oOpenableGrillUnk88 s32 740
+ oOpenableGrillUnkF4 to 1120 1065
+ oParentRelativePosX f32 724
+ oParentRelativePosY f32 728
+ oParentRelativePosZ f32 732
+ oPathedPrevWaypoint to 1132 1087
+ oPathedPrevWaypointFlags s32 576
+ oPathedStartWaypoint to 1128 1087
+ oPathedTargetPitch s32 580
+ oPathedTargetYaw s32 584
+ oPiranhaPlantScale f32 564
+ oPiranhaPlantSleepMusicState s32 560
+ oPitouneUnkF4 f32 560
+ oPitouneUnkF8 f32 564
+ oPitouneUnkFC f32 568
+ oPlatformOnTrackBaseBallIndex s32 740
+ oPlatformOnTrackDistMovedSinceLastBall f32 560
+ oPlatformOnTrackIsNotHMC s16 766
+ oPlatformOnTrackIsNotSkiLift s16 764
+ oPlatformOnTrackOffsetY f32 588
+ oPlatformOnTrackPitch s32 580
+ oPlatformOnTrackPrevWaypoint to 1132 1087
+ oPlatformOnTrackPrevWaypointFlags s32 576
+ oPlatformOnTrackSkiLiftRollVel f32 564
+ oPlatformOnTrackStartWaypoint to 1128 1087
+ oPlatformOnTrackType s16 640
+ oPlatformOnTrackWasStoodOn s16 642
+ oPlatformOnTrackYaw s32 584
+ oPlatformSpawnerUnk100 f32 572
+ oPlatformSpawnerUnk104 f32 576
+ oPlatformSpawnerUnk108 f32 580
+ oPlatformSpawnerUnkF4 s32 560
+ oPlatformSpawnerUnkF8 s32 564
+ oPlatformSpawnerUnkFC s32 568
+ oPlatformTimer s32 560
+ oPlatformUnk10C f32 584
+ oPlatformUnk110 f32 588
+ oPlatformUnkF8 to 1124 1065
+ oPlatformUnkFC s32 568
+ oPokeyAliveBodyPartFlags u32 560
+ oPokeyBodyPartBlinkTimer s32 588
+ oPokeyBodyPartDeathDelayAfterHeadKilled s32 564
+ oPokeyBottomBodyPartSize f32 568
+ oPokeyChangeTargetTimer s32 580
+ oPokeyHeadWasKilled s32 572
+ oPokeyNumAliveBodyParts s32 564
+ oPokeyTargetYaw s32 576
+ oPokeyTurningAwayFromWall s32 584
+ oPosX f32 592
+ oPosY f32 596
+ oPosZ f32 600
+ oPrevAction s32 608
+ oPyramidTopFragmentsScale f32 560
+ oPyramidTopPillarsTouched s32 560
+ oRRCruiserWingUnkF4 s32 560
+ oRRCruiserWingUnkF8 s32 564
+ oRacingPenguinFinalTextbox s16 764
+ oRacingPenguinInitTextCooldown s32 560
+ oRacingPenguinMarioCheated s16 642
+ oRacingPenguinMarioWon s16 766
+ oRacingPenguinReachedBottom s16 640
+ oRacingPenguinWeightedNewTargetSpeed f32 588
+ oRespawnerMinSpawnDist f32 564
+ oRespawnerModelToRespawn s32 560
+ oRollingLogUnkF4 f32 560
+ oRoom s32 616
+ oSLSnowmanWindOriginalYaw s32 560
+ oSLWalkingPenguinCurStep s32 584
+ oSLWalkingPenguinCurStepTimer s32 588
+ oSLWalkingPenguinWindCollisionXPos f32 572
+ oSLWalkingPenguinWindCollisionZPos f32 576
+ oScuttlebugSpawnerUnk88 s32 740
+ oScuttlebugSpawnerUnkF4 s32 560
+ oScuttlebugUnkF4 s32 560
+ oScuttlebugUnkF8 s32 564
+ oScuttlebugUnkFC s32 568
+ oSeesawPlatformPitchVel f32 560
+ oShipPart3UnkF4 s32 560
+ oShipPart3UnkF8 s32 564
+ oSinkWhenSteppedOnUnk104 s32 576
+ oSinkWhenSteppedOnUnk108 f32 580
+ oSkeeterLastWaterY f32 576
+ oSkeeterTargetAngle s32 560
+ oSkeeterUnk1AC s16 764
+ oSkeeterUnkF8 s32 564
+ oSkeeterUnkFC f32 568
+ oSkeeterWaitTime s32 572
+ oSmallBompInitX f32 572
+ oSmallPenguinUnk100 s32 572
+ oSmallPenguinUnk104 f32 576
+ oSmallPenguinUnk108 f32 580
+ oSmallPenguinUnk110 s32 588
+ oSmallPenguinUnk88 s32 740
+ oSmallPiranhaFlameEndSpeed f32 564
+ oSmallPiranhaFlameModel s32 568
+ oSmallPiranhaFlameNextFlameTimer s32 572
+ oSmallPiranhaFlameSpeed f32 576
+ oSmallPiranhaFlameStartSpeed f32 560
+ oSmokeTimer s32 560
+ oSnowmansBottomUnk1AC s32 764
+ oSnowmansBottomUnkF4 f32 560
+ oSnowmansBottomUnkF8 s32 564
+ oSnowmansHeadUnkF4 s32 560
+ oSnufitBodyBaseScale s32 580
+ oSnufitBodyScale s16 642
+ oSnufitBodyScalePeriod s32 576
+ oSnufitBullets s32 584
+ oSnufitCircularPeriod s32 572
+ oSnufitRecoil s32 560
+ oSnufitScale f32 564
+ oSnufitXOffset s16 764
+ oSnufitYOffset s16 766
+ oSnufitZOffset s16 640
+ oSoundEffectUnkF4 s32 560
+ oSoundStateID s32 660
+ oSparkleSpawnUnk1B0 s32 640
+ oSpindelUnkF4 s32 560
+ oSpindelUnkF8 s32 564
+ oSpinningHeartPlayedSound s32 564
+ oSpinningHeartTotalSpin s32 560
+ oSpinyTargetYaw s32 564
+ oSpinyTimeUntilTurn s32 560
+ oSpinyTurningAwayFromWall s32 572
+ oStarSelectorSize f32 580
+ oStarSelectorTimer s32 564
+ oStarSelectorType s32 560
+ oStarSpawnDisFromHome f32 560
+ oStarSpawnExtCutsceneFlags s16 572
+ oStarSpawnUnkFC f32 568
+ oStrongWindParticlePenguinObj to 1120 1065
+ oSubAction s32 644
+ oSushiSharkUnkF4 s32 560
+ oSwingPlatformAngle f32 560
+ oSwingPlatformSpeed f32 564
+ oSwoopBonkCountdown s32 560
+ oSwoopTargetPitch s32 564
+ oSwoopTargetYaw s32 568
+ oSyncDeath u32 744
+ oSyncID u32 820 !
+ oTTC2DRotatorIncrement s32 568
+ oTTC2DRotatorMinTimeUntilNextTurn s32 560
+ oTTC2DRotatorRandomDirTimer s32 576
+ oTTC2DRotatorSpeed s32 580
+ oTTC2DRotatorTargetYaw s32 564
+ oTTCChangeDirTimer s32 564
+ oTTCCogDir f32 560
+ oTTCCogSpeed f32 564
+ oTTCCogTargetVel f32 568
+ oTTCElevatorDir f32 560
+ oTTCElevatorMoveTime s32 568
+ oTTCElevatorPeakY f32 564
+ oTTCMovingBarDelay s32 560
+ oTTCMovingBarOffset f32 568
+ oTTCMovingBarSpeed f32 572
+ oTTCMovingBarStartOffset f32 576
+ oTTCMovingBarStoppedTimer s32 564
+ oTTCPendulumAccelDir f32 560
+ oTTCPendulumAngle f32 564
+ oTTCPendulumAngleAccel f32 572
+ oTTCPendulumAngleVel f32 568
+ oTTCPendulumDelay s32 576
+ oTTCPendulumSoundTimer s32 580
+ oTTCPitBlockDir s32 564
+ oTTCPitBlockPeakY f32 560
+ oTTCPitBlockWaitTime s32 568
+ oTTCRotatingSolidNumSides s32 564
+ oTTCRotatingSolidNumTurns s32 560
+ oTTCRotatingSolidRotationDelay s32 568
+ oTTCRotatingSolidSoundTimer s32 576
+ oTTCRotatingSolidVelY f32 572
+ oTTCSpinnerDir s32 560
+ oTTCTreadmillBigSurface
+ oTTCTreadmillSmallSurface
+ oTTCTreadmillSpeed f32 568
+ oTTCTreadmillTargetSpeed f32 572
+ oTTCTreadmillTimeUntilSwitch s32 576
+ oThwompRandomTimer s32 560
+ oTiltingPyramidMarioOnPlatform s32 584
+ oTiltingPyramidNormalX f32 560
+ oTiltingPyramidNormalY f32 564
+ oTiltingPyramidNormalZ f32 568
+ oTimer s32 548
+ oToadMessageDialogId s32 580
+ oToadMessageRecentlyTalked s32 584
+ oToadMessageState s32 588
+ oToxBoxMovementStep s32 640
+ oTreasureChestCurrentAnswer s32 560
+ oTreasureChestIsAboveWater s32 568
+ oTreasureChestIsLastInteractionIncorrect s32 564
+ oTreasureChestLastNetworkPlayerIndex s16 584
+ oTreasureChestSound s32 572
+ oTreeSnowOrLeafUnkF4 s32 560
+ oTreeSnowOrLeafUnkF8 s32 564
+ oTreeSnowOrLeafUnkFC s32 568
+ oTripletButterflyBaseYaw f32 568
+ oTripletButterflyModel s32 584
+ oTripletButterflyScale f32 560
+ oTripletButterflyScalePhase s32 764
+ oTripletButterflySelectedButterfly s32 588
+ oTripletButterflySpeed f32 564
+ oTripletButterflyTargetPitch s32 572
+ oTripletButterflyTargetYaw s32 576
+ oTripletButterflyType s32 580
+ oTumblingBridgeUnkF4 s32 560
+ oTweesterScaleTimer s32 560
+ oTweesterUnused s32 564
+ oUkikiCageNextAction s32 740
+ oUkikiCageSpinTimer s16 640
+ oUkikiChaseFleeRange f32 588
+ oUkikiHasCap s16 642
+ oUkikiTauntCounter s16 560
+ oUkikiTauntsToBeDone s16 562
+ oUkikiTextState s16 764
+ oUkikiTextboxTimer s16 766
+ oUnagiUnk110 f32 588
+ oUnagiUnk1AC f32 764
+ oUnagiUnk1B0 s16 640
+ oUnagiUnk1B2 s16 642
+ oUnagiUnkF4 f32 560
+ oUnagiUnkF8 f32 564
+ oUnk1A8 u32 748
+ oUnk94 u32 652
+ oUnkBC f32 808
+ oUnkC0 f32 760
+ oUnlockDoorStarState u32 580
+ oUnlockDoorStarTimer s32 584
+ oUnlockDoorStarYawVel s32 588
+ oVelX f32 852
+ oVelY f32 856
+ oVelZ f32 860
+ oWFSlidBrickPtfmMovVel f32 560
+ oWallAngle s32 712
+ oWallHitboxRadius f32 700
+ oWaterBombNumBounces f32 576
+ oWaterBombOnGround s32 572
+ oWaterBombSpawnerBombActive s32 560
+ oWaterBombSpawnerTimeToSpawn s32 564
+ oWaterBombStretchSpeed f32 568
+ oWaterBombVerticalStretch f32 564
+ oWaterCannonUnk100 s32 572
+ oWaterCannonUnkF4 s32 560
+ oWaterCannonUnkF8 s32 564
+ oWaterCannonUnkFC s32 568
+ oWaterLevelPillarDrained s32 564
+ oWaterLevelTriggerTargetWaterLevel s32 564
+ oWaterLevelTriggerUnkF4 s32 560
+ oWaterObjUnk100 s32 572
+ oWaterObjUnkF4 s32 560
+ oWaterObjUnkF8 s32 564
+ oWaterObjUnkFC s32 568
+ oWaterRingAvgScale f32 764
+ oWaterRingIndex s32 588
+ oWaterRingMarioDistInFront f32 584
+ oWaterRingMgrLastRingCollected s32 564
+ oWaterRingMgrNextRingIndex s32 560
+ oWaterRingNormalX f32 572
+ oWaterRingNormalY f32 576
+ oWaterRingNormalZ f32 580
+ oWaterRingScalePhaseX s32 560
+ oWaterRingScalePhaseY s32 564
+ oWaterRingScalePhaseZ s32 568
+ oWaterRingSpawnerRingsCollected s32 764
+ oWaveTrailSize f32 564
+ oWhirlpoolInitFacePitch s32 560
+ oWhirlpoolInitFaceRoll s32 564
+ oWhirlpoolTimeout s32 568
+ oWhitePuffUnkF4 f32 560
+ oWhitePuffUnkF8 s32 564
+ oWhitePuffUnkFC s32 568
+ oWhompShakeVal s32 564
+ oWigglerFallThroughFloorsHeight f32 560
+ oWigglerSegments to 1124 1008 !
+ oWigglerSquishSpeed f32 576
+ oWigglerTargetYaw s32 584
+ oWigglerTextStatus s16 766
+ oWigglerTimeUntilRandomTurn s32 580
+ oWigglerUnused s16 764
+ oWigglerWalkAnimSpeed f32 568
+ oWigglerWalkAwayFromWallTimer s32 588
+ oWoodenPostMarioPounding s32 572
+ oWoodenPostOffsetY f32 576
+ oWoodenPostPrevAngleToMario s32 564
+ oWoodenPostSpeedY f32 568
+ oWoodenPostTotalMarioAngle s32 560
+ oYoshiBlinkTimer s32 560
+ oYoshiChosenHome s32 568
+ oYoshiTargetYaw s32 572
+ parentObj to 500 1065
+ platform to 492 1065
+ prevObj to 536 1065
+ respawnInfoType s16 358 !
+ setHome u8 540
+ transform in 288 10 !
+ unused1 u32 472
+ usingObj to 468 1065
+object 1066 OBJECTHITBOX
+ damageOrCoinValue s8 5
+ downOffset u8 7
+ health s8 4
+ height s16 10
+ hurtboxHeight s16 14
+ hurtboxRadius s16 12
+ interactType u32 0
+ numLootCoins s8 6
+ radius s16 8
+object 1067 OBJECTNODE
+ gfx in 0 1039 !
+ next to 276 1067 !
+ prev to 272 1067 !
+object 1068 OBJECTWARPNODE
+ next to 8 1068 !
+ node in 0 1085 !
+ object to 4 1065
+object 1069 PAINTING
+ alpha u8 113
+ currFloor s8 5
+ currRippleMag f32 28
+ currRippleRate f32 52
+ dispersionFactor f32 64
+ entryDispersionFactor f32 72
+ entryRippleDecay f32 48
+ entryRippleMag f32 36
+ entryRippleRate f32 60
+ floorEntered s8 6
+ id s16 0 !
+ imageCount s8 2 !
+ lastFloor s8 4
+ marioIsUnder s8 115
+ marioWasUnder s8 114
+ marioWentUnder s8 116
+ passiveDispersionFactor f32 68
+ passiveRippleDecay f32 44
+ passiveRippleMag f32 32
+ passiveRippleRate f32 56
+ pitch f32 8
+ posX f32 16
+ posY f32 20
+ posZ f32 24
+ rippleDecay f32 40
+ rippleTimer f32 76
+ rippleTrigger s8 112
+ rippleX f32 80
+ rippleY f32 84
+ size f32 120
+ state s8 7
+ textureArray
+ textureHeight s16 106 !
+ textureType s8 3 !
+ textureWidth s16 104 !
+ yaw f32 12
+object 1070 PAINTINGVALUES
+ bob_painting to 4 1069
+ ccm_painting to 8 1069
+ cotmc_painting to 0 1069
+ ddd_painting to 32 1069
+ hmc_painting to 28 1069
+ jrb_painting to 16 1069
+ lll_painting to 20 1069
+ sl_painting to 52 1069
+ ssl_painting to 24 1069
+ thi_huge_painting to 56 1069
+ thi_tiny_painting to 40 1069
+ ttc_painting to 48 1069
+ ttm_painting to 44 1069
+ ttm_slide_painting to 60 1069
+ wdw_painting to 36 1069
+ wf_painting to 12 1069
+object 1071 PLAYERCAMERASTATE
+ action u32 0
+ cameraEvent s16 30
+ faceAngle in 16 8 !
+ headRotation in 22 8 !
+ pos in 4 2 !
+ unused s16 28
+ usedObj to 32 1065
+object 1072 PLAYERPALETTE
+ parts
+object 1073 RAYINTERSECTIONINFO
+ hitPos in 4 2 !
+ surface to 0 1081
+object 1074 ROMHACKCAMERASETTINGS
+ collisions u8 6
+ dpad u8 5
+ enable s32 0
+ following u8 7
+ modsOnly u8 24
+ switchable u8 4
+ zoomedInDist u32 8
+ zoomedInHeight u32 16
+ zoomedOutDist u32 12
+ zoomedOutHeight u32 20
+object 1075 SERVERSETTINGS
+ bouncyLevelBounds s32 4
+ bubbleDeath u8 18
+ enablePlayerList u8 20
+ enablePlayersInLevelDisplay u8 19
+ headlessServer u8 21
+ maxPlayers u8 23
+ nametags u8 22
+ pauseAnywhere u8 24
+ playerInteractions s32 0
+ playerKnockbackStrength u8 16
+ pvpType s32 8
+ skipIntro u8 17
+ stayInLevelAfterStar s32 12
+object 1076 SPAWNINFO
+ activeAreaIndex s8 13
+ areaIndex s8 12
+ behaviorArg u32 16
+ next to 28 1076 !
+ startAngle in 6 8 !
+ startPos in 0 8 !
+ syncID u32 32 !
+ unk18 to 24 1027 !
+object 1077 SPAWNPARTICLESINFO
+ behParam s8 0
+ count s8 1
+ dragStrength s8 10
+ forwardVelBase s8 5
+ forwardVelRange s8 6
+ gravity s8 9
+ model u16 2 !
+ offsetY s8 4
+ sizeBase f32 12
+ sizeRange f32 16
+ velYBase s8 7
+ velYRange s8 8
+object 1078 STARPOSITIONS
+ BalconyBooStarPos in 216 2 !
+ BigBullyStarPos in 60 2 !
+ BigBullyTrioStarPos in 228 2 !
+ BigPiranhasStarPos in 84 2 !
+ CcmSlideStarPos in 264 2 !
+ ChillBullyStarPos in 72 2 !
+ EyerockStarPos in 48 2 !
+ GhostHuntBooStarPos in 168 2 !
+ JetstreamRingStarPos in 300 2 !
+ KingBobombStarPos in 24 2 !
+ KingWhompStarPos in 36 2 !
+ KleptoStarPos in 180 2 !
+ KoopaBobStarPos in 0 2 !
+ KoopaThiStarPos in 12 2 !
+ MantaRayStarPos in 240 2 !
+ MerryGoRoundStarPos in 192 2 !
+ MrIStarPos in 204 2 !
+ PssSlideStarPos in 120 2 !
+ RacingPenguinStarPos in 132 2 !
+ SnowmanHeadStarPos in 252 2 !
+ TreasureChestStarPos in 156 2 !
+ TreasureJrbStarPos in 144 2 !
+ TuxieMotherStarPos in 96 2 !
+ UkikiCageStarPos in 276 2 !
+ UnagiStarPos in 288 2 !
+ WigglerStarPos in 108 2 !
+object 1079 STARSNEEDEDFORDIALOG
+ dialog1 u16 0
+ dialog2 u16 2
+ dialog3 u16 4
+ dialog4 u16 6
+ dialog5 u16 8
+ dialog6 u16 10
+object 1080 STATICOBJECTCOLLISION
+ index u32 0 !
+ length u16 4 !
+object 1081 SURFACE
+ flags s8 2
+ force s16 6
+ lowerY s16 8
+ modifiedTimestamp u32 48
+ normal in 32 2 !
+ object to 52 1065
+ originOffset f32 44
+ poolType s8 4 !
+ prevVertex1 in 12 8 !
+ prevVertex2 in 18 8 !
+ prevVertex3 in 24 8 !
+ room s8 3
+ socId u32 48 !
+ type s16 0
+ upperY s16 10
+ vertex1 in 12 8 !
+ vertex2 in 18 8 !
+ vertex3 in 24 8 !
+object 1082 TEXTUREINFO
+ format u8 16 !
+ height u32 12 !
+ name
+ size u8 17 !
+ texture
+ width u32 8 !
+object 1083 VTX
+ a u8 15
+ b u8 14
+ flag u16 6
+ g u8 13
+ nx s8 12
+ ny s8 13
+ nz s8 14
+ r u8 12
+ tu s16 8
+ tv s16 10
+ x f32s16 0
+ y f32s16 2
+ z f32s16 4
+object 1084 WALLCOLLISIONDATA
+ normalAddition in 40 2 !
+ normalCount u8 52
+ numWalls s16 22
+ offsetY f32 12
+ radius f32 16
+ unused s16 20
+ walls
+ x f32 0
+ y f32 4
+ z f32 8
+object 1085 WARPNODE
+ destArea u8 2
+ destLevel u8 1
+ destNode u8 3
+ id u8 0
+object 1086 WATERDROPLETPARAMS
+ behavior
+ flags s16 0
+ model s16 2 !
+ moveAngleRange s16 8
+ moveRange s16 10
+ randForwardVelOffset f32 12
+ randForwardVelScale f32 16
+ randSizeOffset f32 28
+ randSizeScale f32 32
+ randYVelOffset f32 20
+ randYVelScale f32 24
+object 1087 WAYPOINT
+ flags s16 0
+ pos in 2 8 !
+object 1088 WHIRLPOOL
+ pos in 0 8 !
+ strength s16 6
+# function NAME WHAT-IT-GIVES ITS-ARGUMENTS (an object's kind its number) [unless FLAG]; flag NAME: a flag of the game's
+function allocate_mario_action u32 u32
+function approach_f32 f32 f32 f32 f32 f32
+function approach_f32_asymptotic f32 f32 f32 f32
+function approach_f32_symmetric f32 f32 f32 f32
+function approach_s16_asymptotic s32 s16 s16 s16
+function atan2s s16 f32 f32
+function audio_sample_load 1060 str
+function audio_sample_stop void 1060
+function audio_stream_get_volume f32 1060
+function audio_stream_load 1060 str
+function audio_stream_play void 1060 bool f32
+function audio_stream_set_looping void 1060 bool
+function audio_stream_set_volume void 1060 f32
+function audio_stream_set_volume_channel void 1060 u8
+function audio_stream_stop void 1060
+function bhv_pole_base_loop void
+function camera_config_is_free_cam_enabled bool
+function camera_config_is_mouse_look_enabled bool
+function camera_freeze void
+function camera_romhack_set_collisions void u8
+function camera_unfreeze void
+function coss f32 s16
+function cur_obj_init_animation void s32
+function cur_obj_lateral_dist_from_obj_to_home f32 1065
+function cur_obj_move_using_vel void
+function cur_obj_rotate_face_angle_using_vel void
+function cur_obj_scale void f32
+function cur_obj_set_hitbox_radius_and_height void f32 f32
+function disable_time_stop void
+function dist_between_object_and_point f32 1065 f32 f32 f32
+function dist_between_objects f32 1065 1065
+function djui_attempting_to_open_playerlist bool
+function djui_chat_message_create void str
+function djui_hud_get_color 1015
+function djui_hud_get_filter u8
+function djui_hud_get_font s8
+function djui_hud_get_raw_mouse_x f32
+function djui_hud_get_raw_mouse_y f32
+function djui_hud_get_resolution u8
+function djui_hud_get_screen_height u32
+function djui_hud_get_screen_width u32
+function djui_hud_render_rect void f32 f32 f32 f32
+function djui_hud_render_rect_interpolated void f32 f32 f32 f32 f32 f32 f32 f32
+function djui_hud_reset_color void
+function djui_hud_reset_scissor void
+function djui_hud_set_color void u8 u8 u8 u8
+function djui_hud_set_filter void s32
+function djui_hud_set_font void s8
+function djui_hud_set_mouse_locked void bool
+function djui_hud_set_resolution void s32
+function djui_hud_set_rotation void s16 f32 f32
+function djui_hud_set_rotation_interpolated void s16 f32 f32 s16 f32 f32
+function djui_is_playerlist_open bool
+function fade_volume_scale void u8 u8 u16
+function geo_get_current_object 1065
+function get_active_mod 1059
+function get_current_background_music_default_volume u8
+function get_date_and_time 1012
+function get_dialog_id s32
+function get_global_timer u32
+function get_level_course_num s8 s16
+function get_volume_level f32
+function get_water_level s16 u8
+function gfx_copy void 1023 1023 u32
+function gfx_create 1023 str u32
+function gfx_delete void 1023
+function gfx_get_command 1023 1023 u32
+function gfx_get_length u32 1023
+function gfx_get_next_command 1023 1023
+function gfx_get_op u32 1023
+function gfx_get_vertex_buffer 1083 1023
+function gfx_get_vertex_count u16 1023
+function hud_hide void
+function hud_render_power_meter void s32 f32 f32 f32 f32
+function is_player_active u8 1058
+function level_register s16 str s16 str str u32 u32 u32 u32
+function mario_set_forward_vel void 1058 f32
+function mod_fs_clear bool 1061
+function mod_fs_create 1061
+function mod_fs_create_file 1062 1061 str bool
+function mod_fs_file_erase bool 1062 u32
+function mod_fs_file_is_eof bool 1062
+function mod_fs_file_read_bool bool 1062
+function mod_fs_file_rewind bool 1062
+function mod_fs_file_write_bool bool 1062 bool
+function mod_fs_file_write_string bool 1062 str
+function mod_fs_get_file 1062 1061 str
+function mod_fs_hide_errors void bool
+function mod_fs_save bool 1061
+function nearest_mario_state_to_object 1058 1065
+function network_global_index_from_local u8 u8
+function network_is_moderator bool
+function network_is_server bool
+function network_local_index_from_global u8 u8
+function network_player_set_description void 1064 str u8 u8 u8 u8
+function obj_check_hitbox_overlap bool 1065 1065
+function obj_compute_vel_from_move_pitch void f32
+function obj_get_first 1065 s32
+function obj_get_first_with_behavior_id 1065 s32
+function obj_get_nearest_object_with_behavior_id 1065 1065 s32
+function obj_get_next 1065 1065
+function obj_get_next_with_same_behavior_id 1065 1065
+function obj_has_behavior_id s32 1065 s32
+function obj_mark_for_deletion void 1065
+function obj_move_xyz_using_fvel_and_yaw void 1065
+function obj_scale void 1065 f32
+function obj_set_hitbox_radius_and_height void 1065 f32 f32
+function obj_set_pos void 1065 s16 s16 s16
+function obj_skip_interpolation void 1065
+function reset_camera void 1007
+function save_file_erase_current_backup_save void
+function save_file_get_flags u32
+function save_file_set_using_backup_slot void bool
+function seq_player_fade_out void u8 u16
+function sequence_player_get_tempo u16 u8
+function sequence_player_set_tempo void u8 u16
+function set_override_far void f32
+function set_override_fov void f32
+function set_override_near void f32
+function set_ttc_speed_setting void s16
+function set_volume_level void f32
+function set_water_level void u8 s16 bool
+function sins f32 s16
+function skip_camera_interpolation void
+function smlua_anim_util_set_animation void 1065 str
+function smlua_audio_utils_replace_sequence void u8 u8 u8 str
+function smlua_level_util_get_info_from_short_name 1011 str
+function smlua_model_util_get_id u32 str
+function vtx_get_vertex 1083 1083 u32
+function n64_font_set void s8
+function n64_font_print void str f32 f32 f32 unless gN64HudModFont
+function n64_font_print_interpolated void str f32 f32 f32 f32 f32 f32 unless gN64HudModFont
+function n64_font_measure f32+ str unless gN64HudModFont
+function djui_hud_print_text void str f32 f32 f32
+function djui_hud_print_text void str f32 f32 f32 f32
+function djui_hud_print_text_interpolated void str f32 f32 f32 f32 f32 f32
+function djui_hud_print_text_interpolated void str f32 f32 f32 f32 f32 f32 f32 f32
+function djui_hud_measure_text f32+ str
+function djui_hud_render_texture void texture f32 f32 f32 f32
+function djui_hud_render_texture_interpolated void texture f32 f32 f32 f32 f32 f32 f32 f32
+function djui_hud_render_texture_tile void texture f32 f32 f32 f32 u32 u32 u32 u32
+function djui_hud_render_texture_tile_interpolated void texture f32 f32 f32 f32 f32 f32 f32 f32 u32 u32 u32 u32
+function djui_hud_world_pos_to_screen_pos bool vec vec&
+function vec3f_dist f32 vec vec
+function vec3f_hdist f32 vec vec
+function math.sin f64 f64
+function math.cos f64 f64
+flag gN64HudModFont
+# array NAME its-objects'-kind HOW-MANY their-size; one NAME kind: the game's own objects; own NAME VALUE: constants that are the console's own
+array gMarioStates 1058 8 276
+array gNetworkPlayers 1064 8 1052
+one gLakituState 1054
+one gHudDisplay 1052
+one gServerSettings 1075
+one gLevelValues 1055
+own MAX_PLAYERS 8
+own PACKET_LENGTH 1024
+own MAX_RX_SEQ_IDS 128
+own OBJECT_POOL_CAPACITY 300

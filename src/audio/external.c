@@ -874,7 +874,7 @@ struct SPTask *create_next_audio_frame_task(void) {
     gCurrAudioFrameDmaCount = 0;
 
     gAudioTask = &gAudioTasks[gAudioTaskIndex];
-    gAudioCmd = gAudioCmdBuffers[gAudioTaskIndex];
+    gAudioCmd = N64_PAST_CACHE(gAudioCmdBuffers[gAudioTaskIndex]); // (src/game/memory.h)
 
     index = gCurrAiBufferIndex;
     gCurrAiBuffer = gAiBuffers[index];

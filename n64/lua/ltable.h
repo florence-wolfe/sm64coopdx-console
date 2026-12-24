@@ -56,16 +56,34 @@ static inline const TValue *nodekey (const Node *n, TValue *aux) {
 #endif
 
 #if defined(LUA_AOT)
-/* a bit of a table's flags past its metamethods': compiled scripts have kept where some of its globals are
-   (luaV_aotglobal), to forget as it has a new one or its slots move */
+/* a bit of a table's flags past its metamethods': compiled scripts have kept
+   where some of its globals are (lvm.c's luaV_aotglobal). Those that move are
+   found again, and one that comes in, or gets a value, is where it was looked
+   for and there was none: forgetting all of them cost some tenth of a second,
+   each script's functions run from the cartridge for it */
 #define AOT_KEPT	0x80
-#define aotchanges(L,t) \
-  ((t)->flags & AOT_KEPT ? (luaV_aotforget(L), (void)((t)->flags &= ~AOT_KEPT)) : (void)0)
-#define invalidateTMcache(t)	(aotchanges(L, t), (t)->flags = 0)
-LUAI_FUNC void luaV_aotforget (lua_State *L);
+#define aotkept(t)	((t)->flags & AOT_KEPT)
+#define invalidateTMcache(t)	((t)->flags &= AOT_KEPT)
+/* those of table 't', which goes; all; the name 's''s, which has moved */
+LUAI_FUNC void luaV_aotforget (lua_State *L, const Table *t);
+LUAI_FUNC void luaV_aotreplaceall (lua_State *L);
+LUAI_FUNC void luaV_aotreplace (lua_State *L, const TString *s);
+/* 't' has a new place for 'key' ('fresh'), or one that had nil gets a value */
+LUAI_FUNC void luaV_aotgets (lua_State *L, const Table *t, const TValue *key,
+                             const TValue *slot, int fresh);
+/* before 't' has another value for a string: what's kept of what it had */
+#define aotwrites(L,t,s,v) \
+  { if (((s)->extra & (AOT_TABLE | AOT_GRANTED)) || ttisnil(v)) \
+      luaV_aotwrites(L, t, s, v); }
+#define aotwritesto(L,t,k,v) \
+  { if (ttisshrstring(k) && ttistable(t)) \
+      aotwrites(L, hvalue(t), tsvalue(k), v) }
+LUAI_FUNC void luaV_aotwrites (lua_State *L, Table *t, TString *s,
+                               const TValue *v);
 #else
-#define aotchanges(L,t)	((void)0)
 #define invalidateTMcache(t)	((t)->flags = 0)
+#define aotwrites(L,t,s,v)	((void)0)
+#define aotwritesto(L,t,k,v)	((void)0)
 #endif
 
 

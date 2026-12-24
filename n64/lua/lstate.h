@@ -141,14 +141,35 @@ typedef struct AotStrings {
   int globals;  /* of them, its globals' names */
   int fixed;  /* out of the collector's way (luaC_fixaot) */
   const lua_AotDraws *draws;  /* its functions that only draw */
+  const lua_AotTyped *typed;  /* those with a typed form; NULL: none */
+  struct Table *env;  /* its globals' table, once it has run (luaV_aotstart) */
+  int ready;  /* AOT_READY: what its typed ones take for granted is so */
+  const void *const *links;  /* the console's they use, after its strings */
   TString *s[1];
 } AotStrings;
+
+enum { AOT_LOADING, AOT_READY, AOT_REFUSED };
+/* bits of a name's string's 'extra' (its short ones': none is reserved here):
+   coopdx's sync tables' "_table"; one a typed function takes for granted; one
+   that starts with a '_', as all that those tables have of their own do; one
+   of coopdx's, in the cartridge or already in its _G, and one that isn't
+   (neither: not looked for yet); and a global some script has kept a place of
+   that has nil */
+#define AOT_TABLE	1
+#define AOT_GRANTED	2
+#define AOT_UNDERSCORE	4
+#define AOT_COOPDX	8
+#define AOT_NOTCOOPDX	16
+#define AOT_NIL	32
 
 #define AOT_GLOBAL	3  /* what a global's name takes of 's' */
 #define aotstringat(a,i) \
   ((i) < (a)->globals ? AOT_GLOBAL * (i) : (i) + (AOT_GLOBAL - 1) * (a)->globals)
-#define sizeaotstrings(n,globals) \
-  (sizeof(AotStrings) + ((n) + (AOT_GLOBAL - 1) * (globals)) * sizeof(TString *))
+#define sizeaotstrings(n,globals,links) \
+  (sizeof(AotStrings) + ((n) + (AOT_GLOBAL - 1) * (globals) + (links)) * sizeof(TString *))
+/* a function's script's, from its prototype's 'k' */
+#define aotstringsof(k) \
+  ((AotStrings *)((char *)(k) - offsetof(AotStrings, s)))
 #endif
 
 

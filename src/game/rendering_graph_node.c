@@ -585,7 +585,7 @@ static bool mods_list(const void *displayList) {
  * 49152 from its middle to its edge, came up across the screen). With all of the matrix smaller, x, y, z and w alike, it's
  * in the same place on the screen and as deep; w's norm is as much bigger for it to keep its bits.
  */
-static u32 reach_shift(const Mtx *fixed, u32 reach) {
+static u32 reach_shift(const Mtx *fixed, u32 reach) { // (read back from past the cache: n64_read_back)
     const u16 *half = (const u16 *) fixed; // the 16 whole parts, then the fractions
     f32 most = 0.0f;
     for (u32 column = 0; column < 3; column++) {
@@ -679,7 +679,10 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                 // (bob_seg7_dl_0700A920 ends with G_RM_NOOP2)
                 const Gfx *first = segmented_to_virtual(currList->displayList);
                 bool marked = first->words.w1 == N64_BLENDER_CHANGED_MARK;
-                u32 shift = N64_LIST_REACH(first) != 0 ? reach_shift(currList->transform, N64_LIST_REACH(first)) : 0;
+                u32 shift = 0;
+                if (N64_LIST_REACH(first) != 0) {
+                    shift = reach_shift(n64_read_back(currList->transform, sizeof(Mtx_Fixed)), N64_LIST_REACH(first));
+                }
                 if (currList != node->listHeads[i] && (marked || prevMarked)) {
                     gDPSetRenderMode(gDisplayListHead++, modeList->modes[i], mode2List->modes[i]);
                 }
@@ -690,7 +693,7 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                     gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(currList->transform),
                                    G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
                 } else if (shift != 0) {
-                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(smaller_matrix(currList->transform, shift)),
+                    gSPMatrixFixed(gDisplayListHead++, VIRTUAL_TO_PHYSICAL(smaller_matrix(N64_IN_CACHE(currList->transform), shift)),
                                    G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
                     gSPPerspNormalize(gDisplayListHead++, MIN(sPerspNorm << shift, 0xFFFF));
                 } else {
@@ -1343,8 +1346,10 @@ static void body_again(struct BodyRecord *body, Mat4 world) {
     struct BodyPart *parts = n64_alloc_display_list_uninit(body->count * sizeof(struct BodyPart));
     for (u16 i = 0; i < body->count; i++) {
         parts[i] = body->parts[i];
-        parts[i].transform = n64_alloc_display_list_uninit(sizeof(Mtx));
-        memcpy(parts[i].transform, body->parts[i].transform, sizeof(Mtx));
+        parts[i].transform = n64_alloc_past_cache(sizeof(Mtx_Fixed));
+        f64 *to = (f64 *) parts[i].transform;
+        const f64 *from = (const f64 *) body->parts[i].transform;
+        for (u32 k = 0; k < sizeof(Mtx_Fixed) / sizeof(f64); k++) { to[k] = from[k]; }
         geo_append_display_list(parts[i].displayList, parts[i].layer);
         struct DisplayListNode *node = gCurGraphNodeMasterList->listTails[parts[i].layer];
         node->transform = parts[i].transform;

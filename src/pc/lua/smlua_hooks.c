@@ -28,6 +28,7 @@
 #include "gfx_dimensions.h"
 #ifdef TARGET_N64
 #include "n64/src/lua_calls.h"
+#include "n64/src/lua_hooks.h"
 #endif
 
 extern void smlua_new_vec3f(Vec3f src);
@@ -41,6 +42,7 @@ struct LuaHookedEvent {
 #ifdef TARGET_N64
     // as many as there are, not 55 KB for them all (smlua_hook_event, smlua_clear_hooks)
     int* reference;
+    const void** function; // and what each is a reference to
     struct Mod** mod;
     struct ModFile** modFile;
 #else
@@ -60,6 +62,7 @@ static const char* sLuaHookedEventTypeName[] = {
     [HOOK_MAX] = "HOOK_MAX"
 };
 
+#ifndef TARGET_N64 // n64/src/lua_hooks.c's
 int smlua_call_hook(lua_State* L, int nargs, int nresults, int errfunc, struct Mod* activeMod, struct ModFile* activeModFile) {
     if (!gGameInited) { return 0; } // Don't call hooks while the game is booting
 
@@ -86,6 +89,7 @@ int smlua_call_hook(lua_State* L, int nargs, int nresults, int errfunc, struct M
     gLuaActiveModFile = prevActiveModFile;
     return rc;
 }
+#endif
 
 int smlua_hook_event(lua_State* L) {
     if (L == NULL) { return 0; }
@@ -108,6 +112,9 @@ int smlua_hook_event(lua_State* L) {
         return 0;
     }
 
+#ifdef TARGET_N64
+    const void* function = lua_isfunction(L, -1) && !lua_iscfunction(L, -1) ? lua_topointer(L, -1) : NULL;
+#endif
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
     if (ref == -1) {
         LOG_LUA_LINE("Tried to hook undefined function to '%s'", sLuaHookedEventTypeName[hookType]);
@@ -119,16 +126,19 @@ int smlua_hook_event(lua_State* L) {
         size_t size = (hook->count + 4) * sizeof(void*);
         int* reference = realloc(hook->reference, size);
         if (reference) { hook->reference = reference; }
+        const void** functions = realloc(hook->function, size);
+        if (functions) { hook->function = functions; }
         struct Mod** mod = realloc(hook->mod, size);
         if (mod) { hook->mod = mod; }
         struct ModFile** modFile = realloc(hook->modFile, size);
         if (modFile) { hook->modFile = modFile; }
-        if (!reference || !mod || !modFile) {
+        if (!reference || !functions || !mod || !modFile) {
             LOG_LUA_LINE("No room for a hook to '%s'", sLuaHookedEventTypeName[hookType]);
             luaL_unref(L, LUA_REGISTRYINDEX, ref);
             return 0;
         }
     }
+    hook->function[hook->count] = function;
 #endif
     hook->reference[hook->count] = ref;
     hook->mod[hook->count] = gLuaActiveMod;
@@ -145,7 +155,11 @@ int smlua_hook_event(lua_State* L) {
  // hooked events //
 ///////////////////
 
+#ifdef TARGET_N64
+#include "n64gen/lua_hook_events.inl" // the same but for the functions and Mario they push (n64/tools/lua_hook_events.py)
+#else
 #include "smlua_hook_events_autogen.inl"
+#endif
 
 static bool smlua_call_event_hooks_on_hud_render(void (*resetFunc)(void), bool renderBehind) {
     lua_State *L = gLuaState;
@@ -169,7 +183,11 @@ static bool smlua_call_event_hooks_on_hud_render(void (*resetFunc)(void), bool r
             }
 
             // push the callback onto the stack
+#ifdef TARGET_N64
+            n64_lua_push_function(L, hook->function[i], hook->reference[i]);
+#else
             lua_rawgeti(L, LUA_REGISTRYINDEX, hook->reference[i]);
+#endif
 
             // call the callback
             if (0 != smlua_call_hook(L, 0, 0, 0, hook->mod[i], hook->modFile[i])) {
@@ -1904,7 +1922,13 @@ void smlua_hook_replace_function_references(lua_State* L, int oldReference, int 
     for (int i = 0; i < HOOK_MAX; i++) {
         struct LuaHookedEvent* hooked = &sHookedEvents[i];
         for (int j = 0; j < hooked->count; j++) {
+#ifdef TARGET_N64
+            int reference = hooked->reference[j];
+#endif
             smlua_hook_replace_function_reference(L, &hooked->reference[j], oldReference, newReference);
+#ifdef TARGET_N64
+            if (hooked->reference[j] != reference) { hooked->function[j] = NULL; } // (looked for by the new one)
+#endif
         }
     }
 
@@ -1971,6 +1995,7 @@ void smlua_clear_hooks(void) {
         hooked->count = 0;
 #ifdef TARGET_N64
         free(hooked->reference);
+        free(hooked->function);
         free(hooked->mod);
         free(hooked->modFile);
         memset(hooked, 0, sizeof(*hooked));

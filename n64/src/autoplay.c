@@ -769,7 +769,7 @@ static void modstorage_steps(OSContPad *pad, u32 t) {
 #include "characters.h"
 #include "lua_host.h"
 #include "lua_test.h"
-static char sPrinted[0x2000];
+static char sPrinted[0x8000];
 static u32 sPrintedLength;
 
 static void lua_printed(const char *s, size_t length) {
@@ -807,7 +807,17 @@ static void lua_steps(OSContPad *pad, u32 t) {
     lua_State *L = n64_lua_open();
     lua_pushcfunction(L, lua_print);
     lua_setglobal(L, "print");
-    if (mod->scripts[n].load(L) != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+    s32 status = mod->scripts[n].load(L);
+    if (status == LUA_OK) { /* its globals in a table of its own, _G behind it, as coopdx gives a mod's scripts (the app's tests too) */
+        lua_newtable(L);
+        lua_newtable(L);
+        lua_pushglobaltable(L);
+        lua_setfield(L, -2, "__index");
+        lua_setmetatable(L, -2);
+        lua_setupvalue(L, -2, 1);
+        status = lua_pcall(L, 0, 0, 0);
+    }
+    if (status != LUA_OK) {
         lua_printed("error: ", 7);
         lua_printed(luaL_tolstring(L, -1, NULL), strlen(lua_tostring(L, -1)));
         lua_printed("\n", 1);
@@ -4034,6 +4044,11 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_lua
     if (t >= 240) { lua_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_costs
+    void n64_costs(void); /* n64/src/costs.c */
+    if (t == 240) { n64_costs(); }
+    if (t >= 240) { return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_luarun
 #include "lprefix.h"

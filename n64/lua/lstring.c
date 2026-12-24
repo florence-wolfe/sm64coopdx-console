@@ -184,6 +184,9 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
     list = &g->strt.hash[lmod(h, g->strt.size)];  /* recompute with new size */
   }
   ts = createstrobj(L, l, LUA_TSHRSTR, h);
+#if defined(LUA_AOT)
+  if (l > 0 && str[0] == '_') ts->extra = AOT_UNDERSCORE;
+#endif
   memcpy(getstr(ts), str, l * sizeof(char));
   ts->shrlen = cast_byte(l);
   ts->u.hnext = *list;

@@ -15,6 +15,7 @@
 #include "pc/lua/utils/smlua_collision_utils.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 #include "pc/mods/mods.h"
+#include "engine/surface_load.h"
 #ifdef TARGET_N64
 #include "n64/src/lua_host.h"
 #endif
@@ -692,6 +693,9 @@ static int smlua__set_field(lua_State* L) {
     }
 
     u8* p = ((u8*)(intptr_t)pointer) + data->valueOffset;
+#ifdef TARGET_N64
+    if (lot == LOT_SURFACE || (p >= gN64SurfacesFrom && p < gN64SurfacesTo)) { gN64FloorsChanged = true; } // (surface_load.h)
+#endif
     if (smlua_set_field(L, p, data)) {
         LOG_LUA_LINE("_set_field on unimplemented type '%d', key '%s'", data->valueType, key);
         return 0;

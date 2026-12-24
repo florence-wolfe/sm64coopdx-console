@@ -104,7 +104,7 @@ static u32 rom_of(const struct laot_Texture *t) {
 
 /* one drawn this frame, by the element of the HUD being drawn too (n64/src/hud_kept.c) */
 static const u8 *drawn(u32 i) {
-    gN64Used.cells[i / 32] |= 1u << i % 32;
+    gN64CellsUsed[i / 32] |= 1u << i % 32;
     if (gN64CellsDrawn.count < N64_CELLS_DRAWN) { gN64CellsDrawn.cells[gN64CellsDrawn.count] = i; }
     gN64CellsDrawn.count++;
     sCells[i].drawn = sFrame;
@@ -154,7 +154,7 @@ const u8 *n64_mod_texture_cell(const struct laot_Texture *t, u32 cell) {
 
 void n64_mod_texture_drawn(u32 cell) {
     sCells[cell].drawn = sFrame;
-    gN64Used.cells[cell / 32] |= 1u << cell % 32;
+    gN64CellsUsed[cell / 32] |= 1u << cell % 32;
 }
 
 s32 n64_mod_texel(const struct laot_Texture *t, u32 x, u32 y) {

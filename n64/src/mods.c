@@ -181,7 +181,15 @@ static void send_shared(u8 i) {
     network_send(&p);
 }
 
-/* whether any that's on has a hook on a surface being added (src/engine/surface_load.c) */
+/* whether any that's on has a hook on a search for a floor (src/game/platform_displacement.c) */
+bool n64_find_floor_hooked(void) {
+    if (LUA_HOOKED(HOOK_ON_FIND_FLOOR)) { return true; }
+    for (u32 i = 0; i < gBuiltinModCount && (gBuiltinModsEnabled >> i) != 0; i++) {
+        if (((gBuiltinModsEnabled >> i) & 1) && gBuiltinMods[i]->hooks.HOOK_ON_FIND_FLOOR != NULL) { return true; }
+    }
+    return false;
+}
+/* and on a surface being added (src/engine/surface_load.c) */
 bool n64_add_surface_hooked(void) {
     if (LUA_HOOKED(HOOK_ON_ADD_SURFACE)) { return true; }
     for (u32 i = 0; i < gBuiltinModCount && (gBuiltinModsEnabled >> i) != 0; i++) {

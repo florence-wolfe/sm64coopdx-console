@@ -122,6 +122,8 @@ Proto *luaF_newproto (lua_State *L) {
 #if defined(LUA_AOT)
   f->aot = NULL;
   f->aotsize = 0;
+  f->aotbails = 0;
+  f->aotnumber = 0;
   f->aotframe = f->aotkept = 0;
   f->aotheat = 0;
   f->aotdraws = 0;

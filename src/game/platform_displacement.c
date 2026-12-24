@@ -12,6 +12,10 @@
 
 struct Object *gMarioPlatform = NULL;
 
+#ifdef TARGET_N64
+bool n64_find_floor_hooked(void); // n64/src/mods.c
+#endif
+
 /**
  * Determine if Mario is standing on a platform object, meaning that he is
  * within 4 units of the floor. Set his referenced platform object accordingly.
@@ -40,7 +44,21 @@ void update_mario_platform(void) {
         marioX = player->oPosX;
         marioY = player->oPosY;
         marioZ = player->oPosZ;
+#ifdef TARGET_N64
+        // the players who aren't there are all in one place, five of them in a game of three: the floor there looked for once
+        // (nothing moves meanwhile), but for a mod's sake that's told of each search
+        static struct { f32 x, y, z, height; struct Surface *floor; } sLast;
+        if (i == 0 || marioX != sLast.x || marioY != sLast.y || marioZ != sLast.z || n64_find_floor_hooked()) {
+            sLast.height = find_floor(marioX, marioY, marioZ, &sLast.floor);
+            sLast.x = marioX;
+            sLast.y = marioY;
+            sLast.z = marioZ;
+        }
+        floorHeight = sLast.height;
+        floor = sLast.floor;
+#else
         floorHeight = find_floor(marioX, marioY, marioZ, &floor);
+#endif
 
         if (absf(marioY - floorHeight) < 4.0f) {
             awayFromFloor = 0;

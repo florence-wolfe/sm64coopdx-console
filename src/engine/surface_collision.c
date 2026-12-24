@@ -111,7 +111,7 @@ void closest_point_to_triangle(struct Surface* surf, Vec3f src, VEC_OUT Vec3f ou
  * Iterate through the list of walls until all walls are checked and
  * have given their wall push.
  */
-static s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode,
+static s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode, UNUSED s32 cellX, UNUSED s32 cellZ,
                                           struct WallCollisionData *data) {
     register struct Surface *surf;
     register f32 offset = 0;
@@ -132,14 +132,25 @@ static s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode,
         radius = gLevelValues.wallMaxRadius;
     }
 
+#ifdef TARGET_N64
+    // Where this is in the list's cell (or past it, a wall of the list before having pushed it), as the nodes' boxes have it
+    // (struct SurfaceNode), and how far from a wall's box one is that isn't pushed by it: its tests are of the point's place along
+    // the wall, and of how far from it the point is by its normal, which is within 45 degrees of the other axis, so along that one
+    // 1.42 times the radius at most
+    s32 unit = gN64CellShift - 8, startX = cellX * CELL_SIZE - LEVEL_BOUNDARY_MAX, startZ = cellZ * CELL_SIZE - LEVEL_BOUNDARY_MAX;
+    s32 inX = ((s32) x - startX) >> unit, inZ = ((s32) z - startZ) >> unit;
+    s32 margin = (((s32) (radius * 1.5f) + 2) >> unit) + 1;
+#endif
+
     // Stay in this loop until out of walls.
     while (surfaceNode != NULL) {
         surf = surfaceNode->surface;
 #ifdef TARGET_N64
-        // The node's copies of lowerY and upperY, before the surface is read (struct SurfaceNode)
-        s16 lowerY = surfaceNode->lowerY, upperY = surfaceNode->upperY;
-        surfaceNode = surfaceNode->next;
-        if (y < lowerY || y > upperY) { continue; }
+        // The node's copies of lowerY and upperY, before the surface is read, and its box
+        struct SurfaceNode *node = surfaceNode;
+        surfaceNode = node->next;
+        if (y < node->lowerY || y > node->upperY || inX + margin < node->fromX || inX - margin > node->toX || inZ + margin < node->fromZ
+            || inZ - margin > node->toZ) { continue; }
 #else
         surfaceNode = surfaceNode->next;
 
@@ -296,6 +307,10 @@ static s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode,
             data->z = cPos[2] + cNorm[2] * radius;
             x = data->x;
             z = data->z;
+#ifdef TARGET_N64
+            inX = ((s32) x - startX) >> unit;
+            inZ = ((s32) z - startZ) >> unit;
+#endif
             data->normalAddition[0] += cNorm[0];
             data->normalAddition[2] += cNorm[2];
             data->normalCount++;
@@ -372,12 +387,13 @@ s32 find_wall_collisions(struct WallCollisionData *colData) {
     cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
+    N64_SURFACES_LOOK(cellX, cellZ);
     node = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next;
-    numCollisions += find_wall_collisions_from_list(node, colData);
+    numCollisions += find_wall_collisions_from_list(node, cellX, cellZ, colData);
 
     // Check for surfaces that are a part of level geometry.
     node = PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_WALLS].next;
-    numCollisions += find_wall_collisions_from_list(node, colData);
+    numCollisions += find_wall_collisions_from_list(node, cellX, cellZ, colData);
 
     // Increment the debug tracker.
     gNumCalls.wall += 1;
@@ -406,12 +422,16 @@ static struct Surface *find_ceil_from_list(struct SurfaceNode *surfaceNode, s32 
         *pheight = gLevelValues.cellHeightLimit;
     }
 
+#ifdef TARGET_N64
+    s32 inX = N64_PLACE_IN_CELL(x), inZ = N64_PLACE_IN_CELL(z), least = gLevelValues.fixCollisionBugs ? (s32) -*pheight - 1 : -0x8000;
+#endif
+
     // Stay in this loop until out of ceilings.
     while (surfaceNode != NULL) {
         surf = surfaceNode->surface;
 #ifdef TARGET_N64
-        // Outside these, the three tests below don't all pass (struct SurfaceNode)
-        if (x < surfaceNode->minX || x > surfaceNode->maxX || z < surfaceNode->minZ || z > surfaceNode->maxZ) {
+        if (surfaceNode->reach < least) { break; } // (none of the rest is as low as what's found)
+        if (!N64_IN_BOX(surfaceNode, inX, inZ)) {
             surfaceNode = surfaceNode->next;
             continue;
         }
@@ -501,6 +521,9 @@ static struct Surface *find_ceil_from_list(struct SurfaceNode *surfaceNode, s32 
 
             *pheight = height;
             ceil = surf;
+#ifdef TARGET_N64
+            least = (s32) -height - 1;
+#endif
 
             if (!gLevelValues.fixCollisionBugs) {
                 break;
@@ -547,6 +570,7 @@ f32 find_ceil(f32 posX, f32 posY, f32 posZ, RET struct Surface **pceil) {
     cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
+    N64_SURFACES_LOOK(cellX, cellZ);
     surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_CEILS].next;
     dynamicCeil = find_ceil_from_list(surfaceList, x, y, z, &dynamicHeight);
 
@@ -644,13 +668,13 @@ static struct Surface *find_floor_from_list_int(struct SurfaceNode *surfaceNode,
         *pheight = gLevelValues.floorLowerLimit;
     }
 
-    while (surfaceNode != NULL) {
-        struct Surface *surf = surfaceNode->surface;
-        if (surf == NULL) { break; }
-        // Outside these, the three tests below don't all pass (struct SurfaceNode)
-        s32 minX = surfaceNode->minX, maxX = surfaceNode->maxX, minZ = surfaceNode->minZ, maxZ = surfaceNode->maxZ;
-        surfaceNode = surfaceNode->next;
-        if (x < minX || x > maxX || z < minZ || z > maxZ) { continue; }
+    s32 inX = N64_PLACE_IN_CELL(x), inZ = N64_PLACE_IN_CELL(z), least = gLevelValues.fixCollisionBugs ? (s32) *pheight - 1 : -0x8000;
+    struct SurfaceNode *node;
+    while ((node = surfaceNode) != NULL) {
+        struct Surface *surf = node->surface;
+        if (surf == NULL || node->reach < least) { break; } // (none of the rest is as high as what's found)
+        surfaceNode = node->next;
+        if (!N64_IN_BOX(node, inX, inZ)) { continue; }
 
         s32 x1 = surf->vertex1[0], z1 = surf->vertex1[2];
         s32 x2 = surf->vertex2[0], z2 = surf->vertex2[2];
@@ -723,6 +747,7 @@ static struct Surface *find_floor_from_list_int(struct SurfaceNode *surfaceNode,
         if (!gLevelValues.fixCollisionBugs) {
             break;
         }
+        least = (s32) height - 1;
     }
     return floor;
 }
@@ -745,10 +770,21 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
         *pheight = gLevelValues.floorLowerLimit;
     }
 
+#ifdef TARGET_N64
+    s32 inX = N64_PLACE_IN_CELL(x), inZ = N64_PLACE_IN_CELL(z), least = gLevelValues.fixCollisionBugs ? (s32) *pheight - 1 : -0x8000;
+#endif
+
     // Iterate through the list of floors until there are no more floors.
     while (surfaceNode != NULL) {
         surf = surfaceNode->surface;
         if (surf == NULL) { break; }
+#ifdef TARGET_N64
+        if (surfaceNode->reach < least) { break; } // (none of the rest is as high as what's found)
+        if (!N64_IN_BOX(surfaceNode, inX, inZ)) { // (nothing interpolates here)
+            surfaceNode = surfaceNode->next;
+            continue;
+        }
+#endif
         surfaceNode = surfaceNode->next;
         interpolate = gInterpolatingSurfaces;
 
@@ -891,6 +927,9 @@ static struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32
         if (!gLevelValues.fixCollisionBugs) {
             break;
         }
+#ifdef TARGET_N64
+        least = (s32) height - 1;
+#endif
     }
 
     //! (Surface Cucking) Since only the first floor is returned and not the highest,
@@ -928,6 +967,7 @@ f32 unused_find_dynamic_floor(f32 xPos, f32 yPos, f32 zPos, struct Surface **pfl
     s16 cellX = ((x + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
     s16 cellZ = ((z + LEVEL_BOUNDARY_MAX) / CELL_SIZE) & NUM_CELLS_INDEX;
 
+    N64_SURFACES_LOOK(cellX, cellZ);
     surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
     floor = find_floor_from_list(surfaceList, x, y, z, &floorHeight);
 
@@ -935,6 +975,39 @@ f32 unused_find_dynamic_floor(f32 xPos, f32 yPos, f32 zPos, struct Surface **pfl
 
     return floorHeight;
 }
+
+#ifdef TARGET_N64
+/* The level's own floor there (find_floor_from_list of a list of its own surfaces, for these x and z), kept: half of those looked
+ * for had been a moment ago. What stands still has its shadow each frame; and where Mario's step ended, his shadow, his platform
+ * and the next frame's inputs ask again. */
+bool gN64FloorsChanged = true;
+static struct Surface *level_floor(struct SurfaceNode *list, s32 x, s32 y, s32 z, f32 *pheight) {
+    static struct Kept { u32 xy, z; struct Surface *floor; f32 height; } sKept[128]; // (each a line of the data cache)
+    if (y != (s16) y || gCheckingSurfaceCollisionsForObject != NULL || gNumSOCSurfaces != 0 || gLevelValues.fixVanishFloors) {
+        return find_floor_from_list(list, x, y, z, pheight);
+    }
+    if (gN64FloorsChanged) {
+        gN64FloorsChanged = false;
+        bzero(sKept, sizeof(sKept));
+    }
+    struct Kept *k = &sKept[(x ^ x >> 7 ^ y << 2 ^ z << 4 ^ z >> 5) & (ARRAY_COUNT(sKept) - 1)];
+    u32 xy = (u32) x << 16 | (u16) y;
+    u32 z1 = (u32) z << 16 | (gLevelValues.fixCollisionBugs != 0) << 2 | (gCheckingSurfaceCollisionsForCamera != 0) << 1 | 1;
+    if (k->xy != xy || k->z != z1) {
+        k->floor = find_floor_from_list(list, x, y, z, &k->height);
+        k->xy = xy;
+        k->z = z1;
+    }
+    if (k->floor != NULL) {
+        *pheight = k->height;
+    } else if (gLevelValues.fixCollisionBugs) { // (find_floor_from_list's)
+        *pheight = gLevelValues.floorLowerLimit;
+    }
+    return k->floor;
+}
+#else
+#define level_floor find_floor_from_list
+#endif
 
 /**
  * Find the highest floor under a given position and return the height.
@@ -971,12 +1044,13 @@ f32 find_floor(f32 xPos, f32 yPos, f32 zPos, RET struct Surface **pfloor) {
     cellZ = CELL_OF(z + LEVEL_BOUNDARY_MAX) & NUM_CELLS_INDEX;
 
     // Check for surfaces belonging to objects.
+    N64_SURFACES_LOOK(cellX, cellZ);
     surfaceList = PARTITION_CELL(gDynamicSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
     dynamicFloor = find_floor_from_list(surfaceList, x, y, z, &dynamicHeight);
 
     // Check for surfaces that are a part of level geometry.
     surfaceList = PARTITION_CELL(gStaticSurfacePartition, cellZ, cellX)[SPATIAL_PARTITION_FLOORS].next;
-    floor = find_floor_from_list(surfaceList, x, y, z, &height);
+    floor = level_floor(surfaceList, x, y, z, &height);
 
     // To prevent the Merry-Go-Round room from loading when Mario passes above the hole that leads
     // there, SURFACE_INTANGIBLE is used. This prevent the wrong room from loading, but can also allow
@@ -987,7 +1061,7 @@ f32 find_floor(f32 xPos, f32 yPos, f32 zPos, RET struct Surface **pfloor) {
         //  (happens when there is no floor under the SURFACE_INTANGIBLE floor) but returns the height
         //  of the SURFACE_INTANGIBLE floor instead of the typical -11000 returned for a NULL floor.
         if (floor != NULL && floor->type == SURFACE_INTANGIBLE) {
-            floor = find_floor_from_list(surfaceList, x, (s32)(height - 200.0f), z, &height);
+            floor = level_floor(surfaceList, x, (s32)(height - 200.0f), z, &height);
         }
     } else {
         // To prevent accidentally leaving the floor tangible, stop checking for it.
@@ -1133,6 +1207,7 @@ void debug_surface_list_info(f32 xPos, f32 zPos) {
     list = PARTITION_CELL(gStaticSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_FLOORS].next;
     numFloors += surface_list_length(list);
 
+    N64_SURFACES_LOOK(cellX & NUM_CELLS_INDEX, cellZ & NUM_CELLS_INDEX);
     list = PARTITION_CELL(gDynamicSurfacePartition, cellZ & NUM_CELLS_INDEX, cellX & NUM_CELLS_INDEX)[SPATIAL_PARTITION_FLOORS].next;
     numFloors += surface_list_length(list);
 
@@ -1315,6 +1390,7 @@ void find_surface_on_ray_cell(s16 cellX, s16 cellZ, Vec3f orig, Vec3f normalized
     // Skip if OOB
     if (cellX >= 0 && cellX < NUM_CELLS && cellZ >= 0 && cellZ < NUM_CELLS)
     {
+        N64_SURFACES_LOOK(cellX, cellZ);
         // Iterate through each surface in this partition
         if (normalized_dir[1] > -0.99f)
         {

@@ -22,6 +22,7 @@ has a console told to join only that long after the relay starts, a player joini
 then it's in a game of its own. RELAY_STALL (NAME=SECONDS:LONG: join1=95:8) has nothing go to or from a console for
 that long from then, and what's sent meanwhile lost: a player's bad connection. RELAY_POKE (NAME=SECONDS:ADDRESS:HEX, comma separated: join1=40:80323a59:01)
 writes those bytes into a console's memory that long after the relay starts, a state forced for a test.
+RELAY_RECORD=DIR keeps what each console is given, in DIR/NAME.packets (a datagram as the ring has it: n64/tools/icache/trace.sh's).
 
 Each console's exchanges run on a thread of their own: the debugger's answers wait on its Ares, and polled in
 turn, five busy instances held the host's ring up until it was full (its datagrams dropped)."""
@@ -41,7 +42,7 @@ HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
 PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
 PEER_MANY = 0xFD  # a host's datagram for several peers: how many, their peers, the datagram
-LINK_PROTOCOL = 3
+LINK_PROTOCOL = 4
 LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM = 1, 2, 3, 4, 5, 6
 ROOM_CODE = b"K7QX-2M4P"
 CHUNK = 0x800  # bytes a debugger request reads or writes
@@ -176,6 +177,8 @@ class Console:
         self.pokes = []  # (when, address, bytes): RELAY_POKE's, as time.time() has it
         self.out_tail = self.in_head = 0
         self.to_console = collections.deque()  # datagrams for this console, waiting for room (others' threads add)
+        record = os.environ.get("RELAY_RECORD")
+        self.record = open(f"{record}/{name}.packets", "wb") if record else None
 
     def ring_read(self, ring, start, n):
         at = start % RING
@@ -225,6 +228,9 @@ class Console:
             self.to_console.popleft()
         if written:
             self.ring_write(self.inn, self.in_head, written)
+            if self.record:
+                self.record.write(written)
+                self.record.flush()
             self.in_head = (self.in_head + len(written)) % 2**32
             self.gdb.write(self.base + 12, struct.pack(">I", self.in_head))
         # its hellos (control messages) are the relay's, not the other consoles'

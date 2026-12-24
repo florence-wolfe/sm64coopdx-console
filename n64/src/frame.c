@@ -60,16 +60,16 @@ u32 gN64MariosDrawn;
 /* Whether the game is within a context, as coopdx's (src/pc/debug_context.c): an object spawned within the
  * level script or a hook gets a context (spawn_object.c), and only then a sync ID, which coopdx's behaviors
  * expect (a Bowser bomb whose ID is 0 takes itself for hit and explodes). */
-static s32 sContextDepth[CTX_MAX];
+s32 gN64ContextDepth[CTX_MAX]; /* (n64/src/lua_hooks.c has the hooks' itself) */
 void debug_context_begin(enum DebugContext ctx) {
-    sContextDepth[ctx]++;
+    gN64ContextDepth[ctx]++;
     sContextStart[ctx] = n64_game_clock();
 }
 void debug_context_end(enum DebugContext ctx) {
-    sContextDepth[ctx]--;
+    gN64ContextDepth[ctx]--;
     sContextCycles[ctx] += n64_game_clock() - sContextStart[ctx];
 }
-bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && sContextDepth[ctx] > 0; }
+bool debug_context_within(enum DebugContext ctx) { return ctx < CTX_MAX && gN64ContextDepth[ctx] > 0; }
 
 /* The game's and the sound's threads' stacks, filled with a mark before they start (src/game/main.c): the
  * deepest each has gone is where the mark ends, logged when it grows. A stack that has gone past its end
@@ -199,13 +199,13 @@ void n64_frame_end(void) {
     gRenderingInterpolated = FALSE;
     sPatchCycles += osGetCount() - start;
 
-    u8 *poolEnd = (u8 *) (gGfxPool->buffer + GFX_POOL_SIZE);
-    if ((u8 *) gDisplayListHead > gGfxPoolEnd) { /* commands written over the frame's allocations */
+    u8 *poolEnd = (u8 *) (gGfxPool->buffer + GFX_POOL_SIZE), *head = (u8 *) N64_IN_CACHE(gDisplayListHead);
+    if (head > gGfxPoolEnd) { /* commands written over the frame's allocations */
         void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
         n64_fatal("the display list ran into the frame's allocations (list, allocations)",
-                  (u8 *) gDisplayListHead - (u8 *) gGfxPool->buffer, poolEnd - gGfxPoolEnd);
+                  head - (u8 *) gGfxPool->buffer, poolEnd - gGfxPoolEnd);
     }
-    u32 used = (u8 *) gDisplayListHead - (u8 *) gGfxPool->buffer + (poolEnd - gGfxPoolEnd);
+    u32 used = head - (u8 *) gGfxPool->buffer + (poolEnd - gGfxPoolEnd);
     if (used > sGfxPeak) { sGfxPeak = used; }
     if (used > gN64GfxPeak) { gN64GfxPeak = used; }
 }

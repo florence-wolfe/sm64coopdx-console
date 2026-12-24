@@ -103,6 +103,7 @@ enum PacketLevelMatchType {
 struct Packet {
     enum PacketType packetType;
     u8 localIndex;
+    u16 seqId; // (here for packet_reliable.c's looks through its list)
     u16 dataLength;
     u16 cursor;
     void* addr;
@@ -114,7 +115,6 @@ struct Packet {
     bool requestBroadcast;
     bool keepSendingAfterDisconnect;
     u8 destGlobalId;
-    u16 seqId;
     bool sent;
     u8 orderedFromGlobalId;
     u16 orderedGroupId;
@@ -208,7 +208,8 @@ void network_send_ack(struct Packet* p);
 void network_receive_ack(struct Packet* p);
 void network_remember_reliable(struct Packet* p);
 #ifdef TARGET_N64
-u32 network_reliable_waiting(u8 localIndex, enum PacketType packetType);
+u32 network_sync_tables_waiting(u8 localIndex);
+void network_send_acks(void);
 #endif
 void network_update_reliable(void);
 

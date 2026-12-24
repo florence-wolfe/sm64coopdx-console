@@ -57,7 +57,7 @@ static void ns_shutdown(UNUSED bool reconnecting) {}
 static void ns_update(void) {
     static u8 sData[PACKET_LENGTH];
     u16 length;
-    u8 peer;
+    u8 peer, from = sPeers[0];
     while ((length = link_recv(&peer, sData, sizeof(sData))) != 0) {
         if (length > sizeof(sData)) {
             LOG_ERROR("dropped a packet of %u bytes", length);
@@ -75,8 +75,15 @@ static void ns_update(void) {
                 break;
             }
         }
+        if (sPeers[0] != from) { /* the answers to the last one's (network_send_ack), which go to sPeers[0] */
+            u8 now = sPeers[0];
+            sPeers[0] = from;
+            network_send_acks();
+            sPeers[0] = from = now;
+        }
         network_receive(localIndex, &sPeers[0], sData, length);
     }
+    network_send_acks();
 }
 
 /* To a player's peer; local index 0 is the packet's address (an answer to someone unknown). As coopdx's

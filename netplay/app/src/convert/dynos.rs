@@ -44,7 +44,7 @@ pub enum Ptr {
     To(String, u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Vertex {
     pub pos: [i64; 3],
     pub flag: i16,
