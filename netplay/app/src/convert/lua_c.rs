@@ -1373,7 +1373,8 @@ end"#,
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(file) = files.get(i) else { return };
                         let mut cc = Command::new("cc");
-                        cc.args(["-std=gnu99", "-w", "-c"]).args(args).arg("-I").arg(LUA).arg(file).arg("-o").arg(object(i));
+                        // (math.h first: Linux's makes names of its functions', which luaconf.h has given Lua's own)
+                        cc.args(["-std=gnu99", "-w", "-c", "-include", "math.h"]).args(args).arg("-I").arg(LUA).arg(file).arg("-o").arg(object(i));
                         let built = cc.output().unwrap();
                         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
                     }
@@ -1399,9 +1400,10 @@ end"#,
         made.last().unwrap().1.clone()
     }
 
-    /// `out` without what compiled code can't tell an error: where it was (its line), and the variable it was in.
+    /// `out` without what compiled code can't tell an error: where it was (its line), and the variable it was in; nor a NaN's
+    /// sign, which is the computer's own (an Intel one gives 0/0 one) and which only Linux prints.
     pub fn without_wheres(out: &str) -> String {
-        let mut s = out.to_string();
+        let mut s = out.replace("-nan", "nan");
         while let Some(at) = s.find("test:") {
             let rest = &s[at + 5..];
             let digits = rest.trim_start_matches('-').trim_start_matches(|c: char| c.is_ascii_digit());

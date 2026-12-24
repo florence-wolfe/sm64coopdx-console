@@ -92,7 +92,8 @@ jobs:
             name=$(basename "$mod")
             target/release/sm64coopdx-console-online convert-lua "../packs/$name.pack" "../n64/tools/lua_tests/$name"
           done
-          (cd ../packs && shasum -a 256 ./*.pack > "${{ matrix.name }}.txt" && cat "${{ matrix.name }}.txt")
+          sum=$(command -v sha256sum || echo "shasum -a 256") # (Windows' bash has the first alone, a Mac may have the other)
+          (cd ../packs && $sum ./*.pack > "${{ matrix.name }}.txt" && cat "${{ matrix.name }}.txt")
       - uses: actions/upload-artifact@v4
         with:
           name: packs-${{ matrix.name }}
