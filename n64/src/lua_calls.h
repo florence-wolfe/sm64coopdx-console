@@ -15,6 +15,8 @@ static inline void n64_lua_behavior_hooked(u32 id) {
  * Lua mods start again), whatever its place in gActiveMods, each console's own; and whose a key is: its place, or 0xFFFF,
  * no mod's that's on here now. */
 u32 n64_lua_mod_key(u16 index);
+struct BuiltinMod;
+struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod); /* a mod's listed (n64/src/mods.h) as Lua has it; NULL: it isn't on */
 u16 n64_lua_mod_of_key(u32 key);
 void network_send_lua_sync_table_fields(void); /* what's to be sent of sync tables, sent (packet_lua_sync_table.c) */
 extern u16 gN64LuaGame;

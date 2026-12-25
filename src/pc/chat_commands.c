@@ -70,6 +70,7 @@ bool exec_chat_command(char* command) {
                 return true;
             }
         }
+#ifndef TARGET_N64 // the console keeps no lists of the banned and the moderators
         if (gNetworkType == NT_SERVER || npl->moderator) {
             if (ccc == CCC_BAN) {
                 chat_construct_player_message(np, DLANG(CHAT, BANNING));
@@ -97,6 +98,7 @@ bool exec_chat_command(char* command) {
             moderator_list_add(gNetworkSystem->get_id_str(np->localIndex), true);
             return true;
         }
+#endif
     }
 
     if (strcmp("/players", command) == 0) {
@@ -144,6 +146,7 @@ bool exec_chat_command(char* command) {
         return true;
     }
 
+#ifndef TARGET_N64
     if (strcmp("/ban", command) == 0) {
         djui_chat_message_create(DLANG(CHAT, PLAYER_NOT_FOUND));
         return true;
@@ -227,6 +230,7 @@ bool exec_chat_command(char* command) {
 
         return true;
     }
+#endif
 
     if (gServerSettings.nametags) {
         if (strcmp("/nametags", command) == 0) {
@@ -258,12 +262,14 @@ void display_chat_commands(void) {
     djui_chat_message_create(DLANG(CHAT, PLAYERS_DESC));
     if (gNetworkType == NT_SERVER || gNetworkPlayers[0].moderator) {
         djui_chat_message_create(DLANG(CHAT, KICK_DESC));
+#ifndef TARGET_N64
         djui_chat_message_create(DLANG(CHAT, BAN_DESC));
 
         if (gNetworkType == NT_SERVER) {
             djui_chat_message_create(DLANG(CHAT, PERM_BAN_DESC));
             djui_chat_message_create(DLANG(CHAT, MOD_DESC));
         }
+#endif
     }
     if (gServerSettings.nametags) {
         djui_chat_message_create(DLANG(CHAT, NAMETAGS_DESC));

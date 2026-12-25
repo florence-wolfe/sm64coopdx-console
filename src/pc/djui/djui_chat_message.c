@@ -11,6 +11,7 @@
 
 #define DJUI_CHAT_LIFE_TIME 10.0f
 
+#ifndef TARGET_N64 // the console's are popups, and in its player's app (n64/src/djui_n64.c)
 static bool djui_chat_message_render(struct DjuiBase* base) {
     struct DjuiChatMessage* chatMessage = (struct DjuiChatMessage*)base;
     struct DjuiBase* ctBase = &chatMessage->message->base;
@@ -47,6 +48,7 @@ static void djui_chat_message_destroy(struct DjuiBase* base) {
     struct DjuiChatMessage* chatMessage = (struct DjuiChatMessage*)base;
     free(chatMessage);
 }
+#endif
 
 void djui_chat_message_create_from(u8 globalIndex, const char* message) {
     struct NetworkPlayer* np = network_player_from_global_index(globalIndex);
@@ -69,6 +71,7 @@ void djui_chat_message_create_from(u8 globalIndex, const char* message) {
     djui_chat_message_create(chatMsg);
 }
 
+#ifndef TARGET_N64
 void djui_chat_message_create(const char* message) {
     if (gDjuiChatBox == NULL || gDjuiChatBox->chatFlow == NULL) { return; }
     struct DjuiChatMessage* chatMessage = calloc(1, sizeof(struct DjuiChatMessage));
@@ -108,3 +111,4 @@ void djui_chat_message_create(const char* message) {
     f32 messageWidth = djui_text_find_width(chatText, 10);
     chatMessage->messageWidth = messageWidth + 8;
 }
+#endif

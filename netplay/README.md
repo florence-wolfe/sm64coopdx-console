@@ -23,7 +23,9 @@ The app and its console exchange datagrams, each with a peer: on the host's cons
 from or for (a number the host's app gives each); on a guest's, the host (0); and 0xFE for the control
 messages between the console and its app: the console's hello (every second, with the link's protocol
 version, which the app checks), host or join (with the player's name), the room's code (which the console's
-player list shows), a peer gone, and the packs the app put in the cartridge's memory for the
+player list shows), a peer gone, the chat's lines (one its player types in the window's Chat, a mod's command or something to
+say to everyone, and those its console's chat has, for them to read there; on the command line, whatever is typed that isn't an
+answer), and the packs the app put in the cartridge's memory for the
 game to read (`app/src/packs.rs`; the console answers with what it has): in the window those a host
 ticks, of the pack files in the folder Settings names and those the app makes of the mods in it (folders or zips) into
 the folder's `converted/`, removed with the mod (`app/src/convert/`, `app/src/library.rs`;

@@ -49,6 +49,8 @@ pub enum Event {
     Playing(String),
     /// Guest: the connection's latest numbers, every few seconds.
     Status(String),
+    /// A line the console's chat has: a mod's, or a player's.
+    Chat(String),
 }
 
 /// The command line or the window.
@@ -63,6 +65,8 @@ pub trait Ui {
     /// Guest: the host's game has these character packs, which its console must have to join (`have`: those it
     /// has already); the player's yes or no, to get them and join, through `answer`.
     fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]);
+    /// What the person has typed for their console's chat, once there's something: a mod's command, or something to say to everyone.
+    fn typed(&mut self) -> Option<String>;
     /// The person left: end the game.
     fn stopped(&self) -> bool;
 }

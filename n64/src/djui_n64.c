@@ -17,7 +17,9 @@
 #include "pc/lua/smlua_hooks.h"
 #include "pc/lua/utils/smlua_misc_utils.h"
 #include "pc/utils/misc.h"
+#include "link.h"
 #include "lobby.h"
+#include "mod_menu.h"
 #include "stages.h"
 #include "game/game_init.h"
 #include "game/ingame_menu.h"
@@ -68,21 +70,27 @@ static void menus_panel(void) {
     sButtons = buttons;
 }
 
-/* What Lua mods say in the chat, which the console hasn't (no keyboard): popups, as Hide & Seek's lines are, a frame's in one.
- * There are three at a time at most, and what's said meanwhile waits, its oldest lines gone once there's no room for more: a
- * mod may say something every frame. */
+/* What the chat has, mods' lines and players' (n64/src/chat.c), as the console has no box for it: popups, as Hide & Seek's lines are,
+ * a frame's in one. There are three at a time at most, and what's said meanwhile waits, its oldest lines gone once there's no
+ * room for more: a mod may say something every frame. And each line in its player's app (LINK_CHAT). */
 static char sSaid[512];
+bool gN64ChatForApp; /* it's for the app only */
 
 void djui_chat_message_create(const char *message) {
     static const char sBetween[] = "\n\\#\\"; /* a line's color ends with it */
-    u32 more = strlen(message) + strlen(sBetween);
+    u8 kind = LINK_CHAT;
+    u32 size = strlen(message);
+    while (size > 0 && message[size - 1] == '\n') { size--; } /* (/players' lines end so) */
+    link_send_two(LINK_PEER_COMPUTER, &kind, 1, (const u8 *) message, MIN(size, LINK_CHAT_MAX));
+    if (gN64ChatForApp || (gN64MenuCommand != NULL && n64_mod_menu_usage(message))) { return; }
+    u32 more = size + strlen(sBetween);
     while (sSaid[0] != '\0' && strlen(sSaid) + more >= sizeof(sSaid)) {
         const char *next = strstr(sSaid, sBetween);
         next = next != NULL ? next + strlen(sBetween) : "";
         memmove(sSaid, next, strlen(next) + 1);
     }
     u32 length = strlen(sSaid);
-    snprintf(sSaid + length, sizeof(sSaid) - length, "%s%s", length != 0 ? sBetween : "", message);
+    snprintf(sSaid + length, sizeof(sSaid) - length, "%s%.*s", length != 0 ? sBetween : "", size, message);
 }
 
 static void chat_update(void) {

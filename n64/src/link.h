@@ -19,8 +19,8 @@
 /* The control messages' and the datagrams' version: the computer's must be the same
  * (netplay/app/src/console.rs). 2: LINK_PEER_MANY. 3: LINK_PACKS. 4: packs' levels and mods' code, which the game runs
  * as they come, so a computer whose app gives it only the player's own and checks the rest
- * (netplay/app/src/check.rs). */
-#define LINK_PROTOCOL 4
+ * (netplay/app/src/check.rs). 5: LINK_CHAT. */
+#define LINK_PROTOCOL 5
 enum LinkControl {
     LINK_HELLO = 1,     /* console to computer, every second: LINK_PROTOCOL (4 bytes) */
     LINK_HOST = 2,      /* computer to console: host a game, as the player named by the rest (up to 31 bytes) */
@@ -34,7 +34,10 @@ enum LinkControl {
                            (1 byte: 1, or 0 for only the ROM's; n64/src/characters.h). Console to computer, once it
                            has them or no longer has: that byte, the packs this game reads (gN64PackAbi, 4 bytes)
                            and each one's checksum that it has from there (4 bytes each) */
+    LINK_CHAT = 8,      /* computer to console: a line its player typed there, a command or something to say, the rest (up to
+                           LINK_CHAT_MAX bytes). Console to computer: a line its chat shows, for the player to read there */
 };
+#define LINK_CHAT_MAX 499 /* coopdx's chat's (MAX_CHAT_MSG_LENGTH), less its end */
 
 void link_init(void);
 /* false when the outgoing ring has no room for it */

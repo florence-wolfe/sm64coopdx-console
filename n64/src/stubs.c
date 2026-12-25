@@ -280,7 +280,7 @@ struct DjuiChatBox *gDjuiChatBox = NULL;
 struct DjuiChatBox *djui_chat_box_create(void) { return NULL; }
 void djui_panel_modlist_create(UNUSED struct DjuiBase *caller) {}
 void djui_panel_join_message_error(UNUSED char *message) {}
-/* the receivers of what the console doesn't send: mods' files, chat, popups */
+/* the receivers of what the console doesn't send: mods' files, moderators' commands, popups */
 void network_receive_mod_list_request(UNUSED struct Packet *p) {}
 void network_receive_mod_list(UNUSED struct Packet *p) {}
 void network_receive_mod_list_entry(UNUSED struct Packet *p) {}
@@ -289,7 +289,7 @@ void network_receive_mod_list_done(UNUSED struct Packet *p) {}
 void network_receive_download_request(UNUSED struct Packet *p) {}
 void network_receive_download(UNUSED struct Packet *p) {}
 void network_receive_custom(UNUSED struct Packet *p) {}
-void network_receive_chat(UNUSED struct Packet *p) {}
+void network_send_chat_command(UNUSED u8 globalIndex, UNUSED enum ChatConfirmCommand ccc) {} /* (a moderator's: none here) */
 void network_receive_chat_command(UNUSED struct Packet *p) {}
 void network_receive_moderator(UNUSED struct Packet *p) {}
 void network_receive_global_popup(UNUSED struct Packet *p) {}

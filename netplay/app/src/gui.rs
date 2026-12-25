@@ -8,6 +8,7 @@
 use crate::convert;
 use crate::download;
 use crate::library::{self, Library, Listing};
+use crate::link::CHAT_MAX;
 use crate::net::Simulation;
 use crate::packs;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
@@ -26,6 +27,7 @@ pub const TITLE: &str = "sm64coopdx console online";
 const ICON: &[u8] = include_bytes!("../../packaging/icon-128.rgba");
 const ICON_SIZE: u32 = 128;
 const LOG_LINES: usize = 500;
+const CHAT_LINES: usize = 200;
 /// The window's width; its height follows what's in it, as far as the screen has room.
 const WIDTH: f32 = 440.0;
 /// What the window leaves of the screen as it grows: a menu bar's at the top, a Dock's or taskbar's at the bottom.
@@ -198,6 +200,81 @@ fn listless(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
+/// A color of the game's texts, by the hex digits in its code: src/pc/djui/djui_text.c's djui_text_parse_color, its alpha left out.
+fn game_color(hex: &str) -> Option<Color32> {
+    let digits: Vec<u8> = hex.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
+    match digits[..] {
+        [] => Some(TEXT),
+        [r, g, b] | [r, g, b, _] => Some(Color32::from_rgb(r * 17, g * 17, b * 17)),
+        [r, r2, g, g2, b, b2] | [r, r2, g, g2, b, b2, _, _] => Some(Color32::from_rgb(r << 4 | r2, g << 4 | g2, b << 4 | b2)),
+        _ => None,
+    }
+}
+
+/// A line of the game's chat in its colors: `\#rrggbb\` starts one, `\#\` ends it.
+fn in_colors(line: &str) -> Vec<(Color32, String)> {
+    let mut parts = vec![(TEXT, String::new())];
+    let mut rest = line;
+    while let Some((before, code)) = rest.split_once("\\#") {
+        parts.last_mut().unwrap().1 += before;
+        match code.split_once('\\').and_then(|(hex, after)| Some((game_color(hex)?, after))) {
+            Some((color, after)) => {
+                parts.push((color, String::new()));
+                rest = after;
+            }
+            None => {
+                parts.last_mut().unwrap().1 += "\\#";
+                rest = code;
+            }
+        }
+    }
+    parts.last_mut().unwrap().1 += rest;
+    parts.retain(|(_, text)| !text.is_empty());
+    parts
+}
+
+/// The console's chat: what mods and players say in it, and a field to say something there, or run a mod's command.
+fn chat(ui: &mut egui::Ui, game: &mut Game) {
+    card(ui, |ui| {
+        caption(ui, "CHAT");
+        if !game.chat.is_empty() {
+            ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // it may go on above
+            egui::ScrollArea::vertical().max_height(160.0).stick_to_bottom(true).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for line in &game.chat {
+                    let mut text = egui::text::LayoutJob::default();
+                    for (color, part) in in_colors(line) {
+                        text.append(&part, 0.0, egui::TextFormat::simple(FontId::proportional(14.0), color));
+                    }
+                    ui.add(egui::Label::new(text).wrap());
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut game.line)
+                .id(egui::Id::new("chat")) // the same with lines above it as without, so that it stays the one that's typed in
+                .hint_text("Say something, or /help")
+                .char_limit(CHAT_MAX)
+                .desired_width(ui.available_width() - 100.0)
+                .margin(FIELD_MARGIN);
+            let field = ui.add(field);
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let sent = plain(ui, "Send", Vec2::new(ui.available_width(), 0.0));
+            if entered || sent {
+                field.request_focus(); // for the next
+                let line = std::mem::take(&mut game.line).trim().to_string();
+                if line.starts_with('/') {
+                    game.said(format!("\\#9aa0ad\\{line}")); // (the console says only what comes of it)
+                }
+                if !line.is_empty() {
+                    let _ = game.typed.send(line);
+                }
+            }
+        });
+        ui.label(RichText::new("Everyone in the game reads it. Mods' commands start with a /, and /help lists them.").small().color(MUTED));
+    });
+}
+
 /// How many of a folded list are ticked, at its header's end.
 fn ticked_of(ui: &mut egui::Ui, on: usize, of: usize) {
     ui.label(RichText::new(format!("{on} of {of}")).small().color(MUTED));
@@ -341,6 +418,7 @@ struct Window {
     to_app: mpsc::Sender<FromGame>,
     answers: mpsc::Receiver<bool>,
     room_codes: mpsc::Receiver<Code>,
+    typed: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 }
@@ -377,6 +455,10 @@ impl Ui for Window {
         None
     }
 
+    fn typed(&mut self) -> Option<String> {
+        self.typed.try_recv().ok()
+    }
+
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -392,6 +474,7 @@ struct Game {
     from_game: mpsc::Receiver<FromGame>,
     answers: mpsc::Sender<bool>,
     room_codes: mpsc::Sender<Code>,
+    typed: mpsc::Sender<String>,
     stop: Arc<AtomicBool>,
     room: Option<Code>,
     /// Host: its packs' mods.
@@ -405,7 +488,19 @@ struct Game {
     /// Guest: the host's name, once connected.
     playing: Option<String>,
     status: Option<String>,
+    /// The console's chat's lines, and what's being typed for it.
+    chat: Vec<String>,
+    line: String,
     ended: Option<Result<String, String>>,
+}
+
+impl Game {
+    fn said(&mut self, line: String) {
+        self.chat.push(line);
+        if self.chat.len() > CHAT_LINES {
+            self.chat.remove(0);
+        }
+    }
 }
 
 /// A newer release (update.rs).
@@ -657,8 +752,9 @@ impl App {
         let (to_app, from_game) = mpsc::channel();
         let (answers, answers_in) = mpsc::channel();
         let (room_codes, room_codes_in) = mpsc::channel();
+        let (typed, typed_in) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut window = Window { to_app, answers: answers_in, room_codes: room_codes_in, stop: stop.clone(), ctx: ctx.clone() };
+        let mut window = Window { to_app, answers: answers_in, room_codes: room_codes_in, typed: typed_in, stop: stop.clone(), ctx: ctx.clone() };
         std::thread::spawn(move || {
             let end = play::play(&setup, &mut window);
             window.send(FromGame::Ended(end));
@@ -669,6 +765,7 @@ impl App {
             from_game,
             answers,
             room_codes,
+            typed,
             stop,
             room: None,
             mods: vec![],
@@ -678,6 +775,8 @@ impl App {
             offer: None,
             playing: None,
             status: None,
+            chat: vec![],
+            line: String::new(),
             ended: None,
         });
     }
@@ -697,6 +796,7 @@ impl App {
                     game.playing = Some(name);
                 }
                 FromGame::Event(Event::Status(line)) => game.status = Some(line),
+                FromGame::Event(Event::Chat(line)) => game.said(line),
                 FromGame::Knock(name) => {
                     lines.push(format!("{name} wants to join."));
                     game.knock = Some(name);
@@ -1083,6 +1183,9 @@ impl App {
                 }
             });
         }
+        if game.room.is_some() || game.playing.is_some() {
+            chat(ui, game);
+        }
         // The latest step, so it doesn't look stuck while it waits (for the console, the other players).
         if game.playing.is_none() && game.room.is_none() {
             ui.horizontal(|ui| {
@@ -1287,6 +1390,58 @@ mod tests {
         let found = ["luigi.pack".to_string(), "toad.pack".into(), "wario.pack".into()];
         assert_eq!(settings.packs(&found, true), [Path::new("/packs/luigi.pack"), Path::new("/packs/wario.pack")]);
         assert!(settings.packs(&found, false).is_empty());
+    }
+
+    #[test]
+    fn the_chat_s_lines_are_in_the_game_s_colors() {
+        let (yellow, sky) = (Color32::from_rgb(0xff, 0xff, 0), Color32::from_rgb(0, 0xb3, 0xff));
+        assert_eq!(in_colors("hi"), [(TEXT, "hi".to_string())]);
+        assert_eq!(
+            in_colors("\\#00b3ff\\Flo\\#\\: \\#ff0\\go\\#ff08\\!"),
+            [(sky, "Flo".to_string()), (TEXT, ": ".into()), (yellow, "go".into()), (yellow, "!".into())]
+        );
+        // not colors: as they are
+        for text in ["\\#12345\\x", "\\#zzz\\x", "\\#ff0", "a\\b", "\\#"] {
+            assert_eq!(in_colors(text), [(TEXT, text.to_string())]);
+        }
+        assert!(in_colors("").is_empty());
+    }
+
+    #[test]
+    fn lines_typed_in_the_chat_go_to_the_console_one_after_another() {
+        let (ctx, window) = (egui::Context::default(), egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(WIDTH, 600.0)));
+        let (typed, console) = mpsc::channel();
+        let mut game = Game {
+            host: true,
+            from_game: mpsc::channel().1,
+            answers: mpsc::channel().0,
+            room_codes: mpsc::channel().0,
+            typed,
+            stop: Arc::new(AtomicBool::new(false)),
+            room: None,
+            mods: vec![],
+            players: vec![],
+            knock: None,
+            code_rejected: None,
+            offer: None,
+            playing: None,
+            status: None,
+            chat: vec![],
+            line: String::new(),
+            ended: None,
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let text = |text: &str| egui::Event::Text(text.into());
+        // to the field, a command, what's to be said, and nothing
+        let events = [key(egui::Key::Tab), text("/flood start"), key(egui::Key::Enter), text(" hi, all "), key(egui::Key::Enter), text(" "), key(egui::Key::Enter)];
+        for (frame, event) in events.into_iter().flat_map(|e| [Some(e), None, None]).enumerate() {
+            let input = egui::RawInput { screen_rect: Some(window), time: Some(frame as f64 / 60.0), events: event.into_iter().collect(), ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| chat(ui, &mut game));
+        }
+        assert_eq!(console.try_iter().collect::<Vec<_>>(), ["/flood start", "hi, all"]);
+        assert_eq!(game.line, "");
+        // the command seen again there, as the console says only what comes of it; it says the other itself
+        assert_eq!(game.chat.iter().map(|l| in_colors(l)[0].1.clone()).collect::<Vec<_>>(), ["/flood start"]);
     }
 
     /// So many lines in a window 600 high, the wheel turned that far over it: how high the contents are, and where the last line is.

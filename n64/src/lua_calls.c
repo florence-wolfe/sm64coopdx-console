@@ -252,6 +252,12 @@ static const struct BuiltinMod *listed(const struct laot_Mod *mod) {
     while (sLuaMods[i] != mod) { i++; }
     return &sListed[i];
 }
+struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod) {
+    for (u32 i = 0; sOn && i < sLoadedCount; i++) {
+        if (listed(sLoaded[i]) == mod) { return gActiveMods.entries[i]; }
+    }
+    return NULL;
+}
 u32 n64_lua_mod_key(u16 index) {
     return index < sLoadedCount ? n64_mod_id(listed(sLoaded[index])) + sLoadedGame * 0x9E3779B1u : 0;
 }

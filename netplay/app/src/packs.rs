@@ -650,6 +650,9 @@ mod tests {
     struct Quiet(Vec<String>);
 
     impl Ui for Quiet {
+        fn typed(&mut self) -> Option<String> {
+            None
+        }
         fn report(&mut self, event: Event) {
             if let Event::Log(line) = event {
                 self.0.push(line);

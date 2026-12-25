@@ -184,6 +184,8 @@ static u32 sPeersGone[256 / 32]; /* a bit for each peer */
 static bool sRoomAsked;          /* taken after the role asked before it, whose leaving a game clears the code */
 static char sRoomCode[sizeof(gN64RoomCode)];
 static u8 sPacksAsked;           /* 0 none; else 1 + LINK_PACKS's byte */
+static char sTyped[2 * (LINK_CHAT_MAX + 1)]; /* lines typed there, each to its end's '\0' */
+static u16 sTypedLength;
 
 /* The host gone: its popup, once this console's own game is up (n64_network_update). Its game starts over, a
  * level's loading and fade in, which would have taken the popup's whole lifetime. */
@@ -204,6 +206,10 @@ static void control(const u8 *data, u16 length) {
         sRoomAsked = true;
     } else if (length >= 2 && data[0] == LINK_PACKS) {
         sPacksAsked = 1 + (data[1] != 0);
+    } else if (length >= 2 && length <= 1 + LINK_CHAT_MAX && data[0] == LINK_CHAT && sTypedLength + length <= sizeof(sTyped)) {
+        memcpy(sTyped + sTypedLength, data + 1, length - 1);
+        sTypedLength += length;
+        sTyped[sTypedLength - 1] = '\0';
     }
 }
 
@@ -282,6 +288,11 @@ void n64_network_update(void) {
         }
     }
     if (sPacksAsked != 0) { take_packs(); }
+    if (sTypedLength != 0) {
+        void n64_chat_typed(char *line) __attribute__((long_call)); /* n64/src/chat.c */
+        for (u16 at = 0; at < sTypedLength; at += strlen(sTyped + at) + 1) { n64_chat_typed(sTyped + at); }
+        sTypedLength = 0;
+    }
     network_update();
     void n64_mods_update(void); /* n64/src/mods.c */
     n64_mods_update();

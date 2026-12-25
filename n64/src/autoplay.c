@@ -287,7 +287,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_modspanel)
 #define COURSE_FRAMES 1200 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_modmenu)
-#define COURSE_FRAMES 1200 /* its steps */
+#define COURSE_FRAMES 2100 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_luasync)
@@ -1823,42 +1823,63 @@ static void modspanel_steps(OSContPad *pad, u32 t) {
 }
 #endif
 
-/* N64_AUTOPLAY_DO=modmenu (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/menu): the pause menu's
- * Mod Menu by its presses: each of a mod's entries does what it should there, and a command of its, one on the second page
- * too, with the menu closed and the game going on. */
+/* N64_AUTOPLAY_DO=modmenu (one console or some linked, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/menu): a mod's own
+ * menu by its presses, from its row in the pause menu's Mods and from the Mod Menu: each of a mod's entries does what it should
+ * there, text typed among them, and its commands with the menu closed and the game going on, with none of the words they
+ * take, one of those in their list, those their mod answers with, or some typed. */
 #ifdef N64_AUTOPLAY_DO_modmenu
 #include "laotmod.h"
 #include "lua_host.h"
 static void modmenu_steps(OSContPad *pad, u32 t) {
-    enum { EACH = 24 }; /* a press's frames, down for 3 of them */
-    static const struct { u16 button; const char *name; s32 value; const char *what; } sPresses[] = {
-        { START_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD }, { D_JPAD }, { A_BUTTON }, /* Mod Menu */
-        { A_BUTTON, "menuPresses", 1, "a mod's button pressed" },
-        { D_JPAD }, { A_BUTTON, "menuOn", 1, "its box ticked" },
-        { D_JPAD }, { A_BUTTON }, { R_JPAD, "menuLevel", 6, "its slider moved" }, { B_BUTTON },
-        { D_JPAD }, { A_BUTTON, "menuSaid", 1, "its command run, with nothing after it" },
-        { START_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD }, { D_JPAD }, { A_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD },
-        { A_BUTTON, "menuLast", 3, "another, on the second page" },
+    enum { FROM = 60, EACH = 16 }; /* a press's frames, down for 3 of them */
+    static const struct { u16 button; u8 times; const char *name; s32 value; const char *what; } sPresses[] = {
+#define MOD_MENU { START_BUTTON }, { R_TRIG }, { D_JPAD, 3 }, { A_BUTTON }
+        { START_BUTTON }, { R_TRIG }, { D_JPAD, 2 }, { A_BUTTON }, { D_JPAD, 4 }, { L_CBUTTONS }, /* its row in Mods */
+        { A_BUTTON, 1, "menuPresses", 1, "a mod's button pressed" },
+        { D_JPAD }, { A_BUTTON, 1, "menuOn", 1, "its box ticked" },
+        { D_JPAD }, { A_BUTTON }, { R_JPAD, 1, "menuLevel", 6, "its slider moved" }, { B_BUTTON },
+        { D_JPAD }, { A_BUTTON }, { L_JPAD }, { D_JPAD, 5 }, { A_BUTTON, 1, "menuNamed", 1, "its text typed" }, /* ab: a2 */
+        { R_TRIG }, { A_BUTTON, 1, "menuSaid", 1, "its command run, with nothing after it" },
+        MOD_MENU, { R_TRIG }, { D_JPAD }, { A_BUTTON }, { D_JPAD }, { A_BUTTON, 1, "menuPicked", 2, "another, with a word of its list" },
+        MOD_MENU, { R_TRIG }, { D_JPAD, 2 }, { A_BUTTON }, { D_JPAD }, { A_BUTTON, 1, "menuUsages", 2, "one's next words asked of its mod" },
+        { A_BUTTON }, { D_JPAD, 3 }, { R_JPAD }, { D_JPAD, 6 }, { A_BUTTON, 1, "menuSet", 1250, "and those typed" }, /* 25 */
+        MOD_MENU, { R_TRIG, 2 }, { A_BUTTON }, { A_BUTTON }, { U_JPAD }, { B_BUTTON }, { D_JPAD },
+        { A_BUTTON, 1, "menuLast", 3, "one on the third page, typing for it given up" },
     };
     extern s16 gMenuMode; /* src/game/ingame_menu.c */
     extern bool gDjuiPanelPauseCreated; /* n64/src/djui_panels.c */
+    static u32 sPress, sTime; /* how many times it's been */
     u32 popups = 0; /* on the screen, by their width */
     for (struct DjuiBaseChild *c = gDjuiRoot->base.child; c != NULL; c = c->next) { popups += c->base->width.value == 400; }
     pad->button = 0;
     pad->stick_x = pad->stick_y = 0;
-    if (t == 0) { gBuiltinModsEnabled |= 1u << last_mod_named(n64_lua_mod(0)->name); }
-    if (t == 20 + EACH * ARRAY_COUNT(sPresses) + 90) {
-        check(popups == 3, "what it says every frame in three popups at most", popups);
-        printf("autoplay: checks done\n");
+    if (t == 0 && gNetworkType == NT_SERVER) {
+        gBuiltinModsEnabled |= 1u << last_mod_named(n64_lua_mod(0)->name);
+        n64_host_settings_keep();
     }
-    if (t < 20 || (t - 20) / EACH >= ARRAY_COUNT(sPresses)) { return; }
-    u32 i = (t - 20) / EACH, at = (t - 20) % EACH;
-    if (at < 3) { pad->button = sPresses[i].button; }
-    if (at != EACH - 1 || sPresses[i].name == NULL) { return; }
-    s32 value = smlua_get_any_integer_mod_variable(sPresses[i].name);
-    check(value == sPresses[i].value, sPresses[i].what, value);
-    if (i == 14) { check(popups == 1, "what it says seen", popups); }
-    if (i == 14 || i == ARRAY_COUNT(sPresses) - 1) { check(!gDjuiPanelPauseCreated && gMenuMode == -1, "the menu closed, the game going on", gMenuMode); }
+    if (t < FROM) { return; }
+    u32 at = (t - FROM) % EACH;
+    if (sPress == ARRAY_COUNT(sPresses)) {
+        static u32 sDone;
+        if (++sDone == 90) {
+            check(popups == 3, "what it says every frame in three popups at most", popups);
+            printf("autoplay: checks done\n");
+        }
+        return;
+    }
+    if (at < 3) { pad->button = sPresses[sPress].button; }
+    if (sPresses[sPress].button == L_CBUTTONS && at >= 8 && at < 11) { djui_chat_message_create("Over its first rows, as they're pressed"); }
+    if (at != EACH - 1 || ++sTime < sPresses[sPress].times) { return; }
+    const char *name = sPresses[sPress].name, *what = sPresses[sPress].what;
+    sTime = 0;
+    sPress++;
+    if (name == NULL) { return; }
+    s32 value = smlua_get_any_integer_mod_variable(name);
+    check(value == sPresses[sPress - 1].value, what, value);
+    if (strcmp(name, "menuSaid") == 0) { check(popups == 1, "what it says seen", popups); }
+    if (sPresses[sPress].button == START_BUTTON || sPress == ARRAY_COUNT(sPresses)) {
+        check(!gDjuiPanelPauseCreated && gMenuMode == -1, "the menu closed, the game going on", gMenuMode);
+    }
 }
 #endif
 

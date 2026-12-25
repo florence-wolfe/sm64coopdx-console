@@ -48,6 +48,9 @@ void djui_popup_create(const char* message, int lines) {
     djui_base_set_border_width(base, 4);
     djui_base_set_color(base, 0, 0, 0, 220);
     djui_base_set_border_color(base, 0, 0, 0, 180);
+#ifdef TARGET_N64 // over a menu's row, it's the row that's pressed: the console has no mouse to go round it with
+    djui_base_set_enabled(base, false);
+#endif
 
     struct DjuiText* text = djui_text_create(base, message);
     djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_RELATIVE);

@@ -269,7 +269,11 @@ void network_receive_custom(struct Packet* p);
 
 // packet_chat.c
 void network_send_chat(char* message, u8 globalIndex);
-void network_receive_chat(struct Packet* p);
+void network_receive_chat(struct Packet* p)
+#ifdef TARGET_N64 // paged in from the cartridge
+    __attribute__((long_call))
+#endif
+    ;
 
 // packet_kick.c
 void network_send_kick(u8 localIndex, enum KickReasonType kickReason);

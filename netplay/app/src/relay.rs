@@ -15,7 +15,7 @@
 //! answers those requests, and shows how far each guest is until its console joins.
 
 use crate::direct::{Met, Public};
-use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, role_message, room_message};
+use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, chat_line, chat_message, role_message, room_message};
 use crate::net::Net;
 use crate::packs::{self, Packs};
 use crate::play::{Event, Player, Ui, log};
@@ -275,7 +275,10 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
         };
         for (peer, datagram) in datagrams {
             if peer == PEER_COMPUTER {
-                continue; // its hellos
+                if let Some(line) = chat_line(&datagram) {
+                    ui.report(Event::Chat(line));
+                }
+                continue; // (or its hellos)
             }
             if peer == PEER_MANY {
                 // the host's console's for several guests: each gets its copy
@@ -292,6 +295,13 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
         }
         for line in console.console_lines() {
             log(ui, line);
+        }
+
+        // What the person typed for their console's chat, once it's in the game.
+        if (host || matches!(joining, Some(Joining::Joined)))
+            && let Some(line) = ui.typed()
+        {
+            console.send(PEER_COMPUTER, chat_message(&line));
         }
 
         // Pings, for the status, which also keep each path open.

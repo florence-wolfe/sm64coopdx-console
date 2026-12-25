@@ -33,11 +33,11 @@ void djui_paginated_update_page_buttons(struct DjuiPaginated* paginated) {
 
     char pageNumString[32] = { 0 };
     snprintf(pageNumString, 32, "%d/%d", paginated->startIndex / paginated->showCount + 1, (count - 1) / paginated->showCount + 1);
-    djui_text_set_text(sPageNumText, pageNumString);
-    djui_base_set_visible(&sPageNumText->base, (count > paginated->showCount));
+    djui_text_set_text(paginated->pageNumText, pageNumString);
+    djui_base_set_visible(&paginated->pageNumText->base, (count > paginated->showCount));
 
-    djui_base_set_enabled(&sPrevButton->base, (paginated->startIndex > 0));
-    djui_base_set_enabled(&sNextButton->base, ((paginated->startIndex + paginated->showCount) < count));
+    djui_base_set_enabled(&paginated->prevButton->base, (paginated->startIndex > 0));
+    djui_base_set_enabled(&paginated->nextButton->base, ((paginated->startIndex + paginated->showCount) < count));
 }
 
 static void djui_paginated_prev(struct DjuiBase* base) {
@@ -178,6 +178,7 @@ struct DjuiPaginated* djui_paginated_create(struct DjuiBase* parent, u32 showCou
     djui_text_set_drop_shadow(sPageNumText, 64, 64, 64, 100);
     sPageNumText->base.y.value -= 30;
     sPageNumText->base.width.value += 30;
+    paginated->pageNumText = sPageNumText;
 
     sNextButton = djui_button_create(&paginated->base, ">", DJUI_BUTTON_STYLE_NORMAL, djui_paginated_next);
     djui_base_set_alignment(&sNextButton->base, DJUI_HALIGN_RIGHT, DJUI_VALIGN_BOTTOM);

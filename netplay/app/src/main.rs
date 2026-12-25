@@ -137,11 +137,14 @@ fn parse_args(args: impl Iterator<Item = String>, host: bool) -> Setup {
     setup
 }
 
-/// The command line: prints, and reads the host's answers from the terminal. Ctrl+C or a SIGTERM (a test
-/// script ending its run) stops the game, so the console's port is closed properly (sc64.rs).
+/// The command line: prints, and reads the host's answers from the terminal, and what's typed for the console's
+/// chat. Ctrl+C or a SIGTERM (a test script ending its run) stops the game, so the console's port is closed
+/// properly (sc64.rs).
 #[derive(Default)]
 struct Terminal {
     lines: Option<mpsc::Receiver<String>>,
+    /// The next line is an answer, until there is one.
+    asked: bool,
     stop: Arc<AtomicBool>,
 }
 
@@ -167,6 +170,7 @@ impl Ui for Terminal {
     fn report(&mut self, event: Event) {
         match event {
             Event::Log(line) | Event::Status(line) => println!("{line}"),
+            Event::Chat(line) => println!("Chat: {line}"),
             Event::Room(code) => println!("Room code: {code}  (send it to the other players)"),
             Event::Mods(mods) => println!("{}", play::switch_on(&mods)),
             Event::Playing(name) => println!("Playing in {name}'s game."),
@@ -188,17 +192,20 @@ impl Ui for Terminal {
 
     fn ask(&mut self, guest: &str) {
         println!("{guest} wants to join. Accept? [y/n]");
+        self.asked = true;
     }
 
     fn answer(&mut self) -> Option<bool> {
-        match self.line()?.trim().to_lowercase().as_str() {
-            "y" | "yes" => Some(true),
-            "n" | "no" => Some(false),
+        let answer = match self.line()?.trim().to_lowercase().as_str() {
+            "y" | "yes" => true,
+            "n" | "no" => false,
             _ => {
                 println!("Accept? [y/n]");
-                None
+                return None;
             }
-        }
+        };
+        self.asked = false;
+        Some(answer)
     }
 
     fn retry_code(&mut self, _why: &str) -> Option<Code> {
@@ -212,6 +219,14 @@ impl Ui for Terminal {
             println!("  {} ({size})", p.description);
         }
         println!("Download them and join? [y/n]");
+        self.asked = true;
+    }
+
+    fn typed(&mut self) -> Option<String> {
+        if self.asked {
+            return None;
+        }
+        self.line().filter(|line| !line.trim().is_empty())
     }
 
     fn stopped(&self) -> bool {

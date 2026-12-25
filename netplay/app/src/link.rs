@@ -14,8 +14,8 @@ pub const PEER_COMPUTER: u8 = 0xFE;
 pub const PEER_MANY: u8 = 0xFD;
 /// The control messages' and the datagrams' version: the console's must be the same (its hello). 2: PEER_MANY.
 /// 3: PACKS. 4: packs' levels and mods' code, which the console runs as they come, so an app that gives it only the
-/// player's own (sync.rs's own_code) and checks the rest (check.rs).
-pub const LINK_PROTOCOL: u32 = 4;
+/// player's own (sync.rs's own_code) and checks the rest (check.rs). 5: CHAT.
+pub const LINK_PROTOCOL: u32 = 5;
 /// Control messages, by their first byte (n64/src/link.h's enum LinkControl).
 pub const HELLO: u8 = 1;
 pub const HOST: u8 = 2;
@@ -23,8 +23,11 @@ pub const JOIN: u8 = 3;
 pub const PEER_GONE: u8 = 4;
 pub const ROOM: u8 = 6;
 pub const PACKS: u8 = 7;
+pub const CHAT: u8 = 8;
 /// The longest name the console takes in a role message.
 pub const ROLE_NAME_MAX: usize = 31;
+/// The longest line its chat does.
+pub const CHAT_MAX: usize = 499;
 
 /// A datagram and its peer.
 pub type Datagram = (u8, Vec<u8>);
@@ -108,6 +111,20 @@ pub fn packs_report(datagram: &[u8]) -> Option<(bool, u32, Vec<u32>)> {
     Some((datagram[1] != 0, word(&datagram[2..6]), datagram[6..].chunks(4).map(word).collect()))
 }
 
+/// The control message that has the console's chat take a line its player typed: a command, or something to say. The game's
+/// text is ASCII: what isn't is left out.
+pub fn chat_message(line: &str) -> Vec<u8> {
+    let mut m = vec![CHAT];
+    m.extend(line.trim().bytes().filter(|b| (b' '..=b'~').contains(b)).take(CHAT_MAX));
+    m
+}
+
+/// A line the console's chat has, from it.
+pub fn chat_line(datagram: &[u8]) -> Option<String> {
+    let (&kind, line) = datagram.split_first()?;
+    (kind == CHAT).then(|| String::from_utf8_lossy(line).into_owned())
+}
+
 /// The protocol in the console's hello.
 pub fn hello_protocol(datagram: &[u8]) -> Option<u32> {
     (datagram.len() == 5 && datagram[0] == HELLO).then(|| u32::from_be_bytes(datagram[1..5].try_into().unwrap()))
@@ -181,6 +198,16 @@ mod tests {
         assert_eq!(packs_report(&two), Some((true, 9, vec![0xC9AE_0870, 5])));
         assert_eq!(packs_report(&two[..11]), None); // cut short
         assert_eq!(packs_report(&[HELLO, 0, 0, 0, 3, 0]), None);
+    }
+
+    #[test]
+    fn chat_lines() {
+        assert_eq!(chat_message(" /flood start 12\n"), b"\x08/flood start 12");
+        assert_eq!(chat_message("Zoë: hi"), b"\x08Zo: hi");
+        assert_eq!(chat_message(&"x".repeat(600)).len(), 1 + CHAT_MAX);
+        assert_eq!(chat_line(b"\x08\\#ff0\\Flo: hi"), Some("\\#ff0\\Flo: hi".to_string()));
+        assert_eq!(chat_line(&[HELLO, 0, 0, 0, 5]), None);
+        assert_eq!(chat_line(&[]), None);
     }
 
     #[test]

@@ -22,6 +22,8 @@ has a console told to join only that long after the relay starts, a player joini
 then it's in a game of its own. RELAY_STALL (NAME=SECONDS:LONG: join1=95:8) has nothing go to or from a console for
 that long from then, and what's sent meanwhile lost: a player's bad connection. RELAY_POKE (NAME=SECONDS:ADDRESS:HEX, comma separated: join1=40:80323a59:01)
 writes those bytes into a console's memory that long after the relay starts, a state forced for a test.
+RELAY_SAY (NAME=SECONDS:LINE, a line each: join1=40:/players) has a console's chat take a line then, as one its player
+typed in the app; what each console's chat has is printed.
 RELAY_RECORD=DIR keeps what each console is given, in DIR/NAME.packets (a datagram as the ring has it: n64/tools/icache/trace.sh's).
 
 Each console's exchanges run on a thread of their own: the debugger's answers wait on its Ares, and polled in
@@ -42,8 +44,8 @@ HEADER = 32  # magic, outHead, outTail, inHead, inTail, unused[3]
 FRAME = 3  # a datagram's length and peer
 PEER_COMPUTER = 0xFE  # n64/src/link.h: control messages
 PEER_MANY = 0xFD  # a host's datagram for several peers: how many, their peers, the datagram
-LINK_PROTOCOL = 4
-LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM = 1, 2, 3, 4, 5, 6
+LINK_PROTOCOL = 5
+LINK_HELLO, LINK_HOST, LINK_JOIN, LINK_PEER_GONE, LINK_TEST_VANISH, LINK_ROOM, LINK_CHAT = 1, 2, 3, 4, 5, 6, 8
 ROOM_CODE = b"K7QX-2M4P"
 CHUNK = 0x800  # bytes a debugger request reads or writes
 # the stops for exceptions the game handles itself, resumed at once (netplay/app/src/gdb.rs's STOPS_HANDLED): the FPU's,
@@ -175,6 +177,7 @@ class Console:
         self.closed = False  # its Ares closed: nothing reaches it
         self.join_at = 0.0  # when it's told its role (RELAY_LATE), as time.time() has it
         self.pokes = []  # (when, address, bytes): RELAY_POKE's, as time.time() has it
+        self.lines = []  # (when, line): RELAY_SAY's
         self.out_tail = self.in_head = 0
         self.to_console = collections.deque()  # datagrams for this console, waiting for room (others' threads add)
         record = os.environ.get("RELAY_RECORD")
@@ -240,6 +243,8 @@ class Console:
                 protocol = int.from_bytes(d[1:5], "big")
                 if protocol != LINK_PROTOCOL:
                     print(f"relay: {self.name}: link protocol {protocol}, the relay's {LINK_PROTOCOL}", flush=True)
+            if peer == PEER_COMPUTER and d[:1] == bytes([LINK_CHAT]):
+                print(f"relay: {self.name}: chat: {d[1:].decode('latin1')}", flush=True)
         if any(peer == PEER_COMPUTER and d[:1] == bytes([LINK_TEST_VANISH]) for peer, d in sent):
             self.vanished = True
             print(f"relay: {self.name}: vanishes", flush=True)
@@ -286,6 +291,12 @@ def main():
         for c in consoles:
             if c.name == name:
                 c.pokes.append((time.time() + float(at), int(address, 16), bytes.fromhex(data)))
+    for item in filter(None, os.environ.get("RELAY_SAY", "").split("\n")):
+        name, spec = item.split("=", 1)
+        at, line = spec.split(":", 1)
+        for c in consoles:
+            if c.name == name:
+                c.lines.append((time.time() + float(at), line))
     counts = {c.name: [0, 0, collections.Counter()] for c in consoles}
     loss = float(os.environ.get("RELAY_LOSS", 0))
     delay = float(os.environ.get("RELAY_DELAY_MS", 0)) / 1000
@@ -326,6 +337,10 @@ def main():
                     src.gdb.write(poke[1], poke[2])
                     src.pokes.remove(poke)
                     print(f"relay: {now_s(start)} {src.name}: wrote {poke[2].hex()} at {poke[1]:08x}", flush=True)
+                for at, line in [said for said in src.lines if said[0] <= time.time()]:
+                    src.to_console.append((PEER_COMPUTER, bytes([LINK_CHAT]) + line.encode()))
+                    src.lines.remove((at, line))
+                    print(f"relay: {now_s(start)} {src.name}: its player types: {line}", flush=True)
                 sent = src.exchange()
                 src.gdb.wait(0.002)
             except (OSError, ConnectionError) as e:  # its Ares closed: gone, its peers told as a vanish's
