@@ -32,7 +32,11 @@ void smlua_mod_error(void) {
     if (mod == NULL) { mod = gLuaLastHookMod; }
     if (mod == NULL) { return; }
     char txt[255] = { 0 };
+#ifdef TARGET_N64
+    snprintf(txt, 254, gN64LuaOut ? "'%s\\#ff0000\\' ran out of memory!" : "'%s\\#ff0000\\' has script errors!", mod->name);
+#else
     snprintf(txt, 254, "'%s\\#ff0000\\' has script errors!", mod->name);
+#endif
     static const struct DjuiColor color = { 255, 0, 0, 255 };
     djui_lua_error(txt, color);
 }
@@ -71,7 +75,9 @@ int smlua_pcall(lua_State* L, int nargs, int nresults, UNUSED int errfunc) {
 #ifdef TARGET_N64
     // in one function, the handler not on the stack (n64/lua/ldo.c): a frame has some 50 hooks' calls
     int luaD_handledcall(lua_State *L, int nargs, int nresults, lua_CFunction handler);
-    return luaD_handledcall(L, nargs, nresults, smlua_error_handler);
+    int status = luaD_handledcall(L, nargs, nresults, smlua_error_handler);
+    n64_lua_ended(status);
+    return status;
 #endif
     lua_pushcfunction(L, smlua_error_handler);
     int errorHandlerIndex = 1;

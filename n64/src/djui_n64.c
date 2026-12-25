@@ -93,19 +93,25 @@ void djui_chat_message_create(const char *message) {
     snprintf(sSaid + length, sizeof(sSaid) - length, "%s%.*s", length != 0 ? sBetween : "", size, message);
 }
 
+/* A popup in the place of what PC shows by other means, the chat or an error of a mod's: seen while a mod has the game's off too, as
+ * GeoGuessr has */
+void n64_popup(const char *message) {
+    struct DjuiText *text = djui_text_create(NULL, message); /* for its lines, as wide as a popup has them */
+    text->base.comp.width = 392;
+    int lines = djui_text_count_lines(text, 10);
+    djui_base_destroy(&text->base);
+    bool off = djui_is_popup_disabled();
+    if (off) { djui_set_popup_disabled_override(false); }
+    djui_popup_create(message, lines);
+    if (off) { djui_set_popup_disabled_override(true); }
+}
+
 static void chat_update(void) {
     static f32 sGone[3]; /* when each is */
     static u32 sNext;
     f32 now = clock_elapsed();
     if (sSaid[0] == '\0' || now < sGone[sNext]) { return; }
-    struct DjuiText *text = djui_text_create(NULL, sSaid); /* for its lines, as wide as a popup has them */
-    text->base.comp.width = 392;
-    int lines = djui_text_count_lines(text, 10);
-    djui_base_destroy(&text->base);
-    bool off = djui_is_popup_disabled(); /* (as GeoGuessr has the game's, whose chat is seen on PC all the same) */
-    if (off) { djui_set_popup_disabled_override(false); }
-    djui_popup_create(sSaid, lines);
-    if (off) { djui_set_popup_disabled_override(true); }
+    n64_popup(sSaid);
     sSaid[0] = '\0';
     sGone[sNext] = now + 6.0f; /* (DJUI_POPUP_LIFETIME) */
     sNext = (sNext + 1) % ARRAY_COUNT(sGone);

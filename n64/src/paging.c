@@ -47,7 +47,9 @@ static u8 *sFrames;
 static struct { u32 page; u8 entry; } sHas[MAX_FRAMES];
 static u32 sFrameCount, sLast; /* the last filled */
 static u8 sFrameOf[N64_PAGED_SIZE / PAGE]; /* the one each page of the window is in (or NONE) */
-/* What's paged: its offset in the window and size, its place in the cartridge, its addresses to make right (NULL: none) */
+/* What's paged: its offset in the window and size, its place in the cartridge, its addresses to make right (NULL: none):
+ * each page's first among the places after those, then these, in their pages, each an address's high half, or odd: the byte
+ * after a jump's word (netplay/app/src/convert/code.rs's Paged) */
 #define MAX_AREAS 8
 static struct { u32 at, size, rom; const u16 *fixes; } sAreas[MAX_AREAS];
 static u32 sAreaCount;
@@ -245,8 +247,15 @@ s32 n64_paging_refill(u32 address) {
     const u16 *fixes = sAreas[area].fixes;
     if (fixes != NULL) {
         const u16 *places = fixes + (sAreas[area].size + PAGE - 1) / PAGE + 1;
+        u32 base = N64_PAGED_BASE + sAreas[area].at;
         for (u32 i = fixes[in / PAGE]; i < fixes[in / PAGE + 1]; i++) {
-            *(vu16 *) (PHYS_TO_K1(frame) + places[i]) += (N64_PAGED_BASE + sAreas[area].at) >> 16;
+            u32 place = PHYS_TO_K1(frame) + places[i];
+            if (place & 1) { /* its 26 low bits: where it goes, a quarter of it */
+                vu32 *jump = (vu32 *) (place - 1);
+                *jump = (*jump & 0xFC000000) | ((*jump + (base >> 2)) & 0x03FFFFFF);
+            } else {
+                *(vu16 *) place += base >> 16;
+            }
         }
     }
     sHas[to].page = N64_PAGED_BASE + offset;

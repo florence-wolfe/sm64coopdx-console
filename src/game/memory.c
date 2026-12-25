@@ -332,7 +332,9 @@ void *growing_array_alloc(struct GrowingArray *array, u32 size) {
         void **elem = &array->buffer[array->count++];
         if (!*elem) {
 #ifdef TARGET_N64
-            *elem = array->alloc != NULL ? array->alloc(size) : growing_array_block_alloc(array, size);
+            array->count--; // not one more before it's there: with no room for it, a mod's call ends here with an error
+            *elem = N64_GET(array->alloc != NULL ? array->alloc(size) : growing_array_block_alloc(array, size));
+            array->count++;
 #else
             *elem = array->alloc(size);
 #endif

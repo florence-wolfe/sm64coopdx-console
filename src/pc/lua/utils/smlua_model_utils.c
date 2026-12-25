@@ -675,8 +675,8 @@ enum ModelExtendedId smlua_model_util_get_id(const char* name) {
             LOG_LUA("Failed to get model: '%s' (too many custom models!)", name);
             return E_MODEL_ERROR_MODEL;
         }
+        sCustomModels = (struct ModelUtilsInfo *)realloc(sCustomModels, (sMaxCustomModelsCount + CUSTOM_MODEL_CHUNK_SIZE) * sizeof(struct ModelUtilsInfo));
         sMaxCustomModelsCount += CUSTOM_MODEL_CHUNK_SIZE;
-        sCustomModels = (struct ModelUtilsInfo *)realloc(sCustomModels, sMaxCustomModelsCount * sizeof(struct ModelUtilsInfo));
     }
     if (!sCustomModels) {
         LOG_LUA("Failed to allocate custom model: '%s'", name);

@@ -41,8 +41,9 @@ pub struct Code {
 
 /// A mod's scripts compiled (lua_c.rs), one block, which the console runs from the cartridge, each 4 KB page of it copied
 /// in as it's first run or read (n64/src/paging.c), wherever it puts it, at a multiple of 64 KB: linked at 0, what
-/// depends on where it is is then each address's high half, and `fixes` says where those are: for each page its first
-/// place's index among the places after these (and last their count), then each place in its page.
+/// depends on where it is is then each address's high half, and a jump's word, a quarter of the address it goes to; and
+/// `fixes` says where those are: for each page its first place's index among the places after these (and last their
+/// count), then each place in its page, a jump's one more, which makes it odd.
 pub struct Paged {
     pub name: String,
     pub data: Vec<u8>,
@@ -129,13 +130,15 @@ pub fn paged(name: &str, objects: &[(String, Vec<u8>)]) -> Result<Paged, String>
                 None => at,
                 Some(symbol) => *globals.get(symbol).ok_or_else(|| format!("{file}: it uses {symbol}, which isn't its mod's"))?,
             };
-            let place = at + r.offset;
-            put(&mut data, place as usize, r.kind, to.wrapping_add(r.addend as u32));
+            let (place, to) = (at + r.offset, to.wrapping_add(r.addend as u32));
+            put(&mut data, place as usize, r.kind, to);
             match r.kind {
                 Kind::Word => places.push(place),
                 Kind::High => places.push(place + 2),
                 Kind::Low => {}
-                Kind::Jump => return Err(format!("{file}: a jump within 256 MB at {place:#x}: compiled without -mlong-calls")),
+                // over more than a branch reaches, in a function of that much then
+                Kind::Jump if place.abs_diff(to) > MOST_COPIED => places.push(place + 1),
+                Kind::Jump => return Err(format!("{file}: a jump at {place:#x} in a function that the console may run elsewhere")),
             }
         }
     }
@@ -153,6 +156,9 @@ pub fn paged(name: &str, objects: &[(String, Vec<u8>)]) -> Result<Paged, String>
 
 /// The console's pages (n64/src/paging.c).
 const PAGE: usize = 0x1000;
+
+/// The longest function it runs a copy of, which only branches go about in (n64/src/lua_code.c's MOST).
+const MOST_COPIED: u32 = 0x3000;
 
 /// `value` put where a relocation has it.
 fn put(data: &mut [u8], at: usize, kind: Kind, value: u32) {

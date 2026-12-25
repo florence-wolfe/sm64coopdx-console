@@ -20,6 +20,10 @@ char *strpbrk(const char *str, const char *set);
 void *memchr(const void *p, int c, size_t n);
 char *strcpy(char *dst, const char *src);
 char *strdup(const char *s);
+#include <stdlib.h>
+#ifdef N64_GET
+#define strdup(s) ((char *) N64_GET(strdup(s)))
+#endif
 char *strtok(char *s, const char *separators);
 char *strcat(char *dst, const char *src);
 char *strncat(char *dst, const char *src, size_t n);

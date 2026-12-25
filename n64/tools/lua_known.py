@@ -54,7 +54,8 @@ C_TYPES = {"str": "const char *", "texture": "struct TextureInfo *", "vec": "f32
 OWN = ["MAX_PLAYERS", "PACKET_LENGTH", "MAX_RX_SEQ_IDS", "OBJECT_POOL_CAPACITY"]
 # coopdx's of its own that only say something in the log, or look at what it has of the mods', or give the heap back what
 # isn't running
-HARMLESS = {"n64_lua_log", "n64smlua_mod_error", "smlua_mod_error", "smlua_logline", "n64smlua_logline", "n64_lua_code_release"}
+HARMLESS = {"n64_lua_log", "n64smlua_mod_error", "smlua_mod_error", "smlua_logline", "n64smlua_logline", "n64_lua_code_release",
+            "n64_lua_make_room"}  # (its error ends the function that calls)
 LUA = re.compile(r"^(lua[A-Z]?_|luaopen|smlua_call_|n64smlua_call_|n64smlua_pcall|smlua_pcall|smlua_cobject_invalidate)")
 
 

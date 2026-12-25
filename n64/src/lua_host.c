@@ -23,6 +23,7 @@
 #include "laottable.h"
 #include "laotmod.h"
 #include "pc/mods/mods.h"
+#include "game/main.h"
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
@@ -56,7 +57,70 @@ static void rest_free(u8 *p, u32 class) {
     if (class != 0) { small_free(p, class); }
 }
 
-static void *small_alloc(u32 class) {
+/* ---- a mod has no more memory than leaves the game its own ----
+ *
+ * Most of the game's code doesn't look whether the heap had room for what it asked for, and what a mod has it keeps as the level
+ * changes or a menu opens. So what a mod's call asks for is refused, and the call ends with an error, "not enough memory", if that
+ * left the game less than it takes in the biggest of its levels as that's loaded (590 KB, the one before not all given back) with a
+ * menu open, less what it has now; or than LEFT, in a mod's own level bigger than that. And one that asks for a lot in a frame is refused
+ * with WORK more left: that much a mod has in each frame, its memory full, to go on with and to let go of some. PIECES aren't refused: what
+ * the game's code puts together of them for a mod (a hook, an object's) would be left without one. */
+#define GAMES_MOST 0xA0000
+#define LEFT 0x8000 /* (n64/src/lua_code.c's: Lua's copies of its code leave as much, and are given back for it) */
+#define WORK 0x8000
+#define PIECES 0x200
+
+extern lua_State *gLuaState; /* src/pc/lua/smlua.c */
+extern u16 gN64LuaFrame;     /* n64/src/lua_code.c */
+u32 n64_heap_left(void);     /* n64/src/libc.c */
+u32 n64_heap_games(void);
+
+/* whether a mod's code is what's running: in a call of Lua's, which an error ends */
+int n64_lua_calling(void) {
+    return gLuaState != NULL && gLuaState->errorJmp != NULL && osGetThreadPri(NULL) == osGetThreadPri(&gGameLoopThread);
+}
+
+/* whether the frame's mods have asked for a lot, `size` with it */
+static bool a_lot(size_t size) {
+    static u16 sFrame;
+    static u32 sMade;
+    if (sFrame != gN64LuaFrame) {
+        sFrame = gN64LuaFrame;
+        sMade = gN64LuaMade;
+    }
+    return gN64LuaMade - sMade + size > WORK;
+}
+
+/* whether such a call may have `size` bytes of the heap; `release`: with all of the copies of Lua's code given back */
+int n64_lua_may_have(size_t size, int release) {
+    extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c */
+    u32 games = n64_heap_games(), kept = MAX(LEFT, games < GAMES_MOST ? GAMES_MOST - games : 0);
+    return size <= PIECES || n64_heap_left() + (release ? gN64LuaCodeHeap : 0) >= size + kept + (a_lot(size) ? WORK : 0);
+}
+
+static size_t in_use(void) {
+    return gettotalbytes(G(gLuaState));
+}
+
+/* What Lua had in use as the heap last had no chunk for a mod (ANY: it had). It has no more in all then, WORK aside, till there's one: what's
+ * made outside a mod's call still takes one, of the game's part, whose rest a mod filled each time, and had all of that part in seconds. */
+#define ANY 0x80000000
+static size_t sMost = ANY;
+static bool too_much(size_t more) {
+    if (!n64_lua_calling() || in_use() + more <= sMost + (a_lot(more) ? 0 : WORK)) { return false; }
+    if (!n64_lua_may_have(WORK + CHUNK, false)) { return true; }
+    sMost = ANY;
+    return false;
+}
+
+/* the heap's; of the game's part of it too, if it `must` be */
+static void *heap_alloc(size_t size, bool must) {
+    void *n64_malloc_top(size_t size);
+    void *p = malloc(size);
+    return p == NULL && must ? n64_malloc_top(size) : p;
+}
+
+static void *small_alloc(u32 class, bool must) {
     struct Free *p = sFree[class];
     if (p != NULL) {
         sFree[class] = p->next;
@@ -71,8 +135,11 @@ static void *small_alloc(u32 class) {
             rest_free((u8 *) p + class * 8, c - class);
             return p;
         }
-        struct Chunk *chunk = malloc(CHUNK);
-        if (chunk == NULL) { return NULL; }
+        struct Chunk *chunk = heap_alloc(CHUNK, must);
+        if (chunk == NULL) {
+            if (n64_lua_calling()) { sMost = in_use() - (a_lot(CHUNK) ? 0 : WORK); }
+            return NULL;
+        }
         gN64LuaHeap += CHUNK;
         rest_free(sRest[odd], (sRestEnd[odd] - sRest[odd]) / 8);
         chunk->next = sChunks;
@@ -110,8 +177,13 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
         return NULL;
     }
     if (old != 0 && old <= SMALL && size <= SMALL && CLASS(old) == CLASS(size)) { return p; }
-    void *block = sMovingStack ? sLuaStack : size <= SMALL ? small_alloc(CLASS(size)) : malloc(size);
-    if (block == NULL) { return size <= old ? p : NULL; } /* (Lua takes a block made smaller as always done) */
+    bool less = size <= old; /* (Lua takes that as always done, and it gives some back) */
+    if (sMost != ANY && !less && too_much(size - old)) { return NULL; }
+    void *block = sMovingStack ? sLuaStack : size <= SMALL ? small_alloc(CLASS(size), less) : heap_alloc(size, less);
+    if (block == NULL) {
+        if (less && size > SMALL) { gN64LuaHeap -= old - size; }
+        return less ? p : NULL;
+    }
     if (size > SMALL && !sMovingStack) { gN64LuaHeap += size; }
     gN64LuaMade += size;
     if (old != 0) {
@@ -119,6 +191,31 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
         lua_alloc(NULL, p, old, 0);
     }
     return block;
+}
+
+bool gN64LuaOut;
+
+/* All of Lua's garbage collected, as something has no room (n64/lua/lmem.c), if that's worth it: it takes 100 ms and more, and a mod with
+ * its memory full asks again and again. FALSE: too little has been made since the last time, and it wasn't long ago. */
+int n64_lua_collect_for_room(lua_State *L) {
+    static u16 sFrame;
+    static u32 sMade;
+    if (gN64LuaMade - sMade < WORK && (u16) (gN64LuaFrame - sFrame) < 10) { return false; }
+    luaC_fullgc(L, true);
+    sFrame = gN64LuaFrame;
+    sMade = gN64LuaMade;
+    return true;
+}
+
+/* The game's code has no room for something (n64/override/stdlib.h): true if there may be now, some of Lua's garbage gone; in a mod's
+ * call that has none, an error. (A compiled function's own call of the game's, by its address, isn't one of Lua's: what it holds
+ * isn't on Lua's stack then, for its garbage to be told from it: n64/tools/lua_known.py.) */
+int n64_lua_make_room(void) {
+    if (gLuaState == NULL || osGetThreadPri(NULL) != osGetThreadPri(&gGameLoopThread)) { return false; }
+    bool calling = n64_lua_calling();
+    if ((!calling || !isLua(gLuaState->ci)) && n64_lua_collect_for_room(gLuaState)) { return true; }
+    if (calling) { luaD_throw(gLuaState, LUA_ERRMEM); }
+    return false;
 }
 
 static u32 sSaid[64], sSaidCount; /* what n64_lua_log has said, by its hash; none again as Lua starts */
@@ -141,6 +238,12 @@ bool n64_lua_log(const char *kind, const char *format, ...) {
     printf("[LUA] %s%s\n", kind, text);
     if (sSaidCount == ARRAY_COUNT(sSaid)) { printf("[LUA] no more is said\n"); }
     return true;
+}
+
+void n64_lua_ended(int status) {
+    if (status != LUA_ERRMEM) { return; } /* (Lua calls no handler for that one) */
+    gN64LuaOut = true;
+    n64_lua_log("", "not enough memory");
 }
 
 /* An error no pcall is there for. */
@@ -174,6 +277,8 @@ u32 n64_lua_garbage(u32 used) {
 
 lua_State *n64_lua_open(void) {
     sSaidCount = 0;
+    gN64LuaOut = false;
+    sMost = ANY;
     sPlaying = false;
     extern u8 laot_table[]; /* n64/lua/laottable.c: where the link should have it */
     if ((u32) laot_table != LAOT_TABLE) { n64_fatal("Lua's functions misplaced", (u32) laot_table, LAOT_TABLE); }
@@ -205,7 +310,8 @@ lua_State *n64_lua_open(void) {
 static void trim(void) {
     u32 count = 0;
     for (struct Chunk *c = sChunks; c != NULL; c = c->next) { count++; }
-    struct Count { struct Chunk *chunk; u32 free; } *chunks = malloc(count * sizeof(*chunks));
+    void *n64_malloc_top(size_t size); /* n64/src/libc.c: of the game's part too */
+    struct Count { struct Chunk *chunk; u32 free; } *chunks = n64_malloc_top(count * sizeof(*chunks));
     if (chunks == NULL) { return; }
     u32 n = 0;
     for (struct Chunk *c = sChunks; c != NULL; c = c->next) { /* by their addresses */
@@ -244,8 +350,19 @@ static void trim(void) {
     free(chunks);
 }
 
+/* As the heap has no room for something (n64/src/libc.c): true if some of the chunks went back to it */
+static u32 sKeptFree; /* what was free in those that didn't, the last time */
+int n64_lua_trim(void) {
+    if (gLuaState == NULL || osGetThreadPri(NULL) != osGetThreadPri(&gGameLoopThread)) { return false; }
+    u32 had = gN64LuaHeap, unused = had - gettotalbytes(G(gLuaState));
+    sKeptFree = MIN(sKeptFree, unused);
+    if (unused - sKeptFree < 0x4000) { return false; }
+    trim();
+    sKeptFree = gN64LuaHeap - gettotalbytes(G(gLuaState));
+    return gN64LuaHeap != had;
+}
+
 void n64_lua_collect(void) {
-    extern lua_State *gLuaState; /* src/pc/lua/smlua.c */
     if (gLuaState == NULL) { return; }
     sPlaying = true;
     lua_gc(gLuaState, LUA_GCSETPAUSE, PAUSE);

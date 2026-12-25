@@ -329,6 +329,7 @@ void smlua_init(void) {
     sLoadedGame = gN64LuaGame;
     sUpdated = true; /* (not in a hook that a script sets off as it loads) */
     if (sLoadedCount == 0) { return; }
+    djui_lua_error_clear(); /* (said again, if there's one again) */
     u32 start = osGetCount(), errors = gN64LuaErrors;
     if (!n64_lua_activate(sLoaded, sLoadedCount)) {
         printf("lua: no room for its mods' files\n");

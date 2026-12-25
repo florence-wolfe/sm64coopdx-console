@@ -796,9 +796,17 @@ int smlua_func_smlua_anim_util_register_animation(lua_State* L) {
     u32 valuesLength = 0;
     u16 *values = (u16 *) smlua_to_u16_list(L, 7, &valuesLength);
     if (!values) { LOG_LUA("smlua_anim_util_register_animation: Failed to convert parameter 'values'"); return 0; }
+#ifdef TARGET_N64 // what the last one left, if there was no room for its index, which ended it there
+    static u16 *sValues;
+    free(sValues);
+    sValues = values;
+#endif
 
     u32 indexLength = 0;
     u16 *index = (u16 *) smlua_to_u16_list(L, 8, &indexLength);
+#ifdef TARGET_N64
+    sValues = NULL;
+#endif
     if (!index) { LOG_LUA("smlua_anim_util_register_animation: Failed to convert parameter 'index'"); free(values); return 0; }
 
     smlua_anim_util_register_animation(name, flags, animYTransDivisor, startFrame, loopStart, loopEnd, values, valuesLength, index, indexLength);

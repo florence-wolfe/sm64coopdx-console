@@ -200,6 +200,12 @@ void djui_text_set_text(struct DjuiText* text, const char* message) {
     // allocate and set new message
     u16 messageLen = strlen(message);
     text->message = calloc((messageLen + 1), sizeof(char));
+#ifdef TARGET_N64 // no room for all of it: none
+    if (text->message == NULL) {
+        text->message = calloc(1, sizeof(char));
+        return;
+    }
+#endif
     memcpy(text->message, message, sizeof(char) * (messageLen + 1));
 }
 

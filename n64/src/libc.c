@@ -24,7 +24,8 @@ s32 _Printf(char *(*prout)(char *, const char *, size_t), char *dst, const char 
 struct Block {
     u32 size;     /* the whole block's, header included: a multiple of 16 */
     u32 prevSize; /* the block before's, 0 for the first */
-    u32 used;
+    u32 used;     /* 0: free; MODS: taken in a mod's call */
+#define MODS 2
     u32 caller; /* where it was allocated from, for heap_report */
 };
 struct FreeBlock {
@@ -39,6 +40,8 @@ static struct FreeBlock *sFree;
 static u8 *sHeapEnd;
 u32 gHeapUsed; /* bytes in use, headers included */
 u32 gHeapPeak; /* the most there were: within a frame too, as when a level loads; but Lua's copies of its code */
+static u32 sModsUsed; /* those of them that mods' calls took */
+int gN64HeapGames; /* what's asked for is the game's, in a mod's call too (n64/override/stdlib.h) */
 
 static struct Block *next_block(struct Block *b) {
     u8 *next = (u8 *) b + b->size;
@@ -67,8 +70,17 @@ static void heap_init(void) {
     list_add(f);
 }
 
-/* from the smallest free block there's room in, or `top`: at the end of the highest one */
-static void *heap_take(size_t size, void *caller, int top) {
+/* What's free of it, and what the game itself has of it: neither a mod's call's nor Lua's copies of its code */
+u32 n64_heap_left(void) {
+    return (u32) (_heapEnd - _heapStart) - gHeapUsed;
+}
+u32 n64_heap_games(void) {
+    extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c */
+    return gHeapUsed - sModsUsed - gN64LuaCodeHeap;
+}
+
+/* from the smallest free block there's room in, or `top`: at the end of the highest one; `used` TRUE, or MODS */
+static void *heap_take(size_t size, void *caller, int top, u32 used) {
     OSIntMask mask = __osDisableInt();
     if (sHeapEnd == NULL) { heap_init(); }
     u32 need = ALIGN16(size) + HEADER;
@@ -103,9 +115,10 @@ static void *heap_take(size_t size, void *caller, int top) {
         if (after) { after->prevSize = rest->header.size; }
         list_add(rest);
     }
-    b->used = TRUE;
+    b->used = used;
     b->caller = (u32) caller;
     gHeapUsed += b->size;
+    if (used == MODS) { sModsUsed += b->size; }
     extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c: given back when there's no room (heap_alloc) */
     if (gHeapUsed - gN64LuaCodeHeap > gHeapPeak) { gHeapPeak = gHeapUsed - gN64LuaCodeHeap; }
     __osRestoreInt(mask);
@@ -114,8 +127,14 @@ static void *heap_take(size_t size, void *caller, int top) {
 
 static void *heap_alloc(size_t size, void *caller) {
     int n64_lua_code_release(void); /* n64/src/lua_code.c: what it has only copies in */
-    void *p = heap_take(size, caller, FALSE);
-    while (p == NULL && n64_lua_code_release()) { p = heap_take(size, caller, FALSE); }
+    int n64_lua_trim(void);         /* n64/src/lua_host.c: what Lua has and doesn't use */
+    int n64_lua_calling(void);      /* and whether a mod asks, which can't have all of it */
+    int n64_lua_may_have(size_t size, int release);
+    int mods = !gN64HeapGames && n64_lua_calling();
+    void *p = NULL;
+    do {
+        if (!mods || n64_lua_may_have(size, FALSE)) { p = heap_take(size, caller, FALSE, mods ? MODS : TRUE); }
+    } while (p == NULL && (((!mods || n64_lua_may_have(size, TRUE)) && n64_lua_code_release()) || n64_lua_trim()));
     if (p == NULL) { printf("heap: no room for %u bytes, from %08x\n", (u32) size, (u32) caller); }
     return p;
 }
@@ -126,14 +145,20 @@ void *malloc(size_t size) {
 
 /* at the heap's top, where they're together; NULL, no more said of it, if there's no room */
 void *n64_malloc_top(size_t size) {
-    return heap_take(size, __builtin_return_address(0), TRUE);
+    return heap_take(size, __builtin_return_address(0), TRUE, TRUE);
 }
 
 void free(void *p) {
     if (p == NULL) { return; }
     OSIntMask mask = __osDisableInt();
     struct Block *b = (struct Block *) ((u8 *) p - HEADER);
+    if (!b->used) { /* its list would go round, and what looks through it for ever */
+        __osRestoreInt(mask);
+        printf("heap: freed twice, the second time from %08x\n", (u32) __builtin_return_address(0));
+        return;
+    }
     gHeapUsed -= b->size;
+    if (b->used == MODS) { sModsUsed -= b->size; }
     b->used = FALSE;
     struct Block *after = next_block(b);
     if (after && !after->used) {

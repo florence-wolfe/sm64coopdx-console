@@ -11,6 +11,8 @@ void n64_lua_collect(void); /* gLuaState's garbage */
 void n64_lua_globals(lua_State *L); /* coopdx's names, as they're used (n64/src/lua_globals.c) */
 
 extern u32 gN64LuaHeap; /* what it has of the heap */
+extern bool gN64LuaOut; /* a mod's call has ended for want of memory since Lua started */
+void n64_lua_ended(int status); /* a mod's call has, as Lua gives it */
 
 /* The game's objects' fields read and written with no call (n64/src/lua_fields.c) */
 struct LuaObjectField;

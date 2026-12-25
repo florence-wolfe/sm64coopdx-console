@@ -112,6 +112,7 @@ fn style(ctx: &egui::Context) {
         .into();
         style.spacing.item_spacing = Vec2::new(8.0, 10.0);
         style.spacing.button_padding = Vec2::new(16.0, 8.0);
+        style.spacing.tooltip_width = WIDTH - 32.0; // (egui's 500 is more than the window's)
         let v = &mut style.visuals;
         v.panel_fill = BACKGROUND;
         v.extreme_bg_color = FIELD; // text fields
@@ -1464,6 +1465,29 @@ mod tests {
             });
         }
         drawn
+    }
+
+    /// What's said of a row as the pointer's over it: all of it in the window, words longer than that too.
+    #[test]
+    fn a_text_over_the_window_is_no_wider_than_it() {
+        let (ctx, window) = (egui::Context::default(), egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(WIDTH, 600.0)));
+        style(&ctx);
+        let why = format!("Its pack couldn't be made: {}\nSHA-256 {}", "a reason of some words ".repeat(12), "0123456789abcdef".repeat(4));
+        let mut said = egui::Rect::NOTHING;
+        for frame in 0..90 {
+            let events = if frame == 1 { vec![egui::Event::PointerMoved(egui::pos2(WIDTH / 2.0, 60.0))] } else { vec![] };
+            let input = egui::RawInput { screen_rect: Some(window), time: Some(f64::from(frame) / 60.0), events, ..Default::default() };
+            let drawn = ctx.run_ui(input, |ui| {
+                ui.add_space(40.0);
+                ui.add_sized(Vec2::new(WIDTH, 40.0), egui::Label::new("A mod")).on_hover_text(&why);
+            });
+            let text = drawn.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == why => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => None,
+            });
+            said = text.unwrap_or(said);
+        }
+        assert!(said.is_positive() && window.contains_rect(said), "{said:?}");
     }
 
     #[test]

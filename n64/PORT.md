@@ -388,7 +388,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `n64/lua/laotmod.h`'s list of them in it), which stays in the cartridge: the game gives it an area of the paged window
   after its own, at a multiple of 64 KB (`n64_paging_add`), and as each page comes in adds the area's place to its
   addresses' high halves (the low ones are the same wherever it is), four a page on average in Flood's, their places
-  all the heap it takes (736 bytes for the Lua test's 406 KB). A pack delivered over USB has its mod so too, until its
+  all the heap it takes (736 bytes for the Lua test's 406 KB). Code goes about in itself by branches, which reach 128 KB: in a
+  longer function (a script whose tables are its animations' 18,000 numbers is one of 320 KB) those that don't are jumps, whose word
+  has a quarter of the address in it, and that's made right so too (its place is odd). A pack delivered over USB has its mod so too, until its
   computer is about to put others where it is ("delivered" below).
   It has a C library of its own (`n64/lua/laotlib.c`, wherever it's compiled, so that the test below is of it too): the
   game's maths is single precision even for doubles, and libultra's `%g` inexact and its infinities PC's not, and
@@ -544,6 +546,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   mod off and on, and all of it again; with `RELAY_LATE=join2=130` and `N64_AUTOPLAY_PLAYERS=2`, one that joins once it's over has the tables too (but a field gone since is as its script set it: coopdx sends the
   fields there are). The mod
   alone (`luamod`) has what's local, and what coopdx doesn't let: an error in the log and its popup, "has script errors!".
+  (They show while a mod has the game's popups off too, as GeoGuessr has: `n64_popup`, `n64/src/djui_n64.c`.)
+  A mod that wants more memory than there is (`lua_host.c`) has an error too, "not enough memory", and the popup "ran out of memory!",
+  as a PC that had none would give it, and the game goes on. Most of the game's code doesn't look whether the heap had room for what it
+  asks: with a mod's list of 16,384 tables, 2.9 MB (GeoGuessr's places for its Bob to hide), the next object's 2 KB weren't there, and
+  the console stopped. So what a mod's call asks of the heap (by Lua or by a function of the game's it calls, `n64/override/stdlib.h`)
+  it doesn't get if that left the game less than its biggest level takes as it's loaded, with a menu open, less what it has now, or
+  than 32 KB; and what it asks past 32 KB in one frame, not the last 32 KB before that, for it to have some to go on with. What Lua has
+  and doesn't use goes back to the heap first, and its garbage is looked for. Pieces of 512 bytes and less aren't refused, nor what the
+  menus are made of, so that nothing's left half made; and a function of coopdx's that has an error so mustn't have given up what it had
+  before (`free`, then `strdup`, had a text freed twice). `n64/tools/lua_tests/memory` asks for all there is, in each way.
   A frame with Flood on took 145-280 ms at first: some 100 pages of 4 KB used in each, 160 KB kept, so nearly all were
   copied again each frame, 0.85 ms each (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each frame uses).
   What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.

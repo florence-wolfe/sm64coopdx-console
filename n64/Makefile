@@ -678,6 +678,9 @@ $(BUILD_DIR)/n64gen/smlua_cobject_autogen.o $(BUILD_DIR)/n64gen/lua_natives.o: G
 # These' strings (names, mostly) not merged with the others paged (n64/sm64.ld): a frame's "texture" was the end of
 # one's "djui_hud_render_texture", on a page of its own.
 $(LUA_PAGED_O_FILES) $(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib): GAME_CFLAGS += -fno-merge-constants
+# coopdx's C and the game's: what a mod's call has them ask of the heap (n64/override/stdlib.h).
+$(BUILD_DIR)/src/%.o: GAME_CFLAGS += -DN64_SHARED_C
+$(BUILD_DIR)/src/pc/djui/%.o: GAME_CFLAGS += -DN64_MENUS_C
 
 $(BUILD_DIR)/%.o: %.c
 	$(compile_game)

@@ -213,12 +213,14 @@ void audio_custom_update_volume(void) { /* coopdx's (src/pc/pc_main.c), with no 
     set_sequence_player_volume(SEQ_PLAYER_ENV, master * gLuaVolumeEnv / 127.0f);
 }
 void network_send_global_popup(UNUSED const char *message, UNUSED int lines) {} /* only here, yet */
+static char sLastError[64];
 void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
-    static char sLast[64];
-    if (strncmp(sLast, text, sizeof(sLast) - 1) == 0) { return; }
-    snprintf(sLast, sizeof(sLast), "%s", text);
-    djui_popup_create(text, 1);
+    void n64_popup(const char *message); /* n64/src/djui_n64.c */
+    if (strncmp(sLastError, text, sizeof(sLastError) - 1) == 0) { return; }
+    snprintf(sLastError, sizeof(sLastError), "%s", text);
+    n64_popup(text);
 }
+void djui_lua_error_clear(void) { sLastError[0] = '\0'; }
 bool mods_get_all_pausable(void) { return true; }
 /* The vanilla dialog, which the dialog table (src/pc/dialog_table.c) starts from: smlua_text_utils.c's. */
 const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId dialogId) {

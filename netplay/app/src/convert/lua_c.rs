@@ -1452,7 +1452,8 @@ end"#,
 
     /// The console's own test of its Lua (N64_AUTOPLAY_DO=lua, n64/src/autoplay.c), into LUA_TEST_OUT: a pack of a mod
     /// whose scripts are the programs, compiled for it (MIPS_GCC the app's GCC, mips-elf-gcc), one that never stops
-    /// calling itself too (stock Lua's calls go deeper), lua_test.pack; and lua_test.c, what each prints compiled here.
+    /// calling itself too (stock Lua's calls go deeper) and one longer than a branch reaches, lua_test.pack; and lua_test.c,
+    /// what each prints compiled here.
     #[test]
     #[ignore]
     fn programs_for_the_console() {
@@ -1462,6 +1463,7 @@ end"#,
         // (its FPU's smallest number for their denormal, which is zero to it: n64/src/fpu.c)
         let mut programs: Vec<String> = programs().iter().map(|s| s.replace("2^-1074", "2^-1022")).collect();
         programs.push("local function f() return 1 + f() end\nprint(pcall(f))\nprint(pcall(f))".into());
+        programs.push(longer_than_a_branch_reaches());
         let mut sources: Vec<(String, String)> = programs.iter().enumerate().map(|(i, p)| (format!("aot_{i}"), c_of(p, i, CONSOLE))).collect();
         sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
         let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
@@ -1477,6 +1479,40 @@ end"#,
         }
         write!(c, "}};\nconst int gN64LuaTestCount = {};\n", programs.len()).unwrap();
         std::fs::write(dir.join("lua_test.c"), c).unwrap();
+    }
+
+    /// A script whose code is longer than a branch reaches, 128 KB, as a mod's of its animations' numbers is, with jumps over all
+    /// of it, forward and back.
+    fn longer_than_a_branch_reaches() -> String {
+        let numbers: Vec<String> = (0..9000).map(|i| (i * 7919 % 65536).to_string()).collect();
+        format!(
+            "local n = 0\nfor turn = 1, 3 do\nif turn == 3 then print('done') return end\nlocal t = {{{}}}\n\
+             for i, v in ipairs(t) do n = (n * 31 + v * i) % 1000003 end\nprint(turn, #t, n)\nend",
+            numbers.join(", ")
+        )
+    }
+
+    /// Its jumps are places for the console to make right, each by its whole address and not its high half (code.rs's paged).
+    #[test]
+    fn a_long_script_s_jumps_are_made_right() {
+        let Ok(gcc) = super::super::compiler::gcc() else { return }; // (an app built without its compiler)
+        let mut sources = vec![("aot_0".to_string(), c_of(&longer_than_a_branch_reaches(), 0, CONSOLE))];
+        sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
+        sources.push(("list".into(), list(&Header::default(), "long", "prelude", &[("0.lua".into(), "aot_0".into())], &Assets::default())));
+        let block = super::super::code::paged("long", &super::compiled(&sources, &gcc).unwrap()).unwrap();
+        let (first, places) = block.fixes.split_at(block.data.len().div_ceil(0x1000) + 1);
+        let mut jumps = 0;
+        for (page, of) in first.windows(2).enumerate() {
+            for place in places[of[0] as usize..of[1] as usize].iter().map(|&p| p as usize).filter(|p| p % 2 == 1) {
+                let at = page * 0x1000 + place - 1;
+                let word = u32::from_be_bytes(block.data[at..at + 4].try_into().unwrap());
+                let to = ((word & 0x03FF_FFFF) << 2) as usize;
+                assert_eq!(word >> 26, 2, "a j at {at:#x}");
+                assert!(to < block.data.len() && to.abs_diff(at) > 0x1_0000, "from {at:#x} to {to:#x}");
+                jumps += 1;
+            }
+        }
+        assert!(jumps >= 2, "{jumps} jumps");
     }
 
     /// The BmFont library's part as the console has it (bmfont_private.lua, the console's own functions here in Lua) draws and

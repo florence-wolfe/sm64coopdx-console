@@ -71,6 +71,12 @@ l_noret luaM_toobig (lua_State *L) {
 
 
 
+#if defined(TARGET_N64)
+int n64_lua_collect_for_room (lua_State *L);  /* n64/src/lua_host.c */
+#else
+#define n64_lua_collect_for_room(L)	(luaC_fullgc(L, 1), 1)
+#endif
+
 /*
 ** generic allocation routine.
 */
@@ -86,8 +92,7 @@ void *luaM_realloc_ (lua_State *L, void *block, size_t osize, size_t nsize) {
   newblock = (*g->frealloc)(g->ud, block, osize, nsize);
   if (newblock == NULL && nsize > 0) {
     lua_assert(nsize > realosize);  /* cannot fail when shrinking a block */
-    if (g->version) {  /* is state fully built? */
-      luaC_fullgc(L, 1);  /* try to free some memory... */
+    if (g->version && n64_lua_collect_for_room(L)) {  /* is state fully built? then try to free some memory... */
       newblock = (*g->frealloc)(g->ud, block, osize, nsize);  /* try again */
     }
     if (newblock == NULL)

@@ -1225,10 +1225,9 @@ int smlua_update_chat_command_description(lua_State* L) {
     for (int i = 0; i < sHookedChatCommandsCount; i++) {
         struct LuaHookedChatCommand* hook = &sHookedChatCommands[i];
         if (!strcmp(hook->command, command)) {
-            if (hook->description) {
-                free(hook->description);
-            }
-            hook->description = strdup(description);
+            char *was = hook->description;
+            hook->description = strdup(description); // (first: on the console it may have no room, which ends this here)
+            free(was);
             return 1;
         }
     }

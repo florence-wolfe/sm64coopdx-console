@@ -15,6 +15,7 @@
 #include "pc/lua/smlua.h"
 #include "pc/network/network.h"
 #include "lua_hooks.h"
+#include "lua_host.h"
 
 int smlua_error_handler(lua_State *L) __attribute__((long_call)); /* src/pc/lua/smlua.c, paged */
 
@@ -29,6 +30,7 @@ int n64smlua_call_hook(lua_State *L, int nargs, int nresults, UNUSED int errfunc
     gN64ContextDepth[CTX_HOOK]++;
     int error = luaD_handledcall(L, nargs, nresults, smlua_error_handler);
     gN64ContextDepth[CTX_HOOK]--;
+    n64_lua_ended(error);
     if (error != LUA_OK) { L->top--; } /* the error's value */
     gLuaActiveMod = mod;
     gLuaActiveModFile = file;
@@ -62,6 +64,7 @@ void n64_lua_call_in(lua_State *L, struct N64LuaCalls *calls, int nargs, int nre
     leave(calls);
 }
 void n64_lua_call_failed(lua_State *L, struct N64LuaCalls *calls) {
+    n64_lua_ended(calls->lua.jump.status);
     luaD_callsfailed(L, &calls->lua);
     leave(calls);
 }

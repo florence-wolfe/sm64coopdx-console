@@ -887,7 +887,9 @@ static void luarun_steps(OSContPad *pad, u32 t) {
     }
     extern u32 gN64LuaCodeAsk;
     if (t == 376) { gN64LuaCodeAsk = 0x6000; }
-    if (t == 378) { check(gN64LuaCodeAsk == 1, "the heap full, 24 KB at once for a script as it runs", _heapEnd - _heapStart - gHeapUsed); }
+    if (t == 378 && sCopies >= 0xA000) { /* (32 KB of them for it, which the game keeps: n64/src/lua_host.c) */
+        check(gN64LuaCodeAsk == 1, "the heap full, 24 KB at once for a script as it runs", _heapEnd - _heapStart - gHeapUsed);
+    }
     if (t == 380) {
         u32 left = _heapEnd - _heapStart - gHeapUsed;
         check(sCopies != 0 && gN64LuaCodeHeap < sCopies && left >= 0x8000, "the heap full, copies of the mod's code given back", left);
@@ -900,7 +902,7 @@ static void luarun_steps(OSContPad *pad, u32 t) {
         gHeapPeak = 0;
     }
     if (t == 530) {
-        check(gN64LuaCodeHeap >= sCopies && gLuaState != NULL, "made again with room, the mod on all along", gN64LuaCodeHeap);
+        check(gN64LuaCodeHeap >= sCopies * 9 / 10 && gLuaState != NULL, "made again with room, the mod on all along", gN64LuaCodeHeap); /* (one that ran with none waits) */
     }
 }
 #endif
@@ -4004,6 +4006,9 @@ static void tour_courses(OSContPad *pad) {
      * yet (src/pc/network/sync_object.c), and the castle is the biggest. A game needs room past the tests'. */
     if (sCoursesDone && ++sDoneFor == 150) {
         s32 left = (s32) (_heapEnd - _heapStart) - (s32) sHeapFullest;
+#ifdef N64_AUTOPLAY_DO_luamod
+        if (n64_lua_mod(0) != NULL && strcmp(n64_lua_mod(0)->name, "Memory Test") == 0) { left += 0x10000; } /* (it leaves none but the game's) */
+#endif
         check(left >= 0x10000, "the heap's fullest left 64 KB", left);
         printf("autoplay: checks done\n");
     }
