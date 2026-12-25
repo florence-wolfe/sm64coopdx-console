@@ -507,6 +507,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   that lost or doubled them, on a bad network (`RELAY_LOSS=0.1`): a packet to several players is one number, and any's ack
   dropped the first one waiting, another's (`network_receive_ack`); and one sent to many, sent again, had another
   destination in it, so another hash, and was taken twice (`network_send_to`; the console's own, since v0.0.4).
+  And until the answer to its join is here, a guest takes nothing else, nor acknowledges it, so that it's sent again (`ns_update`,
+  `n64/src/net.c`). With that answer lost or late, a list of the players sent as another joined came first, and the answer was
+  ignored, or the host's settings did, which it then set back: a player in the game without its save, settings and mods, 3 of 12 joins
+  at the same moment with a tenth of the datagrams lost and the others up to 80 ms late (up to v0.1.0).
   The runtime does the tables' metamethods itself (`lvm.c`'s `synctable` and `syncsame`: a read is of the table in `_table`,
   and a field set to what it is does nothing), if they're coopdx's own.
   `N64_AUTOPLAY_DO=luasync` (consoles linked, `n64/tools/lua_tests/sync`'s pack appended): every kind of value, a field set

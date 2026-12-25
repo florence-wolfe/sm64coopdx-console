@@ -86,6 +86,14 @@ static void ns_update(void) {
             sPeers[0] = from = now;
         }
         if (length < sizeof(u32)) { continue; }
+        /* A guest takes nothing before the answer to its join, nor says that it has it, so that it's sent again. What the host
+         * sent after the answer can be here first, that one lost or late: with a list of the players, sent as another joined, the
+         * answer was ignored (network_receive_join), and settings just changed it set back. No save, settings or mods, or the
+         * last ones. */
+        if (gNetworkType == NT_CLIENT && gNetworkPlayerLocal == NULL && sPacket.buffer[0] != PACKET_JOIN
+            && !network_allow_unknown_local_index(sPacket.buffer[0])) {
+            continue;
+        }
         if (localIndex != UNKNOWN_LOCAL_INDEX) { gNetworkPlayers[localIndex].lastReceived = time; }
         memset(&sPacket, 0, offsetof(struct Packet, buffer));
         sPacket.localIndex = localIndex;
