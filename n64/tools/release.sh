@@ -44,20 +44,20 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.1.2**
+**New in v0.1.3**
 
-- Many more mods run. The console has nearly all of sm64coopdx's functions for mods now, 1,962 of 2,001 (218 in v0.1.1). Besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried, alone and with three consoles, in an emulator so far.
-- The pause menu has a Mod Menu: a mod's own options, and its chat commands, as a console has no keyboard to type them with. Usamune's menu opens there, with `/usm`. What a mod says in the chat shows on the screen for a few seconds.
-- The app's window scrolls when your screen has no room for all of it, and each mod's list of characters folds.
-- Flood and the regular game play as they did in v0.1.1, at the same speed.
+- Mods have their own menus in the game. Pause, press R and open Mods: a mod that's switched on says "C: menu" if it has anything there. Any C button opens its options and commands, on the host's console and on guests'. If a command takes words, as `/flood start` does, pick them from a list, or enter your own with the D-pad or the stick.
+- The app has a chat box once you're in a game, for the host and for guests. A mod's command typed there runs on your own console (as Flood's host, `/flood start random` starts another round), and anything else is said to everyone in the game. `/help` lists the commands. What mods and players say shows in the app too.
+- Fixed: a message on the screen no longer keeps the A button from working on the part of a menu it covers.
+- Flood and the regular game play as they did in v0.1.2, at the same speed.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
 1. Choose a folder for mods in the app's Settings. Put the mod in it (its folder or zip), or paste the address of its mods.sm64coopdx.com page in the app, which downloads it.
 2. Tick the mod, then host.
-3. Switch it on in the game: pause, press R, then Mods. A mod always starts switched off. Its own options, if it has any, are under Mod Menu there.
+3. Switch it on in the game: pause, press R, then Mods. A mod always starts switched off. Its own options and commands, if it has any, open with a C button there.
 
-Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. Not everything works yet: lighting, fog and shader effects are left out, a sound or music file longer than 20 seconds is silent, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
+Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried, alone and with three consoles, in an emulator so far. Not everything works yet: lighting, fog and shader effects are left out, a sound or music file longer than 20 seconds is silent, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
 
 **Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), work as before: put them in the same folder, tick those your game is to have, and pick one in the player menu, with its palettes, life icon and voices (no Character Select needed). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list, and movesets aren't in. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
 
