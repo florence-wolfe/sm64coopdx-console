@@ -907,7 +907,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   compiler and linker, `tabledesign`, `vadpcm_enc` and `characters.py pack` do, the same byte for byte (its ignored
   tests rebuild a build's blocks and Extra Characters PLUS's pack from the same clips), but the clips' decoding
   (lewton's of the Ogg, a sample's last bit from ffmpeg's). Where those tools would stop, it goes on: a texture
-  DynOS has empty (its PNG wasn't there) drawn grey, a bigger square life icon made 16x16, each costume a character
+  DynOS has empty (its PNG wasn't there) drawn grey, one of vanilla's own that a model takes by its name (as a recolored
+  bob-omb's eyes) left out, as the app hasn't the game's, a list that loads through tiles another list sets put together with
+  it, and textures loaded one after another through one tile given each its own (both as vanilla's lists are, and mods'
+  copies of them), a bigger square life icon made 16x16, each costume a character
   of its own, a texture loaded as a rectangle that still doesn't fit TMEM halved until it does (its loads, tiles'
   lines, masks, shifts and sizes with it, as a block's are), a CI texture read through two palettes a copy for each
   (on PC a mod's texture is drawn in its PNG's colors whatever palette is loaded: the Triple Baka Pack's Luigi Teto,

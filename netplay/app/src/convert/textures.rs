@@ -160,6 +160,13 @@ mod tests {
         [&b"\x89PNG\r\n\x1a\n"[..], &chunk(b"IHDR", &head), &chunk(b"IDAT", &body), &chunk(b"IEND", b"")].concat()
     }
 
+    #[test]
+    fn a_png_ends_where_it_says_whatever_is_after_it() {
+        let mut data = png(2, 1, |x, _| [x as u8, 2, 3, 255]);
+        data.extend([0, 0]); // (as some mods' have)
+        assert_eq!(png_decode(&data), Ok((2, 1, vec![[0, 2, 3, 255], [1, 2, 3, 255]])));
+    }
+
     /// A texel as the console draws it, from its cell: its RGBA16 color, or a mask's alpha.
     fn texel(t: &Texture, data: &[u8], x: usize, y: usize) -> u16 {
         let ((cw, ch), columns) = (t.cell, t.w.div_ceil(t.cell.0));

@@ -129,6 +129,8 @@ pub struct Converter {
     palettes: BTreeSet<String>,
     /// Empty textures loaded as textures, drawn grey.
     blank: BTreeSet<String>,
+    /// Those of them that are vanilla's, by their names: left out.
+    vanilla: BTreeSet<String>,
     texlists: IndexMap<String, Vec<Option<Ptr>>>,
     /// Each file's own geo layout (its last), by the file's name.
     tops: IndexMap<String, String>,
@@ -520,6 +522,70 @@ impl Pieces {
     }
 }
 
+/// A list's first load of a texture through a tile it hasn't set before, and which: a list it calls did, or one that calls it.
+fn unset_load(cmds: &[Cmd]) -> Option<(usize, i64)> {
+    let (mut set, mut nothing) = (HashSet::new(), false);
+    cmds.iter().enumerate().find_map(|(i, c)| {
+        match c {
+            Cmd::SetTile(t) => _ = set.insert(t.tile),
+            // (fast64's reset at a material's end: a load from address 0)
+            Cmd::Timg { ptr, raw, .. } => nothing = matches!(ptr, Pointer::Read(None)) && *raw == 0,
+            Cmd::LoadBlock { tile, .. } | Cmd::LoadTile(Rect { tile, .. }) if !nothing && !set.contains(tile) => return Some((i, *tile)),
+            _ => {}
+        }
+        None
+    })
+}
+
+/// A list whose loads each have tiles of their own set, as fast64's have: vanilla's load several textures of a size, one
+/// after another, through a tile set once, and read them so. None: they have.
+fn with_own_tiles(cmds: &[Cmd]) -> Option<Vec<Cmd>> {
+    let (mut tiles, mut sizes): (BTreeMap<i64, Tile>, HashMap<i64, Rect>) = (BTreeMap::new(), HashMap::new());
+    let (mut used, mut out, mut more) = (HashSet::new(), vec![], false);
+    let through = |c: &Cmd| match c {
+        Cmd::LoadBlock { tile, .. } | Cmd::LoadTile(Rect { tile, .. }) => Some(*tile),
+        _ => None,
+    };
+    let loading: HashSet<i64> = cmds.iter().filter_map(through).collect();
+    // whether a tile is set anew before anything's drawn
+    let set_next = |from: usize, tile: i64| {
+        let mut before = cmds[from..].iter().take_while(|c| !matches!(c, Cmd::Tri(_) | Cmd::Dl { .. } | Cmd::End));
+        before.any(|c| matches!(c, Cmd::SetTile(t) if t.tile == tile))
+    };
+    for (i, c) in cmds.iter().enumerate() {
+        match c {
+            Cmd::SetTile(t) => {
+                tiles.insert(t.tile, *t);
+                used.remove(&t.tile);
+            }
+            Cmd::TileSize(r) => _ = sizes.insert(r.tile, *r),
+            _ => {}
+        }
+        let Some(load) = through(c).and_then(|t| tiles.get(&t).copied()) else {
+            out.push(c.clone());
+            continue;
+        };
+        if !used.insert(load.tile) {
+            out.push(Cmd::SetTile(load));
+            more = true;
+        }
+        out.push(c.clone());
+        for (tile, t) in tiles.iter().filter(|(tile, t)| !loading.contains(tile) && t.tmem == load.tmem) {
+            if !set_next(i, *tile) && !used.insert(*tile) {
+                out.extend([Cmd::TileSync, Cmd::SetTile(*t)]);
+                out.extend(sizes.get(tile).map(|r| Cmd::TileSize(*r)));
+                more = true;
+            }
+        }
+    }
+    more.then_some(out)
+}
+
+/// The list a command calls, or goes on in.
+fn called(c: &Cmd) -> Option<&String> {
+    if let Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(t, 0))), .. } = c { Some(t) } else { None }
+}
+
 impl Converter {
     /// The files' models (each a file's name and what it has: a character's body, then its caps), converted.
     /// `cap`: every texture made smaller until its bytes are at most that many (cap_textures).
@@ -762,6 +828,7 @@ impl Converter {
             }
             self.cmds.insert(name.clone(), cmds);
         }
+        self.inline_loads();
         for li in 0..self.cmds.len() {
             self.simulate(li)?;
         }
@@ -783,7 +850,7 @@ impl Converter {
                         _ => (32, 32),
                     };
                     let (w, h) = (w.clamp(1, 256) as usize, h.clamp(1, 256) as usize);
-                    (w, h, vec![[128, 128, 128, 255]; w * h])
+                    (w, h, vec![[128, 128, 128, if self.vanilla.contains(&src) { 0 } else { 255 }]; w * h])
                 }
             };
             let t = &mut self.textures[i];
@@ -799,6 +866,57 @@ impl Converter {
         }
         self.two_cycles();
         self.decals()
+    }
+
+    /// Whether a list sets a tile, or one that it calls.
+    fn sets(&self, list: &str, tile: i64, depth: usize) -> bool {
+        depth < 8 && self.cmds.get(list).is_some_and(|cmds| cmds.iter().any(|c| match c {
+            Cmd::SetTile(t) => t.tile == tile,
+            c => called(c).is_some_and(|t| self.sets(t, tile, depth + 1)),
+        }))
+    }
+
+    /// A list's commands in the place of a call to it.
+    fn put_in(&mut self, list: &[Cmd], name: &str, at: usize) {
+        let mut list = list.to_vec();
+        match list.last_mut() {
+            Some(Cmd::Dl { branch, .. }) if *branch => *branch = false, // it goes on in another: a call to that
+            _ => list.retain(|c| !matches!(c, Cmd::End)),
+        }
+        let cmds = &mut self.cmds[name];
+        let last = matches!(cmds[at], Cmd::Dl { branch: true, .. });
+        cmds.splice(at..=at, list.into_iter().chain(last.then_some(Cmd::End)));
+    }
+
+    /// simulate tells what a list loads from its own tiles. Vanilla's bob-ombs' lists (mods have copies of them) load through
+    /// tiles that a list they call sets, or the ones that call them: each is put in the list it's called from.
+    fn inline_loads(&mut self) {
+        let mut left = HashSet::new();
+        while let Some((name, (at, tile))) = self.cmds.iter().find_map(|(n, cmds)| Some((n.clone(), unset_load(cmds).filter(|_| !left.contains(n))?))) {
+            let setter = (0..at).rev().find_map(|i| Some((i, called(&self.cmds[&name][i]).filter(|t| self.sets(t, tile, 0))?.clone())));
+            if let Some((i, setter)) = setter.filter(|_| !self.kept.contains(&name)) {
+                let list = self.cmds[&setter].clone();
+                self.put_in(&list, &name, i);
+                continue;
+            }
+            let callers: Vec<String> = self.cmds.iter().filter(|(_, cmds)| cmds.iter().any(|c| called(c) == Some(&name))).map(|(n, _)| n.clone()).collect();
+            let in_geo = self.geos.values().flatten().any(|w| matches!(&w.1, Some(Ptr::To(t, _)) if *t == name));
+            if callers.is_empty() || in_geo || callers.iter().chain([&name]).any(|n| self.kept.contains(n)) || callers.contains(&name) {
+                left.insert(name); // (which simulate says)
+                continue;
+            }
+            let list = self.cmds.shift_remove(&name).unwrap();
+            for caller in &callers {
+                while let Some(i) = self.cmds[caller].iter().position(|c| called(c) == Some(&name)) {
+                    self.put_in(&list, caller, i);
+                }
+            }
+        }
+        for (_, cmds) in self.cmds.iter_mut().filter(|(n, _)| !self.kept.contains(*n)) {
+            if let Some(own) = with_own_tiles(cmds) {
+                *cmds = own;
+            }
+        }
     }
 
     /// The textures list li loads: which texture each load loads (the last texture image's) into which TMEM
@@ -844,12 +962,15 @@ impl Converter {
                         continue;
                     }
                     if !self.pngs.contains_key(&src) {
-                        // an empty texture (DynOS's of a CI texture's palette, or one its PNG wasn't there for)
-                        if !self.palettes.contains(&src) {
-                            return Err(format!("{dl}: {src}, loaded, isn't a texture this has"));
+                        // an empty texture (DynOS's of a CI texture's palette, or one its PNG wasn't there for), or one of
+                        // vanilla's, by its name, which DynOS has from the game
+                        if self.palettes.contains(&src) {
+                            self.issue("textures the files have empty, drawn grey", src.clone());
+                        } else {
+                            self.vanilla.insert(src.clone());
+                            self.issue("vanilla's own textures, which the app hasn't, left out", src.clone());
                         }
                         self.blank.insert(src.clone());
-                        self.issue("textures the files have empty, drawn grey", src.clone());
                     }
                     let ti = *tiles.get(&tile).ok_or_else(|| format!("{dl}: a load through tile {tile}, which isn't set"))?;
                     let tmem = self.tile_at((li, ti)).tmem;
@@ -2575,6 +2696,49 @@ mod tests {
         let decal = Cmd::OtherMode { high: false, shift: 10, n: 2, data: 0xC00 };
         assert_eq!(c.cmds["eyes_mesh"], [decal, call("eyes"), Cmd::LayerMode, Cmd::End]);
         assert_eq!(c.cmds["dome_mesh"], [call("dome"), Cmd::End]);
+    }
+
+    #[test]
+    fn a_list_that_loads_through_another_s_tile_is_put_together_with_it() {
+        // vanilla's bob-omb's eyes: each of two lists sets the tiles, then calls one that loads the picture and draws
+        let to = |name: &str| Pointer::Read(Some(Ptr::To(name.into(), 0)));
+        let tile = |tile, tmem| {
+            Cmd::SetTile(Tile { fmt: 0, siz: 2, line: 0, tmem, tile, palette: 0, cmt: 0, maskt: 0, shiftt: 0, cms: 0, masks: 0, shifts: 0, load: false })
+        };
+        let eyes = vec![
+            Cmd::Timg { fmt: 0, siz: 2, width: 1, ptr: to("open"), raw: 0, tex: None },
+            Cmd::LoadBlock { tile: 7, uls: 0, ult: 0, lrs: 2047, dxt: 256 },
+            Cmd::Tri(vec![[0, 1, 2]]),
+            Cmd::End,
+        ];
+        let call = |branch| Cmd::Dl { ptr: to("eyes"), raw: 0, branch };
+        let mut c = Converter::default();
+        c.pngs.insert("open".into(), vec![1]);
+        c.cmds.insert("body".into(), vec![tile(7, 0), tile(0, 0), call(false), Cmd::PipeSync, Cmd::End]);
+        c.cmds.insert("eyes".into(), eyes.clone());
+        c.cmds.insert("other".into(), vec![tile(7, 0), tile(0, 0), call(true)]);
+        assert!(c.simulate(1).is_err_and(|e| e.contains("tile 7, which isn't set")), "by itself it can't be told");
+        c.inline_loads();
+        assert_eq!(c.cmds.keys().collect::<Vec<_>>(), ["body", "other"]);
+        assert_eq!(c.cmds["body"], [&[tile(7, 0), tile(0, 0)], &eyes[..3], &[Cmd::PipeSync, Cmd::End]].concat());
+        assert_eq!(c.cmds["other"], [&[tile(7, 0), tile(0, 0)], &eyes[..]].concat());
+        c.simulate(0).unwrap();
+        c.simulate(1).unwrap();
+        assert_eq!(c.groups.len(), 2, "each draws with the picture it loads");
+        // and its other eyes': a list calls one that sets the tiles, then loads the picture
+        let mut c = Converter::default();
+        c.cmds.insert("tiles".into(), vec![tile(7, 0), tile(0, 0), Cmd::End]);
+        c.cmds.insert("eyes".into(), [&[Cmd::Dl { ptr: to("tiles"), raw: 0, branch: false }], &eyes[..]].concat());
+        c.inline_loads();
+        assert_eq!(c.cmds["eyes"], [&[tile(7, 0), tile(0, 0)], &eyes[..]].concat());
+        c.simulate(1).unwrap(); // (its picture vanilla's: left out)
+        assert!(c.vanilla.contains("open") && c.groups.len() == 1);
+        // two pictures of a size through the same tiles: each its own, so that one may be made smaller
+        let size = Cmd::TileSize(Rect { tile: 0, uls: 0, ult: 0, lrs: 124, lrt: 124 });
+        let once = [&[tile(7, 0), tile(0, 0), size.clone()], &eyes[..3], &eyes[..]].concat();
+        let twice = [&[tile(7, 0), tile(0, 0), size.clone()], &eyes[..3], &eyes[..1], &[tile(7, 0), eyes[1].clone(), Cmd::TileSync, tile(0, 0), size], &eyes[2..]].concat();
+        assert_eq!(with_own_tiles(&once), Some(twice.clone()));
+        assert_eq!(with_own_tiles(&twice), None);
     }
 
     #[test]

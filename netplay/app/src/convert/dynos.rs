@@ -323,6 +323,7 @@ pub fn png_decode(data: &[u8]) -> Result<(usize, usize, Vec<Rgba>), String> {
             b"PLTE" => palette = Some(body.chunks(3).map(|c| [c[0], c.get(1).copied().unwrap_or(0), c.get(2).copied().unwrap_or(0)]).collect::<Vec<_>>()),
             b"tRNS" => trns = Some(body.to_vec()),
             b"IDAT" => idat.extend_from_slice(body),
+            b"IEND" => break, // (some have a byte or two after it)
             _ => {}
         }
     }

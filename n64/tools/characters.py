@@ -80,6 +80,11 @@ PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/character
 # weather, its script's level function and the behaviors it places.
 EXPORTS = ["bhvMario", "bhvSpinAirborneWarp", "geo_camera_main", "geo_camera_fov", "geo_envfx_main", "geo_skybox_main",
            "lvl_init_or_update",
+           # the other ways into a level (src/game/area.c's sWarpBhvSpawnTable)
+           "bhvDoorWarp", "bhvStar", "bhvExitPodiumWarp", "bhvWarp", "bhvWarpPipe", "bhvFadingWarp", "bhvInstantActiveWarp",
+           "bhvAirborneWarp", "bhvHardAirKnockBackWarp", "bhvSpinAirborneCircleWarp", "bhvDeathWarp", "bhvFlyingWarp",
+           "bhvSwimmingWarp", "bhvPaintingStarCollectWarp", "bhvPaintingDeathWarp", "bhvAirborneStarCollectWarp",
+           "bhvAirborneDeathWarp", "bhvLaunchStarCollectWarp", "bhvLaunchDeathWarp",
            # the segments a level's script loads (its skybox, its objects' actors) and their models' scripts
            "_water_skybox_mio0SegmentRomStart", "_water_skybox_mio0SegmentRomEnd", "_bitfs_skybox_mio0SegmentRomStart",
            "_bitfs_skybox_mio0SegmentRomEnd", "_wdw_skybox_mio0SegmentRomStart", "_wdw_skybox_mio0SegmentRomEnd",

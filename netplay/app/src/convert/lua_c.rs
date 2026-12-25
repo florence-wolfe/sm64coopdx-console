@@ -86,6 +86,23 @@ pub(super) fn global(f: &Function, env: Option<u32>, i: luac::Instruction) -> Op
     }
 }
 
+/// The globals a script gets by their names, whatever it does with them: also in a function with more constants than an
+/// instruction has room for, which loads a name just before.
+fn globals_got(f: &Function, env: Option<u32>, to: &mut HashSet<Vec<u8>>) {
+    for (n, &i) in f.code.iter().enumerate() {
+        let loaded = || {
+            let before = *f.code.get(n.checked_sub(1)?)?;
+            let its = i.op() == Op::GetTabUp && Some(i.b()) == env && before.op() == Op::LoadK && rk(i.c()) == Rk::Register(before.a());
+            match f.constants.get(before.bx() as usize) {
+                Some(Constant::String(s)) if its => Some(s.as_slice()),
+                _ => None,
+            }
+        };
+        to.extend(global(f, env, i).or_else(loaded).map(<[u8]>::to_vec));
+    }
+    f.functions.iter().for_each(|g| globals_got(g, env_of(g, env), to));
+}
+
 /// A script's functions that only draw (draws.rs): each one's number, and what it takes for granted.
 type Draws = Vec<(usize, Vec<Assumed>)>;
 
@@ -472,8 +489,7 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
         match bytecode.and_then(|b| luac::read(&b).map_err(|e| format!("{file}: {e}"))) {
             Ok(main) => {
                 strings(&main, &mut names);
-                let used = Strings::of(&main);
-                globals.extend(used.all.into_iter().take(used.globals));
+                globals_got(&main, Some(0), &mut globals);
                 let entry = format!("script_{}", scripts.len());
                 read.push((file.clone(), entry.clone(), main));
                 scripts.push((file, entry));
@@ -1537,6 +1553,19 @@ end"#,
             assert_eq!(a, b, "call {n}");
         }
         assert_eq!(theirs, ours);
+    }
+
+    /// A function of more constants than an instruction has room for loads a global's name before it gets it.
+    #[test]
+    fn every_global_a_script_gets_is_found() {
+        let numbers: String = (0..300).map(|i| format!("x = {i}.5\n")).collect();
+        let text = format!("first(1)\nlocal function f() {numbers} second(2) return a.field, 'only a string' end");
+        let main = luac::read(&mlua::Lua::new().load(text).into_function().unwrap().dump(false)).unwrap();
+        let mut got = HashSet::new();
+        globals_got(&main, Some(0), &mut got);
+        let mut got: Vec<String> = got.into_iter().map(|s| String::from_utf8(s).unwrap()).collect();
+        got.sort();
+        assert_eq!(got, ["a", "first", "second"]);
     }
 
     /// A mod's (MOD its folder) scripts' C and what GCC makes of it, into OUT, to look at.
