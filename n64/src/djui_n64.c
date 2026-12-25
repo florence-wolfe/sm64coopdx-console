@@ -3,6 +3,8 @@
  * popups under it, drawn with the console's djui_gfx (n64/src/djui_gfx.c). Its panels are the console's
  * (n64/src/djui_panels.c). */
 #include <ultra64.h>
+#include <stdio.h>
+#include <string.h>
 #include "sm64.h"
 #include "pc/djui/djui.h"
 #include "pc/djui/djui_hud_utils.h"
@@ -13,6 +15,8 @@
 #include "pc/djui/djui_unicode.h"
 #include "pc/network/network.h"
 #include "pc/lua/smlua_hooks.h"
+#include "pc/lua/utils/smlua_misc_utils.h"
+#include "pc/utils/misc.h"
 #include "lobby.h"
 #include "stages.h"
 #include "game/game_init.h"
@@ -64,6 +68,41 @@ static void menus_panel(void) {
     sButtons = buttons;
 }
 
+/* What Lua mods say in the chat, which the console hasn't (no keyboard): popups, as Hide & Seek's lines are, a frame's in one.
+ * There are three at a time at most, and what's said meanwhile waits, its oldest lines gone once there's no room for more: a
+ * mod may say something every frame. */
+static char sSaid[512];
+
+void djui_chat_message_create(const char *message) {
+    static const char sBetween[] = "\n\\#\\"; /* a line's color ends with it */
+    u32 more = strlen(message) + strlen(sBetween);
+    while (sSaid[0] != '\0' && strlen(sSaid) + more >= sizeof(sSaid)) {
+        const char *next = strstr(sSaid, sBetween);
+        next = next != NULL ? next + strlen(sBetween) : "";
+        memmove(sSaid, next, strlen(next) + 1);
+    }
+    u32 length = strlen(sSaid);
+    snprintf(sSaid + length, sizeof(sSaid) - length, "%s%s", length != 0 ? sBetween : "", message);
+}
+
+static void chat_update(void) {
+    static f32 sGone[3]; /* when each is */
+    static u32 sNext;
+    f32 now = clock_elapsed();
+    if (sSaid[0] == '\0' || now < sGone[sNext]) { return; }
+    struct DjuiText *text = djui_text_create(NULL, sSaid); /* for its lines, as wide as a popup has them */
+    text->base.comp.width = 392;
+    int lines = djui_text_count_lines(text, 10);
+    djui_base_destroy(&text->base);
+    bool off = djui_is_popup_disabled(); /* (as GeoGuessr has the game's, whose chat is seen on PC all the same) */
+    if (off) { djui_set_popup_disabled_override(false); }
+    djui_popup_create(sSaid, lines);
+    if (off) { djui_set_popup_disabled_override(true); }
+    sSaid[0] = '\0';
+    sGone[sNext] = now + 6.0f; /* (DJUI_POPUP_LIFETIME) */
+    sNext = (sNext + 1) % ARRAY_COUNT(sGone);
+}
+
 /* At the end of each frame's display list (end_master_display_list), over everything. */
 void djui_render(void) {
     if (!sDjuiInited || gDjuiDisabled) { return; }
@@ -88,6 +127,7 @@ void djui_render(void) {
 
     menus_panel();
     djui_panel_update();
+    chat_update();
     djui_popup_update();
     djui_base_render(&gDjuiRoot->base);
     djui_cursor_update();

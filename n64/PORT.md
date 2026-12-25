@@ -465,6 +465,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
     (`n64/src/mod_files.c`), written within a second of a change.
   - `n64/src/mod_text.c`: the names of courses, acts and the pause menu's texts, and dialogs, that mods replace. coopdx has
     a table of all of them, twice each, 112 KB, and each dialog's text for Lua, 136 KB: here only those replaced or read.
+  - `n64/src/djui_panels.c`'s Mod Menu, in the pause panel while a mod that's on has anything for it: what mods add to coopdx's
+    (texts, buttons, boxes and sliders, `hook_mod_menu_*`; not text to type), and their chat commands, as the console has no
+    keyboard: the one picked, what it does said under the list, runs with nothing after it and the menu closed. Usamune's
+    menu opens by one, `/usm`, only. What mods say in the chat shows in popups (`n64/src/djui_n64.c`), as Hide & Seek's lines
+    do, three at a time at most. `N64_AUTOPLAY_DO=modmenu` presses all of it (`n64/tools/lua_tests/menu`).
   - `n64/src/stubs.c`: no window, chat box, coopdx's console, free camera or lights, and what each gives then.
   What a mod sets by them is as it was once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save
   only in its file's other copy (coopdx's backup slot), never the player's own (`n64/src/lua_calls.c`'s `may_write_save`):
@@ -1683,8 +1688,8 @@ Next to coopdx on PC:
   computer's app joins and leaves, and names the player.
 - The host's settings are coopdx's but its Lua mods' dev mode, in the pause menu's Settings panel;
   nametags' health meters are off (stubbed, `n64/src/stubs.c`).
-- coopdx's five palette presets only (no saved ones), no chat (no keyboard); the popup for a player
-  leaving and the Rumble Pak untested.
+- coopdx's five palette presets only (no saved ones), no chat between players (no keyboard); the popup for a
+  player leaving and the Rumble Pak untested.
 - Not coming: DynOS's model packs, Discord, coopnet.
 
 Small:

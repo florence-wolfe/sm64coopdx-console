@@ -212,7 +212,6 @@ void audio_custom_update_volume(void) { /* coopdx's (src/pc/pc_main.c), with no 
     set_sequence_player_volume(SEQ_PLAYER_SFX, master * gLuaVolumeSfx / 127.0f);
     set_sequence_player_volume(SEQ_PLAYER_ENV, master * gLuaVolumeEnv / 127.0f);
 }
-void djui_chat_message_create(UNUSED const char *message) {} /* no chat */
 void network_send_global_popup(UNUSED const char *message, UNUSED int lines) {} /* only here, yet */
 void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
     static char sLast[64];

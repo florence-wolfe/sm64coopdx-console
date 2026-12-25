@@ -286,6 +286,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + LUAPACKS_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_modspanel)
 #define COURSE_FRAMES 1200 /* its steps */
+#elif defined(N64_AUTOPLAY_DO_modmenu)
+#define COURSE_FRAMES 1200 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_luasync)
@@ -1818,6 +1820,45 @@ static void modspanel_steps(OSContPad *pad, u32 t) {
         }
         sNext = t + 1;
     }
+}
+#endif
+
+/* N64_AUTOPLAY_DO=modmenu (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/menu): the pause menu's
+ * Mod Menu by its presses: each of a mod's entries does what it should there, and a command of its, one on the second page
+ * too, with the menu closed and the game going on. */
+#ifdef N64_AUTOPLAY_DO_modmenu
+#include "laotmod.h"
+#include "lua_host.h"
+static void modmenu_steps(OSContPad *pad, u32 t) {
+    enum { EACH = 24 }; /* a press's frames, down for 3 of them */
+    static const struct { u16 button; const char *name; s32 value; const char *what; } sPresses[] = {
+        { START_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD }, { D_JPAD }, { A_BUTTON }, /* Mod Menu */
+        { A_BUTTON, "menuPresses", 1, "a mod's button pressed" },
+        { D_JPAD }, { A_BUTTON, "menuOn", 1, "its box ticked" },
+        { D_JPAD }, { A_BUTTON }, { R_JPAD, "menuLevel", 6, "its slider moved" }, { B_BUTTON },
+        { D_JPAD }, { A_BUTTON, "menuSaid", 1, "its command run, with nothing after it" },
+        { START_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD }, { D_JPAD }, { A_BUTTON }, { R_TRIG }, { D_JPAD }, { D_JPAD },
+        { A_BUTTON, "menuLast", 3, "another, on the second page" },
+    };
+    extern s16 gMenuMode; /* src/game/ingame_menu.c */
+    extern bool gDjuiPanelPauseCreated; /* n64/src/djui_panels.c */
+    u32 popups = 0; /* on the screen, by their width */
+    for (struct DjuiBaseChild *c = gDjuiRoot->base.child; c != NULL; c = c->next) { popups += c->base->width.value == 400; }
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (t == 0) { gBuiltinModsEnabled |= 1u << last_mod_named(n64_lua_mod(0)->name); }
+    if (t == 20 + EACH * ARRAY_COUNT(sPresses) + 90) {
+        check(popups == 3, "what it says every frame in three popups at most", popups);
+        printf("autoplay: checks done\n");
+    }
+    if (t < 20 || (t - 20) / EACH >= ARRAY_COUNT(sPresses)) { return; }
+    u32 i = (t - 20) / EACH, at = (t - 20) % EACH;
+    if (at < 3) { pad->button = sPresses[i].button; }
+    if (at != EACH - 1 || sPresses[i].name == NULL) { return; }
+    s32 value = smlua_get_any_integer_mod_variable(sPresses[i].name);
+    check(value == sPresses[i].value, sPresses[i].what, value);
+    if (i == 14) { check(popups == 1, "what it says seen", popups); }
+    if (i == 14 || i == ARRAY_COUNT(sPresses) - 1) { check(!gDjuiPanelPauseCreated && gMenuMode == -1, "the menu closed, the game going on", gMenuMode); }
 }
 #endif
 
@@ -4101,6 +4142,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_modspanel
     if (t >= 240) { modspanel_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_modmenu
+    if (t >= 240) { modmenu_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_level
     if (t >= 240 && t < 240 + LEVEL_FRAMES) { level_steps(pad, t - 240); return; }

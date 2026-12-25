@@ -109,9 +109,11 @@ static const char* LuaActionHookTypeArgName[] = {
 #define ACTION_HOOK_CONTINUE_EXECUTION -1
 
 #ifdef TARGET_N64
-#define MAX_HOOKED_MOD_MENU_ELEMENTS 8 // (the console shows none yet)
+#define MAX_HOOKED_MOD_MENU_ELEMENTS 32
+#define MOD_MENU_STRING_LENGTH 32 // (an input box's, which the console has no keyboard for)
 #else
 #define MAX_HOOKED_MOD_MENU_ELEMENTS 256
+#define MOD_MENU_STRING_LENGTH 256
 #endif
 
 enum LuaModMenuElementType {
@@ -129,7 +131,7 @@ struct LuaHookedModMenuElement {
     // use a union here?
     bool boolValue;
     u32 uintValue;
-    char stringValue[256];
+    char stringValue[MOD_MENU_STRING_LENGTH];
     u32 length;
     u32 sliderMin;
     u32 sliderMax;

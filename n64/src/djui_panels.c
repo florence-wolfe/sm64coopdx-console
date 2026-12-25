@@ -20,6 +20,9 @@
 #include "game/characters.h"
 #include "game/level_update.h"
 #include "game/player_palette.h"
+#include "pc/lua/smlua.h"
+#include "pc/lua/utils/smlua_misc_utils.h"
+#include "pc/mods/mods.h"
 #include "host_settings.h"
 #include "lobby.h"
 #include "mods.h"
@@ -132,6 +135,143 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
     if (p) { p->on_panel_destroy = djui_panel_host_destroy; }
 }
 
+/* ---- what the mods that are on add to it (coopdx's djui_panel_mod_menu.c), and their commands, which a PC's players type
+ * in the chat ---- */
+
+#define MOD_MENU_ROWS 5 /* a page's, with room under them for what a command does */
+
+/* coopdx's (src/pc/lua/smlua_hooks.c), paged */
+const char *n64_lua_chat_command(int index, const char **description, struct Mod **mod) __attribute__((long_call));
+bool smlua_call_chat_command_hook(char *command) __attribute__((long_call));
+void smlua_call_mod_menu_element_hook(struct LuaHookedModMenuElement *hooked, int index) __attribute__((long_call));
+
+static struct DjuiText *djui_panel_text_create(struct DjuiBase *body, const char *message) {
+    struct DjuiText *text = djui_text_create(body, message);
+    djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
+    djui_base_set_size(&text->base, 1.0f, 32);
+    djui_base_set_color(&text->base, 220, 220, 220, 255);
+    djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
+    return text;
+}
+
+static bool djui_panel_mod_menu_has_any(void) {
+    const char *description;
+    struct Mod *mod;
+    return gLuaState != NULL && !n64_lobby_in_menus()
+           && (gHookedModMenuElementsCount > 0 || n64_lua_chat_command(0, &description, &mod) != NULL);
+}
+
+static void djui_panel_mod_menu_element(struct DjuiBase *caller) {
+    s32 index = caller->tag;
+    struct LuaHookedModMenuElement *hooked = &gHookedModMenuElements[index];
+    if (gLuaState == NULL || index >= gHookedModMenuElementsCount) { return; } /* (the host's switched it off meanwhile) */
+    smlua_call_mod_menu_element_hook(hooked, index);
+    struct DjuiText *text = hooked->element == MOD_MENU_ELEMENT_BUTTON ? ((struct DjuiButton *) caller)->text
+                          : hooked->element == MOD_MENU_ELEMENT_CHECKBOX ? ((struct DjuiCheckbox *) caller)->text
+                          : ((struct DjuiSlider *) caller)->text;
+    djui_text_set_text(text, hooked->name); /* it may have another now */
+}
+
+/* As typed in the chat, with nothing after it: in the game, not in its pause menu */
+static void djui_panel_mod_menu_command(struct DjuiBase *caller) {
+    struct Mod *mod;
+    const char *description, *command = gLuaState != NULL ? n64_lua_chat_command(caller->tag, &description, &mod) : NULL;
+    char typed[64];
+    snprintf(typed, sizeof(typed), "/%s", command != NULL ? command : "");
+    djui_panel_shutdown();
+    game_unpause();
+    if (command != NULL) { smlua_call_chat_command_hook(typed); }
+}
+
+/* what the command the cursor is on does, as its mod says it */
+static void djui_panel_mod_menu_describe(struct DjuiBase *base, UNUSED bool *skip) {
+    const char *description = NULL;
+    struct Mod *mod;
+    struct DjuiBase *on = gDjuiHovered;
+    if (gLuaState != NULL && on != NULL && on->interactable->on_click == djui_panel_mod_menu_command) { n64_lua_chat_command(on->tag, &description, &mod); }
+    djui_text_set_text((struct DjuiText *) base, description != NULL ? description : "");
+}
+
+/* the cursor's place on a row, the same on each, so that from one it goes to the next */
+static void djui_panel_mod_menu_place(struct DjuiBase *row, f32 *x, f32 *y) {
+    *x = row->elem.x + row->elem.width * 0.9f;
+    *y = row->elem.y + row->elem.height * 0.75f;
+}
+
+/* A page turned (L and R, or its buttons): the cursor to its first row. And it doesn't go to a button that can't be pressed. */
+static s32 sModMenuPage;
+static void djui_panel_mod_menu_turned(struct DjuiBase *base, UNUSED bool *skip) {
+    struct DjuiPaginated *pages = (struct DjuiPaginated *) base;
+    pages->prevButton->base.interactable->enabled = pages->prevButton->base.enabled;
+    pages->nextButton->base.interactable->enabled = pages->nextButton->base.enabled;
+    if (pages->startIndex == sModMenuPage) { return; }
+    sModMenuPage = pages->startIndex;
+    s32 i = 0;
+    for (struct DjuiBaseChild *row = pages->layout->base.child; row != NULL; row = row->next, i++) {
+        if (i < pages->startIndex || row->base->interactable == NULL) { continue; }
+        djui_cursor_input_controlled_center(row->base);
+        return;
+    }
+}
+
+static struct DjuiBase *djui_panel_mod_menu_row(struct DjuiBase *rows, struct LuaHookedModMenuElement *e) {
+    void (*pressed)(struct DjuiBase *) = djui_panel_mod_menu_element;
+    switch (e->element) {
+        case MOD_MENU_ELEMENT_TEXT:     return &djui_panel_text_create(rows, e->name)->base;
+        case MOD_MENU_ELEMENT_BUTTON:   return &djui_button_create(rows, e->name, DJUI_BUTTON_STYLE_NORMAL, pressed)->base;
+        case MOD_MENU_ELEMENT_CHECKBOX: return &djui_checkbox_create(rows, e->name, &e->boolValue, pressed)->base;
+        case MOD_MENU_ELEMENT_SLIDER:   return &djui_slider_create(rows, e->name, &e->uintValue, e->sliderMin, e->sliderMax, pressed)->base;
+        default:                        return NULL; /* (text to type) */
+    }
+}
+
+static void djui_panel_mod_menu_create(struct DjuiBase *caller) {
+    struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(PAUSE, MOD_MENU_TITLE), false);
+    struct DjuiBase *body = djui_three_panel_get_body(panel);
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4);
+    struct DjuiPaginated *pages = djui_paginated_create(body, MOD_MENU_ROWS);
+    djui_flow_layout_set_margin(pages->layout, 4);
+    djui_text_set_text(pages->prevButton->text, "< L");
+    djui_text_set_text(pages->nextButton->text, "R >");
+    pages->base.on_render_pre = djui_panel_mod_menu_turned;
+    sModMenuPage = 0;
+    struct DjuiBase *rows = &pages->layout->base;
+
+    for (u32 m = 0; m < gActiveMods.entryCount; m++) {
+        struct Mod *mod = gActiveMods.entries[m], *of;
+        const char *command, *description;
+        bool named = gActiveMods.entryCount == 1;
+        for (s32 i = 0; i < gHookedModMenuElementsCount; i++) {
+            if (gHookedModMenuElements[i].mod != mod) { continue; }
+            if (!named) { djui_panel_text_create(rows, mod->name); }
+            named = true;
+            struct DjuiBase *row = djui_panel_mod_menu_row(rows, &gHookedModMenuElements[i]);
+            if (row == NULL) { continue; }
+            row->tag = i;
+            row->get_cursor_hover_location = djui_panel_mod_menu_place;
+            djui_base_set_size(row, 1.0f, 32);
+        }
+        for (s32 i = 0; (command = n64_lua_chat_command(i, &description, &of)) != NULL; i++) {
+            if (of != mod) { continue; }
+            if (!named) { djui_panel_text_create(rows, mod->name); }
+            named = true;
+            char typed[64];
+            snprintf(typed, sizeof(typed), "/%s", command);
+            struct DjuiBase *row = &djui_button_create(rows, typed, DJUI_BUTTON_STYLE_NORMAL, djui_panel_mod_menu_command)->base;
+            row->tag = i;
+            row->get_cursor_hover_location = djui_panel_mod_menu_place;
+            djui_base_set_size(row, 1.0f, 32);
+        }
+    }
+    djui_paginated_calculate_height(pages);
+    djui_base_set_size(&djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back)->base, 1.0f, 32);
+    struct DjuiText *what = djui_panel_text_create(body, "");
+    djui_base_set_size(&what->base, 1.0f, 64);
+    what->base.on_render_pre = djui_panel_mod_menu_describe;
+
+    djui_panel_add(caller, panel, NULL);
+}
+
 void djui_panel_pause_create(struct DjuiBase *caller) {
     if (gDjuiPanelPauseCreated) { return; }
 
@@ -140,6 +280,10 @@ void djui_panel_pause_create(struct DjuiBase *caller) {
     djui_button_create(body, DLANG(PAUSE, PLAYER), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_create);
     djui_button_create(body, DLANG(PAUSE, SERVER_SETTINGS), DJUI_BUTTON_STYLE_NORMAL, djui_panel_game_settings_create);
     djui_button_create(body, "Mods", DJUI_BUTTON_STYLE_NORMAL, djui_panel_mods_create);
+    if (djui_panel_mod_menu_has_any()) {
+        djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 6); /* room for one more */
+        djui_button_create(body, DLANG(PAUSE, MOD_MENU), DJUI_BUTTON_STYLE_NORMAL, djui_panel_mod_menu_create);
+    }
     if (!n64_lobby_in_menus() && n64_host_settings_editable()) { /* a game's host: back to the menus, the room with it */
         djui_button_create(body, "Return to Menu", DJUI_BUTTON_STYLE_NORMAL, djui_panel_pause_return_to_menus);
     }
@@ -189,15 +333,6 @@ static struct DjuiSlider *sSliderR = NULL;
 static struct DjuiSlider *sSliderG = NULL;
 static struct DjuiSlider *sSliderB = NULL;
 static struct DjuiRect *sColorRect = NULL;
-
-static struct DjuiText *djui_panel_player_name_create(struct DjuiBase *body) {
-    struct DjuiText *text = djui_text_create(body, "");
-    djui_base_set_size_type(&text->base, DJUI_SVT_RELATIVE, DJUI_SVT_ABSOLUTE);
-    djui_base_set_size(&text->base, 1.0f, 32);
-    djui_base_set_color(&text->base, 220, 220, 220, 255);
-    djui_text_set_alignment(text, DJUI_HALIGN_CENTER, DJUI_VALIGN_CENTER);
-    return text;
-}
 
 static void djui_panel_player_update_preset_name(void) {
     if (!sPresetName) { return; }
@@ -385,14 +520,14 @@ void djui_panel_player_create(struct DjuiBase *caller) {
     for (u32 i = 0; i < PRESET_COUNT + 1; i++) { places[i] = texts[i]; }
     for (u32 i = 0; i < CT_MAX; i++) { sprintf(texts[i], "%u/%u", i + 1, (u32) CT_MAX); }
     djui_selectionbox_create(body, DLANG(PLAYER, MODEL), places, CT_MAX, &configPlayerModel, djui_panel_player_value_changed);
-    sCharacterName = djui_panel_player_name_create(body);
+    sCharacterName = djui_panel_text_create(body, "");
     djui_text_set_text(sCharacterName, gCharacters[configPlayerModel < CT_MAX ? configPlayerModel : CT_MARIO].name);
 
     for (u32 i = 0; i < PRESET_COUNT + 1; i++) { sprintf(texts[i], "%u/%u", i + 1, (u32) PRESET_COUNT + 1); }
     sPalettePresetIndex = djui_panel_player_palette_index();
     sPalettePresetSelection = djui_selectionbox_create(body, DLANG(PLAYER, PALETTE_PRESET), places, PRESET_COUNT + 1,
                                                        &sPalettePresetIndex, djui_panel_player_update_preset_palette);
-    sPresetName = djui_panel_player_name_create(body);
+    sPresetName = djui_panel_text_create(body, "");
     djui_panel_player_update_preset_name();
     free(places);
     free(texts);

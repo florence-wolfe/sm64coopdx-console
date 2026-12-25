@@ -1286,6 +1286,15 @@ NEXT_HOOK:;
     return false;
 }
 
+#ifdef TARGET_N64 // for the pause menu, as the console has no chat (n64/src/djui_panels.c); NULL: there's no such one
+const char* n64_lua_chat_command(int index, const char** description, struct Mod** mod) {
+    if (index >= sHookedChatCommandsCount) { return NULL; }
+    *description = sHookedChatCommands[index].description;
+    *mod = sHookedChatCommands[index].mod;
+    return sHookedChatCommands[index].command;
+}
+#endif
+
 void smlua_display_chat_commands(void) {
     for (int i = 0; i < sHookedChatCommandsCount; i++) {
         struct LuaHookedChatCommand* hook = &sHookedChatCommands[i];
@@ -1737,7 +1746,7 @@ int smlua_hook_mod_menu_inputbox(lua_State* L) {
     }
 
     u32 length = smlua_to_integer(L, 3);
-    length = MIN(length, 256);
+    length = MIN(length, MOD_MENU_STRING_LENGTH);
     if (!gSmLuaConvertSuccess) {
         LOG_LUA_LINE("Hook mod menu element: tried to hook invalid element");
         return 0;
@@ -1754,7 +1763,7 @@ int smlua_hook_mod_menu_inputbox(lua_State* L) {
     snprintf(hooked->name, 64, "%s", name);
     hooked->boolValue = false;
     hooked->uintValue = 0;
-    snprintf(hooked->stringValue, 256, "%s", defaultValue);
+    snprintf(hooked->stringValue, MOD_MENU_STRING_LENGTH, "%s", defaultValue);
     hooked->length = length;
     hooked->sliderMin = 0;
     hooked->sliderMax = 0;
