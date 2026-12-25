@@ -3130,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "sm64coopdx-console-online"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ctrlc",
  "eframe",
@@ -3153,7 +3153,7 @@ dependencies = [
 
 [[package]]
 name = "sm64coopdx-online-proto"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "smallvec"
