@@ -64,7 +64,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app, for another game (pack.rs's abi) or with another compiler are made again.
-const REVISION: u32 = 9;
+const REVISION: u32 = 10;
 
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {

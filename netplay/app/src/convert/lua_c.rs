@@ -251,10 +251,24 @@ struct Header {
     ignore_warnings: bool,
 }
 
+/// A line of it as coopdx has it (src/pc/utils/misc.c's file_get_line): `\n` a line's end, what's after any other `\` as it is
+/// (a color's, written `\\#rrggbb\\`), and no more than ASCII.
+fn unescaped(line: &str) -> String {
+    let (mut out, mut chars) = (String::new(), line.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next().map(|c| if c == 'n' { '\n' } else { c })),
+            ' '..='~' => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 impl Header {
     fn read(main: &str) -> Header {
         let mut h = Header::default();
-        for line in main.lines().take_while(|l| l.starts_with("--")) {
+        for line in main.lines().take_while(|l| l.starts_with("--")).map(unescaped) {
             let field = |name: &str| line.strip_prefix(name).map(|v| v.trim_start_matches([' ', '\t']).to_string());
             for (name, to) in [
                 ("-- name:", &mut h.name),
@@ -1553,6 +1567,15 @@ end"#,
             assert_eq!(a, b, "call {n}");
         }
         assert_eq!(theirs, ours);
+    }
+
+    /// A header's escapes are what coopdx makes of them: a color's backslashes, a line's end.
+    #[test]
+    fn a_header_is_read_as_coopdx_reads_it() {
+        let h = Header::read("-- name: Coop's \\\\#ffdc52\\\\Usamune é\\\\#dcdcdc\\\\ 1.3\n-- description: One line,\\nanother\\\n-- pausable: true\nlocal x\n-- category: no\n");
+        assert_eq!(h.name.as_deref(), Some(r"Coop's \#ffdc52\Usamune \#dcdcdc\ 1.3"));
+        assert_eq!(h.description.as_deref(), Some("One line,\nanother"));
+        assert!(!h.unpausable && h.category.is_none());
     }
 
     /// A function of more constants than an instruction has room for loads a global's name before it gets it.
