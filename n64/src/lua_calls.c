@@ -11,6 +11,7 @@
 #include "behavior_table.h"
 #include "game/camera.h"
 #include "game/envfx_snow.h"
+#include "game/first_person_cam.h"
 #include "game/hud.h"
 #include "game/ingame_menu.h"
 #include "game/level_geo.h"
@@ -47,16 +48,28 @@ u32 gN64LuaStarts;     /* and how often it has started with some */
 
 /* The title screen and file select are the console's, before a game: on PC mods are only ever in one. So what they do each
  * frame and draw waits for it (Flood's, with the Mario head's, was 18 pages more than the 40 kept: 86 ms a frame), but what
- * the network brings doesn't: its host's game may be under way. */
+ * the network brings doesn't: its host's game may be under way. The game starts within a frame, whose update was in the
+ * menus: it's called then, before the frame's others, as on PC each comes after an update (Usamune gets ready in its first). */
+static bool sUpdated; /* since the menus */
 bool n64_lua_playing(u32 hook) {
+    extern bool n64smlua_call_event_hooks_HOOK_UPDATE(void) __attribute__((long_call));
     switch (hook) {
         case HOOK_JOINED_GAME:
         case HOOK_ON_PLAYER_CONNECTED:
         case HOOK_ON_PLAYER_DISCONNECTED:
         case HOOK_ON_PACKET_RECEIVE:
         case HOOK_ON_PACKET_BYTESTRING_RECEIVE: return true;
-        default: return !n64_lobby_in_menus();
+        default: break;
     }
+    if (n64_lobby_in_menus()) {
+        sUpdated = false;
+        return false;
+    }
+    if (!sUpdated) {
+        sUpdated = true;
+        if (hook != HOOK_UPDATE) { n64smlua_call_event_hooks_HOOK_UPDATE(); }
+    }
+    return true;
 }
 
 #define PAGED(type, name, ...) extern type n64##name(__VA_ARGS__) __attribute__((long_call))
@@ -159,17 +172,38 @@ void network_send_lua_sync_table_fields(void) {
     if (gN64LuaBehind != 0) { receive(n64network_send_lua_sync_table_again, NULL); }
 }
 
-/* A mod's flags for the save: only in its file's other copy (coopdx's backup slot), never the player's own. Flood sets
+/* What a mod writes in the save: only in its file's other copy (coopdx's backup slot), never the player's own. Flood sets
  * the caps and doors it wants before it goes to that copy, which on PC leaves them in the player's file for good. */
-void n64_lua_save_file_set_flags(u32 flags) {
+static bool may_write_save(void) {
     extern u8 gSaveFileUsingBackupSlot; /* src/game/save_file.c */
     static bool sSaid;
-    if (gSaveFileUsingBackupSlot) {
-        save_file_set_flags(flags);
-    } else if (!sSaid) {
+    if (!gSaveFileUsingBackupSlot && !sSaid) {
         sSaid = true;
-        printf("lua: save flags %08x not set: they're the player's own file's\n", flags);
+        printf("lua: what a mod sets in the player's own save file isn't\n");
     }
+    return gSaveFileUsingBackupSlot;
+}
+void n64_lua_save_file_set_flags(u32 flags) {
+    if (may_write_save()) { save_file_set_flags(flags); }
+}
+void n64_lua_save_file_clear_flags(u32 flags) {
+    if (may_write_save()) { save_file_clear_flags(flags); }
+}
+void n64_lua_save_file_set_star_flags(s32 fileIndex, s32 courseIndex, u32 starFlags) {
+    if (may_write_save()) { save_file_set_star_flags(fileIndex, courseIndex, starFlags); }
+}
+void n64_lua_save_file_remove_star_flags(s32 fileIndex, s32 courseIndex, u32 starFlagsToRemove) {
+    if (may_write_save()) { save_file_remove_star_flags(fileIndex, courseIndex, starFlagsToRemove); }
+}
+void n64_lua_save_file_set_cannon_unlocked(void) {
+    if (may_write_save()) { save_file_set_cannon_unlocked(); }
+}
+void n64_lua_save_file_set_course_coin_score(s32 fileIndex, s32 courseIndex, u8 coinScore) {
+    if (may_write_save()) { save_file_set_course_coin_score(fileIndex, courseIndex, coinScore); }
+}
+void n64_lua_touch_coin_score_age(UNUSED s32 fileIndex, UNUSED s32 courseIndex) {} /* (the files' own, for the file select) */
+void n64_lua_save_file_erase(s32 fileIndex) { /* (which is both copies) */
+    if (may_write_save() && fileIndex == gCurrSaveFileNum - 1) { save_file_erase_current_backup_save(); }
 }
 
 /* ---- the packs' Lua mods ---- */
@@ -234,8 +268,16 @@ PAGED(void, smlua_shutdown, void);
 /* What mods change of the game's by coopdx's functions, as it was: coopdx does so as a game ends (src/pc/network/
  * network.c's network_shutdown), where here a mod can be switched off in one. */
 static void undo_changes(void) {
+    void n64_dialog_texts_free(void); /* n64/src/stubs.c */
     extern u8 gOverrideFreezeCamera;
     extern s16 gTTCSpeedSetting;
+    extern u8 gOverrideHideActSelectHud; /* src/menu/star_select.c */
+    extern s32 gOverrideBank;            /* src/audio/load.c */
+    gOverrideHideActSelectHud = 0;
+    gOverrideBank = -1;
+    gPauseMenuHidden = false;
+    gFirstPersonCamera.enabled = false;
+    first_person_reset();
     save_file_set_using_backup_slot(false); /* the player's own file, which they left alone */
     gOverrideFreezeCamera = false;
     gOverrideHideHud = FALSE;
@@ -252,6 +294,9 @@ static void undo_changes(void) {
     gOverrideDialogPos = 0;
     gOverrideDialogColor = 0;
     gDialogMinWidth = 0;
+    n64_dialog_texts_free();
+    djui_reset_popup_disabled_override();
+    gSkyboxColor[0] = gSkyboxColor[1] = gSkyboxColor[2] = 0xFF;
     gLuaVolumeMaster = gLuaVolumeLevel = gLuaVolumeSfx = gLuaVolumeEnv = 127;
     audio_custom_update_volume();
 }
@@ -276,6 +321,7 @@ void smlua_init(void) {
         n64_host_settings_send(); /* its players', if there are */
     }
     sLoadedGame = gN64LuaGame;
+    sUpdated = true; /* (not in a hook that a script sets off as it loads) */
     if (sLoadedCount == 0) { return; }
     u32 start = osGetCount(), errors = gN64LuaErrors;
     if (!n64_lua_activate(sLoaded, sLoadedCount)) {
@@ -344,6 +390,7 @@ void n64_lua_mods_update(void) {
     if (sOn && sLevel != gCurrLevelNum) { n64_lua_collect(); }
     sLevel = gCurrLevelNum;
     if (sOn) { n64_lua_code_update(); }
+    if (gN64LuaStorageChanged && gGlobalTimer % 32 == 0) { n64_lua_storage_write(); }
     if (!n64_lua_mods_stale()) { return; }
     smlua_init();
     if (sLoadedJoined && sOn) { /* the host's changed them in the game: as it is for one that joins with them on */

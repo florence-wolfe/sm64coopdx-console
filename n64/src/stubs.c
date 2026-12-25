@@ -8,6 +8,7 @@
 #include "course_table.h"
 #include "seq_ids.h"
 #include "game/segment2.h"
+#include "game/level_info.h"
 #include "pc/dialog_table.h"
 #include "gfx_dimensions.h"
 #include "behavior_table.h"
@@ -18,6 +19,7 @@
 #include "pc/debug_context.h"
 #include "pc/nametags.h"
 #include "pc/platform.h"
+#include "pc/gfx/gfx_pc.h"
 #include "pc/fs/fs.h"
 #include "pc/controller/controller_mouse.h"
 #include "pc/djui/djui.h"
@@ -98,6 +100,19 @@ u32 camera_config_get_y_sensitivity(void) { return 100; }
 u32 camera_config_get_aggression(void) { return 0; }
 u32 camera_config_get_pan_level(void) { return 0; }
 u32 camera_config_get_deceleration(void) { return 0; }
+void camera_config_enable_free_cam(UNUSED bool enable) {}
+void camera_config_enable_analog_cam(UNUSED bool enable) {}
+void camera_config_enable_mouse_look(UNUSED bool enable) {}
+void camera_config_enable_dpad(UNUSED bool enable) {}
+void camera_config_enable_collisions(UNUSED bool enable) {}
+void camera_config_enable_centering(UNUSED bool enable) {}
+void camera_config_invert_x(UNUSED bool invert) {}
+void camera_config_invert_y(UNUSED bool invert) {}
+void camera_config_set_x_sensitivity(UNUSED u32 value) {}
+void camera_config_set_y_sensitivity(UNUSED u32 value) {}
+void camera_config_set_aggression(UNUSED u32 value) {}
+void camera_config_set_pan_level(UNUSED u32 value) {}
+void camera_config_set_deceleration(UNUSED u32 value) {}
 
 /* ---- the screen: the console's own ---- */
 
@@ -124,15 +139,14 @@ char gDjuiConsoleTmpBuffer[CONSOLE_MAX_TMP_BUFFER];
 struct MainMenuSounds gMainMenuSounds[] = { { "Title Screen", SEQ_MENU_TITLE_SCREEN } };
 
 void djui_console_message_create(UNUSED const char *message, UNUSED enum ConsoleMessageLevel level) {}
+void djui_console_toggle(void) {}
+bool djui_console_is_open(void) { return false; }
 struct DjuiConsole *gDjuiConsole = NULL;
 struct DjuiThreePanel *gDjuiModList = NULL;
 bool gDjuiPanelJoinMessageVisible = false;
 bool gDjuiPanelMainCreated = false;
 bool gDjuiShuttingDown = false;
 bool gDjuiChangingTheme = false;
-/* Nametags' health meters (gNametagsSettings.showHealth, off): not yet. */
-void hud_render_power_meter_interpolated(UNUSED s32 health, UNUSED f32 prevX, UNUSED f32 prevY, UNUSED f32 prevWidth,
-                                         UNUSED f32 prevHeight, UNUSED f32 x, UNUSED f32 y, UNUSED f32 width, UNUSED f32 height) {}
 
 /* ---- the mouse: none ---- */
 
@@ -156,6 +170,33 @@ s16 le_add_light(UNUSED f32 x, UNUSED f32 y, UNUSED f32 z, UNUSED u8 r, UNUSED u
 void le_remove_light(UNUSED s16 id) {}
 void le_set_light_pos(UNUSED s16 id, UNUSED f32 x, UNUSED f32 y, UNUSED f32 z) {}
 void le_set_ambient_color(UNUSED u8 r, UNUSED u8 g, UNUSED u8 b) {}
+bool le_is_enabled(void) { return false; }
+enum LEMode le_get_mode(void) { return LE_MODE_AFFECT_ALL_SHADED_AND_COLORED; }
+void le_get_ambient_color(VEC_OUT Color out) { out[0] = out[1] = out[2] = 127; }
+void le_calculate_lighting_color(UNUSED Vec3f pos, VEC_OUT Color out, UNUSED f32 lightIntensityScalar) { out[0] = out[1] = out[2] = 255; }
+void le_calculate_lighting_color_with_normal(UNUSED Vec3f pos, UNUSED Vec3f normal, VEC_OUT Color out, UNUSED f32 lightIntensityScalar) {
+    out[0] = out[1] = out[2] = 255;
+}
+void le_calculate_lighting_dir(UNUSED Vec3f pos, VEC_OUT Vec3f out) { out[0] = out[1] = out[2] = 0; }
+s16 le_get_light_count(void) { return 0; }
+bool le_light_exists(UNUSED s16 id) { return false; }
+void le_get_light_pos(UNUSED s16 id, VEC_OUT Vec3f out) { out[0] = out[1] = out[2] = 0; }
+void le_get_light_color(UNUSED s16 id, VEC_OUT Color out) { out[0] = out[1] = out[2] = 0; }
+f32 le_get_light_radius(UNUSED s16 id) { return 0; }
+f32 le_get_light_intensity(UNUSED s16 id) { return 0; }
+bool le_get_light_use_surface_normals(UNUSED s16 id) { return false; }
+
+/* ---- the colors of the PC's renderer: as they are when no mod sets them ---- */
+
+Vec3f gLightingDir = { 0 };
+Color gLightingColor[2] = { { 255, 255, 255 }, { 255, 255, 255 } };
+Color gVertexColor = { 255, 255, 255 };
+Color gFogColor = { 255, 255, 255 };
+f32 gFogIntensity = 1;
+bool gFullbright = false;
+bool get_shader_flag_enabled(UNUSED enum ShaderFlag flag) { return false; }
+f32 get_shader_flag_value(UNUSED enum ShaderFlag flag) { return 0; }
+bool get_global_shader_flags_enabled(void) { return false; }
 void le_clear(void) {}
 
 /* ---- Lua mods': what the console hasn't yet (the rest: n64/src/lua_calls.c) ---- */
@@ -186,7 +227,26 @@ const struct DialogEntry *smlua_text_utils_dialog_get_unmodified(enum DialogId d
     void **dialogTableOrg = segmented_to_virtual(seg2_dialog_original);
     return segmented_to_virtual(dialogTableOrg[dialogId]);
 }
-void smlua_text_utils_dialog_restore(UNUSED enum DialogId dialogId) {}
+void smlua_text_utils_dialog_restore(enum DialogId dialogId) {
+    struct DialogEntry *dialog = IS_VALID_VANILLA_DIALOG(dialogId) ? dialog_table_get(dialogId) : NULL;
+    if (dialog == NULL || !dialog->replaced) { return; }
+    free((u8 *) dialog->str);
+    free(dialog->text);
+    *dialog = *smlua_text_utils_dialog_get_unmodified(dialogId);
+}
+/* A mod's look at one: the text it reads is made then, and goes with Lua (src/pc/dialog_table.c makes all of them on PC) */
+struct DialogEntry *smlua_text_utils_dialog_get(enum DialogId dialogId) {
+    struct DialogEntry *dialog = dialog_table_get(dialogId);
+    if (dialog != NULL && dialog->text == NULL) { dialog->text = convert_string_sm64_to_ascii(NULL, segmented_to_virtual(dialog->str)); }
+    return dialog;
+}
+void n64_dialog_texts_free(void) {
+    for (u32 i = 0; i < DIALOG_COUNT; i++) {
+        struct DialogEntry *dialog = dialog_table_get(i);
+        free(dialog->text);
+        dialog->text = NULL;
+    }
+}
 
 /* ---- DynOS: no packs, no custom levels (a mod's warps: n64/src/warps.c) ---- */
 
@@ -238,6 +298,8 @@ void network_receive_global_popup(UNUSED struct Packet *p) {}
 struct MarioState *lag_compensation_get_local_state(UNUSED struct NetworkPlayer *otherNp) { return &gMarioStates[0]; }
 void lag_compensation_store(void) {}
 void lag_compensation_clear(void) {}
+bool lag_compensation_get_local_state_ready(void) { return false; }
+u32 lag_compensation_get_local_state_index(void) { return 0; }
 
 /* ---- the PC platform ---- */
 
@@ -247,6 +309,10 @@ void sys_swap_backslashes(UNUSED char *buffer) {}
 u8 gGfxPcResetTex1 = 0;
 /* the CPU counter's rate: 46.875 MHz */
 f32 clock_elapsed(void) { return (u32) (osGetTime() / 46875) / 1000.0f; }
+bool clock_is_date(u8 month, u8 day) {
+    const struct DateTime *now = get_date_and_time();
+    return now->month == month - 1 && now->day == day;
+}
 f64 clock_elapsed_f64(void) { return (u32) (osGetTime() / 46875) / 1000.0; /* in ms: libgcc's u64 to double is MIPS32's */ }
 u32 clock_elapsed_ticks(void) {
 #ifdef N64_AUTOPLAY

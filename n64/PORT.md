@@ -444,19 +444,32 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (named otherwise by `n64/src/lua_names.h`), long. A pack's Lua mod is one of the console's mods (the Mods panel, its
   id): Lua starts again with those on as a game starts and as they change, `gActiveMods` made of them
   (`n64/src/lua_host.c`), each script run in its path's order as coopdx does, `require`'s found among the mod's files.
+  In the menus a mod has only what the network brings; as the game starts, within a frame, its first `HOOK_UPDATE` comes
+  before the frame's other hooks, as each does on PC (`n64_lua_playing`).
   coopdx's names (4,205 constants and 2,027 functions, all globals from the start on PC, which would be 400 KB here) stay
   in the cartridge, looked for as a script first uses one (`n64/tools/lua_globals.py`'s hashed table,
   `n64/src/lua_globals.c`: `_G`'s metatable's `__index`), so any mod has all of them. The app's test
   `the_console_has_coopdx_s_constants` has each the same as coopdx's own Lua makes it, but for the four the console's
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
-  (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s
-  (218: what Flood uses but for its
-  lighting and shaders), each coopdx's own by its generated binding, paged, so they take
-  9 KB of RAM; another is a stand-in that says so in the log once and gives nothing. What a mod sets by them is as it was
-  once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save only in its file's other copy
-  (coopdx's backup slot), never the player's own (`n64_lua_save_file_set_flags`): Flood sets flags before it goes to that
-  copy, which on PC stay in the player's file.
+  (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s,
+  1,962 of 2,001, each coopdx's own by its generated binding, paged: most are the game's, which is here anyway, and with
+  all of them the heap has 32 KB less than with the 218 that Flood uses. The others are stand-ins, which say so in the log once
+  and give nothing: what sets the PC renderer's shaders, fog and light (what reads them gives what it is with none set), its
+  lighting engine's lights, another level's skybox, a texture in place of the game's, a list or vertices made longer, a
+  stream's place and pitch, and the menus' own objects. The app names those a mod uses. What the console has otherwise:
+  - `n64/src/warps.c`: the warps to a node, into a level again, out of one and to where a game starts, and what reads a
+    level's script (`level_script_parse`) and collision. Another level's own data is in the cartridge, compressed: its
+    areas and objects are given, its macro objects and collision aren't.
+  - `n64/src/mod_storage.c`: what a mod keeps by name (`mod_storage_save`), an entry of the save's list beside its files'
+    (`n64/src/mod_files.c`), written within a second of a change.
+  - `n64/src/mod_text.c`: the names of courses, acts and the pause menu's texts, and dialogs, that mods replace. coopdx has
+    a table of all of them, twice each, 112 KB, and each dialog's text for Lua, 136 KB: here only those replaced or read.
+  - `n64/src/stubs.c`: no window, chat box, coopdx's console, free camera or lights, and what each gives then.
+  What a mod sets by them is as it was once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save
+  only in its file's other copy (coopdx's backup slot), never the player's own (`n64/src/lua_calls.c`'s `may_write_save`):
+  Flood sets flags before it goes to that copy, and Usamune's menu gives and takes stars, which on PC stay in the player's
+  file. A message of coopdx's with no text for a name (`%s` of NULL) says `(null)`, as on a PC (`n64/lib/src/_Printf.c`).
   `n64/tools/lua_tests/functions` is a mod that calls them and checks what each gives, for `N64_AUTOPLAY_DO=luamod`
   (which checks the player's save too, in memory and in the cartridge); what draws, acts on the current object or sends
   waits for the hooks and messages.

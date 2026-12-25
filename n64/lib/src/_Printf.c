@@ -207,6 +207,7 @@ static void _Putfld(printf_struct *a0, va_list *args, fmt_type type, fmt_type *b
 
         case 's':
             a0->buff = va_arg(*args, char *);
+            if (a0->buff == NULL) { a0->buff = "(null)"; } /* (as a PC's does, which coopdx's log takes for granted) */
             a0->part2_len = strlen(a0->buff);
             if (a0->precision >= 0 && a0->part2_len > a0->precision) {
                 a0->part2_len = a0->precision;

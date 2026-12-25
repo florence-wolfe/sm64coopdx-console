@@ -1,6 +1,6 @@
 -- name: File Test
--- description: coopdx's mod_fs on the console (N64_AUTOPLAY_DO=luamod): what a mod writes in its files is what it reads,
--- and they're there the next time it's on.
+-- description: coopdx's mod_fs and mod_storage on the console (N64_AUTOPLAY_DO=luamod): what a mod writes in its files, and
+-- keeps by name, is what it reads, and it's there the next time it's on.
 
 local function check(what, ok, got)
     print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (0)")
@@ -76,7 +76,31 @@ text:rewind()
 check("all of it erased", text:erase(text.size) and text.size == 0 and text:is_eof(), text.size)
 text:write_string('{"a": [1, 2]}')
 
+-- lines, bytes, places in them; files moved, copied and gone
+local lines = fs:create_file("lines.txt", true)
+check("lines written", lines:write_line("first") and lines:write_line("") and lines:write_string("last"), lines.size)
+lines:rewind()
+check("read", lines:read_line() == "first" and lines:read_line() == "" and lines:read_line() == "last" and lines:is_eof(), lines.offset)
+check("moved", fs:move_file("lines.txt", "moved.txt", false) and fs:get_file("lines.txt") == nil and fs:get_file("moved.txt") == lines, fs.numFiles)
+local blob = fs:create_file("blob.bin", false)
+blob:write_bytes("\0one\0two\255")
+blob:fill(65, 3)
+blob:seek(1, FILE_SEEK_SET)
+is("bytes, zeros too", blob:read_bytes(8), "one\0two\255")
+is("filled", blob:read_bytes(3), "AAA")
+blob:seek(-4, FILE_SEEK_END)
+is("from its end", blob:read_integer(INT_TYPE_U8), 255)
+blob:seek(-1, FILE_SEEK_CUR)
+is("from there", blob.offset, 8)
+check("copied over another", fs:copy_file("blob.bin", "moved.txt", true) and fs:get_file("moved.txt").size == 12 and not fs:get_file("moved.txt").isText, fs.numFiles)
+is("a file's name", fs:get_filename(fs.numFiles - 1), "moved.txt")
+check("set", blob:set_text_mode(true) and blob.isText and blob:set_public(true) and blob:set_compression(1), 0)
+check("gone", fs:delete_file("blob.bin") and fs:delete_file("moved.txt") and fs:get_file("blob.bin") == nil, fs.numFiles)
+is("no error", mod_fs_get_last_error(), nil)
+
 mod_fs_hide_errors(true)
+is("no file to move", fs:move_file("nowhere", "there", true), false)
+is("no such file, said", type(mod_fs_get_last_error()), "string")
 is("no number in a text file", text:write_integer(1, INT_TYPE_U8), false)
 is("no such kind", file:write_integer(1, 8), false)
 is("nothing past the end", file:read_string(), nil)
@@ -86,5 +110,26 @@ mod_fs_hide_errors(false)
 
 fs:create_file("runs.bin", false):write_integer(testRuns, INT_TYPE_U32)
 is("what all of them take", fs.totalSize, file.size + text.size + 4)
+local file_size = file.size
 check("saved", fs:save(), false)
+check("as saved", mod_fs_exists() and mod_fs_reload():get_file("numbers.bin").size == file_size, 0)
+
+-- what it keeps by name: as it was left, then changed
+local function kept() local n = 0 for _ in pairs(mod_storage_load_all() or {}) do n = n + 1 end return n end
+is("kept by name", tonumber(mod_storage_load("runs") or "0"), runs)
+is("all that was", kept(), runs > 0 and 5 or 0)
+if runs > 0 then
+    is("a text of it", mod_storage_load("a text"), "x = [1], " .. long)
+    check("numbers of it", mod_storage_load_integer("integer") == -1234567 and math.abs(mod_storage_load_number("number") - 0.25) < 1e-6 and mod_storage_load_bool("bool"), 0)
+end
+check("kept", mod_storage_save("runs", tostring(testRuns)) and mod_storage_save("a text", "x = [1], " .. long) and mod_storage_save_integer("integer", -1234567)
+    and mod_storage_save_number("number", 0.25) and mod_storage_save_bool("bool", true), 0)
+is("in place of what it was", mod_storage_load("runs"), tostring(testRuns))
+check("one there, one not", mod_storage_exists("runs") and not mod_storage_exists("Runs"), 0)
+is("none, and what's given for it", mod_storage_load("nothing", "this"), "this")
+is("none", mod_storage_load("nothing"), nil)
+check("not kept: no name, no text, an end of line, an =", not (mod_storage_save("", "a") or mod_storage_save("a", "") or mod_storage_save("a", "b\nc") or mod_storage_save("a=b", "c")), 0)
+check("spaces about a name", mod_storage_save(" one more ", "1") and mod_storage_load("one more") == "1", 0)
+check("taken away", mod_storage_remove("one more") and not mod_storage_remove("one more") and mod_storage_load("one more") == nil, 0)
+is("as many as there were", kept(), 5)
 testErrors = 0

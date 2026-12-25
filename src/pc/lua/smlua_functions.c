@@ -21,6 +21,9 @@
 #include "utils/smlua_collision_utils.h"
 #include "game/hardcoded.h"
 #include "include/macros.h"
+#ifdef TARGET_N64
+#include "n64/regions.h"
+#endif
 
 bool smlua_functions_valid_param_count(lua_State* L, int expected) {
     int top = lua_gettop(L);
@@ -499,6 +502,14 @@ struct LuaLevelScriptParse sLevelScriptParse = { 0 };
 
 static bool smlua_func_level_find_lua_param(u64 *param, void *cmd, u32 offset, u32 luaParams, u32 luaParamFlag) {
     *param = dynos_level_cmd_get(cmd, offset);
+#ifdef TARGET_N64 // (as src/engine/level_script.c's find_lua_param)
+    if (*param < REGION_07 || *param >= REGION_08) { return true; }
+    gSmLuaConvertSuccess = false;
+    *param = smlua_get_any_integer_mod_variable((const char *) (uintptr_t) *param);
+    bool found = gSmLuaConvertSuccess;
+    gSmLuaConvertSuccess = true;
+    return found;
+#endif
     if (luaParams & luaParamFlag) {
         const char *paramStr = dynos_level_get_token(*param);
         gSmLuaConvertSuccess = true;
@@ -550,9 +561,9 @@ s32 smlua_func_level_script_parse_callback(u8 type, void *cmd) {
                 bhvPosX = dynos_level_cmd_get(cmd, 4);
                 bhvPosY = dynos_level_cmd_get(cmd, 6);
                 bhvPosZ = dynos_level_cmd_get(cmd, 8);
-                bhvPitch = (dynos_level_cmd_get(cmd, 10) * 0x8000) / 180;
-                bhvYaw   = (dynos_level_cmd_get(cmd, 12) * 0x8000) / 180;
-                bhvRoll  = (dynos_level_cmd_get(cmd, 14) * 0x8000) / 180;
+                bhvPitch = ((s16) dynos_level_cmd_get(cmd, 10) * 0x8000) / 180;
+                bhvYaw   = ((s16) dynos_level_cmd_get(cmd, 12) * 0x8000) / 180;
+                bhvRoll  = ((s16) dynos_level_cmd_get(cmd, 14) * 0x8000) / 180;
                 bhv = true;
             }
         } break;
@@ -676,13 +687,13 @@ s32 smlua_func_level_script_parse_callback(u8 type, void *cmd) {
     return 0;
 }
 
-void smlua_func_level_script_parse(lua_State* L) {
-    if (!smlua_functions_valid_param_count(L, 2)) { return; }
+int smlua_func_level_script_parse(lua_State* L) {
+    if (!smlua_functions_valid_param_count(L, 2)) { return 0; }
 
     lua_Integer levelNum = smlua_to_integer(L, 1);
     if (!gSmLuaConvertSuccess) {
         LOG_LUA_LINE("Invalid level script name");
-        return;
+        return 0;
     }
 
     struct LuaLevelScriptParse* preprocess = &sLevelScriptParse;
@@ -693,7 +704,7 @@ void smlua_func_level_script_parse(lua_State* L) {
 
     if (ref == -1) {
         LOG_LUA_LINE("Level Script Parse: %lld tried to parse using undefined function", levelNum);
-        return;
+        return 0;
     }
 
     preprocess->reference = ref;
@@ -703,7 +714,7 @@ void smlua_func_level_script_parse(lua_State* L) {
     void *script = dynos_level_get_script(levelNum);
     if (script == NULL) {
         LOG_LUA("Failed to find script: %lld", levelNum);
-        return;
+        return 0;
     }
     s32 modIndex = dynos_level_get_mod_index(levelNum);
 
@@ -719,6 +730,7 @@ void smlua_func_level_script_parse(lua_State* L) {
     // Restore current values
     gLevelScriptActive = currLevelScript;
     gLevelScriptModIndex = currModIndex;
+    return 0;
 }
 
   ///////////////////////

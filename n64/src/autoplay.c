@@ -1055,8 +1055,6 @@ static void music_steps(u32 t) {
  * at random for five mods, longer and shorter: each as it was last saved after every one, in no more of the save than
  * they'd take with a place of the biggest free between each two. */
 static void files_steps(u32 t) {
-    u8 *n64_files_saved(const char *mod, u32 *size) __attribute__((long_call)); /* n64/src/mod_files.c */
-    bool n64_files_save(const char *mod, u8 *entry, u32 size) __attribute__((long_call));
     s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
     enum { MODS = 5, MOST = 900 };
     static s32 sRuns;

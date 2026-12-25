@@ -11,6 +11,9 @@
 #include "types.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "pc/lua/utils/smlua_text_utils.h"
+#ifdef TARGET_N64
+#include "n64/src/mod_text.h"
+#endif
 
 #ifdef VERSION_EU
 extern s32 gInGameLanguage;
@@ -355,13 +358,18 @@ const char *get_level_name_ascii(s16 courseNum, s16 levelNum, s16 areaIndex, s16
         }
     }
 
-#ifndef TARGET_N64 // the names mods replace: the console has no mods (and the table would be 112 KB of RAM)
+#ifdef TARGET_N64 // (the table would be 112 KB of RAM)
+    const char *replaced = n64_replaced_text(courseNum, 0);
+    if (replaced != NULL) {
+        snprintf(output, 256, "%s", replaced);
+    }
+#else
     if (courseNum >= 0 && courseNum <= COURSE_MAX && gReplacedCourseActNameTable[courseNum].courseName.modNum != 0) {
         snprintf(output, 256, "%s", gReplacedCourseActNameTable[courseNum].courseName.name.value);
     }
+#endif
 
     else
-#endif
     if (!hasCustomName) {
         if (courseNum >= COURSE_MIN && courseNum < COURSE_MAX) {
             void **courseNameTbl = get_course_name_table();
@@ -425,16 +433,21 @@ const char *get_star_name_ascii(s16 courseNum, s16 starNum, s16 charCase) {
     static char output[256];
 
     s16 starIndex = starNum - 1;
-#ifndef TARGET_N64 // the names mods replace: none on the console
+#ifdef TARGET_N64
+    const char *replaced = starNum > 0 ? n64_replaced_text(courseNum, starNum) : NULL;
+    if (replaced != NULL) {
+        snprintf(output, 256, "%s", replaced);
+    }
+#else
     if (starIndex >= 0 && starIndex < MAX_ACTS_AND_100_COINS &&
         courseNum >= 0 && courseNum <= COURSE_MAX &&
         gReplacedCourseActNameTable[courseNum].actName[starIndex].modNum != 0) {
         snprintf(output, 256, "%s", gReplacedCourseActNameTable[courseNum].actName[starIndex].name.value);
     }
+#endif
 
     // Main courses: BOB to RR
     else
-#endif
     if (COURSE_IS_MAIN_COURSE(courseNum)) {
         if (starIndex >= 0 && starIndex < MAX_ACTS) {
             void **actNameTable = get_act_name_table();

@@ -113,7 +113,7 @@ u8 djui_get_playerlist_page_index(void) {
 }
 
 bool djui_is_chatbox_open(void) {
-    return gDjuiChatBox->chatInput->base.visible;
+    return gDjuiChatBox != NULL && gDjuiChatBox->chatInput->base.visible;
 }
 
 enum DjuiFontType djui_menu_get_font(void) {
@@ -267,7 +267,6 @@ void hud_render_power_meter(s32 health, f32 x, f32 y, f32 width, f32 height) {
     }
 }
 
-#ifndef TARGET_N64 // (not yet: n64/src/stubs.c)
 void hud_render_power_meter_interpolated(s32 health, f32 prevX, f32 prevY, f32 prevWidth, f32 prevHeight, f32 x, f32 y, f32 width, f32 height) {
     djui_hud_render_texture_interpolated(&sPowerMeterTexturesInfo[0],
         prevX, prevY, prevWidth / 64, prevHeight / 64,
@@ -284,7 +283,6 @@ void hud_render_power_meter_interpolated(s32 health, f32 prevX, f32 prevY, f32 p
             x     + (width - 4)     / 4, y     + height     / 4, width     / 64, height     / 64);
     }
 }
-#endif
 
 s8 hud_get_flash(void) {
     return gHudFlash;
@@ -669,12 +667,16 @@ LuaTable get_mod_files(struct Mod* mod, OPTIONAL const char* subDirectory) {
 
 ///
 
-void set_window_title(const char* title) {
+void set_window_title(UNUSED const char* title) {
+#ifndef TARGET_N64
     gWindowApi->set_window_title(title);
+#endif
 }
 
 void reset_window_title(void) {
+#ifndef TARGET_N64
     gWindowApi->reset_window_title();
+#endif
 }
 
 ///

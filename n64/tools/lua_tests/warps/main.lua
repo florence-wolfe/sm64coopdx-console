@@ -1,6 +1,7 @@
 -- name: Warp Test
--- description: warp_to_level on the console (N64_AUTOPLAY_DO=luamod), as coopdx's DynOS has it: to levels' areas and acts,
--- Mario at each one's entry as its level script has it, doing what one coming in by it does.
+-- description: warp_to_level and the others on the console (N64_AUTOPLAY_DO=luamod), as coopdx's DynOS has them: to levels'
+-- areas and acts, Mario at each one's entry or a node as its level script has it, doing what one coming in by it does; and
+-- out of a level, beside its painting.
 
 local function check(what, ok, got)
     print("autoplay: check " .. what .. ": " .. (ok and "ok" or "FAIL") .. " (0)")
@@ -22,7 +23,7 @@ local EVERY = 12 -- frames each has
 local frame, came, inits = 0, {}, 0
 hook_event(HOOK_ON_LEVEL_INIT, function() inits = inits + 1 end)
 hook_event(HOOK_ON_WARP, function(kind, level, area, node, arg)
-    came[#came + 1] = { level = level, area = area, x = m.pos.x, y = m.pos.y, z = m.pos.z, yaw = m.faceAngle.y, action = m.action,
+    came[#came + 1] = { level = level, area = area, node = node, x = m.pos.x, y = m.pos.y, z = m.pos.z, yaw = m.faceAngle.y, action = m.action,
         flags = m.flags, inits = inits }
 end)
 
@@ -36,8 +37,45 @@ local function there(what, w, c)
         and np.currCourseNum == w[10], np.currLevelNum .. " " .. np.currAreaIndex .. " " .. np.currActNum .. " " .. np.currCourseNum)
 end
 
+-- the other warps, the second time it's on, each with 17 frames: what's asked, the level it's to, its area, his action, the node
+local again = mod_storage_load("again") ~= nil
+if again then mod_storage_remove("again") else mod_storage_save("again", "1") end
+local asked = {
+    { "to a node", function() return warp_to_warpnode(LEVEL_CCM, 1, 2, 0x1E) end, LEVEL_CCM, 1, nil, 0x1E },
+    { "to one in the same level", function() return warp_to_warpnode(LEVEL_CCM, 1, 2, 0x0A) end, LEVEL_CCM, 1, nil, 0x0A },
+    { "the level again", function() return warp_restart_level() end, LEVEL_CCM, 1, nil, 0xFF }, -- (-1, as coopdx's hook has it)
+    { "out of it, by CCM's painting", function() return warp_exit_level(3) end, LEVEL_CASTLE, 1, ACT_IDLE },
+    { "out of LLL, from the castle", function() return warp_to_castle(LEVEL_LLL) end, LEVEL_CASTLE, 3, ACT_IDLE },
+    { "to where a game starts", function() return warp_to_start_level() end, LEVEL_CASTLE_GROUNDS, 1 },
+}
+local before, start_came
+local function others(at)
+    local w, now = asked[at // 17 + 1], at % 17
+    if at == 0 then
+        check("no such node", not warp_to_warpnode(LEVEL_CCM, 1, 2, 0x77) and not warp_to_warpnode(LEVEL_CCM, 3, 2, 0x0A), true)
+    end
+    if w ~= nil and now == 0 then
+        before, start_came = { x = m.pos.x, y = m.pos.y, z = m.pos.z, act = np.currActNum }, #came
+        check(w[1] .. ", taken", w[2](), false)
+    end
+    if w == nil or now ~= 16 then return end
+    check(w[1], np.currLevelNum == w[3] and np.currAreaIndex == w[4], np.currLevelNum .. " " .. np.currAreaIndex)
+    if w[6] ~= nil then
+        local c = came[#came]
+        check("its hook called once, with its node", #came == start_came + 1 and c.node == w[6], c.node)
+    end
+    if w[6] == 0x1E then check("in the act asked for", np.currActNum == 2, np.currActNum) end
+    if w[5] ~= nil then
+        local c = came[#came]
+        check("he stands there, on the ground", m.action == w[5] and math.abs(m.pos.y - m.floorHeight) < 1 and c.level == -1, m.action .. " " .. m.pos.y .. " " .. m.floorHeight)
+    end
+end
 hook_event(HOOK_UPDATE, function()
     frame = frame + 1
+    if again then
+        if frame >= 3 then others(frame - 3) end
+        return
+    end
     local i, at = (frame - 3) // EVERY + 1, (frame - 3) % EVERY
     local w = warps[i]
     if w ~= nil and at == 0 then check("taken: " .. w[1], warp_to_level(w[2], w[3], w[4]), false) end

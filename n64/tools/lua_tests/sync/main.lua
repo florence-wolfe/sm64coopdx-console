@@ -167,7 +167,13 @@ local function look()
     end
 end
 
+-- as a game starts, its first frame's own update comes before all else, as on PC: mods get ready in it
+local first
+for _, hook in ipairs({ "HOOK_BEFORE_MARIO_UPDATE", "HOOK_MARIO_UPDATE", "HOOK_ON_LEVEL_INIT", "HOOK_ON_HUD_RENDER" }) do
+    hook_event(_G[hook], function() first = first or hook end)
+end
 hook_event(HOOK_UPDATE, function()
+    if syncFrames == 0 then is("a game's first hook", first, nil) end
     syncFrames = syncFrames + 1
     local count, there = players()
     if t == 0 and not there then return end

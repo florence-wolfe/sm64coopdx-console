@@ -185,7 +185,7 @@ NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_l
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \
                      _sync_table.c _hooks.c) $(BUILD_DIR)/n64gen/smlua_cobject_autogen.c $(BUILD_DIR)/n64gen/lua_natives.c \
-                   src/pc/lua/utils/smlua_anim_utils.c \
+                   src/pc/lua/utils/smlua_anim_utils.c src/pc/lua/utils/smlua_deprecated.c \
                    $(addprefix src/pc/network/packets/packet_lua_,custom.c sync_table.c)
 PC_C_FILES      := src/pc/network/network.c src/pc/network/network_player.c src/pc/network/network_utils.c \
                    src/pc/network/version.c src/pc/network/sync_object.c $(NETWORK_PACKETS) \
@@ -666,9 +666,11 @@ $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 # The Mario head's (n64/sm64.ld).
 $(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES): GAME_CFLAGS += -mlong-calls
 # coopdx's Lua's, and the functions it has that the game calls named for it (n64/src/lua_calls.c).
-LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/$(N64)/src/mod_gfx.o $(BUILD_DIR)/$(N64)/src/mod_audio.o $(BUILD_DIR)/$(N64)/src/mod_files.o \
+LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/$(N64)/src/mod_gfx.o $(BUILD_DIR)/$(N64)/src/mod_audio.o $(BUILD_DIR)/$(N64)/src/mod_files.o $(BUILD_DIR)/$(N64)/src/mod_storage.o $(BUILD_DIR)/$(N64)/src/mod_text.o \
                      $(BUILD_DIR)/src/pc/mods/mods_utils.o
 $(LUA_PAGED_O_FILES): GAME_CFLAGS += -mlong-calls -include $(N64)/src/lua_names.h
+# (some of whose functions call those)
+$(BUILD_DIR)/src/pc/lua/utils/smlua_misc_utils.o: GAME_CFLAGS += -mlong-calls
 $(LUA_PAGED_O_FILES): $(BUILD_DIR)/n64gen/mod_hooks.c
 $(BUILD_DIR)/src/pc/lua/smlua_hooks.o: $(BUILD_DIR)/n64gen/lua_hook_events.inl
 $(BUILD_DIR)/n64gen/smlua_cobject_autogen.o $(BUILD_DIR)/n64gen/lua_natives.o: GAME_CFLAGS += -Isrc/pc/lua

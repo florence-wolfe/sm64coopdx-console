@@ -2320,51 +2320,573 @@ object 1088 WHIRLPOOL
  pos in 0 8 !
  strength s16 6
 # function NAME WHAT-IT-GIVES ITS-ARGUMENTS (an object's kind its number) [unless FLAG]; flag NAME: a flag of the game's
+function abs_angle_diff s16 s16 s16
+function absf_2 f32 f32
+function act_select_hud_hide void s32
+function act_select_hud_is_hidden bool s32
+function act_select_hud_show void s32
+function add_tree_leaf_particles void 1058
+function adjust_sound_for_speed void 1058
 function allocate_mario_action u32 u32
+function analog_stick_held_back s32 1058
+function anim_spline_init void 1058 9
+function apply_platform_displacement void 1065 1065
+function approach_camera_height void 1007 f32 f32
 function approach_f32 f32 f32 f32 f32 f32
 function approach_f32_asymptotic f32 f32 f32 f32
 function approach_f32_symmetric f32 f32 f32 f32
 function approach_s16_asymptotic s32 s16 s16 s16
+function approach_s16_symmetric s16 s16 s16 s16
+function approach_s32 s32 s32 s32 s32 s32
+function area_create_warp_node 1068 u8 u8 u8 u8 u8 1065
+function area_get_any_warp_node 1068
+function area_get_warp_node 1068 u8
+function area_get_warp_node_from_params 1068 1065
+function atan2f f32 f32 f32
 function atan2s s16 f32 f32
 function audio_sample_load 1060 str
 function audio_sample_stop void 1060
+function audio_stream_get_frequency f32 1060
+function audio_stream_get_looping bool 1060
+function audio_stream_get_position f32 1060
 function audio_stream_get_volume f32 1060
+function audio_stream_get_volume_channel u8 1060
 function audio_stream_load 1060 str
+function audio_stream_pause void 1060
 function audio_stream_play void 1060 bool f32
 function audio_stream_set_looping void 1060 bool
 function audio_stream_set_volume void 1060 f32
 function audio_stream_set_volume_channel void 1060 u8
 function audio_stream_stop void 1060
+function bhv_1up_common_init void
+function bhv_1up_hidden_in_pole_spawner_loop void
+function bhv_1up_hidden_in_pole_trigger_loop void
+function bhv_1up_hidden_loop void
+function bhv_1up_hidden_trigger_loop void
+function bhv_1up_init void
+function bhv_1up_loop void
+function bhv_activated_back_and_forth_platform_init void
+function bhv_activated_back_and_forth_platform_update void
+function bhv_ambient_light_update void
+function bhv_animated_texture_loop void
+function bhv_animates_on_floor_switch_press_init void
+function bhv_arrow_lift_loop void
+function bhv_bbh_tilting_trap_platform_loop void
+function bhv_beta_boo_key_loop void
+function bhv_beta_bowser_anchor_loop void
+function bhv_beta_chest_bottom_loop void
+function bhv_beta_holdable_object_init void
+function bhv_beta_moving_flames_loop void
+function bhv_beta_trampoline_spring_loop void
+function bhv_big_boulder_generator_loop void
+function bhv_big_boulder_init void
+function bhv_bird_update void
+function bhv_bitfs_sinking_cage_platform_loop void
+function bhv_bitfs_sinking_platform_loop void
+function bhv_black_smoke_bowser_loop void
+function bhv_black_smoke_mario_loop void
+function bhv_blue_bowser_flame_init void
+function bhv_blue_coin_number_loop void
+function bhv_blue_coin_sliding_jumping_init void
+function bhv_blue_coin_switch_loop void
+function bhv_blue_fish_movement_loop void
+function bhv_bob_pit_bowling_ball_init void
+function bhv_bobomb_anchor_mario_loop void
+function bhv_bobomb_buddy_init void
+function bhv_bobomb_bully_death_smoke_init void
+function bhv_bobomb_explosion_bubble_init void
+function bhv_bobomb_fuse_smoke_init void
+function bhv_bobomb_init void
+function bhv_bobomb_loop void
+function bhv_boo_cage_init void
+function bhv_boo_init void
+function bhv_bowling_ball_init void
+function bhv_bowser_body_anchor_init void
+function bhv_bowser_body_anchor_loop void
+function bhv_bowser_bomb_smoke_loop void
+function bhv_bowser_course_red_coin_star_loop void
+function bhv_bowser_init void
+function bhv_bowser_key_course_exit_loop void
+function bhv_bowser_key_init void
+function bhv_bowser_key_unlock_door_loop void
+function bhv_bowser_shock_wave_loop void
+function bhv_bowser_tail_anchor_init void
+function bhv_bowser_tail_anchor_loop void
+function bhv_bowsers_sub_loop void
+function bhv_breakable_box_loop void
+function bhv_breakable_box_small_init void
+function bhv_bub_spawner_loop void
+function bhv_bubble_cannon_barrel_loop void
+function bhv_bubble_maybe_loop void
+function bhv_bullet_bill_init void
+function bhv_bullet_bill_loop void
+function bhv_butterfly_init void
+function bhv_butterfly_loop void
+function bhv_camera_lakitu_update void
+function bhv_cannon_barrel_loop void
+function bhv_cannon_base_loop void
+function bhv_cannon_base_unused_loop void
+function bhv_cannon_closed_loop void
+function bhv_cap_switch_loop void
+function bhv_castle_cannon_grate_init void
+function bhv_castle_flag_init void
+function bhv_ccm_touched_star_spawn_loop void
+function bhv_celebration_star_sparkle_loop void
+function bhv_chain_chomp_chain_part_update void
+function bhv_chain_chomp_gate_init void
+function bhv_chain_chomp_gate_update void
+function bhv_checkerboard_elevator_group_loop void
+function bhv_checkerboard_platform_init void
+function bhv_checkerboard_platform_loop void
+function bhv_chuckya_anchor_mario_loop void
+function bhv_circling_amp_init void
+function bhv_clam_loop void
+function bhv_cloud_part_update void
+function bhv_cloud_update void
+function bhv_coin_formation_init void
+function bhv_coin_init void
+function bhv_coin_inside_boo_loop void
+function bhv_coin_sparkles_loop void
+function bhv_collect_star_loop void
+function bhv_controllable_platform_loop void
+function bhv_controllable_platform_sub_loop void
+function bhv_ddd_moving_pole_loop void
+function bhv_ddd_pole_init void
+function bhv_ddd_pole_update void
+function bhv_ddd_warp_loop void
+function bhv_donut_platform_spawner_update void
+function bhv_donut_platform_update void
+function bhv_door_loop void
+function bhv_dorrie_update void
+function bhv_dust_smoke_loop void
+function bhv_elevator_init void
+function bhv_elevator_loop void
+function bhv_end_peach_loop void
+function bhv_end_toad_loop void
+function bhv_enemy_lakitu_update void
+function bhv_exclamation_box_init void
+function bhv_exclamation_box_loop void
+function bhv_fading_warp_loop void
+function bhv_falling_bowser_platform_loop void
+function bhv_falling_pillar_hitbox_loop void
+function bhv_falling_pillar_init void
+function bhv_falling_pillar_loop void
+function bhv_ferris_wheel_platform_init void
+function bhv_ferris_wheel_platform_update void
+function bhv_fire_piranha_plant_init void
+function bhv_fish_spawner_loop void
+function bhv_flame_bouncing_init void
+function bhv_flame_bowser_init void
+function bhv_flame_floating_landing_init void
+function bhv_flame_large_burning_out_init void
+function bhv_flame_moving_forward_growing_init void
+function bhv_flamethrower_loop void
+function bhv_floor_trap_in_castle_loop void
+function bhv_fly_guy_flame_loop void
+function bhv_free_bowling_ball_init void
+function bhv_generic_bowling_ball_spawner_init void
+function bhv_generic_bowling_ball_spawner_loop void
+function bhv_giant_pole_loop void
+function bhv_goomba_init void
+function bhv_goomba_triplet_spawner_update void
+function bhv_grand_star_init void
+function bhv_grindel_thwomp_loop void
+function bhv_haunted_chair_init void
+function bhv_hidden_blue_coin_loop void
+function bhv_hidden_red_coin_star_loop void
+function bhv_hidden_star_loop void
+function bhv_hidden_star_trigger_loop void
+function bhv_homing_amp_init void
+function bhv_hoot_init void
+function bhv_horizontal_grindel_init void
+function bhv_idle_water_wave_loop void
+function bhv_init_changing_water_level_loop void
+function bhv_intro_peach_loop void
+function bhv_invisible_objects_under_bridge_init void
+function bhv_invisible_objects_under_bridge_loop void
+function bhv_jet_stream_water_ring_init void
+function bhv_jrb_floating_box_loop void
+function bhv_klepto_init void
+function bhv_koopa_init void
+function bhv_koopa_shell_underwater_loop void
+function bhv_large_bomp_init void
+function bhv_large_bomp_loop void
+function bhv_lll_bowser_puzzle_piece_loop void
+function bhv_lll_drawbridge_spawner_loop void
+function bhv_lll_moving_octagonal_mesh_platform_loop void
+function bhv_lll_rolling_log_init void
+function bhv_lll_rotating_block_fire_bars_loop void
+function bhv_lll_rotating_hex_flame_loop void
+function bhv_lll_sinking_rectangular_platform_loop void
+function bhv_lll_sinking_rock_block_loop void
+function bhv_lll_sinking_square_platforms_loop void
+function bhv_lll_wood_piece_loop void
+function bhv_manta_ray_water_ring_init void
+function bhv_metal_cap_init void
+function bhv_mips_init void
+function bhv_moat_grills_loop void
+function bhv_moneybag_init void
+function bhv_monty_mole_hole_update void
+function bhv_monty_mole_init void
+function bhv_moving_blue_coin_init void
+function bhv_moving_blue_coin_loop void
+function bhv_moving_yellow_coin_init void
+function bhv_mr_blizzard_init void
+function bhv_mr_i_body_loop void
+function bhv_mr_i_loop void
+function bhv_mr_i_particle_loop void
+function bhv_normal_cap_init void
+function bhv_object_bubble_init void
+function bhv_object_water_wave_loop void
+function bhv_openable_cage_door_loop void
+function bhv_openable_grill_loop void
+function bhv_orange_number_init void
+function bhv_particle_init void
+function bhv_penguin_race_finish_line_update void
+function bhv_penguin_race_shortcut_check_update void
+function bhv_piranha_particle_loop void
+function bhv_piranha_plant_bubble_loop void
+function bhv_piranha_plant_loop void
+function bhv_piranha_plant_waking_bubbles_loop void
+function bhv_platform_normals_init void
+function bhv_platform_on_track_init void
+function bhv_play_music_track_when_touched_loop void
+function bhv_point_light_init void
+function bhv_point_light_loop void
 function bhv_pole_base_loop void
+function bhv_pole_init void
+function bhv_pound_tiny_star_particle_loop void
+function bhv_punch_tiny_triangle_loop void
+function bhv_pyramid_elevator_loop void
+function bhv_pyramid_elevator_trajectory_marker_ball_loop void
+function bhv_pyramid_pillar_touch_detector_loop void
+function bhv_pyramid_top_fragment_init void
+function bhv_racing_penguin_init void
+function bhv_recovery_heart_loop void
+function bhv_red_coin_init void
+function bhv_red_coin_loop void
+function bhv_red_coin_star_marker_init void
+function bhv_rotating_exclamation_box_loop void
+function bhv_rotating_octagonal_plat_init void
+function bhv_rotating_octagonal_plat_loop void
+function bhv_rotating_platform_loop void
+function bhv_rr_cruiser_wing_init void
+function bhv_rr_cruiser_wing_loop void
+function bhv_rr_rotating_bridge_platform_loop void
+function bhv_scuttlebug_spawn_loop void
+function bhv_seaweed_init void
+function bhv_seesaw_platform_init void
+function bhv_seesaw_platform_update void
+function bhv_skeeter_wave_update void
+function bhv_sliding_plat_2_init void
+function bhv_sliding_plat_2_loop void
+function bhv_small_bomp_init void
+function bhv_small_bomp_loop void
+function bhv_small_bubbles_loop void
+function bhv_small_bully_init void
+function bhv_snowmans_body_checkpoint_loop void
+function bhv_snowmans_head_loop void
+function bhv_snufit_loop void
+function bhv_spindel_init void
+function bhv_squarish_path_moving_loop void
+function bhv_squarish_path_parent_loop void
+function bhv_squishable_platform_loop void
+function bhv_ssl_moving_pyramid_wall_init void
+function bhv_ssl_moving_pyramid_wall_loop void
+function bhv_star_door_loop_2 void
+function bhv_star_number_loop void
+function bhv_star_spawn_init void
+function bhv_static_checkered_platform_loop void
+function bhv_strong_wind_particle_loop void
+function bhv_sunken_ship_part_loop void
+function bhv_sushi_shark_collision_loop void
+function bhv_swing_platform_init void
+function bhv_swing_platform_update void
+function bhv_temp_coin_loop void
+function bhv_thi_huge_island_top_loop void
+function bhv_tilting_bowser_lava_platform_init void
+function bhv_tilting_inverted_pyramid_loop void
+function bhv_toad_message_init void
+function bhv_tower_platform_group_loop void
+function bhv_tox_box_loop void
+function bhv_track_ball_update void
+function bhv_treasure_chest_bottom_loop void
+function bhv_treasure_chest_jrb_loop void
+function bhv_treasure_chest_top_loop void
+function bhv_ttc_2d_rotator_init void
+function bhv_ttc_2d_rotator_update void
+function bhv_ttc_cog_init void
+function bhv_ttc_cog_update void
+function bhv_ttc_elevator_init void
+function bhv_ttc_elevator_update void
+function bhv_ttc_moving_bar_init void
+function bhv_ttc_moving_bar_update void
+function bhv_ttc_pendulum_init void
+function bhv_ttc_pit_block_init void
+function bhv_ttc_pit_block_update void
+function bhv_ttc_rotating_solid_init void
+function bhv_ttc_spinner_update void
+function bhv_ttc_treadmill_init void
+function bhv_ttm_rolling_log_init void
+function bhv_tumbling_bridge_loop void
+function bhv_tweester_loop void
+function bhv_tweester_sand_particle_loop void
+function bhv_ukiki_cage_loop void
+function bhv_ukiki_init void
+function bhv_unagi_init void
+function bhv_unagi_loop void
+function bhv_unlock_door_star_init void
+function bhv_vanish_cap_init void
+function bhv_wall_tiny_star_particle_loop void
+function bhv_warp_loop void
+function bhv_water_air_bubble_init void
+function bhv_water_bomb_cannon_loop void
+function bhv_water_bomb_shadow_update void
+function bhv_water_bomb_spawner_update void
+function bhv_water_droplet_splash_init void
+function bhv_water_level_pillar_init void
+function bhv_water_mist_loop void
+function bhv_wf_breakable_wall_loop void
+function bhv_wf_rotating_wooden_platform_init void
+function bhv_wf_rotating_wooden_platform_loop void
+function bhv_wf_sliding_platform_init void
+function bhv_wf_sliding_platform_loop void
+function bhv_wf_sliding_tower_platform_loop void
+function bhv_wf_solid_tower_platform_loop void
+function bhv_whirlpool_init void
+function bhv_white_puff_1_loop void
+function bhv_white_puff_2_loop void
+function bhv_white_puff_exploding_loop void
+function bhv_white_puff_smoke_init void
+function bhv_wind_loop void
+function bhv_wing_cap_init void
+function bhv_wooden_post_update void
+function bhv_yellow_coin_loop void
+function bhv_yoshi_init void
+function bhv_yoshi_loop void
+function bit_shift_left s32 s32
+function calc_dist_to_volume_range_1 s32 f32
+function calc_dist_to_volume_range_2 s32 f32
+function calc_new_obj_vel_and_pos_y void 1081 f32 f32 f32
+function calc_new_obj_vel_and_pos_y_underwater void 1081 f32 f32 f32 f32
+function cam_select_alt_mode s32 s32
+function camera_allow_toxic_gas_camera void u8
+function camera_approach_f32_symmetric f32 f32 f32 f32
+function camera_config_enable_analog_cam void bool
+function camera_config_enable_centering void bool
+function camera_config_enable_collisions void bool
+function camera_config_enable_dpad void bool
+function camera_config_enable_free_cam void bool
+function camera_config_enable_mouse_look void bool
+function camera_config_get_aggression u32
+function camera_config_get_centering bool
+function camera_config_get_deceleration u32
+function camera_config_get_pan_level u32
+function camera_config_get_x_sensitivity u32
+function camera_config_get_y_sensitivity u32
+function camera_config_invert_x void bool
+function camera_config_invert_y void bool
+function camera_config_is_analog_cam_enabled bool
+function camera_config_is_collision_enabled bool
+function camera_config_is_dpad_enabled bool
 function camera_config_is_free_cam_enabled bool
 function camera_config_is_mouse_look_enabled bool
+function camera_config_is_x_inverted bool
+function camera_config_is_y_inverted bool
+function camera_config_set_aggression void u32
+function camera_config_set_deceleration void u32
+function camera_config_set_pan_level void u32
+function camera_config_set_x_sensitivity void u32
+function camera_config_set_y_sensitivity void u32
+function camera_course_processing s16 1007
 function camera_freeze void
+function camera_get_allow_toxic_gas_camera u8
+function camera_get_checking_surfaces bool
+function camera_get_romhack_override u32
+function camera_is_frozen bool
+function camera_reset_overrides void
+function camera_romhack_allow_dpad_usage void u8
+function camera_romhack_allow_only_mods void u8
+function camera_romhack_allow_switchable void u8
+function camera_romhack_get_allow_dpad_usage u8
+function camera_romhack_get_allow_switchable u8
+function camera_romhack_get_collisions u8
+function camera_romhack_get_zoomed_in_dist u32
+function camera_romhack_get_zoomed_in_height u32
+function camera_romhack_get_zoomed_out_dist u32
+function camera_romhack_get_zoomed_out_height u32
 function camera_romhack_set_collisions void u8
+function camera_romhack_set_zoomed_in_dist void u32
+function camera_romhack_set_zoomed_in_height void u32
+function camera_romhack_set_zoomed_out_dist void u32
+function camera_romhack_set_zoomed_out_height void u32
+function camera_set_checking_surfaces void bool
+function camera_set_romhack_override void s32
+function camera_set_use_course_specific_settings void u8
 function camera_unfreeze void
+function center_free_camera void
+function center_rom_hack_camera void
+function chain_segment_init void 1008
+function check_common_airborne_cancels s32 1058
+function check_common_idle_cancels s32 1058
+function check_common_moving_cancels s32 1058
+function check_common_stationary_cancels s32 1058
+function check_fall_damage s32 1058 u32
+function check_fall_damage_or_get_stuck s32 1058 u32
+function check_ground_dive_or_punch s32 1058
+function check_horizontal_wind s32 1058
+function check_kick_or_dive_in_air s32 1058
+function clear_particle_flags void u32
+function clear_time_stop_flags void s32
+function climb_up_ledge void 1058
+function clock_elapsed f32
+function clock_elapsed_ticks u32
+function clock_is_date bool u8 u8
+function collision_get_temp_wall_collision_data 1084
+function common_anchor_mario_behavior void f32 f32 s32
 function coss f32 s16
+function count_unimportant_objects s32
+function course_is_main_course bool u16
+function cur_obj_abs_y_dist_to_home f32
+function cur_obj_advance_looping_anim s32
+function cur_obj_angle_to_home s16
+function cur_obj_apply_drag_xz void f32
+function cur_obj_become_intangible void
+function cur_obj_become_tangible void
+function cur_obj_can_mario_activate_textbox s32 1058 f32 f32 s32
+function cur_obj_can_mario_activate_textbox_2 s32 1058 f32 f32
+function cur_obj_change_action void s32
+function cur_obj_check_anim_frame s32 s32
+function cur_obj_check_anim_frame_in_range s32 s32 s32
+function cur_obj_check_grabbed_mario s32
+function cur_obj_check_if_at_animation_end s32
+function cur_obj_check_if_near_animation_end s32
+function cur_obj_check_interacted s32
+function cur_obj_clear_interact_status_flag s32 s32
+function cur_obj_compute_vel_xz void
+function cur_obj_disable void
+function cur_obj_disable_rendering void
+function cur_obj_disable_rendering_and_become_intangible void 1065
+function cur_obj_enable_rendering void
+function cur_obj_enable_rendering_2 void
+function cur_obj_enable_rendering_and_become_tangible void 1065
+function cur_obj_enable_rendering_if_mario_in_room void
+function cur_obj_end_dialog void 1058 s32 s32
+function cur_obj_extend_animation_if_at_end void
+function cur_obj_find_nearest_pole 1065
+function cur_obj_follow_path s32 s32
+function cur_obj_forward_vel_approach_upward void f32 f32
+function cur_obj_has_model s32 u16
+function cur_obj_hide void
+function cur_obj_hide_if_mario_far_away_y s32 f32
+function cur_obj_if_hit_wall_bounce_away void
+function cur_obj_init_anim_and_check_if_end s32 s32
+function cur_obj_init_anim_check_frame s32 s32 s32
+function cur_obj_init_anim_extend void s32
 function cur_obj_init_animation void s32
+function cur_obj_init_animation_and_anim_frame void s32 s32
+function cur_obj_init_animation_and_check_if_near_end s32 s32
+function cur_obj_init_animation_and_extend_if_at_end void s32
+function cur_obj_init_animation_with_accel_and_sound void s32 f32
+function cur_obj_init_animation_with_sound void s32
+function cur_obj_is_any_player_on_platform s32
+function cur_obj_is_mario_ground_pounding_platform s32
+function cur_obj_is_mario_on_platform s32
+function cur_obj_lateral_dist_from_mario_to_home f32
 function cur_obj_lateral_dist_from_obj_to_home f32 1065
+function cur_obj_lateral_dist_to_home f32
+function cur_obj_mario_far_away s32
+function cur_obj_move_up_and_down s32 s32
+function cur_obj_move_update_ground_air_flags void f32 f32
+function cur_obj_move_update_underwater_flags void
+function cur_obj_move_using_fvel_and_gravity void
 function cur_obj_move_using_vel void
+function cur_obj_move_using_vel_and_gravity void
+function cur_obj_move_xz_using_fvel_and_yaw void
+function cur_obj_move_y_with_terminal_vel void
+function cur_obj_outside_home_rectangle s32 f32 f32 f32 f32
+function cur_obj_outside_home_square s32 f32
+function cur_obj_push_mario_away void f32
+function cur_obj_push_mario_away_from_cylinder void f32 f32
+function cur_obj_reflect_move_angle_off_wall s16
+function cur_obj_reset_timer_and_subaction void
+function cur_obj_reverse_animation void
 function cur_obj_rotate_face_angle_using_vel void
+function cur_obj_rotate_move_angle_using_vel void
+function cur_obj_rotate_yaw_toward s32 s16 s16
 function cur_obj_scale void f32
+function cur_obj_scale_over_time void s32 s32 f32 f32
+function cur_obj_set_anim_if_at_end s32 s32
+function cur_obj_set_billboard_if_vanilla_cam void
+function cur_obj_set_face_angle_to_move_angle void
+function cur_obj_set_hitbox_and_die_if_attacked s32 1066 s32 s32
 function cur_obj_set_hitbox_radius_and_height void f32 f32
+function cur_obj_set_home_once void
+function cur_obj_set_hurtbox_radius_and_height void f32 f32
+function cur_obj_set_pos_relative void 1065 f32 f32 f32
+function cur_obj_set_pos_relative_to_parent void f32 f32 f32
+function cur_obj_set_pos_to_home void
+function cur_obj_set_pos_to_home_and_stop void
+function cur_obj_set_pos_to_home_with_debug void
+function cur_obj_set_pos_via_transform void
+function cur_obj_set_vel_from_mario_vel void 1058 f32 f32
+function cur_obj_set_y_vel_and_animation void f32 s32
+function cur_obj_shake_screen void s32
+function cur_obj_shake_y void f32
+function cur_obj_shake_y_until s32 s32 s32
+function cur_obj_spin_all_dimensions void f32 f32
+function cur_obj_start_cam_event void 1065 s32
+function cur_obj_unhide void
+function cur_obj_unrender_and_reset_state void s32 s32
+function cur_obj_wait_then_blink s32 s32 s32
+function cur_obj_was_attacked_or_ground_pounded s32
+function cur_obj_within_12k_bounds s32
+function current_mario_room_check s8 s16
+function cutscene_object s16 u8 1065
+function cutscene_object_with_dialog s16 u8 1065 s32
+function cutscene_object_without_dialog s16 u8 1065
+function cutscene_set_fov_shake_preset void u8
+function cutscene_spawn_obj s32 u32 s16
+function delta_interpolate_f32 f32 f32 f32 f32
+function delta_interpolate_s32 s32 s32 s32 f32
+function determine_interaction u32 1058 1065
+function disable_background_sound void
 function disable_time_stop void
+function disable_time_stop_including_mario void
 function dist_between_object_and_point f32 1065 f32 f32 f32
 function dist_between_objects f32 1065 1065
 function djui_attempting_to_open_playerlist bool
 function djui_chat_message_create void str
+function djui_console_is_open bool
+function djui_console_toggle void
+function djui_get_playerlist_page_index u8
+function djui_gfx_get_scale f32
 function djui_hud_get_color 1015
 function djui_hud_get_filter u8
 function djui_hud_get_font s8
+function djui_hud_get_fov_coeff f32
+function djui_hud_get_mouse_buttons_down u8
+function djui_hud_get_mouse_buttons_pressed u8
+function djui_hud_get_mouse_buttons_released u8
+function djui_hud_get_mouse_scroll_x f32
+function djui_hud_get_mouse_scroll_y f32
+function djui_hud_get_mouse_x f32
+function djui_hud_get_mouse_y f32
 function djui_hud_get_raw_mouse_x f32
 function djui_hud_get_raw_mouse_y f32
 function djui_hud_get_resolution u8
 function djui_hud_get_screen_height u32
 function djui_hud_get_screen_width u32
+function djui_hud_get_text_color 1015
+function djui_hud_is_mouse_locked bool
+function djui_hud_is_pause_menu_created bool
+function djui_hud_render_line void f32 f32 f32 f32 f32
 function djui_hud_render_rect void f32 f32 f32 f32
 function djui_hud_render_rect_interpolated void f32 f32 f32 f32 f32 f32 f32 f32
 function djui_hud_reset_color void
 function djui_hud_reset_scissor void
+function djui_hud_reset_text_color void
+function djui_hud_reset_viewport void
 function djui_hud_set_color void u8 u8 u8 u8
 function djui_hud_set_filter void s32
 function djui_hud_set_font void s8
@@ -2372,83 +2894,578 @@ function djui_hud_set_mouse_locked void bool
 function djui_hud_set_resolution void s32
 function djui_hud_set_rotation void s16 f32 f32
 function djui_hud_set_rotation_interpolated void s16 f32 f32 s16 f32 f32
+function djui_hud_set_scissor void f32 f32 f32 f32
+function djui_hud_set_text_alignment void f32 f32
+function djui_hud_set_text_alignment_interpolated void f32 f32 f32 f32
+function djui_hud_set_text_color void u8 u8 u8 u8
+function djui_hud_set_viewport void f32 f32 f32 f32
+function djui_is_chatbox_open bool
 function djui_is_playerlist_open bool
+function djui_is_playerlist_ping_visible bool
+function djui_is_popup_disabled bool
+function djui_menu_get_font s32
+function djui_menu_get_theme 1018
+function djui_reset_popup_disabled_override void
+function djui_set_popup_disabled_override void bool
+function does_mario_have_blown_cap bool 1058
+function does_mario_have_normal_cap_on_head u32 1058
+function draw_distance_scalar f32
+function draw_distance_scalar_is_infinite bool
+function drop_queued_background_music void
+function enable_background_sound void
+function enable_time_stop void
+function enable_time_stop_if_alone void
+function enable_time_stop_including_mario void
 function fade_volume_scale void u8 u8 u16
+function fadeout_background_music void u16 u16
+function fadeout_cap_music void
+function fadeout_level_music void s16
+function fadeout_music void s16
+function find_c_buttons_pressed s32 u16 u16 u16
+function find_unimportant_object 1065
+function first_person_check_cancels bool 1058
+function first_person_reset void
+function float_surface_gfx void 1058
+function game_pause void
+function game_unpause void
+function geo_get_body_state 1057
+function geo_get_current_camera 1032
+function geo_get_current_held_object 1036
+function geo_get_current_master_list 1038
 function geo_get_current_object 1065
+function geo_get_current_perspective 1042
+function geo_get_current_root 1043
+function geo_get_mario_object 1065
+function geo_get_mario_state 1058
+function geo_skip_interpolation void 1027 1039
 function get_active_mod 1059
+function get_additive_y_vel_for_jumps f32
+function get_area_update_counter u16
+function get_character 1009 1058
+function get_character_anim s32 1058 s32
+function get_character_anim_offset f32 1058
+function get_current_background_music u16
 function get_current_background_music_default_volume u8
+function get_current_background_music_max_target_volume u8
+function get_current_background_music_target_volume u8
+function get_current_fov f32
+function get_current_object 1065
+function get_current_play_mode s16
+function get_current_save_file_num s16
+function get_cutscene_focus 1065
+function get_cutscene_from_mario_status u8 1007
 function get_date_and_time 1012
+function get_delayed_warp_op s16
+function get_dialog_box_state s8
 function get_dialog_id s32
+function get_dialog_object 1065
+function get_dialog_response s32
+function get_door_save_file_flag u32 1065
+function get_envfx u16
+function get_environment_region s16 u8
+function get_first_person_enabled bool
+function get_fog_color u8 u8
+function get_fog_intensity f32
+function get_global_shader_flags_enabled bool
 function get_global_timer u32
+function get_got_file_coin_hi_score bool
+function get_hand_foot_pos_x f32 1058 u8
+function get_hand_foot_pos_y f32 1058 u8
+function get_hand_foot_pos_z f32 1058 u8
+function get_id_from_behavior_name u32 str
+function get_instant_warp 1053 u8
+function get_last_completed_course_num u8
+function get_last_completed_star_num u8
+function get_last_star_or_key u8
 function get_level_course_num s8 s16
+function get_level_num_from_course_num s8 s16
+function get_lighting_color u8 u8
+function get_lighting_color_ambient u8 u8
+function get_lighting_dir f32 u8
+function get_mario_cap_flag u32 1065
+function get_mario_spawn_type u32 1065
+function get_mario_state_from_object 1058 1065
+function get_mario_vanilla_animation 1002 u16
+function get_network_area_timer u32
+function get_network_player_from_area 1064 s16 s16 s16 s16
+function get_network_player_from_level 1064 s16 s16 s16
+function get_network_player_smallest_global 1064
+function get_painting_warp_node 1085
+function get_save_file_modified bool
+function get_secondary_camera_focus 1065
+function get_shader_flag_enabled bool s32
+function get_shader_flag_value f32 s32
+function get_shading_fullbright_enabled bool
+function get_skybox s8
+function get_skybox_color u8 u8
+function get_sound_pan f32 f32 f32
+function get_static_object_surface 1081 1080 u32
+function get_surface_from_wcd_index 1081 1084 s8
+function get_temp_object_hitbox 1066
+function get_time_stop_flags u32
+function get_ttc_speed_setting s16
+function get_vertex_color u8 u8
+function get_volume_env f32
 function get_volume_level f32
+function get_volume_master f32
+function get_volume_sfx f32
 function get_water_level s16 u8
+function get_water_surface_pseudo_floor 1081
 function gfx_copy void 1023 1023 u32
 function gfx_create 1023 str u32
 function gfx_delete void 1023
+function gfx_delete_all void
 function gfx_get_command 1023 1023 u32
+function gfx_get_display_list 1023 1023
 function gfx_get_length u32 1023
 function gfx_get_next_command 1023 1023
 function gfx_get_op u32 1023
 function gfx_get_vertex_buffer 1083 1023
 function gfx_get_vertex_count u16 1023
+function hud_get_flash s8
+function hud_get_value s32 s32
 function hud_hide void
+function hud_is_hidden bool
 function hud_render_power_meter void s32 f32 f32 f32 f32
+function hud_render_power_meter_interpolated void s32 f32 f32 f32 f32 f32 f32 f32 f32
+function hud_set_flash void s8
+function hud_set_value void s32 s32
+function hud_show void
+function increment_velocity_toward_range f32 f32 f32 f32 f32
+function initiate_painting_warp void s16
+function is_anim_at_end s32 1058
+function is_anim_past_end s32 1058
+function is_anim_past_frame s32 1058 s16
+function is_current_background_music_volume_lowered u8
+function is_game_paused bool
+function is_mario_moving_fast_or_in_air s32 s32
+function is_nearest_mario_state_to_object u8 1058 1065
+function is_nearest_player_to_object u8 1065 1065
+function is_other_player_active u8
+function is_pause_menu_hidden bool
 function is_player_active u8 1058
+function is_player_in_local_area u8 1058
+function is_point_close_to_object s8 1065 f32 f32 f32 s32
+function is_point_within_radius_of_any_player s8 f32 f32 f32 s32
+function is_point_within_radius_of_mario s8 f32 f32 f32 s32
+function is_transition_playing bool
+function is_within_100_units_of_mario s32 f32 f32 f32
+function lag_compensation_get_local_state 1058 1064
+function lag_compensation_get_local_state_index u32
+function lag_compensation_get_local_state_ready bool
+function lag_compensation_store void
+function lateral_dist_between_objects f32 1065 1065
+function le_add_light s16 f32 f32 f32 u8 u8 u8 f32 f32
+function le_get_light_count s16
+function le_get_light_intensity f32 s16
+function le_get_light_radius f32 s16
+function le_get_light_use_surface_normals bool s16
+function le_get_mode u32
+function le_is_enabled bool
+function le_light_exists bool s16
+function level_control_timer_running u8
+function level_is_vanilla_level bool s16
 function level_register s16 str s16 str str u32 u32 u32 u32
+function load_object_collision_model void
+function load_static_object_collision 1080
+function lower_background_noise void s32
+function mario_can_bubble bool 1058
+function mario_drop_held_object void 1058
+function mario_facing_downhill s32 1058 s32
+function mario_get_collided_object 1065 1058 u32
+function mario_get_terrain_sound_addend u32 1058
+function mario_grab_used_object void 1058
+function mario_is_crouching bool 1058
+function mario_is_dive_sliding s32 1058
+function mario_is_ground_pound_landing bool 1058
+function mario_is_in_air_action s32 1058
+function mario_is_within_rectangle s32 s16 s16 s16 s16
+function mario_lose_cap_to_enemy u32 1058 u32
+function mario_moving_fast_enough_to_make_piranha_plant_bite s32
+function mario_obj_angle_to_object s16 1058 1065
+function mario_ready_to_speak s32 1058
+function mario_retrieve_cap void 1058
+function mario_set_flag void s32
 function mario_set_forward_vel void 1058 f32
+function mario_stop_riding_and_holding void 1058
+function mario_stop_riding_object void 1058
+function mario_update_moving_sand u32 1058
+function mario_update_quicksand u32 1058 f32
+function mario_update_wall void 1058 1084
+function mario_update_windy_ground u32 1058
+function mod_file_exists bool str
 function mod_fs_clear bool 1061
+function mod_fs_copy_file bool 1061 str str bool
 function mod_fs_create 1061
 function mod_fs_create_file 1062 1061 str bool
+function mod_fs_delete bool 1061
+function mod_fs_delete_file bool 1061 str
 function mod_fs_file_erase bool 1062 u32
+function mod_fs_file_fill bool 1062 u8 u32
 function mod_fs_file_is_eof bool 1062
 function mod_fs_file_read_bool bool 1062
 function mod_fs_file_rewind bool 1062
+function mod_fs_file_seek bool 1062 s32 s32
+function mod_fs_file_set_compression bool 1062 s32
+function mod_fs_file_set_public bool 1062 bool
+function mod_fs_file_set_text_mode bool 1062 bool
 function mod_fs_file_write_bool bool 1062 bool
+function mod_fs_file_write_line bool 1062 str
 function mod_fs_file_write_string bool 1062 str
 function mod_fs_get_file 1062 1061 str
 function mod_fs_hide_errors void bool
+function mod_fs_move_file bool 1061 str str bool
 function mod_fs_save bool 1061
+function mod_fs_set_public bool 1061 bool
+function mod_storage_clear bool
+function mod_storage_exists bool str
+function mod_storage_remove bool str
+function mod_storage_save bool str str
+function mod_storage_save_bool bool str bool
+function move_mario_head_c_up void 1007
+function nearest_interacting_mario_state_to_object 1058 1065
+function nearest_interacting_player_to_object 1065 1065
 function nearest_mario_state_to_object 1058 1065
+function nearest_player_to_object 1065 1065
+function nearest_possible_mario_state_to_object 1058 1065
+function network_check_singleplayer_pause bool
 function network_global_index_from_local u8 u8
 function network_is_moderator bool
 function network_is_server bool
 function network_local_index_from_global u8 u8
+function network_player_connected_count u8
+function network_player_from_global_index 1064 u8
+function network_player_get_override_palette_color_channel u8 1064 s32 u8
+function network_player_get_palette_color_channel u8 1064 s32 u8
+function network_player_is_override_palette_same bool 1064
+function network_player_reset_override_palette void 1064
 function network_player_set_description void 1064 str u8 u8 u8 u8
+function network_player_set_override_location void 1064 str
+function obj_angle_to_object s16 1065 1065
+function obj_angle_to_point s16 1065 f32 f32
+function obj_anim_skip_interpolation void 1065
+function obj_apply_scale_to_transform void 1065
+function obj_attack_collided_from_other_object s32 1065
+function obj_become_tangible void 1065
+function obj_build_relative_transform void 1065
+function obj_build_transform_from_pos_and_angle void 1065 s16 s16
+function obj_build_transform_relative_to_parent void 1065
+function obj_build_vel_from_transform void 1065
+function obj_check_attacks s32 1066 s32
+function obj_check_floor_death void s16 1081
 function obj_check_hitbox_overlap bool 1065 1065
+function obj_check_if_collided_with_object s32 1065 1065
+function obj_check_if_facing_toward_angle s8 u32 u32 s16
+function obj_check_overlap_with_hitbox_params bool 1065 f32 f32 f32 f32 f32 f32
 function obj_compute_vel_from_move_pitch void f32
+function obj_copy_angle void 1065 1065
+function obj_copy_behavior_params void 1065 1065
+function obj_copy_graph_y_offset void 1065 1065
+function obj_copy_pos void 1065 1065
+function obj_copy_pos_and_angle void 1065 1065
+function obj_copy_scale void 1065 1065
+function obj_count_objects_with_behavior_id s32 s32
+function obj_create_transform_from_self void 1065
+function obj_die_if_above_lava_and_health_non_positive s32
+function obj_face_pitch_approach s32 s16 s16
+function obj_face_roll_approach s32 s16 s16
+function obj_face_yaw_approach s32 s16 s16
+function obj_flicker_and_disappear s8 1065 s16
+function obj_forward_vel_approach s32 f32 f32
+function obj_get_collided_object 1065 1065 s16
+function obj_get_field_f32 f32 1065 s32
+function obj_get_field_s16 s16 1065 s32 s32
+function obj_get_field_s32 s32 1065 s32
+function obj_get_field_u32 u32 1065 s32
 function obj_get_first 1065 s32
 function obj_get_first_with_behavior_id 1065 s32
+function obj_get_first_with_behavior_id_and_field_f32 1065 s32 s32 f32
+function obj_get_first_with_behavior_id_and_field_s32 1065 s32 s32 s32
+function obj_get_model_id_extended u32 1065
 function obj_get_nearest_object_with_behavior_id 1065 1065 s32
 function obj_get_next 1065 1065
 function obj_get_next_with_same_behavior_id 1065 1065
+function obj_get_next_with_same_behavior_id_and_field_f32 1065 1065 s32 f32
+function obj_get_next_with_same_behavior_id_and_field_s32 1065 1065 s32 s32
+function obj_get_pitch_from_vel s16
+function obj_get_pitch_to_home s16 f32
+function obj_get_surface_from_index 1081 1065 u32
+function obj_get_temp_spawn_particles_info 1077 s32
+function obj_get_temp_water_droplet_params 1086 s32 s32
 function obj_has_behavior_id s32 1065 s32
+function obj_has_model_extended s32 1065 s32
+function obj_init_animation void 1065 s32
+function obj_init_animation_with_accel_and_sound void 1065 s32 f32
+function obj_is_attackable bool 1065
+function obj_is_breakable_object bool 1065
+function obj_is_bully bool 1065
+function obj_is_coin bool 1065
+function obj_is_exclamation_box bool 1065
+function obj_is_grabbable bool 1065
+function obj_is_hidden s32 1065
+function obj_is_mario_ground_pounding_platform s32 1058 1065
+function obj_is_mushroom_1up bool 1065
+function obj_is_near_to_and_facing_mario s32 1058 f32 s16
+function obj_is_rendering_enabled s32
+function obj_is_secret bool 1065
+function obj_is_valid_for_interaction bool 1065
 function obj_mark_for_deletion void 1065
+function obj_move_pitch_approach s32 s16 s16
+function obj_move_xyz void 1065 f32 f32 f32
 function obj_move_xyz_using_fvel_and_yaw void 1065
+function obj_orient_graph void 1065 f32 f32 f32
+function obj_pitch_to_object s16 1065 1065
+function obj_random_fixed_turn s16 s16
+function obj_resolve_collisions_and_turn s32 s16 s16
+function obj_return_and_displace_home void 1065 f32 f32 f32 s32
+function obj_return_home_if_safe s8 1065 f32 f32 f32 s32
+function obj_roll_to_match_yaw_turn void s16 s16 s16
+function obj_rotate_yaw_and_bounce_off_walls void s16 s16
 function obj_scale void 1065 f32
+function obj_scale_random void 1065 f32 f32
+function obj_scale_xyz void 1065 f32 f32 f32
+function obj_set_angle void 1065 s16 s16 s16
+function obj_set_billboard void 1065
+function obj_set_cylboard void 1065
+function obj_set_dist_from_home void f32
+function obj_set_face_angle void 1065 s16 s16 s16
+function obj_set_face_angle_to_move_angle void 1065
+function obj_set_field_f32 void 1065 s32 f32
+function obj_set_field_s16 void 1065 s32 s32 s16
+function obj_set_field_s32 void 1065 s32 s32
+function obj_set_field_u32 void 1065 s32 u32
+function obj_set_gfx_angle void 1065 s16 s16 s16
+function obj_set_gfx_pos void 1065 f32 f32 f32
+function obj_set_gfx_pos_at_obj_pos void 1065 1065
+function obj_set_gfx_pos_from_pos void 1065
+function obj_set_gfx_scale void 1065 f32 f32 f32
+function obj_set_hitbox void 1065 1066
 function obj_set_hitbox_radius_and_height void 1065 f32 f32
+function obj_set_hurtbox_radius_and_height void 1065 f32 f32
+function obj_set_knockback_action void s32
+function obj_set_move_angle void 1065 s16 s16 s16
+function obj_set_parent_relative_pos void 1065 s16 s16 s16
 function obj_set_pos void 1065 s16 s16 s16
+function obj_set_pos_relative void 1065 1065 f32 f32 f32
+function obj_set_secondary_camera_focus void
+function obj_set_throw_matrix_from_transform void 1065
+function obj_set_vel void 1065 f32 f32 f32
 function obj_skip_interpolation void 1065
+function obj_splash void s32 s32
+function obj_translate_local void 1065 s16 s16
+function obj_translate_xyz_random void 1065 f32
+function obj_translate_xz_random void 1065 f32
+function obj_turn_pitch_toward_mario s16 1058 f32 s16
+function obj_turn_toward_object s16 1065 1065 s16 s16
+function obj_update_gfx_pos_and_angle void 1065
+function obj_update_pos_vel_xz void
+function obj_update_standard_actions s32 f32
+function obj_y_vel_approach s32 f32 f32
+function offset_yaw_outward_radial s32 1007 s16
+function passes_pvp_interaction_checks u8 1058 1058
+function play_cutscene void 1007
+function play_far_fall_sound void 1058
+function play_infinite_stairs_music void
+function play_penguin_walking_sound void s32
+function play_sound_if_cam_switched_to_lakitu_or_mario void
+function player_performed_grab_escape_action s32
+function position_based_random_float_position f32
+function position_based_random_u16 u16
+function pressed_pause bool
+function queue_rumble_data void s16 s16
+function queue_rumble_data_mario void 1058 s16 s16
+function queue_rumble_data_object void 1065 s16 s16
+function raise_background_noise void s32
+function random_f32_around_zero f32 f32
+function random_float f32
+function random_linear_offset s16 s16 s16
+function random_mod_offset s16 s16 s16 s16
+function random_sign s32
+function random_u16 u16
 function reset_camera void 1007
+function reset_dialog_override_color void
+function reset_dialog_override_pos void
+function reset_dialog_render_state void
+function reset_rumble_timers void 1058
+function reset_rumble_timers_2 void 1058 s32
+function reset_volume void
+function reset_window_title void
+function return_mario_anim_y_translation s16 1058
+function save_file_do_save void s32 s8
 function save_file_erase_current_backup_save void
+function save_file_get_course_coin_score s32 s32 s32
+function save_file_get_course_star_count s32 s32 s32
 function save_file_get_flags u32
+function save_file_get_max_coin_score u32 s32
+function save_file_get_sound_mode u16
+function save_file_get_star_flags u32 s32 s32
+function save_file_get_total_star_count s32 s32 s32 s32
+function save_file_get_using_backup_slot bool
+function save_file_is_cannon_unlocked s32 s32 s32
+function save_file_reload void u8
 function save_file_set_using_backup_slot void bool
+function select_mario_cam_mode void
 function seq_player_fade_out void u8 u16
+function seq_player_lower_volume void u8 u16 u8
+function seq_player_unlower_volume void u8 u16
+function sequence_player_get_fade_volume f32 u8
+function sequence_player_get_mute_volume_scale f32 u8
 function sequence_player_get_tempo u16 u8
+function sequence_player_get_tempo_acc u16 u8
+function sequence_player_get_transposition u16 u8
+function sequence_player_get_volume f32 u8
 function sequence_player_set_tempo void u8 u16
+function sequence_player_set_tempo_acc void u8 u16
+function sequence_player_set_transposition void u8 u16
+function set_anim_to_frame void 1058 s16
+function set_audio_fadeout void u16
+function set_audio_muted void u8
+function set_cam_angle s32 s32
+function set_camera_mode_fixed s32 1007 s16 s16 s16
+function set_camera_pitch_shake void s16 s16 s16
+function set_camera_roll_shake void s16 s16 s16
+function set_camera_shake_from_hit void s16
+function set_camera_shake_from_point void s16 f32 f32 f32
+function set_camera_yaw_shake void s16 s16 s16
+function set_character_anim_with_accel s16 1058 s32 s32
+function set_character_animation s16 1058 s32
+function set_cutscene_focus void 1065
+function set_dialog_box_state void u8
+function set_dialog_override_color void u8 u8 u8 u8 u8 u8 u8 u8
+function set_dialog_override_pos void s16 s16
+function set_environment_region void u8 s16
+function set_environmental_camera_shake void s16
+function set_first_person_enabled void bool
+function set_fixed_cam_axis_sa_lobby void s16
+function set_fov_function void u8
+function set_fov_shake void s16 s16 s16
+function set_fov_shake_from_point_preset void u8 f32 f32 f32
+function set_got_file_coin_hi_score void bool
+function set_handheld_shake void u8
+function set_last_completed_course_num void u8
+function set_last_completed_star_num void u8
+function set_last_star_or_key void u8
+function set_mario_anim_with_accel s16 1058 s32 s32
+function set_mario_animation s16 1058 s32
+function set_mario_interact_hoot_if_in_range void s32 s32 f32
+function set_mario_particle_flags void 1058 u32 u8
+function set_mario_y_vel_based_on_fspeed void 1058 f32 f32
+function set_menu_mode void s16
+function set_min_dialog_width void s16
+function set_object_respawn_info_bits void 1065 u8
+function set_object_visibility void 1065 s32
+function set_override_envfx void s32
 function set_override_far void f32
 function set_override_fov void f32
 function set_override_near void f32
+function set_pause_menu_hidden void bool
+function set_pitch_shake_from_point void s16 s16 s16 f32 f32 f32 f32
+function set_room_override void s16
+function set_save_file_modified void bool
+function set_secondary_camera_focus void 1065
+function set_skybox_color void u8 u8
+function set_sound_bank_override void s32
+function set_sound_moving_speed void u8 u8
+function set_time_stop_flags void s32
+function set_time_stop_flags_if_alone void s32
 function set_ttc_speed_setting void s16
+function set_vel_from_pitch_and_yaw void 1058
+function set_volume_env void f32
 function set_volume_level void f32
+function set_volume_master void f32
+function set_volume_sfx void f32
 function set_water_level void u8 s16 bool
+function set_whirlpools void f32 f32 f32 s16 s16 s32
+function set_window_title void str
+function set_yoshi_as_not_dead void
+function should_begin_sliding s32 1058
+function should_get_stuck_in_ground s32 1058
+function should_push_or_pull_door u32 1058 1065
+function should_start_or_continue_dialog u8 1058 1065
+function signum_positive s32 s32
 function sins f32 s16
 function skip_camera_interpolation void
 function smlua_anim_util_set_animation void 1065 str
+function smlua_audio_utils_allocate_sequence u8
 function smlua_audio_utils_replace_sequence void u8 u8 u8 str
+function smlua_level_util_get_info 1011 s16
+function smlua_level_util_get_info_from_course_num 1011 u8
 function smlua_level_util_get_info_from_short_name 1011 str
 function smlua_model_util_get_id u32 str
+function smlua_text_utils_act_name_mod_index s32 s16 u8
+function smlua_text_utils_act_name_replace void s16 u8 str
+function smlua_text_utils_act_name_reset void s16 u8
+function smlua_text_utils_castle_secret_stars_mod_index s32
+function smlua_text_utils_castle_secret_stars_replace void str
+function smlua_text_utils_castle_secret_stars_reset void
+function smlua_text_utils_course_acts_replace void s16 str str str str str str str
+function smlua_text_utils_course_name_mod_index s32 s16
+function smlua_text_utils_course_name_replace void s16 str
+function smlua_text_utils_course_name_reset void s16
+function smlua_text_utils_dialog_get 1013 s32
+function smlua_text_utils_dialog_is_replaced bool s32
+function smlua_text_utils_dialog_replace void s32 u32 s8 s16 s16 str
+function smlua_text_utils_dialog_restore void s32
+function smlua_text_utils_extra_text_mod_index s32 s16
+function smlua_text_utils_extra_text_replace void s16 str
+function smlua_text_utils_extra_text_reset void s16
+function smlua_text_utils_reset_all void
+function smlua_text_utils_secret_star_replace void s16 str
+function smooth_step f32 f32 f32 f32
+function snap_to_45_degrees s32 s16
+function soft_reset_camera void 1007
+function sound_banks_disable void u8 u16
+function sound_banks_enable void u8 u16
+function sound_get_level_intensity f32 f32
+function sound_reset_background_music_default_volume void u8
+function sound_set_background_music_default_volume void u8 u8
+function spawn_star_number void
+function start_cutscene void 1007 u8
+function start_object_cutscene_without_focus u8 u8
+function stationary_ground_step s32 1058
+function stop_and_set_height_to_floor void 1058
+function stop_secondary_music void u16
+function stop_sounds_in_continuous_banks void
+function stub_obj_helpers_3 void s32 s32
+function stub_obj_helpers_4 void
+function surface_has_force bool s16
+function surface_is_not_hard bool 1081
+function surface_is_painting_warp bool 1081
+function surface_is_quicksand bool 1081
+function sync_object_get_object 1065 u32
+function sync_object_is_initialized bool u32
+function sync_object_is_owned_locally bool u32
+function tilt_body_butt_slide void 1058
+function tilt_body_ground_shell void 1058 s16
+function tilt_body_walking void 1058 s16
+function toggle_static_object_collision void 1080 bool
+function transition_next_state void 1007 s16
+function trigger_cutscene_dialog s32 s32
+function turn_obj_away_from_steep_floor s8 1081 f32 f32 f32
+function update_air_with_turn void 1058
+function update_air_without_turn void 1058
+function update_all_mario_stars void
+function update_character_anim_offset void 1058
+function update_decelerating_speed s32 1058
+function update_flying void 1058
+function update_flying_pitch void 1058
+function update_flying_yaw void 1058
+function update_hang_stationary void 1058
+function update_lava_boost_or_twirling void 1058
+function update_ledge_climb_camera void 1058
+function update_mario_pos_for_anim void 1058
+function update_sliding_angle void 1058 f32 f32
+function uv_update_scroll void
+function vtx_copy void 1083 1083 u32
+function vtx_create 1083 str u32
+function vtx_delete void 1083
+function vtx_delete_all void
+function vtx_get_count u32 1083
+function vtx_get_next_vertex 1083 1083
 function vtx_get_vertex 1083 1083 u32
+function warp_camera void f32 f32 f32
+function warp_special void s32
+function warp_to_start_level bool
 function n64_font_set void s8
 function n64_font_print void str f32 f32 f32 unless gN64HudModFont
 function n64_font_print_interpolated void str f32 f32 f32 f32 f32 f32 unless gN64HudModFont

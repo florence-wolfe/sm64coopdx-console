@@ -70,6 +70,12 @@ struct StorageHeader {
     u16 name; /* the rest of a pack's mod's hash; 0 for a game's mod's (unused before packs had mods) */
 };
 u16 n64_storage_list(void); /* the packs' mods' first block, one entry after another from there; 0: nothing's saved */
+/* a Lua mod's entry (n64/src/mod_files.c, paged): what's saved, to be freed, and `size` bytes after a header's room saved */
+u8 *n64_files_saved(const char *mod, u32 *size) __attribute__((long_call));
+bool n64_files_save(const char *mod, u8 *entry, u32 size) __attribute__((long_call));
+/* what Lua mods changed in their storage, written (n64/src/mod_storage.c, paged), if there is any */
+extern bool gN64LuaStorageChanged;
+void n64_lua_storage_write(void) __attribute__((long_call));
 /* the mods on, in a packet of the host's (the join, each change), and as one of the host's has them */
 struct Packet;
 void n64_mods_write_enabled(struct Packet *p);

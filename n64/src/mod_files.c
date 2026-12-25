@@ -1,8 +1,7 @@
 /* coopdx's mod_fs (src/pc/mods/mod_fs.cpp), a mod's own files, for the console: paged. On PC they're in a zip file in the
  * player's folder; here in the save, all of a mod's together as an entry of the packs' mods' list there (n64/src/mods.c),
  * read as the mod first asks for them and in the heap while it's on. Each mod has its own only, as nothing makes one's
- * public here; what's written in them is as on a PC, whose numbers' first byte is the least. Of coopdx's functions, those a
- * mod has used so far (n64/tools/lua_functions.txt). */
+ * public here; what's written in them is as on a PC, whose numbers' first byte is the least. */
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +86,16 @@ bool n64_files_save(const char *mod, u8 *entry, u32 size) {
     return true;
 }
 
+/* a mod's entry given up */
+static void files_forget(const char *mod) {
+    struct StorageHeader key = files_header(mod), h;
+    for (u32 at = n64_storage_list(); saved_at(at, &h); at += BLOCKS(h.size)) {
+        if (h.mod != key.mod || h.name != key.name) { continue; }
+        h.mod = h.name = 0;
+        n64_save_write(at, &h, sizeof(h));
+    }
+}
+
 /* ---- the mods' files ---- */
 
 struct Files {
@@ -95,11 +104,21 @@ struct Files {
 };
 static struct Files *sFiles;
 static bool sHideErrors;
+static char sError[128]; /* the last function's, if any */
+static char *sLine;      /* the line last read, until the next: Lua copies it */
 
 /* an error doesn't stop the script: it's said, and what was asked for is false, 0 or nil */
-#define FAIL(...) { if (!sHideErrors) { LOG_LUA_LINE("mod_fs: " __VA_ARGS__); } }
+#define FAIL(...) { \
+    snprintf(sError, sizeof(sError), __VA_ARGS__); \
+    if (!sHideErrors) { LOG_LUA_LINE("mod_fs: %s", sError); } \
+}
+
+const char *mod_fs_get_last_error(void) {
+    return sError[0] != '\0' ? sError : NULL;
+}
 
 static bool is_fs(const struct ModFs *fs) {
+    sError[0] = '\0';
     for (struct Files *f = sFiles; f != NULL; f = f->next) {
         if (&f->fs == fs) { return true; }
     }
@@ -108,6 +127,7 @@ static bool is_fs(const struct ModFs *fs) {
 }
 
 static bool is_file(const struct ModFsFile *file) {
+    sError[0] = '\0';
     for (struct Files *f = sFiles; f != NULL; f = f->next) {
         for (u32 i = 0; i < f->fs.numFiles; i++) {
             if (f->fs.files[i] == file) { return true; }
@@ -182,6 +202,7 @@ static void mod_path(char path[SYS_MAX_PATH]) {
 
 struct ModFs *mod_fs_get(const char *modPath) {
     char path[SYS_MAX_PATH];
+    sError[0] = '\0';
     mod_path(path);
     if (modPath != NULL && strcmp(modPath, path) != 0) { return NULL; }
     for (struct Files *f = sFiles; f != NULL; f = f->next) {
@@ -232,11 +253,13 @@ struct ModFsFile *mod_fs_create_file(struct ModFs *modFs, const char *filepath, 
     return new_file(modFs, filepath, length, text);
 }
 
+static void file_free(struct ModFsFile *file) {
+    free(file->data.bin);
+    free(file);
+}
+
 static void files_free(struct ModFs *fs) {
-    for (u32 i = 0; i < fs->numFiles; i++) {
-        free(fs->files[i]->data.bin);
-        free(fs->files[i]);
-    }
+    for (u32 i = 0; i < fs->numFiles; i++) { file_free(fs->files[i]); }
     free(fs->files);
     fs->files = NULL;
     fs->numFiles = 0;
@@ -271,6 +294,98 @@ bool mod_fs_save(struct ModFs *modFs) {
     return saved;
 }
 
+bool mod_fs_exists(const char *modPath) {
+    return mod_fs_get(modPath) != NULL;
+}
+
+/* one of the list's, with its files, out of the heap */
+static void drop(struct ModFs *fs) {
+    struct Files **at = &sFiles;
+    while (&(*at)->fs != fs) { at = &(*at)->next; }
+    struct Files *f = *at;
+    *at = f->next;
+    files_free(&f->fs);
+    free(f);
+}
+
+/* as it's saved */
+struct ModFs *mod_fs_reload(const char *modPath) {
+    struct ModFs *fs = mod_fs_get(modPath);
+    if (fs != NULL) { drop(fs); }
+    return mod_fs_get(modPath);
+}
+
+bool mod_fs_delete(struct ModFs *modFs) {
+    if (!is_fs(modFs)) { return false; }
+    files_forget(modFs->modPath);
+    drop(modFs);
+    return true;
+}
+
+bool mod_fs_set_public(struct ModFs *modFs, bool pub) {
+    if (!is_fs(modFs)) { return false; }
+    modFs->isPublic = pub;
+    return true;
+}
+
+const char *mod_fs_get_filename(struct ModFs *modFs, u16 index) {
+    if (!is_fs(modFs)) { return NULL; }
+    if (index >= modFs->numFiles) {
+        FAIL("no file %u: it has %u", index, modFs->numFiles);
+        return NULL;
+    }
+    return modFs->files[index]->filepath;
+}
+
+bool mod_fs_delete_file(struct ModFs *modFs, const char *filepath) {
+    if (!is_fs(modFs)) { return false; }
+    for (u32 i = 0; i < modFs->numFiles; i++) {
+        struct ModFsFile *file = modFs->files[i];
+        if (strcmp(file->filepath, filepath) != 0) { continue; }
+        modFs->totalSize -= file->size;
+        file_free(file);
+        modFs->numFiles--;
+        memmove(modFs->files + i, modFs->files + i + 1, (modFs->numFiles - i) * sizeof(*modFs->files));
+        return true;
+    }
+    FAIL("%s: no such file", filepath);
+    return false;
+}
+
+/* a file for one to be moved or copied to: the one there, if it may be replaced, is gone */
+static struct ModFsFile *from_to(struct ModFs *fs, const char *from, const char *to, bool replace) {
+    struct ModFsFile *file = mod_fs_get_file(fs, from);
+    u32 length = strlen(to);
+    if (file == NULL) {
+        if (sError[0] == '\0') { FAIL("%s: no such file", from); }
+    } else if (length == 0 || length >= MOD_FS_MAX_PATH || strcmp(from, to) == 0) {
+        FAIL("%s: no name for a file", to);
+        file = NULL;
+    } else if (mod_fs_get_file(fs, to) != NULL) {
+        if (replace) { return mod_fs_delete_file(fs, to) ? file : NULL; }
+        FAIL("%s: there's one already", to);
+        file = NULL;
+    }
+    return file;
+}
+
+bool mod_fs_move_file(struct ModFs *modFs, const char *oldpath, const char *newpath, bool overwriteExisting) {
+    struct ModFsFile *file = from_to(modFs, oldpath, newpath, overwriteExisting);
+    if (file != NULL) { snprintf(file->filepath, sizeof(file->filepath), "%s", newpath); }
+    return file != NULL;
+}
+
+bool mod_fs_copy_file(struct ModFs *modFs, const char *srcpath, const char *dstpath, bool overwriteExisting) {
+    struct ModFsFile *from = from_to(modFs, srcpath, dstpath, overwriteExisting);
+    struct ModFsFile *file = from != NULL ? new_file(modFs, dstpath, strlen(dstpath), from->isText) : NULL;
+    u8 *to = file != NULL && from->size != 0 ? file_room(file, from->size) : NULL;
+    if (file == NULL || (to == NULL && from->size != 0)) { return false; }
+    if (to != NULL) { memcpy(to, from->data.bin, from->size); }
+    file->offset = 0;
+    file->isPublic = from->isPublic;
+    return true;
+}
+
 void mod_fs_hide_errors(bool hide) {
     sHideErrors = hide;
 }
@@ -283,6 +398,8 @@ void mod_fs_shutdown(void) {
         free(f);
     }
     sHideErrors = false;
+    free(sLine);
+    sLine = NULL;
 }
 
 /* ---- a file's data ---- */
@@ -362,12 +479,86 @@ bool mod_fs_file_write_number(struct ModFsFile *file, lua_Number value, enum Mod
     return floatType == FLOAT_TYPE_F32 ? write_bytes(file, single.i, 4) : write_bytes(file, twice.i, 8);
 }
 
-bool mod_fs_file_write_string(struct ModFsFile *file, const char *str) {
-    if (!is_file(file)) { return false; }
-    u32 size = strlen(str) + !file->isText; /* a binary one's with its 0 */
+static bool write(struct ModFsFile *file, const void *data, u32 size) {
     u8 *to = file_room(file, size);
-    if (to != NULL) { memcpy(to, str, size); }
+    if (to != NULL) { memcpy(to, data, size); }
     return to != NULL;
+}
+
+bool mod_fs_file_write_string(struct ModFsFile *file, const char *str) {
+    return is_file(file) && write(file, str, strlen(str) + !file->isText); /* a binary one's with its 0 */
+}
+
+/* a text file's next line, without its end */
+const char *mod_fs_file_read_line(struct ModFsFile *file) {
+    if (!is_file(file)) { return NULL; }
+    if (!file->isText) {
+        FAIL("%s: a line in a binary file", file->filepath);
+        return NULL;
+    }
+    if (is_past(file, 1)) { return NULL; }
+    const char *text = file->data.text + file->offset, *end = strchr(text, '\n');
+    u32 length = end != NULL ? (u32) (end - text) : file->size - file->offset;
+    free(sLine);
+    if ((sLine = malloc(length + 1)) == NULL) { return NULL; }
+    memcpy(sLine, text, length);
+    sLine[length] = '\0';
+    file->offset = MIN(file->offset + length + 1, file->size);
+    return sLine;
+}
+
+bool mod_fs_file_write_line(struct ModFsFile *file, const char *str) {
+    if (!is_file(file)) { return false; }
+    if (!file->isText) { FAIL("%s: a line in a binary file", file->filepath); }
+    return file->isText && write(file, str, strlen(str)) && write(file, "\n", 1);
+}
+
+ByteString mod_fs_file_read_bytes(struct ModFsFile *file, u32 length) {
+    ByteString bytes = { NULL, 0 };
+    if (!is_binary(file, 0, 1) || is_past(file, length)) { return bytes; }
+    bytes = (ByteString) { file->data.text + file->offset, length };
+    file->offset += length;
+    return bytes;
+}
+
+bool mod_fs_file_write_bytes(struct ModFsFile *file, ByteString bytestring) {
+    return is_binary(file, 0, 1) && write(file, bytestring.bytes, bytestring.length);
+}
+
+bool mod_fs_file_fill(struct ModFsFile *file, u8 byte, u32 length) {
+    u8 *to = is_file(file) ? file_room(file, length) : NULL;
+    if (to != NULL) { memset(to, byte, length); }
+    return to != NULL;
+}
+
+bool mod_fs_file_seek(struct ModFsFile *file, s32 offset, enum ModFsFileSeek origin) {
+    if (!is_file(file)) { return false; }
+    s32 from = origin == FILE_SEEK_CUR ? (s32) file->offset : origin == FILE_SEEK_END ? (s32) file->size : 0;
+    file->offset = MIN(MAX(from + offset, 0), (s32) file->size);
+    return true;
+}
+
+bool mod_fs_file_set_text_mode(struct ModFsFile *file, bool text) {
+    if (!is_file(file)) { return false; }
+    file->isText = text;
+    return true;
+}
+
+bool mod_fs_file_set_public(struct ModFsFile *file, bool pub) {
+    if (!is_file(file)) { return false; }
+    file->isPublic = pub;
+    return true;
+}
+
+/* (the save's isn't compressed) */
+bool mod_fs_file_set_compression(struct ModFsFile *file, s32 level) {
+    if (!is_file(file)) { return false; }
+    if (level < MOD_FS_COMPRESSION_MIN || level > MOD_FS_COMPRESSION_MAX) {
+        FAIL("a compression between %d and %d", MOD_FS_COMPRESSION_MIN, MOD_FS_COMPRESSION_MAX);
+        return false;
+    }
+    file->compressionLevel = level;
+    return true;
 }
 
 bool mod_fs_file_rewind(struct ModFsFile *file) {

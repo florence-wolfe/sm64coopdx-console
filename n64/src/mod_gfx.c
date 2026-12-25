@@ -23,6 +23,8 @@
 
 /* the lists Lua made; one it deleted (no name) is there while the RSP may read it (`gone`), or until the level goes */
 static struct { char *name; Gfx *gfx; u32 length, gone; } sLists[LISTS];
+/* and the vertices, likewise */
+static struct { char *name; Vtx *vtx; u32 count, gone; } sVertices[LISTS];
 static struct { const struct laot_Texture *of; u16 *texels; u16 w, h; bool unused; } sPictures[PICTURES];
 static u32 sTime;
 
@@ -40,18 +42,32 @@ static void list_delete(u32 i, u32 gone) {
     sLists[i].gone = gone;
 }
 
+static void vertices_free(u32 i) {
+    free(sVertices[i].vtx);
+    free(sVertices[i].name);
+    bzero(&sVertices[i], sizeof(sVertices[i]));
+}
+
+static void vertices_delete(u32 i, u32 gone) {
+    free(sVertices[i].name);
+    sVertices[i].name = NULL;
+    sVertices[i].gone = gone;
+}
+
 /* Lua stopped: what it drew with is still drawn until the level goes */
 static void scroll_off(void);
 void n64_mod_gfx_off(void) {
     scroll_off();
     for (u32 i = 0; i < LISTS; i++) {
         if (sLists[i].gfx != NULL) { list_delete(i, UNTIL_LEVEL); }
+        if (sVertices[i].vtx != NULL) { vertices_delete(i, UNTIL_LEVEL); }
     }
 }
 
 void n64_mod_gfx_level_gone(void) {
     for (u32 i = 0; i < LISTS; i++) {
         if (sLists[i].gfx != NULL && sLists[i].name == NULL) { list_free(i); }
+        if (sVertices[i].vtx != NULL && sVertices[i].name == NULL) { vertices_free(i); }
     }
 }
 
@@ -61,6 +77,7 @@ u32 n64_mod_gfx_waiting(void) {
     u32 bytes = 0;
     for (u32 i = 0; i < LISTS; i++) {
         if (sLists[i].gfx != NULL && sLists[i].name == NULL) { bytes += (sLists[i].length + 1) * sizeof(Gfx) + 32; }
+        if (sVertices[i].vtx != NULL && sVertices[i].name == NULL) { bytes += sVertices[i].count * sizeof(Vtx) + 32; }
     }
     for (u32 i = 0; i < PICTURES; i++) {
         if (sPictures[i].texels != NULL) { bytes += sPictures[i].w * sPictures[i].h * sizeof(u16) + 32; }
@@ -83,6 +100,7 @@ void n64_mod_gfx_update(void) {
     sTime++;
     for (u32 i = 0; i < LISTS; i++) {
         if (sLists[i].gfx != NULL && sLists[i].name == NULL && sLists[i].gone < sTime) { list_free(i); }
+        if (sVertices[i].vtx != NULL && sVertices[i].name == NULL && sVertices[i].gone < sTime) { vertices_free(i); }
     }
     for (u32 i = 0; i < PICTURES; i++) {
         if (sPictures[i].texels == NULL) { continue; }
@@ -140,6 +158,20 @@ void gfx_delete(Gfx *gfx) {
     if (gfx != NULL) { LOG_LUA_LINE("gfx_delete: Display list was not allocated by `gfx_create`"); }
 }
 
+void gfx_delete_all(void) {
+    for (u32 i = 0; i < LISTS; i++) {
+        if (sLists[i].name != NULL) { list_delete(i, sTime); }
+    }
+}
+
+/* one of Lua's own (a model's is known only by its name) */
+const char *gfx_get_name(Gfx *gfx) {
+    for (u32 i = 0; gfx != NULL && i < LISTS; i++) {
+        if (sLists[i].gfx == gfx) { return sLists[i].name; }
+    }
+    return NULL;
+}
+
 /* the commands from gfx on to its list's end */
 u32 gfx_get_length(Gfx *gfx) {
     for (u32 i = 0; gfx != NULL && i < LISTS; i++) {
@@ -168,6 +200,14 @@ void gfx_copy(Gfx *dest, Gfx *src, u32 length) {
 
 u32 gfx_get_op(Gfx *cmd) {
     return cmd != NULL ? cmd->words.w0 >> 24 : G_NOOP;
+}
+
+Gfx *gfx_get_display_list(Gfx *cmd) {
+    return gfx_get_op(cmd) == (u8) G_DL ? (Gfx *) cmd->words.w1 : NULL;
+}
+
+Texture *gfx_get_texture(Gfx *cmd) {
+    return gfx_get_op(cmd) == G_SETTIMG ? (Texture *) cmd->words.w1 : NULL;
 }
 
 static void parse(Gfx *cmd, LuaFunction func) {
@@ -206,13 +246,86 @@ u16 gfx_get_vertex_count(Gfx *cmd) {
     return gfx_get_op(cmd) == G_VTX ? cmd->words.w0 >> 12 & 0xFF : 0;
 }
 
-/* (its array's end isn't known: its model's) */
+/* (a model's array's end isn't known: its model's) */
 u32 vtx_get_count(Vtx *vtx) {
+    for (u32 i = 0; vtx != NULL && i < LISTS; i++) {
+        if (vtx >= sVertices[i].vtx && vtx < sVertices[i].vtx + sVertices[i].count) { return sVertices[i].vtx + sVertices[i].count - vtx; }
+    }
     return vtx != NULL ? n64_mod_model_rest(vtx) / sizeof(Vtx) : 0;
 }
 
 Vtx *vtx_get_vertex(Vtx *vtx, u32 offset) {
     return offset < vtx_get_count(vtx) ? &vtx[offset] : NULL;
+}
+
+Vtx *vtx_get_next_vertex(Vtx *vtx) {
+    return vtx_get_vertex(vtx, 1);
+}
+
+/* Lua's own (a model's have no names here) */
+Vtx *vtx_get_from_name(const char *name, u32 *count) {
+    *count = 0;
+    for (u32 i = 0; name != NULL && i < LISTS; i++) {
+        if (sVertices[i].name == NULL || strcmp(sVertices[i].name, name) != 0) { continue; }
+        *count = sVertices[i].count;
+        return sVertices[i].vtx;
+    }
+    return NULL;
+}
+
+const char *vtx_get_name(Vtx *vtx) {
+    for (u32 i = 0; vtx != NULL && i < LISTS; i++) {
+        if (sVertices[i].vtx == vtx) { return sVertices[i].name; }
+    }
+    return NULL;
+}
+
+Vtx *vtx_create(const char *name, u32 count) {
+    u32 had;
+    if (name == NULL || count == 0) { return NULL; }
+    if (vtx_get_from_name(name, &had) != NULL) {
+        LOG_LUA_LINE("vtx_create: Vertex buffer `%s` already exists", name);
+        return NULL;
+    }
+    for (u32 i = 0; i < LISTS; i++) {
+        if (sVertices[i].vtx != NULL) { continue; }
+        sVertices[i].vtx = calloc(count, sizeof(Vtx));
+        sVertices[i].name = strdup(name);
+        if (sVertices[i].vtx == NULL || sVertices[i].name == NULL) {
+            vertices_free(i);
+            break;
+        }
+        sVertices[i].count = count;
+        return sVertices[i].vtx;
+    }
+    LOG_LUA_LINE("vtx_create: Unable to allocate vertex buffer");
+    return NULL;
+}
+
+void vtx_copy(Vtx *dest, Vtx *src, u32 count) {
+    if (src == NULL || dest == NULL || count == 0) { return; }
+    if (count > vtx_get_count(src) || count > vtx_get_count(dest)) {
+        LOG_LUA_LINE("vtx_copy: Cannot copy %u vertices from a vertex buffer of count %u to one of count %u", count,
+                     vtx_get_count(src), vtx_get_count(dest));
+        return;
+    }
+    memmove(dest, src, count * sizeof(Vtx));
+}
+
+void vtx_delete(Vtx *vtx) {
+    for (u32 i = 0; vtx != NULL && i < LISTS; i++) {
+        if (sVertices[i].name != NULL && sVertices[i].vtx == vtx) {
+            vertices_delete(i, sTime);
+            return;
+        }
+    }
+    if (vtx != NULL) { LOG_LUA_LINE("vtx_delete: Vertex buffer was not allocated by `vtx_create`"); }
+}
+
+void vtx_delete_all(void) {
+    for (u32 i = 0; i < LISTS; i++) {
+        if (sVertices[i].name != NULL) { vertices_delete(i, sTime); }
+    }
 }
 
 /* ---- the BmFont library's (netplay/app/src/convert/bmfont_private.lua) ----

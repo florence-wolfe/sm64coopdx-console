@@ -454,18 +454,14 @@ void smlua_update(void) {
 
 void smlua_shutdown(void) {
     hardcoded_reset_default_values();
-#ifndef TARGET_N64 // what the console hasn't yet
     smlua_text_utils_reset_all();
-#endif
     smlua_audio_utils_reset_all();
     smlua_audio_custom_deinit();
     smlua_clear_hooks();
     smlua_model_util_clear();
     smlua_level_util_reset();
     smlua_anim_util_reset();
-#ifndef TARGET_N64
     mod_storage_shutdown();
-#endif
     mod_fs_shutdown();
     lua_State* L = gLuaState;
     if (L != NULL) {

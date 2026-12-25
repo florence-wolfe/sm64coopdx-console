@@ -1,7 +1,7 @@
 /* coopdx's functions for a mod's own sounds and music (src/pc/lua/utils/smlua_audio_utils.c), for the console: paged. The app makes
  * each of the mod's sound/ files ADPCM, which stays in the cartridge (netplay/app/src/convert/sounds.rs), and the sound
  * engine plays it (n64/src/mod_sounds.c). A stream plays as a sample does, but once at a time and in no place: looping one
- * isn't done, nor its position or frequency. One with no samples here (too long, or a kind of file the app doesn't read) is
+ * isn't done, nor its position or frequency, and one that's paused starts anew. One with no samples here (too long, or a kind of file the app doesn't read) is
  * silent.
  * A sequence (.m64) is in the cartridge as its file is, and read into the heap as it starts, with the instruments it uses of
  * its bank (Flood's 140: 11 KB in the middle, 34 the most). */
@@ -11,6 +11,7 @@
 #include <string.h>
 #include "types.h"
 #include "sm64.h"
+#include "seq_ids.h"
 #include "audio/external.h"
 #include "audio/data.h"
 #include "audio/load.h"
@@ -131,9 +132,25 @@ static void mod_sound_play(struct ModAudio *audio, f32 volume, f32 pan) {
     gN64ModSoundsOn = true;
 }
 
+/* loaded anew, it's the same one */
+static void mod_sound_destroy(struct ModAudio *audio) {
+    struct Sound **at = &sSounds;
+    mod_sound_stop(audio);
+    while (*at != NULL && &(*at)->audio != audio) { at = &(*at)->next; }
+    struct Sound *s = *at;
+    if (s == NULL) { return; }
+    *at = s->next;
+    smlua_cobject_invalidate(audio, LOT_MODAUDIO);
+    free(s);
+}
+
 /* ---- samples ---- */
 
 struct ModAudio *audio_sample_load(const char *filename) { return mod_sound_load(filename, false); }
+
+void audio_sample_destroy(struct ModAudio *audio) {
+    if (audio_sanity_check(audio, false, "destroy")) { mod_sound_destroy(audio); }
+}
 
 void audio_sample_stop(struct ModAudio *audio) {
     if (audio_sanity_check(audio, false, "stop")) { mod_sound_stop(audio); }
@@ -170,8 +187,16 @@ static void stream_volume_changed(struct ModAudio *audio) {
     }
 }
 
+void audio_stream_destroy(struct ModAudio *audio) {
+    if (audio_sanity_check(audio, true, "destroy")) { mod_sound_destroy(audio); }
+}
+
 void audio_stream_stop(struct ModAudio *audio) {
     if (audio_sanity_check(audio, true, "stop")) { mod_sound_stop(audio); }
+}
+
+void audio_stream_pause(struct ModAudio *audio) {
+    if (audio_sanity_check(audio, true, "pause")) { mod_sound_stop(audio); }
 }
 
 void audio_stream_play(struct ModAudio *audio, bool restart, f32 volume) {
@@ -208,6 +233,25 @@ void audio_stream_set_volume_channel(struct ModAudio *audio, u8 channel) {
     }
     audio->volChannel = channel;
     stream_volume_changed(audio);
+}
+
+u8 audio_stream_get_volume_channel(struct ModAudio *audio) {
+    return audio_sanity_check(audio, true, "get stream volume channel from") ? audio->volChannel : 0;
+}
+
+/* (as each plays here) */
+f32 audio_stream_get_position(struct ModAudio *audio) {
+    audio_sanity_check(audio, true, "get stream position from");
+    return 0;
+}
+
+bool audio_stream_get_looping(struct ModAudio *audio) {
+    audio_sanity_check(audio, true, "get stream looping from");
+    return false;
+}
+
+f32 audio_stream_get_frequency(struct ModAudio *audio) {
+    return audio_sanity_check(audio, true, "get stream frequency from") ? 1 : 0;
 }
 
 void audio_stream_set_looping(struct ModAudio *audio, UNUSED bool looping) {
@@ -431,6 +475,15 @@ static void music_stop(s32 seqId) {
         gN64ModMusic[i] = (struct N64ModMusic) { 0 };
     }
     gAudioLoadLock = AUDIO_LOCK_NOT_LOADING;
+}
+
+u8 smlua_audio_utils_allocate_sequence(void) {
+    for (u32 id = SEQ_COUNT + 1; id < MAX_AUDIO_OVERRIDE; id++) {
+        struct Music *m = sMusic;
+        while (m != NULL && m->sequenceId != id) { m = m->next; }
+        if (m == NULL) { return id; }
+    }
+    return MAX_AUDIO_OVERRIDE;
 }
 
 void smlua_audio_utils_replace_sequence(u8 sequenceId, u8 bankId, u8 defaultVolume, const char *m64Name) {
