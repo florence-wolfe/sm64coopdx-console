@@ -11,7 +11,12 @@ cold.py LIST CC ARGS...     runs one of the compiler's own programs (n64/Makefil
 cold.py check FILE.s...     splits every function there in some random ways, and looks whether each still does the same
 
 What a function does is the same however LIST is, or if it's wrong: the same instructions in the same order, but for jumps
-between the two."""
+between the two.
+
+What's assembled so is also without the nops that guard nothing. On the first consoles' CPUs a multiplication may be wrong right after a
+floating-point one, but not with any instruction between them (Nintendo's Developers News 1.2, the R4300 bug), and -mfix4300 has a nop
+after each of those: two in three that a frame runs, 10000, are before something else. (With no list they stay, `make N64_WHOLE=1`: what's
+learned of those builds counts them.)"""
 import collections
 import os
 import random
@@ -24,6 +29,23 @@ ALWAYS = "b", "j", "jr"
 OTHER = {"beq": "bne", "bne": "beq", "blez": "bgtz", "bgtz": "blez", "bltz": "bgez", "bgez": "bltz", "bc1t": "bc1f", "bc1f": "bc1t"}
 # What may as well be done after a jump is taken as before it: not a load, a compare or a multiplication, which others wait for
 SIMPLE = re.compile(r"\t(addiu|addu|subu|li|lui|move|sll|sra|srl|and|andi|or|ori|xor|xori|slt|sltu|slti|sltiu|sw|sh|sb|swc1|sdc1)\t")
+
+
+# What the nop after a floating-point multiplication stays before: another, and what may not be within two instructions of a read
+# of the last one's result (mflo), which the compiler counted it for
+GUARDED = re.compile(r"\t(d?mul|d?divu?\t|mthi|mtlo)")
+
+
+def unguarded(lines):
+    """A function's lines but for the nops after multiplications that nothing needs"""
+    out = []
+    for i, line in enumerate(lines):
+        if line == "\tnop" and i and re.match(r"\tmul\.[sd]\t", lines[i - 1]):
+            after = next((x for x in lines[i + 1:] if not re.match(r"\S+:$", x)), "")
+            if re.match(r"\t[a-z]", after) and not GUARDED.match(after):
+                continue
+        out.append(line)
+    return out
 
 
 class Block:
@@ -149,13 +171,14 @@ def wrapped(listed, command):
                 key, size, ran = line.split()
                 known[key[len(obj) + 1:]] = int(size), [tuple(map(int, r.split("-"))) for r in ran.split(",")]
 
-        if known:
+        if listed != "/dev/null":
             with open(source) as f:
                 lines = f.read().split("\n")
             out = []
             for name, whole, head, body in functions(lines):
                 size, ran = known.get(name, (0, []))
-                out += ran and split(name, head, body, lambda start, end, n: n != size or any(start <= b and a < end for a, b in ran)) or whole
+                done = ran and split(name, head, body, lambda start, end, n: n != size or any(start <= b and a < end for a, b in ran)) or whole
+                out += unguarded(done) if name else done
             with open(source, "w") as f:
                 f.write("\n".join(out))
     os.execvp(command[0], command)

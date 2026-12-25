@@ -1520,10 +1520,13 @@ Open:
 
   | | At first | Now |
   |---|---|---|
-  | Alone: BOB, WF, HMC, CO, AP | 29.8, 29.8, 28.7, 27.3, 24.0 | 29.8, 29.8, 29.8, 29.8, 29.6 |
-  | Alone: all 32 levels | | 29.7, their mean; 29.6 or more in 30, JRB 28.1 and Crystal Slide 29.4 |
-  | Three players: BOB, WF, HMC, CO, AP | 25.4, 26.0, 22.9, 23.7, 20.8 | 29.4, 29.9, 27.3, 28.4, 26.9 |
-  | Five players | | 24.7, 26.2, 23.1, 23.5, 22.5 |
+  | Alone: BOB, WF, HMC, CO, AP | 29.8, 29.8, 28.7, 27.3, 24.0 | 29.8, 29.8, 29.8, 29.8, 29.7 |
+  | Alone: all 32 levels | | 29.8, their mean; 29.6 or more in all but JRB, 28.1 |
+  | Three players: BOB, WF, HMC, CO, AP | 25.4, 26.0, 22.9, 23.7, 20.8 | 29.7, 29.9, 27.9, 29.3, 29.2 |
+  | Five players | | 26.2, 28.6, 24.0, 25.8, 25.9 |
+
+  (Alone each run is the same, to 0.1 ms of a frame. With others it depends on what they do: the means of two runs, which differ by up to
+  half a frame a second with three and by four with five. What one drawn Mario takes, or the network, compares two versions better.)
 
   What did that is drawing less, in ways that look the same, and fetching the computer's packets another way (the app, above):
   - No opaque surface, nor texture cut out by its alpha, reads the picture it's drawn over (`n64/include/PR/gbi_f3dex3.h`: `RM_AA_ZB_OPA_SURF`
@@ -1616,6 +1619,13 @@ Open:
     collisions of the last frame are cleared (`src/game/object_collision.c`).
   - The answers to the packets that came sent together (`network_send_acks`, `src/pc/network/packets/packet_reliable.c`), and
     those that wait for one looked at only once one may be due again.
+  - A body's limbs, one part under the other, in one loop (`geo_process_animated_part`), a part that's turned about one axis, as elbows and
+    knees are, 7 of a Mario's 20, by a short way (`turned_part`); a matrix made fixed point only once something's drawn with it, as a third of
+    them have nothing (`fixed_matrix`); a Mario's colors made once for his three layers. With five players in BOB 4.2 ms of a host's frame,
+    2.7 now, with three 2.8 and 2.0 (traced); on a console a drawn Mario, his shadow and all, 1.27 ms and 1.17, and alone 0.4 ms less to do
+    in a frame, the mean of Flood's 32 levels, 0.9 at most.
+  - The nops that guard against a fault of the first consoles' CPUs, a multiplication wrong right after a floating-point one, only where
+    one is (`n64/tools/icache/cold.py`): the compiler has one after each, 3,500 of 4,500 of them before something else, 10,000 in a frame. 0.1 ms.
   - The network's packets not zeroed whole nor kept whole (`PACKET_NEW`, `src/pc/network/packets/packet.h`), the sound
     player's channels looked at as far as there have been any (`src/audio/internal.h`), a shadow's corners' floor the one its
     middle has if it's under them (`src/game/shadow.c`; its height the same).

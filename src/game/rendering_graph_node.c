@@ -533,15 +533,14 @@ static NOINLINE void geo_process_bone(struct GraphNodeBone *node);
 static u8 increment_mat_stack(void) {
 #ifdef TARGET_N64
     // the node's matrix made fixed point once, from the stack, and loaded as it is (gSPMatrixFixed,
-    // n64/src/gu.c); no previous frame
+    // n64/src/gu.c), if a list is drawn with it (fixed_matrix): a third of them have none; no previous frame
     gMatStackIndex++;
     if (gMatStackIndex >= MATRIX_STACK_SIZE) {
         LOG_ERROR("Exceeded matrix stack size.");
         gMatStackIndex = MATRIX_STACK_SIZE - 1;
         return FALSE;
     }
-    gMatStackFixed[gMatStackIndex] = n64_mtx_fixed_from(gMatStack[gMatStackIndex]);
-    gMatStackPrevFixed[gMatStackIndex] = gMatStackFixed[gMatStackIndex];
+    gMatStackFixed[gMatStackIndex] = NULL;
     return TRUE;
 #else
     Mtx *mtx = alloc_display_list(sizeof(*mtx));
@@ -567,6 +566,13 @@ static u8 increment_mat_stack(void) {
 }
 
 #ifdef TARGET_N64
+// The stack's matrix as the RSP takes it: what's in the stack is a node's until the next at its depth
+static inline Mtx *fixed_matrix(void) {
+    Mtx **fixed = &gMatStackFixed[gMatStackIndex];
+    if (*fixed == NULL) { *fixed = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); }
+    return *fixed;
+}
+
 /**
  * Whether a list is a mod's: of a pack's model or made by its Lua (in the heap), or of its level (in the level region).
  * They leave the RSP's and RDP's state as they like (Flood's flood its fog, with which what's shaded had no alpha: the
@@ -769,11 +775,12 @@ static void geo_append_display_list(void *displayList, s16 layer) {
         struct DisplayListNode *listNode = growing_pool_alloc(gDisplayListHeap, sizeof(struct DisplayListNode));
 #endif
 
-        listNode->transform = gMatStackFixed[gMatStackIndex];
 #ifdef TARGET_N64
+        listNode->transform = fixed_matrix();
         listNode->correction = NULL;
         body_record(listNode->transform, displayList, layer);
 #else
+        listNode->transform = gMatStackFixed[gMatStackIndex];
         listNode->transformPrev = gMatStackPrevFixed[gMatStackIndex];
 #endif
         listNode->displayList = displayList;
@@ -1387,6 +1394,10 @@ static void body_again(struct BodyRecord *body, Mat4 world) {
 
 static void geo_process_generated_list(struct GraphNodeGenerated *node) {
     if (node->fnNode.func != NULL) {
+#ifdef TARGET_N64
+        // a mod's own may write to gMatStack, which on PC what's drawn with this node's matrix has no more of
+        if (node->fnNode.func == (GraphNodeFunc) geo_process_lua_function) { fixed_matrix(); }
+#endif
         Gfx *list = node->fnNode.func(GEO_CONTEXT_RENDER, &node->fnNode.node, gMatStack[gMatStackIndex]);
 
         if (list != NULL) {
@@ -1557,9 +1568,8 @@ static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent) {
     }
     gCurrAnimAttribute = (u16 *) (at + 6 < anim->indexLength ? attribute + 6 : &anim->index[anim->indexLength - 1]);
 
-    f32 sx = sins(turned[0]), cx = coss(turned[0]);
-    f32 sy = sins(turned[1]), cy = coss(turned[1]);
-    f32 sz = sins(turned[2]), cz = coss(turned[2]);
+    const f32 *z_ = &gSineTable[(u16) turned[2] >> 4]; // (sins, coss)
+    f32 sz = z_[0], cz = z_[0x400];
 #define ROW(i, a, b, c, plus) do {                                                                       \
         f32 x = (a), y = (b), z = (c);                                                                   \
         dest[i][0] = x * parent[0][0] + y * parent[1][0] + z * parent[2][0] + (plus ? parent[3][0] : 0.0f); \
@@ -1567,15 +1577,70 @@ static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent) {
         dest[i][2] = x * parent[0][2] + y * parent[1][2] + z * parent[2][2] + (plus ? parent[3][2] : 0.0f); \
         dest[i][3] = plus ? 1.0f : 0.0f;                                                                 \
     } while (0)
-    ROW(0, cy * cz, cy * sz, -sy, false);
-    ROW(1, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, false);
-    ROW(2, cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy, false);
+    if ((u16) (turned[0] | turned[1]) >> 4 == 0) { // about z alone, as elbows and knees are, 7 of a Mario's 20: the others' sines are 0, their cosines 1
+        for (u32 j = 0; j < 3; j++) {
+            f32 x = parent[0][j], y = parent[1][j];
+            dest[0][j] = cz * x + sz * y;
+            dest[1][j] = cz * y - sz * x;
+            dest[2][j] = parent[2][j];
+        }
+        dest[0][3] = dest[1][3] = dest[2][3] = 0.0f;
+    } else {
+        const f32 *x_ = &gSineTable[(u16) turned[0] >> 4], *y_ = &gSineTable[(u16) turned[1] >> 4];
+        f32 sx = x_[0], cx = x_[0x400], sy = y_[0], cy = y_[0x400];
+        ROW(0, cy * cz, cy * sz, -sy, false);
+        ROW(1, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, false);
+        ROW(2, cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy, false);
+    }
     ROW(3, moved[0], moved[1], moved[2], true);
 #undef ROW
     return true;
 }
 #endif
 
+#ifdef TARGET_N64
+/**
+ * Render an animated part, and those under it for as long as each is the only one there, as a body's limbs are
+ * (a shoulder, an arm and a forearm): 12 of a Mario's 20 without geo_process_node_and_siblings in between.
+ * The current animation state is not part of the node but set in global variables. If an animated part is
+ * skipped, everything afterwards desyncs.
+ */
+static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
+    s16 index = gMatStackIndex;
+    struct MarioBodyState *body = gCurGraphNodeHeldObject == NULL ? gCurMarioBodyState : NULL;
+    while (TRUE) {
+        if (body != NULL) { body->currAnimPart++; }
+        if ((gMatStackIndex + 1) >= MATRIX_STACK_SIZE) { LOG_ERROR("Exceeded matrix stack size."); break; }
+        f32 (*parent)[4] = gMatStack[gMatStackIndex], (*own)[4] = gMatStack[gMatStackIndex + 1];
+        if (!turned_part(own, node->translation, parent)) {
+            Mat4 matrix;
+            Vec3s rotation = { 0, 0, 0 };
+            Vec3f translation, scale = { 1.0f, 1.0f, 1.0f };
+            vec3s_to_vec3f(translation, node->translation);
+            anim_process(translation, rotation, scale, &gCurAnimType, gCurrAnimFrame, &gCurrAnimAttribute);
+            mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
+            mtxf_scale_vec3f(matrix, matrix, scale);
+            mtxf_mul(own, matrix, parent);
+        }
+        increment_mat_stack();
+        // (animPartsPos and animPartsRot, which PC has here, only Lua's utilities read: smlua_misc_utils.c, which the console hasn't)
+        if (gCurGraphNodeMarioState != NULL) {
+            Vec3f translated;
+            get_pos_from_transform_mtx(translated, own, *gCurGraphNodeCamera->matrixPtr);
+            gCurGraphNodeMarioState->minimumBoneY = fmin(gCurGraphNodeMarioState->minimumBoneY, translated[1] - gCurGraphNodeMarioState->marioObj->header.gfx.pos[1]);
+        }
+        if (node->displayList != NULL) { geo_append_display_list(node->displayList, node->node.flags >> 8); }
+        struct GraphNode *child = node->node.children;
+        if (child == NULL) { break; }
+        if (child->next != child || child->type != GRAPH_NODE_TYPE_ANIMATED_PART || (child->flags & (GRAPH_RENDER_ACTIVE | GRAPH_RENDER_CHILDREN_FIRST)) != GRAPH_RENDER_ACTIVE) {
+            geo_process_node_and_siblings(child);
+            break;
+        }
+        node = (struct GraphNodeAnimatedPart *) child;
+    }
+    gMatStackIndex = index;
+}
+#else
 /**
  * Render an animated part. The current animation state is not part of the node
  * but set in global variables. If an animated part is skipped, everything afterwards desyncs.
@@ -1597,9 +1662,6 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     u8 animType = gCurAnimType;
 
     // current frame
-#ifdef TARGET_N64
-    if (!turned_part(gMatStack[gMatStackIndex + 1], node->translation, gMatStack[gMatStackIndex])) {
-#endif
     vec3s_copy(rotation, gVec3sZero);
     vec3s_to_vec3f(translation, node->translation);
     vec3f_copy(scale, gVec3fOne);
@@ -1607,9 +1669,6 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     mtxf_rotate_xyz_and_translate(matrix, translation, rotation);
     mtxf_scale_vec3f(matrix, matrix, scale);
     mtxf_mul(gMatStack[gMatStackIndex + 1], matrix, gMatStack[gMatStackIndex]);
-#ifdef TARGET_N64
-    }
-#endif
 
     // previous frame
     geo_update_interpolation(node->translation, NULL, NULL,
@@ -1630,12 +1689,7 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     if (!increment_mat_stack()) { return; }
 
     // Mario anim part pos and rot
-#ifdef TARGET_N64
-    // none on the console: only Lua's utilities read them (smlua_misc_utils.c, which it hasn't)
-    if (FALSE) {
-#else
     if (gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
-#endif
         get_pos_from_transform_mtx(
             gCurMarioBodyState->animPartsPos[gCurMarioBodyState->currAnimPart],
             gMatStack[gMatStackIndex],
@@ -1659,6 +1713,7 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
     }
     gMatStackIndex--;
 }
+#endif
 
 /**
  * Initialize the animation-related global variables for the currently drawn
@@ -2172,8 +2227,7 @@ static void geo_process_object(struct Object *node) {
         if (obj_is_in_view(&node->header.gfx, gMatStack[gMatStackIndex])) {
 #endif
 #ifdef TARGET_N64
-            gMatStackFixed[gMatStackIndex] = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); // increment_mat_stack's
-            gMatStackPrevFixed[gMatStackIndex] = gMatStackFixed[gMatStackIndex];
+            gMatStackFixed[gMatStackIndex] = NULL; // increment_mat_stack's
 #else
             Mtx *mtx = alloc_display_list(sizeof(*mtx));
             Mtx *mtxPrev = alloc_display_list(sizeof(*mtxPrev));

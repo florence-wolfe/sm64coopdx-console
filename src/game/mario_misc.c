@@ -978,19 +978,38 @@ static Gfx *geo_mario_create_player_colors_dl(s32 index, Gfx *capEnemyGfx, Gfx *
 Gfx* geo_mario_set_player_colors(s32 callContext, struct GraphNode* node, UNUSED Mat4* c) {
     struct GraphNodeGenerated* asGenerated = (struct GraphNodeGenerated*) node;
     Gfx* gfx = NULL;
+#ifdef TARGET_N64
+    // The next of a Mario's three layers', which come one after the other: nothing has changed since the last one, and its list does
+    extern u32 gN64Frame; /* n64/src/frame.c */
+    static struct { struct GraphNode* node; struct GraphNodeObject* object; u32 frame; Gfx* list; u8 index; } sLast;
+    bool again = callContext == GEO_CONTEXT_RENDER && sLast.node == node->prev && node->prev->children == NULL
+        && sLast.object == gCurGraphNodeObject && sLast.frame == gN64Frame;
+    u8 index = again ? sLast.index : geo_get_processing_object_index();
+#else
+    bool again = false;
     u8 index = geo_get_processing_object_index();
+#endif
 
-    geo_mario_update_player_color(index);
+    if (!again) { geo_mario_update_player_color(index); }
 
     struct MarioBodyState* bodyState = &gBodyStates[index];
 
     // update mirrorMario only if it's a valid Mario
-    if (geo_get_mario_object() != NULL) {
+    if (!again && geo_get_mario_object() != NULL) {
         bodyState->mirrorMario = gCurGraphNodeObject == &gMirrorMario[index];
     }
 
     if (callContext == GEO_CONTEXT_RENDER) {
+#ifdef TARGET_N64
+        gfx = again ? sLast.list : geo_mario_create_player_colors_dl(index, NULL, NULL);
+        sLast.node = node;
+        sLast.object = gCurGraphNodeObject;
+        sLast.frame = gN64Frame;
+        sLast.list = gfx;
+        sLast.index = index;
+#else
         gfx = geo_mario_create_player_colors_dl(index, NULL, NULL);
+#endif
         u32 layer = LAYER_OPAQUE;
         if (asGenerated->parameter == 0) {
             // put on transparent layer if vanish effect, opaque otherwise
