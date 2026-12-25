@@ -68,20 +68,26 @@ static void ring_copy(u8 *ring, u32 start, u8 *data, u32 length, bool toRing) {
     }
 }
 
-bool link_send(u8 peer, const u8 *data, u16 length) {
+bool link_send_two(u8 peer, const u8 *first, u16 firstLength, const u8 *data, u16 length) {
     u32 head = MAILBOX->outHead;
-    if (RING - (head - MAILBOX->outTail) < FRAME + length) {
+    u16 whole = firstLength + length;
+    if (RING - (head - MAILBOX->outTail) < FRAME + whole) {
         sDropped++;
         return false;
     }
     u8 *out = gN64LinkMailbox.out;
-    out[head % RING] = length >> 8;
-    out[(head + 1) % RING] = length;
+    out[head % RING] = whole >> 8;
+    out[(head + 1) % RING] = whole;
     out[(head + 2) % RING] = peer;
-    ring_copy(out, head + FRAME, (u8 *) data, length, TRUE);
-    ring_range(out, head, FRAME + length, osWritebackDCache);
-    MAILBOX->outHead = head + FRAME + length;
+    ring_copy(out, head + FRAME, (u8 *) first, firstLength, TRUE);
+    ring_copy(out, head + FRAME + firstLength, (u8 *) data, length, TRUE);
+    ring_range(out, head, FRAME + whole, osWritebackDCache);
+    MAILBOX->outHead = head + FRAME + whole;
     return true;
+}
+
+bool link_send(u8 peer, const u8 *data, u16 length) {
+    return link_send_two(peer, NULL, 0, data, length);
 }
 
 u16 link_recv(u8 *peer, u8 *data, u16 max) {

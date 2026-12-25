@@ -13,13 +13,6 @@ void packet_compress(struct Packet* p, u8** compBuffer, u32* compSize) {
     *compBuffer = p->buffer;
     *compSize = p->dataLength + sizeof(u32);
 }
-
-bool packet_decompress(struct Packet* p, u8* compBuffer, u32 compSize) {
-    if (compSize < sizeof(u32) || compSize > PACKET_LENGTH) { return false; }
-    memcpy(p->buffer, compBuffer, compSize);
-    p->dataLength = compSize - sizeof(u32);
-    return true;
-}
 #else
 static u32 sCompBufferLen = 0;
 static Bytef* sCompBuffer = NULL;
@@ -245,7 +238,8 @@ void packet_receive(struct Packet* p) {
     if (p->requestBroadcast) {
         if (gNetworkType == NT_SERVER && gNetworkSystem->requireServerBroadcast) {
 #ifdef TARGET_N64
-            // the console's: one copy for every other player, sent once (network.c's network_send_to_many)
+            // the console's: this packet itself, which nothing reads after this, for every other player, sent once
+            // (network.c's network_send_to_many)
             void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count);
             u8 to[MAX_PLAYERS], count = 0;
             for (s32 i = 1; i < MAX_PLAYERS; i++) {
@@ -254,9 +248,8 @@ void packet_receive(struct Packet* p) {
                 to[count++] = i;
             }
             if (count != 0) {
-                PACKET_NEW(p2);
-                packet_duplicate(p, &p2);
-                network_send_to_many(&p2, to, count);
+                packet_send_on(p);
+                network_send_to_many(p, to, count);
             }
             return;
 #endif

@@ -314,12 +314,13 @@ void link_init(void) {
     osStartThread(&sThread);
 }
 
-bool link_send(u8 peer, const u8 *data, u16 length) {
-    if (!sPresent || FRAME + length > PACKET_MAX) { return false; }
+bool link_send_two(u8 peer, const u8 *first, u16 firstLength, const u8 *data, u16 length) {
+    u16 whole = firstLength + length;
+    if (!sPresent || FRAME + whole > PACKET_MAX) { return false; }
     u32 begin = osGetCount();
     OSIntMask mask = __osDisableInt();
     struct Slot *slot = &sTx[sTxFill];
-    if (slot->state == SLOT_FILLING && slot->length + FRAME + length > PACKET_MAX) { /* full: on to the next */
+    if (slot->state == SLOT_FILLING && slot->length + FRAME + whole > PACKET_MAX) { /* full: on to the next */
         slot->state = SLOT_READY;
         sTxFill = (sTxFill + 1) % SLOTS;
         slot = &sTx[sTxFill];
@@ -334,15 +335,20 @@ bool link_send(u8 peer, const u8 *data, u16 length) {
         return false;
     }
     u8 *out = (u8 *) slot->data + slot->length;
-    out[0] = length >> 8;
-    out[1] = length;
+    out[0] = whole >> 8;
+    out[1] = whole;
     out[2] = peer;
-    memcpy(out + FRAME, data, length);
-    slot->length += FRAME + length;
+    memcpy(out + FRAME, first, firstLength);
+    memcpy(out + FRAME + firstLength, data, length);
+    slot->length += FRAME + whole;
     __osRestoreInt(mask);
     sSent++;
     sSendCycles += osGetCount() - begin;
     return true;
+}
+
+bool link_send(u8 peer, const u8 *data, u16 length) {
+    return link_send_two(peer, NULL, 0, data, length);
 }
 
 void link_flush(void) {

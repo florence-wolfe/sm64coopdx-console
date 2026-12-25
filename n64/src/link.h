@@ -39,6 +39,8 @@ enum LinkControl {
 void link_init(void);
 /* false when the outgoing ring has no room for it */
 bool link_send(u8 peer, const u8 *data, u16 length);
+/* the same, its bytes in two places */
+bool link_send_two(u8 peer, const u8 *first, u16 firstLength, const u8 *data, u16 length);
 /* Once a frame, at the end of the network update (n64/src/net.c): for a link that does its sending and
  * receiving in a thread of its own (a SummerCart64's, whose commands take a few hundred microseconds),
  * what link_send kept goes out and what came in is fetched, for link_recv, once the game waits. */

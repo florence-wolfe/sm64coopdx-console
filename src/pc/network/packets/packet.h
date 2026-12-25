@@ -103,7 +103,7 @@ enum PacketLevelMatchType {
 struct Packet {
     enum PacketType packetType;
     u8 localIndex;
-    u16 seqId; // (here for packet_reliable.c's looks through its list)
+    u16 seqId; // (here so that `buffer` is where the console reads into it by words: n64/src/net.c's ns_update)
     u16 dataLength;
     u16 cursor;
     void* addr;
@@ -182,6 +182,9 @@ bool packet_spoofed(struct Packet* p, u8 globalIndex);
 // packet_read_write.c
 void packet_init(struct Packet* packet, enum PacketType packetType, bool reliable, enum PacketLevelMatchType levelAreaMustMatch);
 void packet_duplicate(struct Packet* srcPacket, struct Packet* dstPacket);
+#ifdef TARGET_N64
+void packet_send_on(struct Packet* packet);
+#endif
 void packet_set_flags(struct Packet* packet);
 void packet_set_destination(struct Packet* packet, u8 destGlobalId);
 void packet_write(struct Packet* packet, void* data, u16 length);
@@ -208,6 +211,7 @@ void network_send_ack(struct Packet* p);
 void network_receive_ack(struct Packet* p);
 void network_remember_reliable(struct Packet* p);
 #ifdef TARGET_N64
+void network_remember_reliable_to(struct Packet* p, const u8* localIndices, u8 count);
 u32 network_sync_tables_waiting(u8 localIndex);
 void network_send_acks(void);
 #endif

@@ -171,8 +171,8 @@ $(BUILD_DIR)/actors/custom0.elf: SEGMENT_ADDRESS := 0x1A000000
 
 LEVEL_C_FILES   := $(wildcard levels/*/leveldata.c) $(wildcard levels/*/script.c) $(wildcard levels/*/geo.c)
 # The parts of coopdx's PC platform the game needs on the console too: the players and their network
-# (its packets but for mods, Lua and chat: n64/src/stubs.c), synced objects, dialog text, and the model and
-# object lookups its behaviors use.
+# (its packets but for mods, Lua and chat: n64/src/stubs.c, and those that must arrive: n64/src/reliable.c), synced
+# objects, dialog text, and the model and object lookups its behaviors use.
 # coopdx's menus and HUD text (DJUI), but its top level and its drawing, the console's (n64/src/djui_n64.c,
 # n64/src/djui_gfx.c), and nametags.
 DJUI_C_FILES    := $(addprefix src/pc/djui/djui_,base.c root.c rect.c text.c font.c unicode.c popup.c hud_utils.c \
@@ -180,7 +180,7 @@ DJUI_C_FILES    := $(addprefix src/pc/djui/djui_,base.c root.c rect.c text.c fon
                      slider.c three_panel.c theme.c panel.c panel_menu.c \
                      panel_playerlist.c) src/pc/nametags.c
 NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_list.c download.c lua_custom.c \
-                     lua_sync_table.c command_mod.c custom.c chat.c global_popup.c), \
+                     lua_sync_table.c command_mod.c custom.c chat.c global_popup.c reliable.c), \
                      $(wildcard src/pc/network/packets/*.c))
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \

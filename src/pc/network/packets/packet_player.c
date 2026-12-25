@@ -272,13 +272,23 @@ void network_receive_player(struct Packet* p) {
     if (levelAreaMismatch) { np->currPositionValid = false; return; }
 
     // save previous state
+#ifdef TARGET_N64
+    // (what's asked of it below, not all of a packet's 495 bytes)
+    struct { u32 action; u16 actionState; u32 actionArg; } oldData = { m->action, m->actionState, m->actionArg };
+    u32 oldActiveParticleFlags = m->marioObj->oActiveParticleFlags;
+#else
     struct PacketPlayerData oldData = { 0 };
     read_packet_data(&oldData, m);
+#endif
     u16 playerIndex  = np->localIndex;
     u32 oldBehParams = m->marioObj->oBehParams;
 
     // load mario information from packet
+#ifdef TARGET_N64
+    struct PacketPlayerData data; // (all of it read)
+#else
     struct PacketPlayerData data = { 0 };
+#endif
     packet_read(p, &data, sizeof(struct PacketPlayerData));
 
     // check to see if we should just drop this packet
@@ -422,7 +432,11 @@ void network_receive_player(struct Packet* p) {
     if (np->currLevelNum == LEVEL_BOWSER_3 && m->action == ACT_JUMBO_STAR_CUTSCENE && gMarioStates[0].action != ACT_JUMBO_STAR_CUTSCENE) {
         set_mario_action(&gMarioStates[0], ACT_JUMBO_STAR_CUTSCENE, 0);
     }
+#ifdef TARGET_N64
+    m->marioObj->oActiveParticleFlags = oldActiveParticleFlags;
+#else
     m->marioObj->oActiveParticleFlags = oldData.rawData[OBJECT_FIELD_AT(0x16)];
+#endif
 }
 
 void network_update_player(void) {

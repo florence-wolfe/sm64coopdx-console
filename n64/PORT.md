@@ -1617,8 +1617,15 @@ Open:
     memory (`n64_read_back`); `n64sim boot` says when something reads, or writes back, a line older than its memory (`CACHE:`).
   - The players' hitboxes against every object's from a list of what most of them need for it, 16 bytes each, made as the
     collisions of the last frame are cleared (`src/game/object_collision.c`).
-  - The answers to the packets that came sent together (`network_send_acks`, `src/pc/network/packets/packet_reliable.c`), and
-    those that wait for one looked at only once one may be due again.
+  - The network, whose work for a host grows with each player that all the others' packets go to. One that must arrive is kept once for
+    all it was sent to, and each player has a list of those it hasn't acknowledged, the oldest first, looked at only once one of them may be
+    due again (`n64/src/reliable.c`): coopdx keeps a copy for each player, all in one list, gone through for every packet of
+    acknowledgements and in every frame. The answers to what came go together (`network_send_acks`). A packet is read from the link into
+    the one it's received as, passed on to the others as it is, and written once for the link, where there were five copies (`ns_update` and
+    `n64_net_send_many`, `n64/src/net.c`; `packet_send_on`); its hash is taken by whole words; and of a player's Mario as he was, what's asked
+    for is read, not a packet's 495 bytes. A host's network in BOB (traced frames): 5.0 ms with five players, 3.5 now; with three 3.1 and 2.3.
+    On a console, a round's own scripts in it: 7.9 ms with five, 7.1 now with a few more packets; with three 6.3 and 5.7. And 39 KB more of
+    a host of five's heap is left at its fullest.
   - A body's limbs, one part under the other, in one loop (`geo_process_animated_part`), a part that's turned about one axis, as elbows and
     knees are, 7 of a Mario's 20, by a short way (`turned_part`); a matrix made fixed point only once something's drawn with it, as a third of
     them have nothing (`fixed_matrix`); a Mario's colors made once for his three layers. With five players in BOB 4.2 ms of a host's frame,

@@ -273,12 +273,20 @@ static bool network_player_can_receive(u8 localIndex, struct Packet* p) {
 }
 
 // rate limit packets: true if this one to the player is too many
-static bool network_rate_limited(u8 localIndex) {
+static bool network_rate_limited(u8 localIndex, f32 currentTime) {
     bool tooManyPackets = false;
-    s32 maxPacketsPerSecond = (gNetworkType == NT_SERVER) ? (MAX_PACKETS_PER_SECOND_PER_PLAYER * (u16)network_player_connected_count()) : MAX_PACKETS_PER_SECOND_PER_PLAYER;
     static s32 sPacketsPerSecond[MAX_PLAYERS] = { 0 };
     static f32 sPacketsPerSecondTime[MAX_PLAYERS] = { 0 };
-    f32 currentTime = clock_elapsed();
+#ifdef TARGET_N64
+    // (the players are counted only once it's more than any one's: for each packet to each player, it's rarely more than 1)
+    if (sPacketsPerSecond[localIndex] < MAX_PACKETS_PER_SECOND_PER_PLAYER) {
+        bool later = (currentTime - sPacketsPerSecondTime[localIndex]) > 0;
+        if (later) { sPacketsPerSecondTime[localIndex] = currentTime; }
+        sPacketsPerSecond[localIndex] = later ? 1 : sPacketsPerSecond[localIndex] + 1;
+        return false;
+    }
+#endif
+    s32 maxPacketsPerSecond = (gNetworkType == NT_SERVER) ? (MAX_PACKETS_PER_SECOND_PER_PLAYER * (u16)network_player_connected_count()) : MAX_PACKETS_PER_SECOND_PER_PLAYER;
     if ((currentTime - sPacketsPerSecondTime[localIndex]) > 0) {
         if (sPacketsPerSecond[localIndex] > maxPacketsPerSecond) {
             LOG_ERROR("Too many packets sent to localIndex %d! Attempted %d. Connected count %d.", localIndex, sPacketsPerSecond[localIndex], network_player_connected_count());
@@ -364,7 +372,7 @@ void network_send_to(u8 localIndex, struct Packet* p) {
     SOFT_ASSERT(p->dataLength < PACKET_LENGTH);
 
     // rate limit packets
-    bool tooManyPackets = network_rate_limited(localIndex);
+    bool tooManyPackets = network_rate_limited(localIndex, clock_elapsed());
 
     // send
     if (!tooManyPackets) {
@@ -417,12 +425,11 @@ void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count) {
     if (p->orderedGroupId != 0 && !p->sent) {
         packet_set_ordered_data(p);
     }
+    network_remember_reliable_to(p, to, n);
     u8 sendTo[MAX_PLAYERS], m = 0;
+    f32 now = clock_elapsed();
     for (u8 k = 0; k < n; k++) {
-        p->localIndex = to[k];
-        p->sent = false;
-        network_remember_reliable(p);
-        if (!network_rate_limited(to[k])) { sendTo[m++] = to[k]; }
+        if (!network_rate_limited(to[k], now)) { sendTo[m++] = to[k]; }
     }
     u32 hash = packet_hash(p);
     memcpy(&p->buffer[p->dataLength], &hash, sizeof(u32));
@@ -438,7 +445,6 @@ void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count) {
 
     network_remember_debug_packet(p->packetType, true);
 
-    f32 now = clock_elapsed();
     for (u8 k = 0; k < n; k++) { gNetworkPlayers[to[k]].lastSent = now; }
 }
 #endif
@@ -489,19 +495,10 @@ void network_send(struct Packet* p) {
     }
 }
 
+#ifndef TARGET_N64 // the console's: n64/src/net.c's ns_update
 void network_receive(u8 localIndex, void* addr, u8* data, u16 dataLength) {
 
     // receive packet
-#ifdef TARGET_N64
-    // all but its buffer 0, a kilobyte: that is what came, and 0s for a little after it
-    struct Packet p;
-    memset(&p, 0, offsetof(struct Packet, buffer));
-    p.localIndex = localIndex;
-    p.cursor = 3;
-    p.addr = addr;
-    p.dataLength = dataLength;
-    if (dataLength < PACKET_LENGTH) { memset(&p.buffer[dataLength], 0, MIN(PACKET_LENGTH - dataLength, 32)); }
-#else
     struct Packet p = {
         .localIndex = localIndex,
         .cursor = 3,
@@ -509,7 +506,6 @@ void network_receive(u8 localIndex, void* addr, u8* data, u16 dataLength) {
         .buffer = { 0 },
         .dataLength = dataLength,
     };
-#endif
     if (!packet_decompress(&p, data, dataLength)) {
         LOG_ERROR("Failed to decompress!");
         return;
@@ -530,6 +526,7 @@ void network_receive(u8 localIndex, void* addr, u8* data, u16 dataLength) {
     // execute packet
     packet_receive(&p);
 }
+#endif
 
 void* network_duplicate_address(u8 localIndex) {
     assert(localIndex < MAX_PLAYERS);

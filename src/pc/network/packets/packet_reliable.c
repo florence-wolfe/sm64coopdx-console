@@ -7,34 +7,17 @@
 #define MAX_RESEND_ATTEMPTS 15
 
 struct PacketLinkedList {
+    struct Packet p;
     f32 lastSend;
     int sendAttempts;
     struct PacketLinkedList* prev;
-#ifdef TARGET_N64
-    u32 unused; // (so that `next` and what a look through the list has of `p` are in one line of the data cache)
-#endif
     struct PacketLinkedList* next;
-    struct Packet p; // last: on the console, its buffer's only as long as what's in it (network_remember_reliable)
 };
 
 struct PacketLinkedList* head = NULL;
 struct PacketLinkedList* tail = NULL;
 
-#ifdef TARGET_N64
-// how many of mods' changes each player hasn't said it has yet: asked twice a frame, each time by a look at every node
-static u16 sSyncTablesWaiting[MAX_PLAYERS];
-static void count_waiting(const struct PacketLinkedList* node, s32 change) {
-    if (node->p.packetType == PACKET_LUA_SYNC_TABLE && node->p.localIndex < MAX_PLAYERS) { sSyncTablesWaiting[node->p.localIndex] += change; }
-}
-
-// none of them is due again before then, by clock_elapsed: those waiting for their acks were each looked at every frame
-static f32 sDue;
-#else
-#define count_waiting(node, change)
-#endif
-
 static void remove_node_from_list(struct PacketLinkedList* node) {
-    count_waiting(node, -1);
     if (node == head) {
         head = node->next;
         if (head != NULL) { head->prev = NULL; }
@@ -78,23 +61,6 @@ void network_forget_all_reliable_from(u8 localIndex) {
     }
 }
 
-#ifdef TARGET_N64
-// The console's answers wait until all that came has been read (n64/src/net.c's ns_update), those to one player then in one
-// packet, a number after the other: one each were over half of what a host was sent, each as much work as any packet.
-#define ACKS 32
-static u16 sAcks[ACKS];
-static u8 sAckCount;
-void network_send_acks(void) {
-    if (sAckCount == 0) { return; }
-    if (gNetworkType == NT_NONE) { sAckCount = 0; return; } // (one of the packets ended the game)
-    PACKET_NEW(ack);
-    packet_init(&ack, PACKET_ACK, false, PLMT_NONE);
-    packet_write(&ack, sAcks, sAckCount * sizeof(u16));
-    network_send_to(0, &ack);
-    sAckCount = 0;
-}
-#endif
-
 void network_send_ack(struct Packet* p) {
     // grab seq num
     u16 seqId = 0;
@@ -103,36 +69,14 @@ void network_send_ack(struct Packet* p) {
     p->reliable = (seqId != 0);
     if (seqId == 0) { return; }
 
-#ifdef TARGET_N64
-    sAcks[sAckCount++] = seqId;
-    if (sAckCount == ACKS) { network_send_acks(); }
-    return;
-#endif
     // send back the ACK
-    PACKET_NEW(ack);
+    struct Packet ack = { 0 };
     packet_init(&ack, PACKET_ACK, false, PLMT_NONE);
     packet_write(&ack, &seqId, sizeof(u16));
     network_send_to(0, &ack);
 }
 
 void network_receive_ack(struct Packet* p) {
-#ifdef TARGET_N64
-    // all of a packet's numbers (network_send_acks), in one look through the list
-    u16 seqIds[ACKS], count = 0;
-    while (count < ACKS && p->cursor + sizeof(u16) <= p->dataLength) { packet_read(p, &seqIds[count++], sizeof(u16)); }
-    for (struct PacketLinkedList *node = head, *next; node != NULL && count != 0; node = next) {
-        next = node->next;
-        // a host's to several players is one number, a node each: another's ack dropped one that was still to come
-        if (gNetworkType == NT_SERVER && p->localIndex != UNKNOWN_LOCAL_INDEX && node->p.localIndex != p->localIndex) { continue; }
-        for (u16 i = 0; i < count; i++) {
-            if (node->p.seqId != seqIds[i]) { continue; }
-            seqIds[i] = seqIds[--count];
-            remove_node_from_list(node);
-            break;
-        }
-    }
-    return;
-#endif
     // grab seq num
     u16 seqId = 0;
     packet_read(p, &seqId, sizeof(u16));
@@ -148,35 +92,17 @@ void network_receive_ack(struct Packet* p) {
     }
 }
 
-#ifdef TARGET_N64
-// how many of mods' changes the player hasn't said it has yet
-u32 network_sync_tables_waiting(u8 localIndex) {
-    return sSyncTablesWaiting[localIndex];
-}
-#endif
-
-static float get_max_elapsed(const struct PacketLinkedList* node);
 void network_remember_reliable(struct Packet* p) {
     if (!p->reliable) { return; }
     if (p->sent) { return; }
     if (p->writeError) { return; }
 
-#ifdef TARGET_N64
-    // what it is, and its hash (network_send_to): not the kilobyte its buffer can have, for each of a mod's changes to each player
-    u32 size = offsetof(struct Packet, buffer) + p->dataLength;
-    struct PacketLinkedList* node = malloc(offsetof(struct PacketLinkedList, p) + size + sizeof(u32));
-    memcpy(&node->p, p, size);
-#else
     struct PacketLinkedList* node = calloc(1, sizeof(struct PacketLinkedList));
     node->p = *p;
-#endif
     node->p.addr = network_duplicate_address(p->localIndex);
     node->p.sent = true;
     node->lastSend = clock_elapsed();
     node->sendAttempts = 1;
-#ifdef TARGET_N64
-    sDue = MIN(sDue, node->lastSend + get_max_elapsed(node));
-#endif
     node->prev = NULL;
     node->next = NULL;
 
@@ -189,7 +115,6 @@ void network_remember_reliable(struct Packet* p) {
 
         head = node;
         tail = node;
-        count_waiting(node, 1);
         return;
     }
 
@@ -201,7 +126,6 @@ void network_remember_reliable(struct Packet* p) {
     tail->next = node;
     node->prev = tail;
     tail = node;
-    count_waiting(node, 1);
 }
 
 static float adjust_max_elapsed(enum PacketType packetType, float maxElapsed) {
@@ -228,21 +152,12 @@ static float get_max_elapsed_time(int sendAttempts) {
     return interp * RELIABLE_RESEND_RATE;
 }
 
-// how long after it's sent it's sent again, whatever the ping
-static float get_max_elapsed(const struct PacketLinkedList* node) {
-    return adjust_max_elapsed(node->p.packetType, get_max_elapsed_time(node->sendAttempts));
-}
-
 void network_update_reliable(void) {
     struct PacketLinkedList* node = head;
-    f32 now = node != NULL ? clock_elapsed() : 0;
-#ifdef TARGET_N64
-    if (now < sDue) { return; }
-    sDue = now + 1;
-#endif
     while (node != NULL) {
-        f32 elapsed = (now - node->lastSend);
-        f32 maxElapsed = get_max_elapsed(node);
+        f32 elapsed = (clock_elapsed() - node->lastSend);
+        f32 maxElapsed = get_max_elapsed_time(node->sendAttempts);
+        maxElapsed = adjust_max_elapsed(node->p.packetType, maxElapsed);
 
         // adjust resend time based on ping
         struct NetworkPlayer* np = &gNetworkPlayers[node->p.localIndex];
@@ -270,13 +185,7 @@ void network_update_reliable(void) {
                 LOG_ERROR("giving up on reliable packet");
                 continue;
             }
-#ifdef TARGET_N64
-            maxElapsed = get_max_elapsed(node);
-#endif
         }
-#ifdef TARGET_N64
-        sDue = MIN(sDue, node->lastSend + maxElapsed);
-#endif
         node = node->next;
     }
 }

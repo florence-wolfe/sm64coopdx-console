@@ -15,6 +15,7 @@
 #include "pc/network/network.h"
 #include "pc/network/network_player.h"
 #include "pc/network/socket/socket.h"
+#include "pc/utils/misc.h"
 #include "game/area.h"
 #include "game/hardcoded.h"
 #include "game/level_update.h"
@@ -53,18 +54,21 @@ static void ns_get_lobby(char *destination, UNUSED u32 destLength) { destination
 static void ns_shutdown(UNUSED bool reconnecting) {}
 
 /* The other consoles' packets: from a connected player whose peer it is, or from someone unknown (a join
- * request, or its answer). */
+ * request, or its answer). Each is read into the packet it's received as, where coopdx's network_receive makes
+ * two copies of it; the cartridge's datagrams are 3 bytes past a word, as a packet's buffer is, so it's by words. */
+_Static_assert(offsetof(struct Packet, buffer) % 4 == 3, "the link's datagrams are read a word at a time");
 static void ns_update(void) {
-    static u8 sData[PACKET_LENGTH];
+    static struct Packet sPacket;
     u16 length;
     u8 peer, from = sPeers[0];
-    while ((length = link_recv(&peer, sData, sizeof(sData))) != 0) {
-        if (length > sizeof(sData)) {
+    f32 time = clock_elapsed();
+    while ((length = link_recv(&peer, sPacket.buffer, PACKET_LENGTH)) != 0) {
+        if (length > PACKET_LENGTH) {
             LOG_ERROR("dropped a packet of %u bytes", length);
             continue;
         }
         if (peer == LINK_PEER_COMPUTER) {
-            control(sData, length);
+            control(sPacket.buffer, length);
             continue;
         }
         sPeers[0] = peer;
@@ -81,7 +85,19 @@ static void ns_update(void) {
             network_send_acks();
             sPeers[0] = from = now;
         }
-        network_receive(localIndex, &sPeers[0], sData, length);
+        if (length < sizeof(u32)) { continue; }
+        if (localIndex != UNKNOWN_LOCAL_INDEX) { gNetworkPlayers[localIndex].lastReceived = time; }
+        memset(&sPacket, 0, offsetof(struct Packet, buffer));
+        sPacket.localIndex = localIndex;
+        sPacket.cursor = 3;
+        sPacket.addr = &sPeers[0];
+        sPacket.dataLength = length - sizeof(u32); /* its hash */
+        if (!packet_check_hash(&sPacket)) {
+            LOG_ERROR("invalid packet hash!");
+            continue;
+        }
+        memset(&sPacket.buffer[length], 0, MIN(PACKET_LENGTH - length, 32)); /* not the last one's, for what reads past its end */
+        packet_receive(&sPacket);
     }
     network_send_acks();
 }
@@ -103,18 +119,17 @@ static int ns_send(u8 localIndex, void *addr, u8 *data, u16 dataLength) {
  * computer sending each its copy (LINK_PEER_MANY: how many, their peers, the datagram). False, and nothing sent,
  * if one isn't a client with a peer. */
 bool n64_net_send_many(const u8 *localIndices, u8 count, const u8 *data, u16 dataLength) {
-    static u8 sMany[1 + MAX_PLAYERS + PACKET_LENGTH + sizeof(u32)];
-    if (gNetworkType != NT_SERVER || count > MAX_PLAYERS || 1 + count + dataLength > sizeof(sMany)) { return false; }
-    sMany[0] = count;
+    u8 many[1 + MAX_PLAYERS];
+    if (gNetworkType != NT_SERVER || count > MAX_PLAYERS) { return false; }
+    many[0] = count;
     for (u8 k = 0; k < count; k++) {
         u8 i = localIndices[k];
         if (i == 0 || i >= MAX_PLAYERS || gNetworkPlayers[i].type != NPT_CLIENT || sPeers[i] == LINK_PEER_NONE) {
             return false;
         }
-        sMany[1 + k] = sPeers[i];
+        many[1 + k] = sPeers[i];
     }
-    memcpy(sMany + 1 + count, data, dataLength);
-    if (!link_send(LINK_PEER_MANY, sMany, 1 + count + dataLength)) { gN64NetDropped++; }
+    if (!link_send_two(LINK_PEER_MANY, many, 1 + count, data, dataLength)) { gN64NetDropped++; }
     return true;
 }
 

@@ -121,6 +121,21 @@ void packet_duplicate(struct Packet* srcPacket, struct Packet* dstPacket) {
     dstPacket->cursor = dstPacket->dataLength;
 }
 
+#ifdef TARGET_N64
+// A received packet made one to send on, as packet_duplicate's copy of it is, without the copy (packet.c's packet_receive)
+void packet_send_on(struct Packet* packet) {
+    packet->sent = false;
+    packet->cursor = packet->dataLength;
+    packet->seqId = 0;
+    if (packet->reliable) {
+        packet->seqId = sNextSeqNum;
+        sNextSeqNum++;
+        if (sNextSeqNum == 0) { sNextSeqNum++; }
+    }
+    memcpy(&packet->buffer[1], &packet->seqId, 2);
+}
+#endif
+
 void packet_set_flags(struct Packet* packet) {
     u8 flags = 0;
     flags |= SET_BIT(packet->levelAreaMustMatch,  0);
@@ -202,15 +217,19 @@ void packet_read(struct Packet* packet, void* data, u16 length) {
 
 u32 packet_hash(struct Packet* packet) {
 #ifdef TARGET_N64
-    // The same hash a word at a time: byte i goes to bits 8 * (i % 4), so each 4 bytes are a little-endian word
-    // of it. The console's words are big-endian: their XOR with its bytes reversed, then the last few bytes.
-    struct Unaligned32 { u32 word; } __attribute__((packed));
+    // The same hash, in which byte i goes to bits 8 * (i % 4), but for the first and last few bytes from the words of memory
+    // they're in, all of them XORed: then each of their four bytes goes where the bytes it's of do.
     const u8 *b = packet->buffer;
-    u16 n = packet->dataLength, i = 0;
-    u32 words = 0;
-    for (; i + 4 <= n; i += 4) { words ^= ((const struct Unaligned32 *) &b[i])->word; }
-    u32 hash = (words >> 24) | ((words >> 8) & 0xFF00) | ((words << 8) & 0xFF0000) | (words << 24);
-    for (u16 byte = 0; i < n; i++, byte++) { hash ^= (u32) b[i] << (8 * byte); }
+    u32 n = packet->dataLength, i = 0, hash = 0, words = 0;
+    for (; i < n && ((uintptr_t) &b[i] & 3) != 0; i++) { hash ^= (u32) b[i] << (8 * (i % 4)); }
+    u32 at = i;
+    for (; i + 16 <= n; i += 16) {
+        const u32 *w = (const u32 *) &b[i];
+        words ^= w[0] ^ w[1] ^ w[2] ^ w[3];
+    }
+    for (; i + 4 <= n; i += 4) { words ^= *(const u32 *) &b[i]; }
+    for (u32 k = 0; k < 4; k++) { hash ^= ((words >> (24 - 8 * k)) & 0xFF) << (8 * ((at + k) % 4)); }
+    for (; i < n; i++) { hash ^= (u32) b[i] << (8 * (i % 4)); }
     return hash;
 #else
     u32 hash = 0;
