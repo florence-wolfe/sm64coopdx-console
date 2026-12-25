@@ -26,8 +26,11 @@ pub const TITLE: &str = "sm64coopdx console online";
 const ICON: &[u8] = include_bytes!("../../packaging/icon-128.rgba");
 const ICON_SIZE: u32 = 128;
 const LOG_LINES: usize = 500;
-/// The window's width; its height follows what's in it.
+/// The window's width; its height follows what's in it, as far as the screen has room.
 const WIDTH: f32 = 440.0;
+/// What the window leaves of the screen as it grows: a menu bar's at the top, a Dock's or taskbar's at the bottom.
+const SCREEN_ABOVE: f32 = 40.0;
+const SCREEN_BELOW: f32 = 80.0;
 const MARGIN: i8 = 24;
 const FIELD_MARGIN: Margin = Margin::symmetric(10, 8);
 /// The room server new installs use: sm64-splitscreen-online's for now (its netplay/worker takes the same
@@ -178,6 +181,28 @@ fn row(ui: &mut egui::Ui, end: impl FnOnce(&mut egui::Ui), start: impl FnOnce(&m
     });
 }
 
+/// A list's header, after the triangle that folds and opens the list: its rows are for the answer's `body`. Folded at first,
+/// then as it was left, also the next time the app runs (egui's memory is kept with its settings). `header` is told which.
+fn list<'a>(ui: &'a mut egui::Ui, id: &str, header: impl FnOnce(&mut egui::Ui, bool)) -> egui::collapsing_header::HeaderResponse<'a, ()> {
+    let id = egui::Id::new(("list", id));
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let folded = !state.is_open();
+    state.show_header(ui, |ui| header(ui, folded))
+}
+
+/// A row among lists' headers with no list of its own: it starts where theirs do, after the triangle.
+fn listless(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(ui.spacing().indent);
+        add(ui);
+    });
+}
+
+/// How many of a folded list are ticked, at its header's end.
+fn ticked_of(ui: &mut egui::Ui, on: usize, of: usize) {
+    ui.label(RichText::new(format!("{on} of {of}")).small().color(MUTED));
+}
+
 /// Mario's body's triangles up close, as packs.rs's weight counts them (actors/mario in the console's build; 211
 /// from 600 units away, where the console draws a simpler Mario).
 const MARIO_TRIANGLES: u32 = 773;
@@ -212,12 +237,38 @@ fn weight(ui: &mut egui::Ui, w: &packs::Weight, several: bool) {
         .on_hover_text(&hover);
 }
 
-/// Sizes the window to its contents, which change with what it shows.
-fn fit_height(ctx: &egui::Context, height: f32) {
-    let height = height.ceil();
-    let now = ctx.input(|i| i.viewport().inner_rect.map(|r| r.height()));
-    if now.is_some_and(|now| (now - height).abs() >= 1.0) {
+/// The window's contents, within its margins, to scroll when it's not as high as they are: their height, margins and all.
+fn contents(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
+    ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // a bar that's there without the pointer over it: there's more below
+    let all = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::new().inner_margin(MARGIN).show(ui, |ui| ui.vertical(add));
+    });
+    all.content_size.y
+}
+
+/// Where the window's top goes, now at `top`, and how high its inside is, under a title bar so high, for contents so high: all of
+/// it on its screen (from its top to its bottom, where that's known), so up from where it is if there's too little room below.
+fn placed(contents: f32, top: f32, title_bar: f32, screen: Option<egui::Rangef>) -> (f32, f32) {
+    let Some(screen) = screen else { return (top, contents.ceil()) };
+    let bottom = screen.max - SCREEN_BELOW;
+    let height = contents.min(bottom - screen.min - SCREEN_ABOVE - title_bar).ceil();
+    (top.min(bottom - height - title_bar), height)
+}
+
+/// Sizes the window to its contents, which change with what it shows. (It's moved only then, not from where it's put.)
+fn fit_height(ctx: &egui::Context, window: &eframe::Frame, contents: f32) {
+    let (inside, whole) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().outer_rect));
+    let (Some(inside), Some(whole)) = (inside, whole) else { return };
+    let screen = window.winit_window().and_then(|w| w.current_monitor()).map(|m| {
+        let top = m.position().y as f32 / ctx.pixels_per_point();
+        egui::Rangef::new(top, top + m.size().height as f32 / ctx.pixels_per_point())
+    });
+    let (top, height) = placed(contents, whole.top(), whole.height() - inside.height(), screen);
+    if (inside.height() - height).abs() >= 1.0 {
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(WIDTH, height)));
+        if top < whole.top() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(whole.left(), top)));
+        }
     }
 }
 
@@ -785,23 +836,26 @@ impl App {
                     let packs: Vec<&String> = m.characters.iter().filter_map(|c| c.pack.as_ref().ok()).chain(game_pack).collect();
                     let on = packs.iter().filter(|p| ticks.contains(p)).count();
                     let mut all_on = !packs.is_empty() && on == packs.len();
+                    let empty = m.characters.is_empty() && m.game.is_none();
                     // one with nothing the console can use struck out, why on hover
-                    let nothing = m.state == library::State::Done && m.characters.is_empty() && m.game.is_none();
+                    let nothing = m.state == library::State::Done && empty;
                     let mut name = RichText::new(&m.name).variation(*b"wght", SEMIBOLD);
                     if nothing {
                         name = name.strikethrough();
                     }
                     let from = downloaded.iter().find(|d| d.file == m.file);
-                    row(
-                        ui,
-                        |ui| {
+                    let header = |ui: &mut egui::Ui, folded: bool| {
+                        let end = |ui: &mut egui::Ui| {
                             if let Some(d) = from
                                 && ui.small_button("×").on_hover_text(format!("Delete it (from {})", d.page)).clicked()
                             {
                                 remove = Some(d.file.clone());
                             }
-                        },
-                        |ui| {
+                            if folded && packs.len() > 1 {
+                                ticked_of(ui, on, packs.len());
+                            }
+                        };
+                        let start = |ui: &mut egui::Ui| {
                             let header = egui::Checkbox::new(&mut all_on, name).indeterminate(on > 0 && on < packs.len());
                             let mut header = ui.add_enabled(!packs.is_empty(), header);
                             let mut why = vec![];
@@ -822,23 +876,27 @@ impl App {
                                     tick(ticks, p, all_on);
                                 }
                             }
-                        },
-                    );
-                    match &m.state {
-                        library::State::Converting { done, of } => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                let what = if *of == 0 { "Reading it...".to_string() } else { format!("Making its packs: {} of {of}...", done + 1) };
-                                ui.label(RichText::new(what).small().color(MUTED));
-                            });
-                        }
-                        library::State::Failed(why) => note(ui, format!("Its packs couldn't be made: {why}"), WARN),
-                        library::State::Done => {}
-                    }
-                    if nothing {
+                        };
+                        ui.vertical(|ui| {
+                            row(ui, end, start);
+                            match &m.state {
+                                library::State::Converting { done, of } => {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        let what = if *of == 0 { "Reading it...".to_string() } else { format!("Making its packs: {} of {of}...", done + 1) };
+                                        ui.label(RichText::new(what).small().color(MUTED));
+                                    });
+                                }
+                                library::State::Failed(why) => note(ui, format!("Its packs couldn't be made: {why}"), WARN),
+                                library::State::Done => {}
+                            }
+                        });
+                    };
+                    if empty {
+                        listless(ui, |ui| header(ui, false));
                         continue;
                     }
-                    ui.indent(&m.file, |ui| {
+                    list(ui, &m.file, header).body(|ui| {
                         if let Some(g) = &m.game {
                             let what = match g.levels.len() {
                                 0 => "Its game".to_string(),
@@ -904,33 +962,38 @@ impl App {
                     });
                 }
                 for name in &self.listing.packs {
-                    row(
-                        ui,
-                        |ui| {
-                            if let Some(w) = weights.get(name) {
-                                weight(ui, w, true);
-                            }
-                        },
-                        |ui| {
-                            let mut on = ticks.contains(name);
-                            if ui.checkbox(&mut on, name.strip_suffix(".pack").unwrap_or(name)).changed() {
-                                tick(ticks, name, on);
-                            }
-                        },
-                    );
+                    let end = |ui: &mut egui::Ui| {
+                        if let Some(w) = weights.get(name) {
+                            weight(ui, w, true);
+                        }
+                    };
+                    let start = |ui: &mut egui::Ui| {
+                        let mut on = ticks.contains(name);
+                        if ui.checkbox(&mut on, name.strip_suffix(".pack").unwrap_or(name)).changed() {
+                            tick(ticks, name, on);
+                        }
+                    };
+                    listless(ui, |ui| row(ui, end, start));
                 }
                 let received = &self.listing.received;
                 if !received.is_empty() {
                     let on = received.iter().filter(|r| ticks.contains(&r.pack)).count();
                     let mut all_on = on == received.len();
-                    let header = egui::Checkbox::new(&mut all_on, RichText::new("Received from other hosts").variation(*b"wght", SEMIBOLD))
-                        .indeterminate(on > 0 && on < received.len());
-                    if ui.add(header).changed() {
-                        for r in received {
-                            tick(ticks, &r.pack, all_on);
+                    let start = |ui: &mut egui::Ui| {
+                        let header = egui::Checkbox::new(&mut all_on, RichText::new("Received from other hosts").variation(*b"wght", SEMIBOLD))
+                            .indeterminate(on > 0 && on < received.len());
+                        if ui.add(header).changed() {
+                            for r in received {
+                                tick(ticks, &r.pack, all_on);
+                            }
                         }
-                    }
-                    ui.indent("received", |ui| {
+                    };
+                    let end = |ui: &mut egui::Ui, folded: bool| {
+                        if folded && received.len() > 1 {
+                            ticked_of(ui, on, received.len());
+                        }
+                    };
+                    list(ui, "/received", |ui, folded| row(ui, |ui| end(ui, folded), start)).body(|ui| {
                         for r in received {
                             let name = if r.characters.is_empty() { r.pack.clone() } else { r.characters.join(", ") };
                             // its × at the row's end, and a long list of characters cut short (whole on hover)
@@ -1176,11 +1239,10 @@ impl eframe::App for App {
         self.receive();
         self.receive_update();
         self.receive_downloads();
-        let frame = egui::Frame::new().fill(BACKGROUND).inner_margin(MARGIN);
         let height = egui::CentralPanel::default()
-            .frame(frame)
+            .frame(egui::Frame::new().fill(BACKGROUND))
             .show(ui, |ui| {
-                ui.vertical(|ui| {
+                contents(ui, |ui| {
                     ui.label(RichText::new(TITLE).heading().variation(*b"wght", BOLD).color(TEXT));
                     ui.add_space(4.0);
                     if self.game.as_ref().is_some_and(|g| g.ended.is_none()) {
@@ -1191,12 +1253,9 @@ impl eframe::App for App {
                     }
                     self.log_view(ui);
                 })
-                .response
-                .rect
-                .height()
             })
             .inner;
-        fit_height(ui.ctx(), height + 2.0 * f32::from(MARGIN));
+        fit_height(ui.ctx(), window, height);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1228,6 +1287,89 @@ mod tests {
         let found = ["luigi.pack".to_string(), "toad.pack".into(), "wario.pack".into()];
         assert_eq!(settings.packs(&found, true), [Path::new("/packs/luigi.pack"), Path::new("/packs/wario.pack")]);
         assert!(settings.packs(&found, false).is_empty());
+    }
+
+    /// So many lines in a window 600 high, the wheel turned that far over it: how high the contents are, and where the last line is.
+    fn lines_in_a_window(lines: u32, turned: f32) -> (f32, egui::Rect) {
+        let (ctx, window) = (egui::Context::default(), egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(WIDTH, 600.0)));
+        let mut drawn = (0.0, egui::Rect::NOTHING);
+        for frame in 0..60 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, -turned),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = if frame == 1 { vec![egui::Event::PointerMoved(window.center()), wheel] } else { vec![] };
+            let input = egui::RawInput { screen_rect: Some(window), time: Some(f64::from(frame) / 60.0), events, ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| {
+                let mut last = egui::Rect::NOTHING;
+                let height = contents(ui, |ui| (0..lines).for_each(|n| last = ui.label(format!("Line {n}")).rect));
+                drawn = (height, last);
+            });
+        }
+        drawn
+    }
+
+    #[test]
+    fn what_a_window_has_no_room_for_can_be_scrolled_to() {
+        let (height, last) = lines_in_a_window(60, 0.0);
+        assert!(last.bottom() > 600.0, "more lines than there's room for");
+        assert!((height - (last.bottom() + f32::from(MARGIN))).abs() < 1.0, "their height is all of theirs: {height}, the last to {}", last.bottom());
+        let (scrolled, last) = lines_in_a_window(60, 5000.0);
+        assert!(last.top() > 0.0 && last.bottom() <= 600.0, "the last line is in the window: {last:?}");
+        assert_eq!(scrolled, height);
+        // fewer than there's room for: the window goes down to them again
+        let (height, last) = lines_in_a_window(10, 0.0);
+        assert!(height < 400.0 && (height - (last.bottom() + f32::from(MARGIN))).abs() < 1.0, "{height}");
+    }
+
+    #[test]
+    fn a_window_is_as_high_as_its_contents_but_all_on_its_screen() {
+        let (bar, screen) = (32.0, Some(egui::Rangef::new(0.0, 1107.0)));
+        assert_eq!(placed(511.6, 190.0, bar, screen), (190.0, 512.0), "room below: where it is");
+        assert_eq!(placed(700.0, 500.0, bar, screen), (295.0, 700.0), "too little: up, to end above the Dock");
+        let (top, height) = placed(1400.0, 190.0, bar, screen);
+        assert!(top >= 38.0 && top + bar + height <= 1107.0 - 78.0 && height > 900.0, "all there's room for, under the menu bar: {top}, {height}");
+        // a screen beside it, that begins higher
+        assert_eq!(placed(1100.0, -187.0, bar, Some(egui::Rangef::new(-577.0, 1343.0))), (-187.0, 1100.0));
+        assert_eq!(placed(1400.0, 190.0, bar, None), (190.0, 1400.0));
+    }
+
+    #[test]
+    fn a_list_is_folded_until_its_triangle_is_pressed_and_its_box_ticks_it_folded() {
+        let (ctx, window) = (egui::Context::default(), egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(WIDTH, 600.0)));
+        let (mut frame, mut ticked) = (0, false);
+        // half a second, a click at first if there's to be one: where the header's box is, and whether the row's seen
+        let mut run = |click: Option<egui::Pos2>, ticked: &mut bool| {
+            let (mut header, mut seen) = (egui::Rect::NOTHING, false);
+            for n in 0..30 {
+                let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let events = match (n, click) {
+                    (0, Some(at)) => vec![egui::Event::PointerMoved(at), button(at, true)],
+                    (1, Some(at)) => vec![button(at, false)],
+                    _ => vec![],
+                };
+                frame += 1;
+                let input = egui::RawInput { screen_rect: Some(window), time: Some(f64::from(frame) / 60.0), events, ..Default::default() };
+                let _ = ctx.run_ui(input, |ui| {
+                    seen = false;
+                    list(ui, "a mod.zip", |ui, folded| row(ui, |ui| if folded { ticked_of(ui, 1, 27) }, |ui| header = ui.checkbox(ticked, "A mod").rect))
+                        .body(|ui| {
+                            let row = ui.label("One of its packs").rect;
+                            seen = ui.is_rect_visible(row);
+                        });
+                });
+            }
+            (header, seen)
+        };
+        let (header, seen) = run(None, &mut ticked);
+        assert!(!seen, "folded at first");
+        let triangle = egui::pos2(header.left() / 2.0, header.center().y);
+        assert!(!run(Some(header.left_center() + Vec2::new(6.0, 0.0)), &mut ticked).1 && ticked, "its box ticks it, and doesn't open it");
+        assert!(run(Some(triangle), &mut ticked).1 && ticked, "opened by the triangle, which doesn't tick it");
+        assert!(run(None, &mut ticked).1, "as it was left");
+        assert!(!run(Some(triangle), &mut ticked).1, "folded again");
     }
 
     #[test]
