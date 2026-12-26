@@ -17,8 +17,10 @@
 #include "lstate.h"
 #include "lgc.h"
 #include "ldo.h"
+#include "lstring.h"
 #include "lvm.h"
 #include "draws.h"
+#include "lua_calls.h"
 #include "lua_hooks.h"
 #include "laottable.h"
 #include "laotmod.h"
@@ -195,6 +197,7 @@ static void *lua_alloc(UNUSED void *ud, void *p, size_t old, size_t size) {
 }
 
 bool gN64LuaOut;
+bool gN64LuaParts;
 
 /* All of Lua's garbage collected, as something has no room (n64/lua/lmem.c), if that's worth it: it takes 100 ms and more, and a mod with
  * its memory full asks again and again. FALSE: too little has been made since the last time, and it wasn't long ago. */
@@ -363,8 +366,22 @@ int n64_lua_trim(void) {
     return gN64LuaHeap != had;
 }
 
+/* Whether a script has that text: one that's loaded has all of its there */
+static bool has_text(const char *text) {
+    const stringtable *t = &G(gLuaState)->strt;
+    u32 length = strlen(text);
+    for (const TString *s = t->hash[lmod(luaS_hash(text, length, G(gLuaState)->seed), t->size)]; s != NULL; s = s->u.hnext) {
+        if (s->shrlen == length && memcmp(getstr(s), text, length) == 0) { return true; }
+    }
+    return false;
+}
+
 void n64_lua_collect(void) {
+    static const char *const sParts[] = { "get_hand_foot_pos_x", "get_hand_foot_pos_y", "get_hand_foot_pos_z", "get_mario_anim_part_pos", "get_mario_anim_part_rot",
+        "animPartsPos", "animPartsRot" };
     if (gLuaState == NULL) { return; }
+    gN64LuaParts = false;
+    for (u32 i = 0; i < ARRAY_COUNT(sParts); i++) { gN64LuaParts |= has_text(sParts[i]); }
     sPlaying = true;
     lua_gc(gLuaState, LUA_GCSETPAUSE, PAUSE);
     lua_gc(gLuaState, LUA_GCSETSTEPMUL, SPEED);
@@ -378,7 +395,6 @@ void n64_lua_collect(void) {
 #ifdef N64_AUTOPLAY
 /* For the tests' logs: what Lua's memory is, by kind */
 #include "lfunc.h"
-#include "lstring.h"
 #include "ltable.h"
 void n64_lua_heap_log(void) {
     extern lua_State *gLuaState;

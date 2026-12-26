@@ -29,7 +29,6 @@
 #include "n64/src/moves.h"
 #include "n64/src/hidden.h"
 #include "n64/src/lua_calls.h"
-#include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "behavior_data.h"
 #include "mario_misc.h"
@@ -1664,7 +1663,7 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
             mtxf_mul(own, matrix, parent);
         }
         increment_mat_stack();
-        if (gLuaState != NULL && body != NULL && body->currAnimPart > MARIO_ANIM_PART_NONE && body->currAnimPart < MARIO_ANIM_PART_MAX) { // (only Lua's functions read them)
+        if (gN64LuaParts && body != NULL && body->currAnimPart > MARIO_ANIM_PART_NONE && body->currAnimPart < MARIO_ANIM_PART_MAX) {
             get_pos_from_transform_mtx(body->animPartsPos[body->currAnimPart], own, *gCurGraphNodeCamera->matrixPtr);
             vec3s_set(body->animPartsRot[body->currAnimPart], rotation[2], rotation[0], rotation[1]);
         }
@@ -2510,7 +2509,7 @@ static void geo_process_bone(struct GraphNodeBone *node) {
 
     // Mario anim part pos and rot
 #ifdef TARGET_N64 // (only Lua's functions read them)
-    if (gLuaState != NULL && gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
+    if (gN64LuaParts && gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
 #else
     if (gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
 #endif

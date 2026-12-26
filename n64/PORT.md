@@ -609,7 +609,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   a smaller one. A geo function of the mod's Lua is called by its name, which its geo layout has. Nodes that a mod marks
   (`hookProcess`) have its `HOOK_BEFORE_GEO_PROCESS`, `HOOK_ON_GEO_PROCESS` and `HOOK_ON_GEO_PROCESS_CHILDREN`
   (`src/game/rendering_graph_node.c`'s `hooked_node`), and where Mario's hands, feet and other parts are drawn
-  (`get_hand_foot_pos_x`, `get_mario_anim_part_pos`) is kept while Lua's on; it was always 0 before. Lists that Lua made and
+  (`get_hand_foot_pos_x`, `get_mario_anim_part_pos`) is kept while a mod's on whose scripts name what reads it
+  (`n64_lua_collect`); it was always 0 before. Lists that Lua made and
   models it changed are kept, once it stops, until the level goes, as they're still drawn.
   The UV scroll library many mods have (`lib/uv-scroll.lua`) is the console's own instead
   (`netplay/app/src/convert/uv_scroll.lua`): its tables for a flood's 537 vertices took 270 KB, and some 1,000 steps a frame;
