@@ -164,6 +164,7 @@ void handle_nmi_request(void) {
 }
 
 #ifdef TARGET_N64
+#include "n64/src/apart.h"
 u32 gN64AudioTasksDone, gN64AudioTasksDropped; // src/audio/external.c
 #endif
 
@@ -267,6 +268,9 @@ void handle_vblank(void) {
 
     stub_main_3();
     gNumVblanks++;
+#ifdef TARGET_N64
+    gN64VblankTime = osGetCount();
+#endif
 #ifdef VERSION_SH
     if (gResetTimer > 0 && gResetTimer < 100) {
         gResetTimer++;

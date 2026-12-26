@@ -55,8 +55,10 @@ audio_stream_get_volume_channel
 audio_stream_load
 audio_stream_pause
 audio_stream_play
+audio_stream_set_frequency
 audio_stream_set_loop_points
 audio_stream_set_looping
+audio_stream_set_position
 audio_stream_set_speed
 audio_stream_set_tempo
 audio_stream_set_volume

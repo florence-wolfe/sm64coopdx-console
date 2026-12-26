@@ -397,8 +397,12 @@ static void sort_static_cells(void) {
     }
 }
 
+/* Nothing's been put in the static cells since they were cleared: a pack's level has 4096 of them, 10 ms to clear, and each level clears
+ * them as its cells are given, as its pools are made and as its area's collision is loaded. */
+static bool sStaticClear;
+
 void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, SpatialPartitionCell *dynamicCells) {
-    gN64FloorsChanged = true;
+    gN64FloorsChanged = sStaticClear = true;
     gN64Cells = cells;
     gN64CellShift = shift;
     gStaticSurfacePartition = staticCells != NULL ? staticCells : sVanillaStaticCells;
@@ -417,6 +421,8 @@ void n64_surface_cells(s32 cells, s32 shift, SpatialPartitionCell *staticCells, 
 static void clear_static_surfaces(void) {
 #ifdef TARGET_N64
     gN64FloorsChanged = true;
+    if (sStaticClear) { return; }
+    sStaticClear = true;
 #endif
     clear_spatial_partition(&PARTITION_CELL(gStaticSurfacePartition, 0, 0));
 
@@ -1218,6 +1224,7 @@ void load_area_terrain(s16 index, s16 *data, s8 *surfaceRooms, s16 *macroObjects
 #endif
     clear_static_surfaces();
 #ifdef TARGET_N64
+    sStaticClear = false; /* (from here on they're put in) */
     sDeferOrder = sArena.surfaces != 0; /* a pack's level */
 #endif
 

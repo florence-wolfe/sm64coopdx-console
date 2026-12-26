@@ -57,55 +57,116 @@ static void ns_shutdown(UNUSED bool reconnecting) {}
  * request, or its answer). Each is read into the packet it's received as, where coopdx's network_receive makes
  * two copies of it; the cartridge's datagrams are 3 bytes past a word, as a packet's buffer is, so it's by words. */
 _Static_assert(offsetof(struct Packet, buffer) % 4 == 3, "the link's datagrams are read a word at a time");
-static void ns_update(void) {
-    static struct Packet sPacket;
+static struct Packet sPacket;
+static u8 sFrom; /* whose the last was */
+
+/* `length` bytes that came from `peer`, in sPacket's buffer: all that's to be done of them (NOW); or, as this console loads a level, what others wait
+ * for (EARLY; false: there's no more to do), and the rest once it has (LATE) */
+enum When { NOW, EARLY, LATE };
+static bool take(u8 peer, u16 length, enum When when) {
+    sPeers[0] = peer;
+    u8 localIndex = UNKNOWN_LOCAL_INDEX;
+    for (u8 i = 1; i < MAX_PLAYERS; i++) {
+        if (gNetworkPlayers[i].connected && sPeers[i] == peer) {
+            localIndex = i;
+            break;
+        }
+    }
+    if (sPeers[0] != sFrom) { /* the answers to the last one's (network_send_ack), which go to sPeers[0] */
+        sPeers[0] = sFrom;
+        network_send_acks();
+        sPeers[0] = sFrom = peer;
+    }
+    if (length < sizeof(u32)) { return false; }
+    /* A guest takes nothing before the answer to its join, nor says that it has it, so that it's sent again. What the host
+     * sent after the answer can be here first, that one lost or late: with a list of the players, sent as another joined, the
+     * answer was ignored (network_receive_join), and settings just changed it set back. No save, settings or mods, or the
+     * last ones. */
+    if (gNetworkType == NT_CLIENT && gNetworkPlayerLocal == NULL && sPacket.buffer[0] != PACKET_JOIN
+        && !network_allow_unknown_local_index(sPacket.buffer[0])) {
+        return false;
+    }
+    if (localIndex != UNKNOWN_LOCAL_INDEX) { gNetworkPlayers[localIndex].lastReceived = clock_elapsed(); }
+    memset(&sPacket, 0, offsetof(struct Packet, buffer));
+    sPacket.localIndex = localIndex;
+    sPacket.cursor = 3;
+    sPacket.addr = &sPeers[0];
+    sPacket.dataLength = length - sizeof(u32); /* its hash */
+    if (!packet_check_hash(&sPacket)) {
+        LOG_ERROR("invalid packet hash!");
+        return false;
+    }
+    memset(&sPacket.buffer[length], 0, MIN(PACKET_LENGTH - length, 32)); /* not the last one's, for what reads past its end */
+    if (when == EARLY) { return packet_receive_early(&sPacket); }
+    if (when == LATE) { packet_receive_late(&sPacket); } else { packet_receive(&sPacket); }
+    return true;
+}
+
+/* A host passes on what its players tell each other, so for as long as its console loaded a level, half a second to a second, the others had nothing of each
+ * other, nor an answer, and sent again what must arrive. So then too it reads what comes, at points of the load (n64_net_meanwhile), answers it and
+ * passes it on; and keeps it, to take the rest of it in once the level's there, before what comes later. */
+struct Held {
+    struct Held *next;
     u16 length;
-    u8 peer, from = sPeers[0];
-    f32 time = clock_elapsed();
+    u8 peer;
+    bool early; /* else nothing's been done of it: one who isn't a player yet */
+    u8 data[];
+};
+#define HELD_MOST 256
+static struct Held *sHeld, **sHeldEnd = &sHeld;
+static u32 sHeldCount, sLastRead;
+
+void n64_net_meanwhile(void) {
+    void *n64_malloc_top(size_t size); /* n64/src/libc.c: not between what the level keeps */
+    u32 players = 0;
+    u16 length;
+    u8 peer;
+    if (gNetworkType != NT_SERVER || osGetCount() - sLastRead < 46875 * 30) { return; } /* (as often as in the game) */
+    sLastRead = osGetCount();
+    for (u32 i = 1; i < MAX_PLAYERS; i++) { players += gNetworkPlayers[i].connected; }
+    if (players < 2) { return; }
+    sFrom = sPeers[0];
+    while (sHeldCount < HELD_MOST && (length = link_recv(&peer, sPacket.buffer, PACKET_LENGTH)) != 0) {
+        if (peer == LINK_PEER_COMPUTER && length <= PACKET_LENGTH) { control(sPacket.buffer, length); }
+        struct Held *held = peer != LINK_PEER_COMPUTER && length <= PACKET_LENGTH ? n64_malloc_top(sizeof(struct Held) + length) : NULL;
+        if (held == NULL) { continue; } /* (as one that's lost: what must arrive comes again, as it isn't answered) */
+        *held = (struct Held) { .length = length, .peer = peer };
+        memcpy(held->data, sPacket.buffer, length);
+        for (u32 i = 1; i < MAX_PLAYERS; i++) { held->early |= gNetworkPlayers[i].connected && sPeers[i] == peer; }
+        if (held->early && !take(peer, length, EARLY)) {
+            free(held);
+            continue;
+        }
+        *sHeldEnd = held;
+        sHeldEnd = &held->next;
+        sHeldCount++;
+    }
+    network_send_acks();
+    link_flush();
+}
+
+static void ns_update(void) {
+    u16 length;
+    u8 peer;
+    sFrom = sPeers[0];
+    sLastRead = osGetCount();
+    while (sHeld != NULL) {
+        struct Held *held = sHeld;
+        sHeld = held->next;
+        memcpy(sPacket.buffer, held->data, held->length);
+        take(held->peer, held->length, held->early ? LATE : NOW);
+        free(held);
+    }
+    sHeldEnd = &sHeld;
+    sHeldCount = 0;
     while ((length = link_recv(&peer, sPacket.buffer, PACKET_LENGTH)) != 0) {
         if (length > PACKET_LENGTH) {
             LOG_ERROR("dropped a packet of %u bytes", length);
-            continue;
-        }
-        if (peer == LINK_PEER_COMPUTER) {
+        } else if (peer == LINK_PEER_COMPUTER) {
             control(sPacket.buffer, length);
-            continue;
+        } else {
+            take(peer, length, NOW);
         }
-        sPeers[0] = peer;
-        u8 localIndex = UNKNOWN_LOCAL_INDEX;
-        for (u8 i = 1; i < MAX_PLAYERS; i++) {
-            if (gNetworkPlayers[i].connected && sPeers[i] == peer) {
-                localIndex = i;
-                break;
-            }
-        }
-        if (sPeers[0] != from) { /* the answers to the last one's (network_send_ack), which go to sPeers[0] */
-            u8 now = sPeers[0];
-            sPeers[0] = from;
-            network_send_acks();
-            sPeers[0] = from = now;
-        }
-        if (length < sizeof(u32)) { continue; }
-        /* A guest takes nothing before the answer to its join, nor says that it has it, so that it's sent again. What the host
-         * sent after the answer can be here first, that one lost or late: with a list of the players, sent as another joined, the
-         * answer was ignored (network_receive_join), and settings just changed it set back. No save, settings or mods, or the
-         * last ones. */
-        if (gNetworkType == NT_CLIENT && gNetworkPlayerLocal == NULL && sPacket.buffer[0] != PACKET_JOIN
-            && !network_allow_unknown_local_index(sPacket.buffer[0])) {
-            continue;
-        }
-        if (localIndex != UNKNOWN_LOCAL_INDEX) { gNetworkPlayers[localIndex].lastReceived = time; }
-        memset(&sPacket, 0, offsetof(struct Packet, buffer));
-        sPacket.localIndex = localIndex;
-        sPacket.cursor = 3;
-        sPacket.addr = &sPeers[0];
-        sPacket.dataLength = length - sizeof(u32); /* its hash */
-        if (!packet_check_hash(&sPacket)) {
-            LOG_ERROR("invalid packet hash!");
-            continue;
-        }
-        memset(&sPacket.buffer[length], 0, MIN(PACKET_LENGTH - length, 32)); /* not the last one's, for what reads past its end */
-        packet_receive(&sPacket);
     }
     network_send_acks();
 }

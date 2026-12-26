@@ -20,6 +20,7 @@
 #include "game/save_file.h"
 #include "game/skybox.h"
 #include "pc/pc_main.h"
+#include "pc/crash_handler.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_audio_utils.h"
 #include "pc/lua/utils/smlua_misc_utils.h"
@@ -38,6 +39,11 @@
 #include "paging.h"
 #include "lua_host.h"
 #include "lua_calls.h"
+#include "lua_hooks.h"
+#include "apart.h"
+#include "lapi.h"
+#include "ldebug.h"
+#include "lfunc.h"
 
 struct Mods gActiveMods = { 0 };
 static bool sOn; /* Lua has its mods (or is getting them) */
@@ -135,6 +141,40 @@ PAGED(void, network_send_lua_sync_table_request, void);
 void network_send_lua_sync_table_request(void) {
     if (sOn) { n64network_send_lua_sync_table_request(); }
 }
+/* Received ones while mods are loaded apart (below), which may be theirs: kept till they're there, then as if they came now */
+struct Kept {
+    struct Kept *next;
+    void (*receiver)(struct Packet *);
+    u8 packet[]; /* its start, up to what it has */
+};
+#define KEPT_MOST 128
+static struct Kept *sKept, **sKeptEnd = &sKept;
+static u32 sKeptCount;
+static bool sUnknown; /* the last was one's that isn't loaded */
+static void keep_packet(void (*receiver)(struct Packet *), const struct Packet *p) {
+    u32 size = offsetof(struct Packet, buffer) + p->dataLength;
+    struct Kept *kept = sKeptCount < KEPT_MOST ? malloc(sizeof(struct Kept) + size) : NULL;
+    if (kept == NULL) { return; } /* (as one that's lost) */
+    *kept = (struct Kept) { .receiver = receiver };
+    memcpy(kept->packet, p, size);
+    *sKeptEnd = kept;
+    sKeptEnd = &kept->next;
+    sKeptCount++;
+}
+static void receive(void (*receiver)(struct Packet *), struct Packet *p);
+static void kept_packets(bool received) {
+    while (sKept != NULL) {
+        struct Kept *kept = sKept;
+        sKept = kept->next;
+        struct Packet p;
+        memcpy(&p, kept->packet, offsetof(struct Packet, buffer));
+        memcpy(p.buffer, kept->packet + offsetof(struct Packet, buffer), p.dataLength);
+        if (received) { receive(kept->receiver, &p); }
+        free(kept);
+    }
+    sKeptEnd = &sKept;
+    sKeptCount = 0;
+}
 /* Received ones, in a call of Lua's own: what one that isn't as it should be leaves on its stack goes with it, and an
  * error in it (a nil for a key, no memory) isn't the console's end. */
 static int receive_in(lua_State *L) {
@@ -145,7 +185,11 @@ static int receive_in(lua_State *L) {
     return 0;
 }
 static void receive(void (*receiver)(struct Packet *), struct Packet *p) {
-    if (!sOn) { return; }
+    sUnknown = false;
+    if (!sOn) {
+        if (gN64Apart) { keep_packet(receiver, p); }
+        return;
+    }
     lua_pushcfunction(gLuaState, receive_in);
     lua_pushlightuserdata(gLuaState, (void *) receiver);
     lua_pushlightuserdata(gLuaState, p);
@@ -153,6 +197,7 @@ static void receive(void (*receiver)(struct Packet *), struct Packet *p) {
         n64_lua_log("", "a packet of mods' not taken: %s", lua_tostring(gLuaState, -1));
         lua_pop(gLuaState, 1);
     }
+    if (gN64Apart && sUnknown && p != NULL) { keep_packet(receiver, p); }
 }
 PAGED(void, network_receive_lua_sync_table_request, struct Packet *p);
 void network_receive_lua_sync_table_request(struct Packet *p) { receive(n64network_receive_lua_sync_table_request, p); }
@@ -308,6 +353,7 @@ u16 n64_lua_mod_of_key(u32 key) {
     for (u32 i = 0; i < sLoadedCount; i++) {
         if (n64_lua_mod_key(i) == key) { return i; }
     }
+    sUnknown = true;
     return 0xFFFF;
 }
 
@@ -350,7 +396,9 @@ static void undo_changes(void) {
     audio_custom_update_volume();
 }
 
+static void load_drop(void);
 void smlua_shutdown(void) {
+    load_drop();
     if (!sOn) { return; }
     n64smlua_shutdown();
     sOn = false;
@@ -367,9 +415,174 @@ static void assets_on(void) {
     n64_mod_assets_on(assets, sLoadedCount);
 }
 
-/* Lua, with the mods that are on and the characters' moves wanted: `again`, as a game of its mods' starts (or for the moves alone) */
-static void start(bool again) {
+/* ---- mods loaded apart from the game (n64/src/apart.c), characters' moves and those switched on in one ----
+ *
+ * A mod's scripts take up to a second and a half, in which the game stood still, here and, as a host passes on what the others tell each other,
+ * for everyone. So they're loaded in what time the frames have left. Till all that's done the game has Lua as it was before: off, or with the mods
+ * that are on, of whose hooks and packets it doesn't see any that are the new one's (gN64LuaApartFrom). What's one's and the other's of what
+ * they both have is changed as they take turns. */
+#define VIEWED(X)                                                                                                                        \
+    X(gN64LuaOut) X(sOn) X(sLoadedCount) X(sLoadedOn) X(gActiveMods.entryCount) X(gLuaState) X(gLuaLoadingMod) X(gLuaActiveMod) X(gLuaActiveModFile)   \
+    X(gLuaLastHookMod) X(gPcDebug.lastModRun) X(gLuaInitializingScript) X(gSmLuaConvertSuccess) X(gN64LuaHooksFrom)                        \
+    X(gN64LuaHooked) X(gN64LuaBehaviors) X(gN64GeoHooks)
+#define VIEWED_SIZE(it) + sizeof(it)
+static u8 sOther[0 VIEWED(VIEWED_SIZE)]; /* the other's */
+#define VIEWED_OUT 0 /* where gN64LuaOut is in it */
+static struct lua_longjmp *sErrorJmp; /* what the scripts' errors go back to, while the game's its turn: none of the game's */
+#define NONE_APART 0x7FFF
+s32 gN64LuaApartFrom = NONE_APART;
+static bool sLoading, sLoads; /* there's one, or it's done and n64_lua_mods_update hasn't seen that */
+static u32 sLoadsOn;          /* of the mods that are on, those that are being loaded: sLoadedOn to be */
+static bool sCollects;        /* what a level left is collected so */
+
+void n64_hud_change(bool begins); /* src/pc/djui/djui_hud_utils.c: what they set for what they draw is each its own too */
+static void view_save(void) {
+    u8 *at = sOther;
+#define VIEWED_SAVE(it) memcpy(at, &it, sizeof(it)), at += sizeof(it);
+    VIEWED(VIEWED_SAVE)
+    n64_hud_change(true);
+}
+static void view_change(void) {
+    u8 *at = sOther, was[sizeof(gN64LuaBehaviors)];
+#define VIEWED_CHANGE(it) memcpy(was, &it, sizeof(it)), memcpy(&it, at, sizeof(it)), memcpy(at, was, sizeof(it)), at += sizeof(it);
+    VIEWED(VIEWED_CHANGE)
+    n64_hud_change(false);
+}
+
+static void turn(bool scripts) {
+    if (scripts) {
+        u32 hooked[ARRAY_COUNT(gN64LuaHooked)], behaviors[ARRAY_COUNT(gN64LuaBehaviors)];
+        bool geo = gN64GeoHooks;
+        memcpy(hooked, gN64LuaHooked, sizeof(hooked));
+        memcpy(behaviors, gN64LuaBehaviors, sizeof(behaviors));
+        view_change();
+        for (u32 i = 0; i < ARRAY_COUNT(hooked); i++) { gN64LuaHooked[i] |= hooked[i]; } /* (those that are on may have hooked more) */
+        for (u32 i = 0; i < ARRAY_COUNT(behaviors); i++) { gN64LuaBehaviors[i] |= behaviors[i]; }
+        gN64GeoHooks |= geo;
+        gN64LuaApartFrom = NONE_APART;
+        if (gLuaState != NULL) {
+            gLuaState->errorJmp = sErrorJmp;
+            gLuaState->hookmask = LUA_MASKAPART;
+        }
+        return;
+    }
+    if (gLuaState != NULL) {
+        sErrorJmp = gLuaState->errorJmp;
+        gLuaState->errorJmp = NULL;
+        gLuaState->hookmask = 0;
+    }
+    if (!gN64Apart) { /* it's all there: as Lua is for its scripts it is for the game now */
+        sLoading = false;
+        return;
+    }
+    s32 from = sLoadedCount - 1;
+    view_change();
+    gN64LuaApartFrom = from;
+}
+
+/* From n64/lua/ldo.c, as a script that's loaded so calls a function: the game goes on, if the turn's over, as if that function had it do so before
+ * it does anything else. But not where one of the game's functions has called the script's, which may have something half done (but `require`). */
+static int leave(UNUSED lua_State *L) {
+    n64_apart_pause();
+    return 0;
+}
+void n64_lua_apart_call(lua_State *L, UNUSED const TValue *called) {
+#ifdef N64_AUTOPLAY
+    static const void *sBefore; /* for the log: what ran since the last call */
+    gN64ApartAt = sBefore;
+    sBefore = ttislcf(called) ? (const void *) fvalue(called) : ttisLclosure(called) ? (const void *) clLvalue(called)->p->aot : NULL;
+#endif
+    int smlua_custom_require(lua_State *L); /* src/pc/lua/smlua_require.c */
+    if (!N64_APART_OVER()) { return; }
+    for (CallInfo *ci = L->ci; ci != &L->base_ci; ci = ci->previous) {
+        if (!isLua(ci) && !(ttislcf(ci->func) && fvalue(ci->func) == smlua_custom_require)) { return; }
+    }
+    luaD_checkstack(L, LUA_MINSTACK);
+    L->hookmask = 0;
+    lua_pushcfunction(L, leave);
+    lua_call(L, 0, 0);
+    L->hookmask = LUA_MASKAPART;
+}
+
+static u32 sBegan, sErrors, sHeap;
+static bool sMore; /* one mod beside those that are on */
+static bool sRoom; /* the last's scripts had */
+void n64_lua_apart_alone(void) {
+    if (!sMore) { n64_apart_pause(); }
+}
+
+/* what's loading isn't any more, wherever its scripts are: Lua as they have it, to be closed, its stack left for good */
+static void load_drop(void) {
+    if (sCollects && gN64Apart) { n64_apart_drop(); }
+    sLoads = sCollects = false;
+    kept_packets(false);
+    if (!sLoading) { return; }
+    sLoading = false;
+    n64_apart_drop();
+    view_change();
+    gN64LuaApartFrom = NONE_APART;
+    lua_State *L = gLuaState;
+    if (L == NULL) { return; }
+    L->errorJmp = NULL;
+    L->hookmask = 0;
+    L->allowhook = 1;
+    L->nCcalls = 0;
+    luaF_close(L, L->stack);
+    L->ci = &L->base_ci;
+    L->top = L->ci->func + 1;
+}
+
+static void load(void) {
+    void smlua_init_more(int index) __attribute__((long_call)); /* src/pc/lua/smlua.c */
+    if (sMore) { smlua_init_more(sLoadedCount - 1); } else { n64smlua_init(); }
+    if (gLuaState == NULL) { return; }
+    gN64LuaLoadErrors = gN64LuaErrors - sErrors;
+    if (!sMore) { gN64LuaStarts++; }
+    n64_lua_collect(); /* what loading left */
+    if (gN64ApartWorks) { /* and what their first frame would have read from the cartridge */
+        extern __typeof__(n64_lua_hooks_warm) n64_lua_hooks_warm __attribute__((long_call));
+        n64_lua_hooks_warm(NULL);
+        n64_lua_code_warm();
+    }
+}
+/* loaded, now or apart */
+static bool sGame; /* it's as the mods on have changed in a game */
+static void loaded(void) {
+    if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */
+        sOn = false;
+        printf("lua: no room for it\n");
+        return;
+    }
+    bool other;
+    memcpy(&other, sOther + VIEWED_OUT, sizeof(other)); /* (the game's, if it's been apart; as it was before, if not) */
+    sRoom = !gN64LuaOut;
+    gN64LuaOut |= other;
+    printf("lua: %s loaded in %u ms, %d bytes of the heap\n", sMore ? "one more" : "mods", (osGetCount() - sBegan) / 46875, gN64LuaHeap - sHeap);
+    if (sGame && sLoadedJoined) { /* as it is for one that joins with them on */
+        network_send_lua_sync_table_request();
+        PAGED(void, smlua_call_event_hooks_HOOK_JOINED_GAME, void);
+        if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
+    }
+    kept_packets(true);
+}
+
+static void go(bool apart) {
+    if (apart && n64_apart_begin(load, turn)) {
+        sLoading = sLoads = true;
+        sLoadsOn = sLoadedOn;
+        turn(false);
+        return;
+    }
+    load();
+    loaded();
+}
+
+/* Lua, with the mods that are on and the characters' moves wanted: `again`, as a game of its mods' starts (or for the moves alone); `apart`: in
+ * the time the next frames have left */
+static void start(bool again, bool apart) {
     smlua_shutdown();
+    view_save();
+    sRoom = false;
     sLoadedCount = sLoadedOn = mods_on(sLoaded);
     sLoadedJoined = gNetworkType == NT_CLIENT;
     if (again && !sLoadedJoined) {
@@ -381,63 +594,56 @@ static void start(bool again) {
     sUpdated = true; /* (not in a hook that a script sets off as it loads) */
     if (sLoadedCount == 0) { return; }
     djui_lua_error_clear(); /* (said again, if there's one again) */
-    u32 start = osGetCount(), errors = gN64LuaErrors;
+    sGame = again && apart;
+    sBegan = osGetCount();
+    sErrors = gN64LuaErrors;
+    sHeap = 0;
     if (!n64_lua_activate(sLoaded, sLoadedCount)) {
         printf("lua: no room for its mods' files\n");
         return;
     }
     assets_on();
     sOn = true;
-    n64smlua_init();
-    if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */
-        sOn = false;
-        printf("lua: no room for it\n");
-        return;
-    }
-    gN64LuaStarts++;
-    u32 heap = gN64LuaHeap, loaded = osGetCount();
-    gN64LuaLoadErrors = gN64LuaErrors - errors;
-    n64_lua_collect(); /* what loading left */
-    printf("lua: %u mods loaded in %u ms, %u bytes of the heap, %u once collected (%u ms)\n", sLoadedCount,
-           (loaded - start) / 46875, heap, gN64LuaHeap, (osGetCount() - loaded) / 46875);
+    sMore = false;
+    go(apart);
 }
 
 /* as a game starts, the host's or joined, and as the mods on change */
 void smlua_init(void) {
     if (gN64MovesPacks != 0) { n64_moves_again(); }
-    start(true);
+    start(true, false);
 }
 
 /* Lua without the characters' moves that had no room, or that no one wants any more: off, with no mods on */
 void n64_lua_without(void) {
-    if (sLoadedOn != 0) { start(false); } else { smlua_shutdown(); }
+    if (sLoadedOn != 0) { start(false, false); } else { smlua_shutdown(); }
 }
 
-/* The characters' moves wanted that Lua hasn't loaded (n64/src/moves.c), one of them: beside its mods, which go on, or Lua started for it. FALSE:
- * its scripts had no room. */
-bool n64_lua_more(const struct laot_Mod *mod) {
-    void smlua_init_more(int index) __attribute__((long_call)); /* src/pc/lua/smlua.c */
-    bool out = gN64LuaOut;
-    gN64LuaOut = false;
+/* The characters' moves wanted that Lua hasn't loaded (n64/src/moves.c), one of them: beside its mods, which go on, or Lua started for it. It
+ * goes on in the next frames: n64_lua_more_goes; then n64_lua_more_room says whether its scripts had room. */
+void n64_lua_more(const struct laot_Mod *mod) {
     if (!sOn) {
-        start(false);
-    } else {
-        u32 began = osGetCount(), heap = gN64LuaHeap;
-        sLoaded[sLoadedCount++] = mod;
-        assets_on();
-        if (!n64_lua_activate_more(sLoadedCount - 1)) {
-            sLoadedCount--;
-            assets_on();
-            return false;
-        }
-        smlua_init_more(sLoadedCount - 1);
-        n64_lua_collect();
-        printf("lua: %s's moves loaded in %u ms, %d bytes of the heap\n", mod->name, (osGetCount() - began) / 46875, gN64LuaHeap - heap);
+        start(false, true);
+        return;
     }
-    bool room = sOn && !gN64LuaOut;
-    gN64LuaOut |= out;
-    return room;
+    view_save();
+    sRoom = false;
+    sBegan = osGetCount();
+    sErrors = gN64LuaErrors;
+    sHeap = gN64LuaHeap;
+    sLoaded[sLoadedCount++] = mod;
+    assets_on();
+    if (!n64_lua_activate_more(sLoadedCount - 1)) {
+        sLoadedCount--;
+        assets_on();
+        return;
+    }
+    gN64LuaOut = sGame = false;
+    sMore = true;
+    go(true);
 }
+bool n64_lua_more_goes(void) { return sLoads; }
+bool n64_lua_more_room(void) { return sRoom; }
 
 bool n64_lua_mods_stale(void) {
     if (gNetworkType == NT_CLIENT) { /* the host's, as it has started them again; joining, coopdx's join starts them */
@@ -445,7 +651,7 @@ bool n64_lua_mods_stale(void) {
     }
     const struct laot_Mod *on[MAX_LUA_MODS];
     u32 count = mods_on(on);
-    if (sLoadedJoined || count != sLoadedOn) { return true; }
+    if (sLoadedJoined || count != (sLoading ? sLoadsOn : sLoadedOn)) { return true; }
     for (u32 i = 0; i < count; i++) {
         if (on[i] != sLoaded[i]) { return true; }
     }
@@ -457,7 +663,7 @@ static bool delivered(u32 i) {
 }
 
 bool n64_lua_mods_delivered_off(void) {
-    bool on = false;
+    bool on = sLoading;
     gN64MovesOff = true; /* (till those packs are gone) */
     for (u32 i = 0; i < sLuaModCount; i++) {
         if (!delivered(i)) { continue; }
@@ -480,20 +686,31 @@ void n64_lua_mods_delivered_forget(void) {
     n64_host_settings_keep();
 }
 
+static void collect_turn(UNUSED bool works) {}
+
 /* each frame (n64/src/mods.c), before its hooks */
 void n64_lua_mods_update(void) {
     void n64_lua_code_update(void); /* n64/src/lua_code.c */
-    static s16 sLevel; /* what the last one left, as the next has loaded: 40 ms, after its second */
-    if (sOn && sLevel != gCurrLevelNum) { n64_lua_collect(); }
-    sLevel = gCurrLevelNum;
+    static s16 sLevel; /* what the last one left, collected as the next has loaded: 40 to 150 ms */
+    if (sLoads && !sLoading) {
+        sLoads = false;
+        loaded();
+    }
+    sCollects &= gN64Apart;
+    if (sOn && !gN64Apart && sLevel != gCurrLevelNum) {
+        sCollects = n64_apart_begin(n64_lua_collect, collect_turn);
+        if (!sCollects) { n64_lua_collect(); }
+    }
+    if (!gN64Apart || sCollects) { sLevel = gCurrLevelNum; }
     if (sOn) { n64_lua_code_update(); }
     if (gN64LuaStorageChanged && gGlobalTimer % 32 == 0) { n64_lua_storage_write(); }
-    if (n64_lua_mods_stale()) {
-        smlua_init();
-        if (sLoadedJoined && sOn) { /* the host's changed them in the game: as it is for one that joins with them on */
-            network_send_lua_sync_table_request();
-            PAGED(void, smlua_call_event_hooks_HOOK_JOINED_GAME, void);
-            if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
+    if (n64_lua_mods_stale()) { /* the game goes on while they're loaded */
+        if (gN64MovesPacks != 0) { n64_moves_again(); }
+        start(true, true);
+        if (sLoads && sLoadsOn != 0) {
+            char text[96];
+            snprintf(text, sizeof(text), sLoadsOn == 1 ? "%s is loading..." : "%s and others are loading...", sLoaded[0]->name);
+            djui_popup_create(text, 1);
         }
     }
     if (gN64MovesPacks != 0) { n64_moves_update(); }

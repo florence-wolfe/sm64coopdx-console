@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "apart.h"
 #include "types.h"
 #include "level_table.h"
 #include "object_fields.h"
@@ -67,7 +68,7 @@ void n64_lua_heap_log(void); /* n64/src/lua_host.c */
 /* the tests of linked consoles (n64/tools/link_test.sh), which start in the menus, as a room does
  * (lobby_phase) */
 #if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
-    || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) \
+    || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_passon) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
     || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) \
@@ -271,6 +272,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_coop)
 #define COURSE_FRAMES 1500 /* the star's cutscenes, dance and exit */
+#elif defined(N64_AUTOPLAY_DO_passon)
+#define COURSE_FRAMES 1500 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_kick)
 #define COURSE_FRAMES 1500 /* its steps, the others' far into theirs */
 #elif defined(N64_AUTOPLAY_DO_menus)
@@ -296,11 +299,13 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_luarun)
 #define COURSE_FRAMES (240 + 540) /* its frames */
 #elif defined(N64_AUTOPLAY_DO_luamod)
-#define COURSE_FRAMES (240 + LUAMOD_FRAMES) /* its steps */
+#define COURSE_FRAMES (240 + LUAMOD_FRAMES + 400) /* its steps, and what its mods take to load */
 #elif defined(N64_AUTOPLAY_DO_moves)
 #define COURSE_FRAMES (240 + 1120) /* its buttons, twice */
 #elif defined(N64_AUTOPLAY_DO_movestest)
 #define COURSE_FRAMES (240 + 2090) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_movesapart)
+#define COURSE_FRAMES (240 + 2900) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_moveslink)
 #define COURSE_FRAMES 4500 /* one that joins 70 seconds in */
 #else
@@ -971,13 +976,142 @@ static void moves_steps(OSContPad *pad, u32 t) {
 
 /* N64_AUTOPLAY_DO=movestest (one console, in BOB): n64/tools/lua_tests/moves's characters, their packs in the
  * ROM's (Test Hopper's, Test Plain's, the moves'): what their mod gives them, and the menus' switches for it. */
-#if defined(N64_AUTOPLAY_DO_movestest) || defined(N64_AUTOPLAY_DO_moveslink)
+#if defined(N64_AUTOPLAY_DO_movestest) || defined(N64_AUTOPLAY_DO_moveslink) || defined(N64_AUTOPLAY_DO_movesapart)
 #include "moves.h"
 #include "lua_host.h"
 const char *smlua_anim_util_get_current_animation_name(struct Object *obj) __attribute__((long_call)); /* (paged) */
 static s32 moves_count(const char *name) { return gLuaState != NULL ? smlua_get_any_integer_mod_variable(name) : 0; }
 static u8 sPlaysAs = CT_N64_PACK;
 static void play_as(u8 character) { sPlaysAs = character; }
+#endif
+/* N64_AUTOPLAY_DO=movesapart (one console, in BOB): characters' moves (n64/tools/lua_tests/moves and moves2) loaded in the time the game's frames
+ * have left (n64/src/apart.c), left at each place where they may be, alone and beside a mod that's on (n64/tools/lua_tests/apart); and stopped
+ * in the middle. */
+#ifdef N64_AUTOPLAY_DO_movesapart
+#include "lua_calls.h"
+/* each field of coopdx's objects found by its name's hash (n64/tools/lua_fields.py) as by its name, and none that isn't one */
+static u32 fields_wrong(void) {
+    extern struct LuaObjectTable sLuaObjectAutogenTable[];
+    struct LuaObjectField *smlua_get_object_field(u16 lot, const char *key) __attribute__((long_call));
+    extern __typeof__(n64_lua_field_find) n64_lua_field_find __attribute__((long_call));
+    u32 count = 0, wrong = 0;
+    for (u32 i = 0; i < LOT_AUTOGEN_MAX - LOT_AUTOGEN_MIN - 1; i++) {
+        const struct LuaObjectTable *of = &sLuaObjectAutogenTable[i];
+        for (u32 k = 0; k < of->fieldCount; k++) {
+            struct LuaObjectField kept, *is = &of->fields[k];
+            char other[80];
+            struct LuaObjectField *found = n64_lua_field_find(of->lot, is->key, &kept);
+            snprintf(other, sizeof(other), "%s%c", is->key, 'a' + (char) (k % 26));
+            wrong += found == NULL || strcmp(found->key, is->key) != 0 || found->valueType != is->valueType || found->valueOffset != is->valueOffset
+                     || found->immutable != is->immutable || found->lot != is->lot || (found != is && is->count > 1)
+                     || (n64_lua_field_find(of->lot, other, &kept) != NULL) != (smlua_get_object_field(of->lot, other) != NULL);
+            count++;
+        }
+    }
+    printf("autoplay: %u fields looked for\n", count);
+    return wrong + (count < 2000);
+}
+static void movesapart_steps(OSContPad *pad, u32 t) {
+    enum { HOPPER = CT_N64_PACK, PLAIN, DROPPER };
+    static u32 sErrors, sTurns, sUpdates, sFrames, sMissed, sEarly, sHeap, sLoads, sLongest, sLast;
+    const struct BuiltinMod *mod = n64_mod_named("Apart Test");
+    bool loads = n64_lua_more_goes();
+    pad->button = 0;
+    pad->stick_x = 0;
+    pad->stick_y = 0;
+    /* each frame: the mod that's on has been called once, and what's still loading not at all */
+    u32 updates = moves_count("apartUpdates"), now = osGetCount();
+    if (loads) {
+        sFrames++;
+        sLongest = MAX(sLongest, now - sLast);
+        if (updates != 0 && sUpdates != 0 && updates != sUpdates + 1) { sMissed++; }
+        if (gN64Moves[0] != 0 || (gLuaState != NULL && updates == 0)) { sEarly += sFrames > 1; }
+    }
+    sLast = now;
+    sUpdates = updates;
+#define LOADED(what, least)                                                                                                   \
+    do {                                                                                                                      \
+        check(!loads && gN64Moves[0] != 0, what, gN64Moves[0]);                                                               \
+        check(sFrames > (least), "in the frames' time, not one's", sFrames);                                                  \
+        check(gN64ApartTurns - sTurns >= sFrames && sMissed == 0 && sEarly == 0, "nothing of it seen before", sMissed + sEarly); \
+        printf("autoplay: loaded in %u turns, the longest frame %u us\n", gN64ApartTurns - sTurns, sLongest / 47);             \
+        sFrames = sMissed = sEarly = sLongest = 0;                                                                            \
+        sTurns = gN64ApartTurns;                                                                                              \
+    } while (0)
+    switch (t) {
+        case 1:
+            check(mod != NULL && gN64MovesPacks == 2, "the test's mods", gN64MovesPacks);
+            check(gLuaState == NULL, "Lua off", 0);
+            check(fields_wrong() == 0, "its objects' fields found by their names' hashes", fields_wrong());
+            sErrors = gN64LuaErrors;
+            gN64ApartTurn = 1; /* (left at each place) */
+            n64_moves_switch(HOPPER, true);
+            sLast = osGetCount();
+            break;
+        case 700:
+            LOADED("a character's moves, Lua started for them", 60);
+            check(moves_count("hopperUpdates") > 10, "its hooks called since", moves_count("hopperUpdates"));
+            check(moves_count("hopperDraws") == 6, "what it set for its drawing its own meanwhile", moves_count("hopperDraws"));
+            /* stopped in the middle, at different places, as it's another game's or the mods on change */
+            gN64ApartTurn = 47 * 300;
+            n64_moves_switch(HOPPER, false);
+            play_as(PLAIN);
+            break;
+        case 1020:
+            check(gLuaState == NULL, "Lua off again", 0);
+            sHeap = gHeapUsed;
+            break;
+        case 1021 ... 1180: /* begun each 8 frames, and stopped 1 to 7 after it began */
+            if ((t - 1021) % 8 == 0) {
+                n64_moves_switch(HOPPER, true);
+                play_as(HOPPER);
+                sLoads += loads;
+            } else if ((t - 1021) % 8 == 1 + (t - 1021) / 8 % 7) {
+                sLoads += n64_lua_more_goes();
+                n64_moves_switch(HOPPER, false);
+                play_as(PLAIN);
+                smlua_shutdown();
+            }
+            break;
+        case 1200:
+            check(sLoads >= 10, "stopped as it was loading", sLoads);
+            check(gLuaState == NULL && !gN64Apart && gHeapUsed <= sHeap + 64, "and nothing kept of it", gHeapUsed - sHeap);
+            check(gN64LuaErrors == sErrors, "with no error", gN64LuaErrors - sErrors);
+            sTurns = gN64ApartTurns;
+            sFrames = sMissed = sEarly = sLongest = 0;
+            gN64ApartTurn = 0; /* (as it is in a game) */
+            n64_mod_enable(mod, true);
+            break;
+        case 1260:
+            check(updates > 40, "a mod on", updates);
+            gN64ApartTurn = 47 * 600;
+            n64_moves_switch(HOPPER, true);
+            play_as(HOPPER);
+            break;
+        case 2100:
+            LOADED("moves beside it", 60);
+            check(moves_count("hopperUpdates") > 20, "their hooks called since", moves_count("hopperUpdates"));
+            gN64ApartTurn = 47 * 600;
+            n64_moves_switch(DROPPER, true);
+            play_as(DROPPER);
+            break;
+        case 2500:
+            LOADED("another mod's, beside both", 3);
+            check(moves_count("apartHooks") == 8, "what the one that's on hooked meanwhile", moves_count("apartHooks"));
+            check(moves_count("apartWrong") == 0 && moves_count("apartMarios") > 0, "all it has as it left it", moves_count("apartWrong"));
+            check(gN64LuaErrors == sErrors, "with no error", gN64LuaErrors - sErrors);
+            check(lua_gettop(gLuaState) == 0, "nothing left on Lua's stack", lua_gettop(gLuaState));
+            n64_mod_enable(mod, false);
+            n64_moves_switch(HOPPER, false);
+            n64_moves_switch(DROPPER, false);
+            play_as(PLAIN);
+            break;
+        case 2850:
+            check(gLuaState == NULL && gHeapUsed <= sHeap + 1024, "all off, and nothing kept", gHeapUsed - sHeap); /* (but what the other mods' first time leaves) */
+            printf("autoplay: checks done\n");
+            break;
+    }
+}
 #endif
 #ifdef N64_AUTOPLAY_DO_movestest
 static bool animated(const char *name) {
@@ -1083,7 +1217,7 @@ static void movestest_steps(OSContPad *pad, u32 t) {
             n64_moves_switch(CT_LUIGI, true);
             break;
         case 1230:
-            check(moves_count("luigiUpdates") > 20 && moves_count("hopperUpdates") == 0, "Luigi's, switched on", moves_count("luigiUpdates"));
+            check(moves_count("luigiUpdates") > 10 && moves_count("hopperUpdates") == 0, "Luigi's, switched on (and loaded in the frames since)", moves_count("luigiUpdates"));
             check(gN64MovesMeter && moves_count("luigiMeter") == 64 + 32 + 32, "a health meter's parts that the mod leaves out", moves_count("luigiMeter"));
             n64_moves_switch(CT_LUIGI, false);
             n64_moves_switch(CT_LUIGI, true);
@@ -1303,6 +1437,46 @@ static void sound_steps(u32 t) {
     if (t == 4) { check(gAudioInitPool.cur <= gAudioInitPool.start + gAudioInitPool.size, "the bank table's room", gAudioInitPool.start + gAudioInitPool.size - gAudioInitPool.cur); }
 }
 
+/* The song test's (n64/tools/lua_tests/songs): the tone heard, and the note that plays it */
+static void song_steps(u32 t) {
+    static const struct { u16 at; u8 tone; f32 pitch; const char *what; } sHeard[] = {
+        { 20, 0, 1, "a song's start" }, { 28, 1, 1, "its middle, past 20 seconds" }, { 42, 2, 1, "its end" }, { 70, 0, 1, "its start again" },
+        { 103, 2, 1, "round its loop points" }, { 109, 3, 1.25f, "faster, higher" }, { LUAMOD_AGAIN + 28, 1, 1, "on again, from its middle" },
+        { LUAMOD_AGAIN + 68, 1, 1, "on after a level's load" }, { LUAMOD_AGAIN + 88, 2, 1, "its end" },
+    };
+    if (t % LUAMOD_AGAIN < LUAMOD_OFF) { set_sequence_player_volume(SEQ_PLAYER_LEVEL, 0); }
+    if (t % LUAMOD_AGAIN == LUAMOD_OFF + 9) {
+        set_sequence_player_volume(SEQ_PLAYER_LEVEL, 1);
+        check(!gN64ModSoundsOn, "no song left", 0);
+    }
+    if (t == LUAMOD_AGAIN + 100) { check(!gN64ModSoundsOn, "none once it's ended", 0); }
+    for (u32 i = 0; i < ARRAY_COUNT(sHeard); i++) {
+        if (t != sHeard[i].at) { continue; }
+        u32 loud[ARRAY_COUNT(sPeriods)][2], playing = 0;
+        listen(loud);
+        for (u32 k = 0; k < ARRAY_COUNT(sPeriods); k++) { printf("%s%u", k == 0 ? "autoplay: songs: " : ", ", loud[k][0]); }
+        printf(": %s\n", sHeard[i].what);
+        check(loud[sHeard[i].tone][0] > 6553 * 9 / 10 && loud[sHeard[i].tone][0] < 6553 * 11 / 10, sHeard[i].what, loud[sHeard[i].tone][0]);
+        for (s32 k = 0; k < gMaxSimultaneousNotes; k++) {
+            const struct Note *note = &gNotes[k];
+            if (!note->enabled || !n64_mod_sound_memory(note->sound)) { continue; }
+            playing++;
+            check(absf(note->frequency / sHeard[i].pitch - 1.0f) < 0.002f, "its note as fast as it's to be", (u32) (note->frequency * 1000));
+            /* the 16 samples it last went on from are the tone's: each the one before it turned as far as its frequency has it */
+            const struct N64ModLoop *loop = (const struct N64ModLoop *) note->sound->sample->loop;
+            s32 most = 0, wrong = 0;
+            for (u32 n = 1; n < 15 && loop->count != 0; n++) {
+                f32 a = loop->state[n - 1], b = loop->state[n], c = loop->state[n + 1];
+                f32 turn = 2.0f * coss(0x10000 / (loop->start == 0 ? 32 : 16)); /* (at 32000 Hz) */
+                wrong = MAX(wrong, (s32) absf(a + c - turn * b));
+                most = MAX(most, (s32) absf(b));
+            }
+            check(loop->count == 0 || (most > 6000 && most < 7000 && wrong < 400), "the samples it goes round to", wrong);
+        }
+        check(playing == 1, "one note of it", playing);
+    }
+}
+
 /* The music test's notes (n64/tools/lua_tests/music) as they play: each one's sample, by its place in vanilla's, and how
  * fast it's read, which its bank's and its semitone make it (worked out from vanilla's banks and coopdx's JSON of its own). */
 #include "audio/load.h"
@@ -1393,7 +1567,14 @@ static void files_steps(u32 t) {
 }
 
 static void luamod_steps(OSContPad *pad, u32 t) {
-    static u32 sHeap, sBefore, sOff;
+    static u32 sHeap, sBefore, sOff, sLoads;
+    bool n64_lua_more_goes(void); /* n64/src/lua_calls.c */
+    if (n64_lua_more_goes()) { /* a mod's loaded as the game goes on: the test's time stands meanwhile */
+        sLoads++;
+        return;
+    }
+    t -= sLoads;
+    if (t >= LUAMOD_FRAMES) { return; }
     static u8 sIndex;
     static struct SaveBuffer sSave ALIGNED8, sMemory, sNow ALIGNED8;
     extern struct SaveBuffer gSaveBuffer; /* src/game/save_file.c */
@@ -1405,6 +1586,9 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         check(mod != NULL, "a Lua mod in the ROM's packs", mod ? mod->count : 0);
     }
     if (mod == NULL) { return; }
+    if (strcmp(mod->name, "Function Test") == 0) { /* loaded at once: between what it does and its checks of that no frame may pass */
+        gN64ApartTurn = N64_APART_NONE;
+    }
     if (t == 0) {
         sHeap = gHeapUsed;
         sBefore = gBuiltinModsEnabled;
@@ -1426,9 +1610,12 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     bool warps = strcmp(mod->name, "Warp Test") == 0;
     bool sounds = strcmp(mod->name, "Sound Test") == 0; /* (whose tones last as many frames as they do only if none is long) */
     if (sounds) { sound_steps(t % LUAMOD_AGAIN); }
+    bool songs = strcmp(mod->name, "Song Test") == 0;
+    if (songs) { song_steps(t); }
     if (strcmp(mod->name, "Music Test") == 0) { music_steps(t % LUAMOD_AGAIN); }
     if (strcmp(mod->name, "File Test") == 0) { files_steps(t); }
-    if (!hooks && !sounds && !warps && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
+    bool draws = strcmp(mod->name, "Draws Test") == 0; /* (it's how long they take that decides) */
+    if (!hooks && !sounds && !songs && !warps && !draws && t >= 60 && t < LUAMOD_OFF) { /* the objects' fields, this console's way and coopdx's (n64/src/lua_fields.c) */
         bool n64_lua_fields_test(u32 step, u32 *wrong, u32 *direct);
         static u32 sWrong, sDirect;
         static bool sDone;
@@ -2426,6 +2613,47 @@ static void leave_steps(OSContPad *pad, u32 t) {
         printf("autoplay: checks done\n");
     }
 }
+
+/* N64_AUTOPLAY_DO=passon (in BOB, three consoles linked; checks.py): what the guests tell each other their host passes on as its console loads a level too
+ * (n64/src/net.c's n64_net_meanwhile): it goes to another and back all the time, and a guest that runs about looks how long it has nothing from the other. */
+u32 gN64PlayersCame[MAX_PLAYERS]; /* src/pc/network/packets/packet_player.c: each player's own packets */
+#ifdef N64_AUTOPLAY_DO_passon
+static void passon_steps(OSContPad *pad, u32 t) {
+    static u32 sLast, sNothing, sMost, sTimes[8], sWarps;
+    static s16 sLevel;
+    bool host = gNetworkType == NT_SERVER;
+    pad->button = t % 20 < 3 && (host || t < 250) ? A_BUTTON : 0; /* through the act selects */
+    pad->stick_x = 70 * sins(t * 0x300);
+    pad->stick_y = 70 * coss(t * 0x300);
+    if (host) {
+        pad->stick_x = pad->stick_y = 0;
+        sWarps += sLevel != gCurrLevelNum;
+        sLevel = gCurrLevelNum;
+        if (t >= 300 && t < 1300 && t % 100 == 0) { warp_to(t % 200 == 0 ? LEVEL_CASTLE_GROUNDS : LEVEL_BOB, 1, 0x0A); }
+    }
+    if (!host && t >= 280 && t < 1300) {
+        u32 other = 0;
+        for (u32 i = 1; i < MAX_PLAYERS; i++) {
+            if (gNetworkPlayers[i].connected && gNetworkPlayers[i].type != NPT_SERVER) { other = i; }
+        }
+        sNothing = gN64PlayersCame[other] == sLast ? sNothing + 1 : 0;
+        sLast = gN64PlayersCame[other];
+        sMost = MAX(sMost, sNothing);
+        for (u32 i = 0; i < ARRAY_COUNT(sTimes); i++) { sTimes[i] += sNothing == 4 * (i + 1); }
+    }
+    if (t == 1400) {
+        if (host) {
+            check(sWarps >= 9, "the host to other levels and back", sWarps);
+        } else {
+            check(sLast > 300, "the other guest's packets", sLast);
+            check(sMost <= 12, "no longer than 12 frames without one", sMost);
+            printf("autoplay: passon: without one for 4, 8, 12... frames: %u %u %u %u %u %u %u %u times\n", sTimes[0], sTimes[1], sTimes[2], sTimes[3],
+                   sTimes[4], sTimes[5], sTimes[6], sTimes[7]);
+        }
+        printf("autoplay: checks done\n");
+    }
+}
+#endif
 
 /* N64_AUTOPLAY_DO=kick (in BOB, three consoles linked; checks.py): the host kicks the third player once it
  * sees all three, as coopdx's kick command does (src/pc/chat_commands.c: the kick, then the player
@@ -4450,6 +4678,9 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_movestest
     if (t >= 240) { movestest_steps(pad, t - 240); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_movesapart
+    if (t >= 240) { movesapart_steps(pad, t - 240); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_moveslink
     if (t >= 240) { moveslink_steps(pad, t); return; }
 #endif
@@ -4491,6 +4722,10 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_coop
     if (t >= 240) { coop_steps(pad, t); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_passon
+    passon_steps(pad, t);
+    return;
 #endif
 #if defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish)
     if (t >= 240) { leave_steps(pad, t); return; }
@@ -4663,14 +4898,15 @@ static void test_save(void) {
  * again with it), what draws it stays in memory, not copied again each frame: 840 copies a second once were 37 ms of each
  * frame, and Ares, which translates each page's code again, went at 1-2 frames a second. */
 static void check_title_pages(void) {
-    static u32 sCopies;
-    static bool sFrom, sDone;
-    if (gGlobalTimer < 80) { sFrom = FALSE; } /* (from the boot's, before the head's) */
-    if (!sFrom && gGlobalTimer >= 80) {
-        sFrom = TRUE;
+    bool n64_lua_more_goes(void); /* n64/src/lua_calls.c */
+    static u32 sCopies, sFrom;
+    static bool sDone;
+    if (gGlobalTimer < 80 || n64_lua_more_goes()) { sFrom = 0; return; } /* (the boot's, before the head's; and a mod's that's being loaded) */
+    if (sFrom == 0) {
+        sFrom = gGlobalTimer;
         sCopies = gN64PagingFaults;
     }
-    if (sFrom && !sDone && gGlobalTimer >= 120) {
+    if (!sDone && gGlobalTimer >= sFrom + 40) {
         sDone = TRUE;
         check(gN64PagingFaults - sCopies < 40, "the title's pages stay in memory (copied in 40 frames)",
               gN64PagingFaults - sCopies);
@@ -4952,7 +5188,7 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_STALL
     stall();
 #endif
-#if defined(N64_AUTOPLAY_DO_movestest) || defined(N64_AUTOPLAY_DO_moveslink)
+#if defined(N64_AUTOPLAY_DO_movestest) || defined(N64_AUTOPLAY_DO_moveslink) || defined(N64_AUTOPLAY_DO_movesapart)
 #ifdef N64_AUTOPLAY_DO_moveslink
     if (gNetworkType == NT_CLIENT && sPlaysAs != DROPPER) {
         play_as(DROPPER);
@@ -4986,7 +5222,10 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_LINKED
     if (n64_lua_mod(0) != NULL) { host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE); } /* (NULL: to be delivered yet) */
 #else
-    if (gGlobalTimer == 100) { gBuiltinModsEnabled = 1u << last_mod_named(n64_lua_mod(0)->name); }
+    if (gGlobalTimer == 100) {
+        gN64ApartTurn = N64_APART_NONE; /* (compared frame by frame with runs from before, in which it's loaded at once) */
+        gBuiltinModsEnabled = 1u << last_mod_named(n64_lua_mod(0)->name);
+    }
 #endif
 #endif
 #ifdef N64_AUTOPLAY_DO_stars

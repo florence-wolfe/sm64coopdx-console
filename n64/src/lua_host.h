@@ -18,7 +18,9 @@ void n64_lua_ended(int status); /* a mod's call has, as Lua gives it */
 struct LuaObjectField;
 void n64_lua_fields_start(lua_State *L);
 void n64_lua_field_keep(lua_State *L, u16 lot, const struct LuaObjectField *found);
+void n64_lua_code_warm(void); /* n64/src/lua_code.c: what's noted (n64_lua_code_warm_too) made ready to be run */
 bool n64_lua_field_kept(lua_State *L, struct LuaObjectField *f);
+struct LuaObjectField *n64_lua_field_find(u16 lot, const char *key, struct LuaObjectField *found); /* (paged) */
 CObject *n64_lua_object_push(lua_State *L, u16 lot, const void *p);
 void n64_lua_object_keep(lua_State *L);
 void n64_lua_object_forget(const void *p, u16 lot);

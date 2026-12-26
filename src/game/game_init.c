@@ -31,6 +31,7 @@
 #include "pc/configfile.h"
 #ifdef TARGET_N64
 #include "n64/src/hidden.h"
+#include "n64/src/apart.h"
 #endif
 
 // FIXME: I'm not sure all of these variables belong in this file, but I don't
@@ -390,6 +391,7 @@ void display_and_vsync(void) {
     sSwapVblank = gNumVblanks;
     sFrameDueVblank += 2;
     if ((s32) (gNumVblanks - sFrameDueVblank) > 1) { sFrameDueVblank = gNumVblanks - 1; }
+    if (gN64Apart) { n64_apart_frame(sFrameDueVblank); } // what takes more than a frame, some of it in the time there's left (n64/src/apart.c)
     while ((s32) (gNumVblanks - sFrameDueVblank) < 0) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
 #else
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);

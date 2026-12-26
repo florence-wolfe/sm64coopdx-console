@@ -86,6 +86,22 @@ f32 gN64HudHidden = 4.0f;
 static f32 djui_hud_get_scale(void) {
     return gN64HudHidden != 0.0f ? 0.2222f : djui_gfx_get_scale();
 }
+// What a script has set, while its mod's loaded as the game goes on (n64/src/lua_calls.c), and what the game had: changed as they take
+// turns, as a frame's HUD sets all of it anew.
+void n64_hud_change(bool begins) {
+    static struct { struct HudUtilsState state; struct DjuiColor color, textColor; f32 z; } sOther, sNow;
+    sNow.state = sHudUtilsState;
+    sNow.color = sRefColor;
+    sNow.textColor = sRefTextColor;
+    sNow.z = gDjuiHudUtilsZ;
+    if (!begins) {
+        sHudUtilsState = sOther.state;
+        sRefColor = sOther.color;
+        sRefTextColor = sOther.textColor;
+        gDjuiHudUtilsZ = sOther.z;
+    }
+    sOther = sNow;
+}
 #else
 #define djui_hud_get_scale djui_gfx_get_scale
 #endif

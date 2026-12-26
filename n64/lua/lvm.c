@@ -29,6 +29,11 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+
+#if defined(TARGET_N64)  /* loaded apart from the game: n64/src/apart.c */
+void n64_apart_pause (void);
+void n64_lua_apart_alone (void);
+#endif
 #if defined(TARGET_N64)
 #include "n64/src/lua_host.h"
 #endif
@@ -1508,6 +1513,9 @@ static int aotstrings (lua_State *L) {
   for (; a->n < m->n; a->n++) {
     a->s[aotstringat(a, a->n)] = luaS_newlstr(L, text, m->lengths[a->n]);
     text += m->lengths[a->n];
+#if defined(TARGET_N64)
+    if (a->n % 32 == 31) n64_lua_apart_alone();
+#endif
   }
   return 0;
 }
@@ -1626,6 +1634,9 @@ int luaV_aotready (lua_State *L) {
       }
       a->s[g->name]->extra |= AOT_GRANTED;
     }
+#if defined(TARGET_N64)
+    n64_apart_pause();  /* (none of the script's functions is running) */
+#endif
   }
   return all;
 }

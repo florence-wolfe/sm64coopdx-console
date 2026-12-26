@@ -360,6 +360,8 @@ pub struct Select {
     pub shapes: Vec<super::models::Model>,
     pub models: HashSet<String>,
     pub sounds: HashSet<String>,
+    /// the songs of Character Select's menu, which the console hasn't: there, but silent
+    pub unheard: HashSet<String>,
 }
 
 fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], assets: &Assets, characters: &[Listed]) -> String {
@@ -404,7 +406,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         let (size, rate, book) = s.encoded.as_ref().map_or((0, 0.0, "0".into()), |e| {
             (e.data.len(), e.rate, e.book.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "))
         });
-        writeln!(out, "  {{ {}, {}, {size}, {}, {rate}, {{ {book} }} }},", string(&s.path), s.at, s.samples).unwrap();
+        writeln!(out, "  {{ {}, {}, {size}, {}, {rate}, {}, {{ {book} }} }},", string(&s.path), s.at, s.samples, s.file_rate).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
     writeln!(out, "\nstatic const struct laot_Music music[] = {{").unwrap();
@@ -582,7 +584,7 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path, select: Select) -> R
             (m, at)
         })
         .collect();
-    let (sounds, silent) = super::sounds::sounds(source, &select.sounds, &mut assets);
+    let (sounds, silent) = super::sounds::sounds(source, &select.sounds, &select.unheard, &mut assets);
     issues.extend(silent);
     let (music, unread) = super::sounds::music(source, &mut assets);
     issues.extend(unread);

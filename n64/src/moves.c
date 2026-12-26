@@ -29,6 +29,9 @@
 #include "mod_assets.h"
 #include "mods.h"
 #include "moves.h"
+#include "apart.h"
+#include "lua_host.h"
+#include "lua_hooks.h"
 #include "game/characters.h"
 #include "game/level_update.h"
 #include "game/mario_misc.h"
@@ -80,6 +83,11 @@ static struct Numbers sNumbers[MAX_MOVES], sUsed[MAX_MOVES];
 static u8 sNumbered, sUsedCount;
 static bool sTell; /* they've changed since the host told them */
 #define MODELS_APART 16 /* for those that the mods before it still make as the game goes on */
+static const struct laot_Mod *sMore; /* the one whose scripts Lua was given last, till that's seen to be done */
+static bool sMissing; /* one that's wanted isn't loaded: once nothing else is being done apart */
+static u8 sNext[MAX_PLAYERS]; /* gN64Moves as it will be, once what they run is ready (next) */
+static u8 sWarmFor[MAX_PLAYERS];
+static bool sWarms;
 static u32 sNow;    /* who's who, as it was when the players' characters were last told */
 static u32 sNoRoom; /* the mods that had no room, a bit each */
 static u32 sLeft;   /* the frame since which no one's had any (0: someone has): their scripts are kept a while, as loading them takes a second */
@@ -291,11 +299,30 @@ static void tell(u32 i) {
         lua_pushstring(L, is->name);
         args = 5;
     }
-    gN64Moves[i] = 0;
+    u8 was = gN64Moves[i];
+    gN64Moves[i] = sNext[i] = 0;
     struct Mod *any = gActiveMods.entries[gActiveMods.entryCount - 1];
     if (smlua_call_hook(L, args, 1, 0, any, any->files) != 0) { return; }
-    if (is != NULL) { gN64Moves[i] = lua_tointeger(L, -1) + 1; }
+    if (is != NULL) { sNext[i] = lua_tointeger(L, -1) + 1; }
+    if (was == sNext[i]) { gN64Moves[i] = was; }
     lua_pop(L, 1);
+}
+
+/* What a character's moves run each frame made ready before they're on, in the time that the frames have left (n64/src/apart.c, n64_lua_code_warm):
+ * their first frame would read it all from the cartridge, a tenth of a second and more. */
+static void warm_turn(UNUSED bool works) {}
+/* those with other moves than they have have them once that's done */
+static void next(void) {
+    if (memcmp(gN64Moves, sNext, sizeof(sNext)) == 0 || (gN64Apart && !sWarms)) { return; }
+    if (sWarms && gN64Apart) { return; }
+    if (!sWarms || memcmp(sWarmFor, sNext, sizeof(sNext)) != 0) {
+        memcpy(sWarmFor, sNext, sizeof(sNext));
+        n64_lua_hooks_warm(sNext);
+        sWarms = n64_apart_begin(n64_lua_code_warm, warm_turn);
+        if (sWarms) { return; }
+    }
+    sWarms = false;
+    memcpy(gN64Moves, sNext, sizeof(sNext));
 }
 
 /* one of the shapes given back, which nothing draws; and its block, unless another's is the same */
@@ -331,23 +358,31 @@ void n64_moves_update(void) {
         sTell = false;
         n64_host_settings_send();
     }
+    if (sMore != NULL && !n64_lua_more_goes()) { /* its scripts are there, or had no room */
+        const struct laot_Mod *mod;
+        for (u32 k = 0; !n64_lua_more_room() && (mod = n64_lua_moves(k)) != NULL; k++) { sNoRoom |= (mod == sMore) << k; }
+        sMore = NULL;
+        sNow = 0;
+        if (!n64_lua_more_room()) { n64_lua_without(); }
+    }
+    next();
     u32 now = gN64LuaStarts * 31 + gN64MovesPacks;
     for (u32 i = 0; i < MAX_PLAYERS; i++) { now = now * 251 + (character_of(i) << 1 | wants(i)); }
-    if (now == sNow) { return; }
+    if (now == sNow && !(sMissing && !gN64Apart)) { return; }
 
-    const struct laot_Mod *mods[MAX_MOVES], *mod;
+    const struct laot_Mod *mods[MAX_MOVES];
     u32 count = n64_moves_wanted(mods);
     if (count != 0 || sLeft == 0) { sLeft = count != 0 ? 0 : gGlobalTimer; }
-    for (u32 i = 0; i < count; i++) {
-        if (n64_lua_loaded(mods[i]) >= 0) { continue; }
-        if (!n64_lua_more(mods[i])) {
-            for (u32 k = 0; (mod = n64_lua_moves(k)) != NULL; k++) { sNoRoom |= (mod == mods[i]) << k; }
-            n64_lua_without();
-        }
-        return; /* (the rest next frame) */
-    }
-    for (u32 i = 0; sChanged != LUA_NOREF && i < MAX_PLAYERS; i++) { tell(i); }
+    for (u32 i = 0; now != sNow && gLuaState != NULL && sChanged != LUA_NOREF && i < MAX_PLAYERS; i++) { tell(i); }
     sNow = now;
+    u32 first = 0;
+    while (first < count && n64_lua_loaded(mods[first]) >= 0) { first++; }
+    sMissing = first < count;
+    if (sMissing && !gN64Apart) { /* one at a time */
+        sMissing = false;
+        sMore = mods[first];
+        n64_lua_more(mods[first]);
+    }
 }
 
 bool n64_moves_geo(struct GraphNode *node, const char *name) {
@@ -576,10 +611,14 @@ void n64_moves_scripts_loaded(lua_State *L) {
 void n64_moves_stop(void) {
     void n64_bodies_forget(void); /* src/game/rendering_graph_node.c */
     n64_bodies_forget();
+    if (sWarms) { n64_apart_drop(); }
+    sWarms = sMissing = false;
+    sMore = NULL;
     if (n64_drawn_all_sent()) { shapes_gone(0); }
     sChanged = sDrawMeter = LUA_NOREF;
     sHooked = false;
     bzero(gN64Moves, sizeof(gN64Moves));
+    bzero(sNext, sizeof(sNext));
     bzero(sHas, sizeof(sHas));
     sGeoCount = 0;
     bzero(sGeoOf, sizeof(sGeoOf));

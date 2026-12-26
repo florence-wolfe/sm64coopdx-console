@@ -18,6 +18,7 @@
 #include "engine/surface_load.h"
 #ifdef TARGET_N64
 #include "n64/src/lua_host.h"
+#include "n64/src/apart.h"
 #endif
 
 extern struct LuaObjectTable sLuaObjectTable[LOT_MAX];
@@ -557,8 +558,8 @@ static int smlua__get_field(lua_State* L) {
     }
 
 #ifdef TARGET_N64
-    struct LuaObjectField kept; // as it was found before, or by its name (n64/src/lua_fields.c)
-    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : smlua_get_object_field(lot, key);
+    struct LuaObjectField kept; // as it was found before (n64/src/lua_fields.c), or by its name (n64/tools/lua_fields.py)
+    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : n64_lua_field_find(lot, key, &kept);
 #else
     struct LuaObjectField* data = smlua_get_object_field(lot, key);
 #endif
@@ -655,8 +656,8 @@ static int smlua__set_field(lua_State* L) {
     }
 
 #ifdef TARGET_N64
-    struct LuaObjectField kept; // as it was found before, or by its name (n64/src/lua_fields.c)
-    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : smlua_get_object_field(lot, key);
+    struct LuaObjectField kept; // as it was found before (n64/src/lua_fields.c), or by its name (n64/tools/lua_fields.py)
+    struct LuaObjectField* data = n64_lua_field_kept(L, &kept) ? &kept : n64_lua_field_find(lot, key, &kept);
 #else
     struct LuaObjectField* data = smlua_get_object_field(lot, key);
 #endif
@@ -824,6 +825,9 @@ void smlua_cobject_init_globals(void) {
     luaL_setfuncs(L, cObjectMethods, 0);
 #ifdef TARGET_N64
     n64_lua_fields_start(L);
+#define N64_APART_PAUSE() n64_apart_pause() // (n64/src/apart.c)
+#else
+#define N64_APART_PAUSE()
 #endif
     gSmLuaCObjectMetatable = luaL_ref(L, LUA_REGISTRYINDEX);
     luaL_newmetatable(L, "CPointer");
@@ -846,6 +850,7 @@ void smlua_cobject_init_globals(void) {
             lua_pushinteger(L, i); \
             smlua_push_object(L, lot, &ptr[i], NULL); \
             lua_settable(L, t); \
+            N64_APART_PAUSE(); \
         } \
         lua_setglobal(L, #ptr); \
     } \

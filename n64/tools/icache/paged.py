@@ -13,7 +13,7 @@ HEAD = """/* coopdx's functions for Lua and those of Lua's libraries (paged in f
  * like Flood run, those that most frames do first: where their files have them, a frame's 40 KB lay on 35 pages of 4 KB.
  * From frames of its rounds as the console ran them (n64/tools/icache/paged.py). A name that isn't there places nothing. */
 """
-BY_HAND = "        /* and the strings and tables of theirs"
+BY_HAND = "        /* and those that other mods' frames have"
 
 
 def paged(path):

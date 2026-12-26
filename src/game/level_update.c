@@ -1810,6 +1810,10 @@ s32 update_level(void) {
 }
 
 s32 init_level(void) {
+#ifdef TARGET_N64
+    extern bool gN64SoundToWait; // src/audio/heap.c
+    gN64SoundToWait = true;
+#endif
     sync_objects_clear();
     geo_clear_interp_data();
     djui_hud_clear_interp_data();

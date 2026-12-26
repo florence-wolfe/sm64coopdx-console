@@ -112,7 +112,7 @@ static struct ModFile* smlua_find_mod_file(const char* moduleName) {
     return NULL;
 }
 
-static int smlua_custom_require(lua_State* L) {
+int smlua_custom_require(lua_State* L) { // (n64/src/lua_calls.c's too)
     const char* moduleName = luaL_checkstring(L, 1);
 
     struct Mod* activeMod = gLuaActiveMod;

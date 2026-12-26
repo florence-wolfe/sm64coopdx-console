@@ -64,7 +64,9 @@ MOVES_CALL void n64_moves_read(struct Packet *p);
 const struct laot_Mod *n64_lua_moves(u32 k);
 u32 n64_lua_moves_sum(const struct laot_Mod *mod); /* its pack's checksum */
 s32 n64_lua_loaded(const struct laot_Mod *mod); /* its place among the mods Lua has (gActiveMods); -1: it hasn't it */
-bool n64_lua_more(const struct laot_Mod *mod);
+void n64_lua_more(const struct laot_Mod *mod);
+bool n64_lua_more_goes(void); /* it's still loading, in the time the frames have left */
+bool n64_lua_more_room(void); /* it had room */
 void n64_lua_loading(u32 i); /* (src/pc/lua/smlua.c's: the i-th mod's scripts are next) */
 void n64_lua_without(void);
 bool n64_lua_mods_on(void);

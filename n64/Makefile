@@ -239,7 +239,7 @@ ULTRA_O_FILES   := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
 GODDARD_O_FILES := $(foreach file,$(GODDARD_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 
 DEP_FILES := $(O_FILES:.o=.d) $(ULTRA_O_FILES:.o=.d) $(GODDARD_O_FILES:.o=.d) $(BUILD_DIR)/sm64.ld.d \
-             $(PACK_MOD_O_FILES:.o=.d)
+             $(PACK_MOD_O_FILES:.o=.d) $(BUILD_DIR)/$(N64)/segments/vanilla_objects.d
 
 #==============================================================================#
 # Flags                                                                        #

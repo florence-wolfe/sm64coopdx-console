@@ -189,6 +189,10 @@ void packet_set_flags(struct Packet* packet);
 void packet_set_destination(struct Packet* packet, u8 destGlobalId);
 void packet_write(struct Packet* packet, void* data, u16 length);
 u8 packet_initial_read(struct Packet* packet);
+#ifdef TARGET_N64
+bool packet_receive_early(struct Packet* p);
+void packet_receive_late(struct Packet* p);
+#endif
 void packet_read(struct Packet* packet, void* data, u16 length);
 #ifdef TARGET_N64
 // A write or read of fewer bytes than its variable has: on the big-endian console those are the variable's

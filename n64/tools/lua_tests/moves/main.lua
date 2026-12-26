@@ -39,6 +39,14 @@ local function act_test_hop(m)
 end
 hook_mario_action(ACT_TEST_HOP, act_test_hop)
 
+-- what it sets as it's loaded for what it draws is as it set it, though the game may draw its frames meanwhile (movesapart)
+hopperDraws = 0
+djui_hud_set_font(FONT_TINY)
+local wide = djui_hud_measure_text("AB")
+for _ = 1, 6 do
+    if djui_hud_get_font() == FONT_TINY and djui_hud_measure_text("AB") == wide then hopperDraws = hopperDraws + 1 end
+end
+
 local function hopper_update(m)
     hopperUpdates = hopperUpdates + 1
     if cs.character_get_current_number(m.playerIndex) ~= CT_HOPPER then hopperOthers = hopperOthers + 1 end

@@ -8,8 +8,15 @@ use std::collections::HashSet;
 
 /// The rate the console plays sound at: one at a higher rate has more than it can play.
 const RATE_MOST: f64 = 32000.0;
-/// The longest a sound is, in seconds: coopdx plays whole songs as streams, which would take a megabyte a minute.
-const LONGEST: f64 = 20.0;
+/// What a mod's sounds take at most, all of them: a song takes a megabyte a minute at that rate, and the cartridge has some
+/// 29 MB beside the game, for all the packs of one.
+const ROOM: usize = 16 << 20;
+/// Where they'd take more, its songs (those longer than this, in seconds) are at the highest of these rates that has them fit.
+const SONG: f64 = 20.0;
+const LOWER: [f64; 3] = [22050.0, 16000.0, 11025.0];
+/// After its ADPCM a sound has the two samples before every so many 9 bytes of it (n64/src/mod_sounds.c's EVERY), by which the
+/// console can go on from anywhere in it: each is worked out of the two before.
+const PLACES: usize = 32;
 
 pub struct Sound {
     /// its file, as its mod has it
@@ -17,35 +24,77 @@ pub struct Sound {
     /// its place among the mod's assets
     pub at: usize,
     pub samples: usize,
+    /// its file's rate, which its loop points are given in
+    pub file_rate: f64,
     /// None: it's silent on the console
     pub encoded: Option<Encoded>,
 }
 
+impl Sound {
+    fn seconds(&self) -> f64 {
+        self.encoded.as_ref().map_or(0.0, |e| self.samples as f64 / e.rate)
+    }
+}
+
+fn sound(source: &Source, path: &str, most: f64) -> Result<Sound, String> {
+    let clip = super::clip(source, &path["sound/".len()..], most).unwrap_or_else(|| Err(format!("{path}: it's gone")))?;
+    let clip = voice::at_most(clip, most); // (an AIFF file's is as it is)
+    Ok(Sound { path: path.into(), at: 0, samples: clip.samples.len(), file_rate: clip.file_rate, encoded: Some(voice::encode(&clip)) })
+}
+
+/// The rate at which a mod's songs fit in `room` with its other sounds; None: at none.
+fn songs_rate(found: &[Sound], room: usize) -> Option<f64> {
+    let samples = |s: &Sound, most: f64| match &s.encoded {
+        Some(e) if s.seconds() > SONG => s.seconds() * e.rate.min(most),
+        _ => s.samples as f64,
+    };
+    let fits = |most: &f64| found.iter().map(|s| samples(s, *most)).sum::<f64>() / 16.0 * 9.0 <= room as f64;
+    std::iter::once(RATE_MOST).chain(LOWER).find(fits)
+}
+
 /// The mod's sounds but those in `others` (files in its sound/), their ADPCM put after its other assets, and those that are silent
-/// and why.
-pub fn sounds(source: &Source, others: &HashSet<String>, assets: &mut Vec<u8>) -> (Vec<Sound>, Vec<String>) {
-    let (mut found, mut issues) = (vec![], vec![]);
+/// and why; those in `unheard` are too, as nothing plays them.
+pub fn sounds(source: &Source, others: &HashSet<String>, unheard: &HashSet<String>, assets: &mut Vec<u8>) -> (Vec<Sound>, Vec<String>) {
     let paths = source.paths();
-    let sound = |p: &&String| p.strip_prefix("sound/").is_some_and(|f| !others.contains(f)) && [".ogg", ".aiff", ".mp3"].iter().any(|e| p.ends_with(e));
-    for path in paths.iter().filter(sound) {
-        let clip = super::clip(source, &path["sound/".len()..], RATE_MOST).unwrap_or_else(|| Err(format!("{path}: it's gone")));
-        let clip = clip.and_then(|c| match c.samples.len() as f64 / c.rate {
-            s if s > LONGEST => Err(format!("{path}: {s:.0} seconds, more than the {LONGEST:.0} that a sound has here")),
-            _ => Ok(c),
-        });
-        let (samples, encoded) = match clip {
-            Ok(c) => (c.samples.len(), Some(voice::encode(&c))),
-            Err(e) => {
-                issues.push(format!("{e}: silent"));
-                (0, None)
+    let wanted = |p: &&String| p.strip_prefix("sound/").is_some_and(|f| !others.contains(f)) && [".ogg", ".aiff", ".mp3"].iter().any(|e| p.ends_with(e));
+    let mut issues = vec![];
+    let silent = |path: &str| Sound { path: path.into(), at: 0, samples: 0, file_rate: 0.0, encoded: None };
+    let mut found: Vec<Sound> = paths
+        .iter()
+        .filter(wanted)
+        .map(|path| {
+            if unheard.contains(&path["sound/".len()..]) {
+                return silent(path);
             }
-        };
-        let at = assets.len();
-        if let Some(e) = &encoded {
+            sound(source, path, RATE_MOST).unwrap_or_else(|e| {
+                issues.push(format!("{e}: silent"));
+                silent(path)
+            })
+        })
+        .collect();
+    let most = loop {
+        if let Some(most) = songs_rate(&found, ROOM) {
+            break most;
+        }
+        // not at any: without the longest one
+        let longest = found.iter_mut().max_by(|a, b| a.seconds().total_cmp(&b.seconds())).unwrap();
+        issues.push(format!("{}: {:.0} seconds, for which its mod's other sounds leave no room: silent", longest.path, longest.seconds()));
+        *longest = silent(&longest.path);
+    };
+    for s in &mut found {
+        if s.seconds() > SONG && s.encoded.as_ref().is_some_and(|e| e.rate > most) {
+            *s = sound(source, &s.path, most).unwrap(); // (it was read before)
+        }
+        s.at = assets.len();
+        if let Some(e) = &s.encoded {
             assets.extend(&e.data);
             assets.resize(assets.len().next_multiple_of(16), 0);
+            let played = voice::decode(e);
+            let last = |c: &[i16]| [c[c.len() - 2], c[c.len() - 1]];
+            let before = std::iter::once([0; 2]).chain(played.chunks_exact(PLACES * 16).map(last));
+            assets.extend(before.flatten().flat_map(i16::to_be_bytes));
+            assets.resize(assets.len().next_multiple_of(16), 0);
         }
-        found.push(Sound { path: path.clone(), at, samples, encoded });
     }
     (found, issues)
 }
@@ -96,7 +145,7 @@ mod tests {
     #[test]
     fn a_mod_s_sounds_are_what_its_files_have() {
         let mut assets = vec![0; 16];
-        let (found, issues) = sounds(&folder("n64/tools/lua_tests/sounds"), &HashSet::new(), &mut assets);
+        let (found, issues) = sounds(&folder("n64/tools/lua_tests/sounds"), &HashSet::new(), &HashSet::new(), &mut assets);
         let names: Vec<&str> = found.iter().map(|s| s.path.as_str()).collect();
         assert_eq!(names, ["sound/tone-1000.ogg", "sound/tone-1500.ogg", "sound/tone-2000.mp3", "sound/tone-2500.ogg", "sound/tone-3000.aiff", "sound/unread.mp3"]);
         for (s, (hz, rate, loud)) in found.iter().zip([(1000.0, 32000.0, 0.5), (1500.0, 32000.0, 0.2), (2000.0, 32000.0, 0.2), (2500.0, 32000.0, 0.2), (3000.0, 16000.0, 0.2)]) {
@@ -123,6 +172,46 @@ mod tests {
         }
     }
 
+    /// The console goes on from any of a sound's samples by the 16 it's among, decoded from the last place on that has the two
+    /// before it (n64/src/mod_sounds.c's samples_at): they're what they are from the start.
+    #[test]
+    fn a_sound_goes_on_from_anywhere() {
+        let mut assets = vec![];
+        let (found, issues) = sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::new(), &mut assets);
+        let (s, e) = (&found[0], found[0].encoded.as_ref().unwrap());
+        assert_eq!((e.rate, s.file_rate, issues.len(), s.samples / 32000), (32000.0, 44100.0, 0, 22));
+        let all = voice::decode(e);
+        for at in (0..e.data.len() / 9).step_by(13) {
+            let first = at / PLACES * PLACES;
+            let place = &assets[(s.at + e.data.len()).next_multiple_of(16) + first / PLACES * 4..][..4];
+            let last = [0, 2].map(|i| i32::from(i16::from_be_bytes([place[i], place[i + 1]])));
+            let part = Encoded { data: e.data[first * 9..(at + 1) * 9].to_vec(), ..e.clone() };
+            assert_eq!(voice::decode_after(&part, last)[(at - first) * 16..], all[at * 16..(at + 1) * 16], "{at}");
+        }
+    }
+
+    #[test]
+    fn a_song_that_nothing_plays_takes_no_room() {
+        let mut assets = vec![];
+        let (found, issues) = sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::from(["song.ogg".into()]), &mut assets);
+        assert_eq!((found[0].path.as_str(), found[0].samples, found[0].encoded.is_none(), issues.len(), assets.len()), ("sound/song.ogg", 0, true, 0, 0));
+    }
+
+    /// A song for each of `seconds`, at 32000 Hz.
+    fn songs(seconds: &[usize]) -> Vec<Sound> {
+        let encoded = || Some(Encoded { rate: RATE_MOST, book: vec![], data: vec![] });
+        seconds.iter().map(|s| Sound { path: String::new(), at: 0, samples: s * 32000, file_rate: 44100.0, encoded: encoded() }).collect()
+    }
+
+    #[test]
+    fn songs_have_the_highest_rate_that_fits() {
+        // 18000 bytes a second at 32000 Hz; a sound of 20 seconds isn't a song
+        assert_eq!(songs_rate(&songs(&[100, 20]), 120 * 18000), Some(32000.0));
+        assert_eq!(songs_rate(&songs(&[100, 20]), 120 * 18000 - 1), Some(22050.0));
+        assert_eq!(songs_rate(&songs(&[100, 20]), 20 * 18000 + 100 * 9000), Some(16000.0));
+        assert_eq!(songs_rate(&songs(&[100, 20]), 20 * 18000 + 100 * 6000), None);
+    }
+
     /// What each of a mod's sounds takes, and how near its file what's played is (SOUNDS_MOD: the mod's folder); each as
     /// the console has it, a WAV in SOUNDS_OUT, if that's set.
     #[test]
@@ -130,7 +219,7 @@ mod tests {
     fn sizes() {
         let source = Source::Folder(std::env::var("SOUNDS_MOD").unwrap().into());
         let mut assets = vec![];
-        let (found, issues) = sounds(&source, &HashSet::new(), &mut assets);
+        let (found, issues) = sounds(&source, &HashSet::new(), &HashSet::new(), &mut assets);
         for s in &found {
             let Some(e) = &s.encoded else { continue };
             let clip = super::super::clip(&source, &s.path["sound/".len()..], RATE_MOST).unwrap().unwrap();

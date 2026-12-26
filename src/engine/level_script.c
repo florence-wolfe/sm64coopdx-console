@@ -1182,8 +1182,17 @@ struct LevelCommand *level_script_execute(struct LevelCommand *cmd) {
 
         void *dynosNextCmd = dynos_update_cmd(dynosCurrCmd);
         if (dynosNextCmd) sCurrentCmd = dynosNextCmd;
+#ifdef TARGET_N64
+        void n64_net_meanwhile(void); // n64/src/net.c: a level's load takes many frames
+        n64_net_meanwhile();
+#endif
     }
     CTX_END(CTX_LEVEL_SCRIPT);
+#ifdef TARGET_N64
+    extern bool gN64SoundToWait; // src/audio/heap.c: a level that's begun in this frame has
+    extern volatile bool gN64SoundWaits;
+    gN64SoundToWait = gN64SoundWaits = false;
+#endif
 
     profiler_log_thread5_time(LEVEL_SCRIPT_EXECUTE);
     init_render_image();

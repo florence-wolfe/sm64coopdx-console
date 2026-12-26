@@ -859,12 +859,12 @@
 
 #if defined(TARGET_N64)
 
-/* the bytes left of the game thread's stack: Lua's calls are C's (ldo.c) */
-extern unsigned char gThread5Stack[];
+/* the bytes left of the stack that's in use, the game thread's or n64/src/apart.c's: Lua's calls are C's (ldo.c) */
+extern unsigned char *gN64StackEnd;
 static inline int luai_cstackleft (void) {
   unsigned char *sp;
   __asm__ ("move %0, $sp" : "=r"(sp));
-  return (int)(sp - gThread5Stack);
+  return (int)(sp - gN64StackEnd);
 }
 #define LUAI_CSTACKLOW		0x1800  /* an error's: too deep */
 #define LUAI_CSTACKLOWEST	0xC00  /* an error's in its handling */

@@ -248,6 +248,10 @@ void network_receive_player(struct Packet* p) {
 
     struct MarioState* m = &gMarioStates[np->localIndex];
     if (m == NULL || m->marioObj == NULL) { return; }
+#ifdef N64_AUTOPLAY
+    extern u32 gN64PlayersCame[MAX_PLAYERS]; // n64/src/autoplay.c: for the passon test
+    gN64PlayersCame[np->localIndex]++;
+#endif
 
     u32 action; // copied: the buffer's bytes needn't be aligned for a u32, which the console's CPU needs
     memcpy(&action, p->buffer + p->cursor + offsetof(struct PacketPlayerData, action), sizeof(u32));

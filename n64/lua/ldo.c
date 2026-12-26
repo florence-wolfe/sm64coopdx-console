@@ -33,6 +33,10 @@
 #include "lvm.h"
 #include "lzio.h"
 
+#if defined(TARGET_N64)
+void n64_lua_apart_call (lua_State *L, const TValue *func);  /* n64/src/lua_calls.c */
+#endif
+
 
 
 #define errorstatus(s)	((s) > LUA_YIELD)
@@ -578,6 +582,15 @@ void luaD_call (lua_State *L, StkId func, int nResults) {
   if (ttisLclosure(func) && aotcall(L, func, nResults)) {
     L->nCcalls--;
     return;
+  }
+#endif
+#if defined(TARGET_N64)
+  /* scripts loaded apart from the game (n64/src/lua_apart.c) may be left
+     here: as if the function had others run first */
+  if (L->hookmask & LUA_MASKAPART) {
+    ptrdiff_t called = savestack(L, func);
+    n64_lua_apart_call(L, func);
+    func = restorestack(L, called);
   }
 #endif
   if (!luaD_precall(L, func, nResults))  /* is a Lua function? */

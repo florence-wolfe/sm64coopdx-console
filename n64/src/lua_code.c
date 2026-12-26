@@ -16,9 +16,11 @@
 #include "lua.h"
 #include "lobject.h"
 #include "lstate.h"
+#include "lfunc.h"
 #include "game/main.h"
 #include "pc/lua/smlua.h"
 #include "lua_host.h"
+#include "apart.h"
 
 #define MOST 0x3000   /* a function's bytes: a script's main one can be 90 KB, and runs once */
 #define MOST_KEPT 0x30000 /* bytes, all of them */
@@ -36,6 +38,8 @@ static struct Kept { Proto *p; lua_AotFunction home; u8 *block; u32 size; } sKep
 static u32 sKeptCount;
 static Proto *sRan[128]; /* this frame, from the cartridge */
 static u32 sRanCount;
+static Proto *sWarm[192]; /* to be kept before they've run (n64_lua_code_warm) */
+static u32 sWarmCount;
 
 #ifdef N64_AUTOPLAY
 u32 gN64LuaCodeAsk; /* a test's (n64/src/autoplay.c): the bytes the next one kept here asks the heap for, as it runs; 1: it had */
@@ -105,6 +109,9 @@ void n64_lua_code_forget(Proto *p) {
     for (u32 i = 0; i < sRanCount; i++) {
         if (sRan[i] == p) { sRan[i] = NULL; }
     }
+    for (u32 i = 0; i < sWarmCount; i++) {
+        if (sWarm[i] == p) { sWarm[i] = NULL; }
+    }
 }
 
 static u32 heap_left(void) {
@@ -153,8 +160,7 @@ static bool give_one(void) {
     return true;
 }
 
-/* each frame, none of Lua's functions running */
-void n64_lua_code_update(void) {
+static void change(void) {
     give_others();
     while (heap_left() < LEFT && give_one()) {}
     u32 i = gN64LuaFrame % FUNCTIONS; /* (one looked at a frame) */
@@ -167,8 +173,47 @@ void n64_lua_code_update(void) {
         if (p == NULL || p->aotkept != 0) { continue; }
         if (++p->aotheat % AGAIN == OFTEN) { keep(p); }
     }
+}
+
+/* each frame, none of Lua's functions running */
+void n64_lua_code_update(void) {
+    if (!gN64Apart) { change(); } /* (else one of a mod that's loading may be) */
     sRanCount = 0;
     if (++gN64LuaFrame == 0) { gN64LuaFrame = 1; }
+}
+
+/* A function that will be run in each frame from now on, and those it has at hand (its script's local ones): its first frame would read them all from
+ * the cartridge, a page of 4 KB a millisecond. Noted, and then all that are, kept (apart from the game's frames: n64/src/moves.c) */
+void n64_lua_code_warm_too(const void *function) {
+    const LClosure *cl = function;
+    Proto *p = cl->p;
+    if (p->aotkept != 0 || p->aotsize == 0 || p->aotsize > MOST || sWarmCount == ARRAY_COUNT(sWarm)) { return; }
+    for (u32 i = 0; i < sWarmCount; i++) {
+        if (sWarm[i] == p) { return; }
+    }
+    sWarm[sWarmCount++] = p;
+    for (int i = 0; i < cl->nupvalues; i++) {
+        const TValue *v = cl->upvals[i]->v;
+        if (ttisLclosure(v)) { n64_lua_code_warm_too(clLvalue(v)); }
+    }
+}
+void n64_lua_code_warm(void) {
+    for (u32 i = 0; i < sWarmCount; i++) {
+        Proto *p = sWarm[i];
+        if (p != NULL && p->aotkept == 0) {
+            keep(p);
+            p->aotframe = gN64LuaFrame;
+        }
+        n64_apart_pause();
+    }
+    sWarmCount = 0;
+    /* and coopdx's own that most mods' frames have, which are together in the cartridge (n64/lua_paged_functions.ld): last, as they're to stay where
+     * what's been read lately is */
+    extern const vu8 _pagedLuaStart[], _pagedLuaEnd[];
+    for (const vu8 *page = _pagedLuaStart; page < _pagedLuaEnd; page += 0x1000) {
+        (void) *page;
+        n64_apart_pause();
+    }
 }
 
 /* The game or Lua has no room for something (n64/src/libc.c's malloc, which asks until there is or this has none): these
@@ -186,7 +231,7 @@ void n64_lua_code_stop(void) {
         sKept[i] = (struct Kept) { 0 };
     }
     gN64LuaCodeHeap = 0;
-    sKeptCount = sRanCount = sOtherCount = 0;
+    sKeptCount = sRanCount = sOtherCount = sWarmCount = 0;
 }
 
 void n64_lua_code_log(void) {

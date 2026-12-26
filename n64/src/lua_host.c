@@ -25,6 +25,7 @@
 #include "laottable.h"
 #include "laotmod.h"
 #include "moves.h"
+#include "apart.h"
 #include "pc/mods/mods.h"
 #include "game/main.h"
 
@@ -307,6 +308,8 @@ lua_State *n64_lua_open(void) {
         luaL_requiref(L, sLibraries[i].name, sLibraries[i].func, 1);
         lua_pop(L, 1);
     }
+    gLuaState = L; /* (before it may be left, for what stops its loading to find it: n64/src/lua_calls.c) */
+    if (gN64ApartWorks) { L->hookmask = LUA_MASKAPART; }
     return L;
 }
 
@@ -385,10 +388,19 @@ void n64_lua_collect(void) {
     sPlaying = true;
     lua_gc(gLuaState, LUA_GCSETPAUSE, PAUSE);
     lua_gc(gLuaState, LUA_GCSETSTEPMUL, SPEED);
-    lua_gc(gLuaState, LUA_GCCOLLECT, 0);
+    if (gN64ApartWorks) { /* the same, in steps that the game may go on between: the rest of the cycle that's under way, and a whole one. (Its
+                            * mods' own steps don't go on with it meanwhile: it'd end in one of those, unseen here.) */
+        G(gLuaState)->gcrunning = false;
+        for (u32 more = 1 + (G(gLuaState)->gcstate != GCSpause); more != 0; n64_apart_pause()) { more -= lua_gc(gLuaState, LUA_GCSTEP, 0); }
+        G(gLuaState)->gcrunning = true; /* (not LUA_GCRESTART: that begins another at once) */
+    } else {
+        lua_gc(gLuaState, LUA_GCCOLLECT, 0);
+    }
     luaC_fixaot(gLuaState);
+    n64_apart_pause();
     luaV_aotready(gLuaState);
     n64_lua_objects_made(gLuaState);
+    n64_apart_pause();
     trim();
 }
 

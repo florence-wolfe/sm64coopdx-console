@@ -161,6 +161,20 @@ int smlua_hook_event(lua_State* L) {
 int gN64LuaHooksFrom; // where HOOK_ON_MODS_LOADED's start: only a mod's loaded later (src/pc/lua/smlua.c)
 
 int smlua_hooked_count(int hookType) { return sHookedEvents[hookType].count; }
+#define N64_MOD_LOADED(m) ((m)->index < gN64LuaApartFrom) // else its scripts are still loading (n64/src/lua_calls.c)
+
+// The functions that will be called for the characters of those numbers, or (NULL) for all of a mod that's just been loaded: noted, to be made ready
+// before they are (n64/src/lua_code.c)
+void n64_lua_hooks_warm(const u8* numbers) {
+    for (int type = 0; type < HOOK_MAX; type++) {
+        struct LuaHookedEvent* hook = &sHookedEvents[type];
+        for (int i = 0; i < hook->count; i++) {
+            u32 player = 0;
+            while (numbers && player < MAX_PLAYERS && numbers[player] != hook->character[i]) { player++; }
+            if (player < MAX_PLAYERS && (hook->character[i] != 0) == (numbers != NULL) && hook->function[i]) { n64_lua_code_warm_too(hook->function[i]); }
+        }
+    }
+}
 
 // Character Select's character_hook_moveset (n64/src/moves.c): a character's number, an event and a function, called for the players
 // who are that character with its moves on, in the place of the one it had
@@ -182,7 +196,7 @@ int smlua_hook_character_event(lua_State* L) {
     if (hook->count != count) { hook->character[count] = character; }
     return 0;
 }
-#define N64_HOOK_IS_FOR(hook, i, player) (hook->character[i] == 0 || hook->character[i] == gN64Moves[player])
+#define N64_HOOK_IS_FOR(hook, i, player) ((hook->character[i] == 0 || hook->character[i] == gN64Moves[player]) && N64_MOD_LOADED(hook->mod[i]))
 #endif
 
   ///////////////////
@@ -724,6 +738,9 @@ bool smlua_call_action_hook(enum LuaActionHookType hookType, struct MarioState* 
     for (int i = 0; i < sHookedMarioActionsCount; i++) {
         struct LuaHookedMarioAction* hook = &sHookedMarioActions[i];
         if (hook->action == m->action && hook->actionHookRefs[hookType] != LUA_NOREF) {
+#ifdef TARGET_N64
+            if (!N64_MOD_LOADED(hook->mod)) { continue; }
+#endif
             // push the callback onto the stack
             lua_rawgeti(L, LUA_REGISTRYINDEX, hook->actionHookRefs[hookType]);
 
@@ -1166,6 +1183,9 @@ void smlua_call_behavior_hook(struct Object* object) {
         // Run callbacks one after the other
         struct GrowingArray *callbacks = init ? hooked->initCallbacks : hooked->loopCallbacks;
         growing_array_for_each_(callbacks, struct LuaHookedBehaviorCallback, callback) {
+#ifdef TARGET_N64
+            if (!N64_MOD_LOADED(callback->mod)) { continue; }
+#endif
 
             // push the callback onto the stack
             lua_rawgeti(L, LUA_REGISTRYINDEX, callback->ref);
@@ -1284,6 +1304,9 @@ bool smlua_call_chat_command_hook(char* command) {
     if (L == NULL) { return false; }
     for (int i = 0; i < sHookedChatCommandsCount; i++) {
         struct LuaHookedChatCommand* hook = &sHookedChatCommands[i];
+#ifdef TARGET_N64
+        if (!N64_MOD_LOADED(hook->mod)) { continue; }
+#endif
         size_t commandLength = strlen(hook->command);
         for (size_t j = 0; j < commandLength; j++) {
             if (hook->command[j] != command[j + 1]) {

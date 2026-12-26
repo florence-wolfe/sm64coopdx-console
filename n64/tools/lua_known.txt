@@ -2354,17 +2354,16 @@ function audio_stream_get_volume_channel u8 1060
 function audio_stream_load 1060 str
 function audio_stream_pause void 1060
 function audio_stream_play void 1060 bool f32
+function audio_stream_set_frequency void 1060 f32
 function audio_stream_set_looping void 1060 bool
+function audio_stream_set_position void 1060 f32
 function audio_stream_set_volume void 1060 f32
 function audio_stream_set_volume_channel void 1060 u8
 function audio_stream_stop void 1060
 function bhv_1up_common_init void
-function bhv_1up_hidden_in_pole_spawner_loop void
 function bhv_1up_hidden_in_pole_trigger_loop void
-function bhv_1up_hidden_loop void
 function bhv_1up_hidden_trigger_loop void
 function bhv_1up_init void
-function bhv_1up_loop void
 function bhv_activated_back_and_forth_platform_init void
 function bhv_activated_back_and_forth_platform_update void
 function bhv_ambient_light_update void
@@ -2378,9 +2377,7 @@ function bhv_beta_chest_bottom_loop void
 function bhv_beta_holdable_object_init void
 function bhv_beta_moving_flames_loop void
 function bhv_beta_trampoline_spring_loop void
-function bhv_big_boulder_generator_loop void
 function bhv_big_boulder_init void
-function bhv_bird_update void
 function bhv_bitfs_sinking_cage_platform_loop void
 function bhv_bitfs_sinking_platform_loop void
 function bhv_black_smoke_bowser_loop void
@@ -2388,7 +2385,6 @@ function bhv_black_smoke_mario_loop void
 function bhv_blue_bowser_flame_init void
 function bhv_blue_coin_number_loop void
 function bhv_blue_coin_sliding_jumping_init void
-function bhv_blue_coin_switch_loop void
 function bhv_blue_fish_movement_loop void
 function bhv_bob_pit_bowling_ball_init void
 function bhv_bobomb_anchor_mario_loop void
@@ -2397,14 +2393,12 @@ function bhv_bobomb_bully_death_smoke_init void
 function bhv_bobomb_explosion_bubble_init void
 function bhv_bobomb_fuse_smoke_init void
 function bhv_bobomb_init void
-function bhv_bobomb_loop void
 function bhv_boo_cage_init void
 function bhv_boo_init void
 function bhv_bowling_ball_init void
 function bhv_bowser_body_anchor_init void
 function bhv_bowser_body_anchor_loop void
 function bhv_bowser_bomb_smoke_loop void
-function bhv_bowser_course_red_coin_star_loop void
 function bhv_bowser_init void
 function bhv_bowser_key_course_exit_loop void
 function bhv_bowser_key_init void
@@ -2413,64 +2407,45 @@ function bhv_bowser_shock_wave_loop void
 function bhv_bowser_tail_anchor_init void
 function bhv_bowser_tail_anchor_loop void
 function bhv_bowsers_sub_loop void
-function bhv_breakable_box_loop void
 function bhv_breakable_box_small_init void
 function bhv_bub_spawner_loop void
-function bhv_bubble_cannon_barrel_loop void
 function bhv_bubble_maybe_loop void
 function bhv_bullet_bill_init void
 function bhv_bullet_bill_loop void
 function bhv_butterfly_init void
-function bhv_butterfly_loop void
-function bhv_camera_lakitu_update void
 function bhv_cannon_barrel_loop void
 function bhv_cannon_base_loop void
 function bhv_cannon_base_unused_loop void
-function bhv_cannon_closed_loop void
 function bhv_cap_switch_loop void
 function bhv_castle_cannon_grate_init void
 function bhv_castle_flag_init void
-function bhv_ccm_touched_star_spawn_loop void
 function bhv_celebration_star_sparkle_loop void
-function bhv_chain_chomp_chain_part_update void
 function bhv_chain_chomp_gate_init void
-function bhv_chain_chomp_gate_update void
 function bhv_checkerboard_elevator_group_loop void
 function bhv_checkerboard_platform_init void
 function bhv_checkerboard_platform_loop void
 function bhv_chuckya_anchor_mario_loop void
 function bhv_circling_amp_init void
-function bhv_clam_loop void
 function bhv_cloud_part_update void
-function bhv_cloud_update void
 function bhv_coin_formation_init void
 function bhv_coin_init void
 function bhv_coin_inside_boo_loop void
 function bhv_coin_sparkles_loop void
-function bhv_collect_star_loop void
-function bhv_controllable_platform_loop void
-function bhv_controllable_platform_sub_loop void
 function bhv_ddd_moving_pole_loop void
 function bhv_ddd_pole_init void
 function bhv_ddd_pole_update void
 function bhv_ddd_warp_loop void
-function bhv_donut_platform_spawner_update void
-function bhv_donut_platform_update void
-function bhv_door_loop void
-function bhv_dorrie_update void
 function bhv_dust_smoke_loop void
 function bhv_elevator_init void
 function bhv_elevator_loop void
 function bhv_end_peach_loop void
 function bhv_end_toad_loop void
-function bhv_enemy_lakitu_update void
 function bhv_exclamation_box_init void
 function bhv_exclamation_box_loop void
 function bhv_fading_warp_loop void
 function bhv_falling_bowser_platform_loop void
 function bhv_falling_pillar_hitbox_loop void
 function bhv_falling_pillar_init void
-function bhv_falling_pillar_loop void
 function bhv_ferris_wheel_platform_init void
 function bhv_ferris_wheel_platform_update void
 function bhv_fire_piranha_plant_init void
@@ -2480,22 +2455,14 @@ function bhv_flame_bowser_init void
 function bhv_flame_floating_landing_init void
 function bhv_flame_large_burning_out_init void
 function bhv_flame_moving_forward_growing_init void
-function bhv_flamethrower_loop void
 function bhv_floor_trap_in_castle_loop void
 function bhv_fly_guy_flame_loop void
 function bhv_free_bowling_ball_init void
 function bhv_generic_bowling_ball_spawner_init void
-function bhv_generic_bowling_ball_spawner_loop void
-function bhv_giant_pole_loop void
 function bhv_goomba_init void
-function bhv_goomba_triplet_spawner_update void
 function bhv_grand_star_init void
 function bhv_grindel_thwomp_loop void
 function bhv_haunted_chair_init void
-function bhv_hidden_blue_coin_loop void
-function bhv_hidden_red_coin_star_loop void
-function bhv_hidden_star_loop void
-function bhv_hidden_star_trigger_loop void
 function bhv_homing_amp_init void
 function bhv_hoot_init void
 function bhv_horizontal_grindel_init void
@@ -2508,14 +2475,11 @@ function bhv_jet_stream_water_ring_init void
 function bhv_jrb_floating_box_loop void
 function bhv_klepto_init void
 function bhv_koopa_init void
-function bhv_koopa_shell_underwater_loop void
 function bhv_large_bomp_init void
-function bhv_large_bomp_loop void
 function bhv_lll_bowser_puzzle_piece_loop void
 function bhv_lll_drawbridge_spawner_loop void
 function bhv_lll_moving_octagonal_mesh_platform_loop void
 function bhv_lll_rolling_log_init void
-function bhv_lll_rotating_block_fire_bars_loop void
 function bhv_lll_rotating_hex_flame_loop void
 function bhv_lll_sinking_rectangular_platform_loop void
 function bhv_lll_sinking_rock_block_loop void
@@ -2524,12 +2488,10 @@ function bhv_lll_wood_piece_loop void
 function bhv_manta_ray_water_ring_init void
 function bhv_metal_cap_init void
 function bhv_mips_init void
-function bhv_moat_grills_loop void
 function bhv_moneybag_init void
 function bhv_monty_mole_hole_update void
 function bhv_monty_mole_init void
 function bhv_moving_blue_coin_init void
-function bhv_moving_blue_coin_loop void
 function bhv_moving_yellow_coin_init void
 function bhv_mr_blizzard_init void
 function bhv_mr_i_body_loop void
@@ -2539,18 +2501,15 @@ function bhv_normal_cap_init void
 function bhv_object_bubble_init void
 function bhv_object_water_wave_loop void
 function bhv_openable_cage_door_loop void
-function bhv_openable_grill_loop void
 function bhv_orange_number_init void
 function bhv_particle_init void
 function bhv_penguin_race_finish_line_update void
 function bhv_penguin_race_shortcut_check_update void
 function bhv_piranha_particle_loop void
-function bhv_piranha_plant_bubble_loop void
 function bhv_piranha_plant_loop void
 function bhv_piranha_plant_waking_bubbles_loop void
 function bhv_platform_normals_init void
 function bhv_platform_on_track_init void
-function bhv_play_music_track_when_touched_loop void
 function bhv_point_light_init void
 function bhv_point_light_loop void
 function bhv_pole_base_loop void
@@ -2562,59 +2521,41 @@ function bhv_pyramid_elevator_trajectory_marker_ball_loop void
 function bhv_pyramid_pillar_touch_detector_loop void
 function bhv_pyramid_top_fragment_init void
 function bhv_racing_penguin_init void
-function bhv_recovery_heart_loop void
 function bhv_red_coin_init void
-function bhv_red_coin_loop void
 function bhv_red_coin_star_marker_init void
 function bhv_rotating_exclamation_box_loop void
 function bhv_rotating_octagonal_plat_init void
 function bhv_rotating_octagonal_plat_loop void
 function bhv_rotating_platform_loop void
 function bhv_rr_cruiser_wing_init void
-function bhv_rr_cruiser_wing_loop void
-function bhv_rr_rotating_bridge_platform_loop void
-function bhv_scuttlebug_spawn_loop void
 function bhv_seaweed_init void
 function bhv_seesaw_platform_init void
-function bhv_seesaw_platform_update void
 function bhv_skeeter_wave_update void
 function bhv_sliding_plat_2_init void
 function bhv_sliding_plat_2_loop void
 function bhv_small_bomp_init void
-function bhv_small_bomp_loop void
 function bhv_small_bubbles_loop void
 function bhv_small_bully_init void
 function bhv_snowmans_body_checkpoint_loop void
-function bhv_snowmans_head_loop void
-function bhv_snufit_loop void
 function bhv_spindel_init void
-function bhv_squarish_path_moving_loop void
 function bhv_squarish_path_parent_loop void
 function bhv_squishable_platform_loop void
 function bhv_ssl_moving_pyramid_wall_init void
 function bhv_ssl_moving_pyramid_wall_loop void
 function bhv_star_door_loop_2 void
 function bhv_star_number_loop void
-function bhv_star_spawn_init void
 function bhv_static_checkered_platform_loop void
 function bhv_strong_wind_particle_loop void
 function bhv_sunken_ship_part_loop void
 function bhv_sushi_shark_collision_loop void
 function bhv_swing_platform_init void
 function bhv_swing_platform_update void
-function bhv_temp_coin_loop void
-function bhv_thi_huge_island_top_loop void
 function bhv_tilting_bowser_lava_platform_init void
 function bhv_tilting_inverted_pyramid_loop void
 function bhv_toad_message_init void
 function bhv_tower_platform_group_loop void
-function bhv_tox_box_loop void
 function bhv_track_ball_update void
-function bhv_treasure_chest_bottom_loop void
-function bhv_treasure_chest_jrb_loop void
-function bhv_treasure_chest_top_loop void
 function bhv_ttc_2d_rotator_init void
-function bhv_ttc_2d_rotator_update void
 function bhv_ttc_cog_init void
 function bhv_ttc_cog_update void
 function bhv_ttc_elevator_init void
@@ -2634,19 +2575,15 @@ function bhv_tweester_sand_particle_loop void
 function bhv_ukiki_cage_loop void
 function bhv_ukiki_init void
 function bhv_unagi_init void
-function bhv_unagi_loop void
 function bhv_unlock_door_star_init void
 function bhv_vanish_cap_init void
 function bhv_wall_tiny_star_particle_loop void
 function bhv_warp_loop void
 function bhv_water_air_bubble_init void
-function bhv_water_bomb_cannon_loop void
 function bhv_water_bomb_shadow_update void
-function bhv_water_bomb_spawner_update void
 function bhv_water_droplet_splash_init void
 function bhv_water_level_pillar_init void
 function bhv_water_mist_loop void
-function bhv_wf_breakable_wall_loop void
 function bhv_wf_rotating_wooden_platform_init void
 function bhv_wf_rotating_wooden_platform_loop void
 function bhv_wf_sliding_platform_init void
@@ -2660,10 +2597,7 @@ function bhv_white_puff_exploding_loop void
 function bhv_white_puff_smoke_init void
 function bhv_wind_loop void
 function bhv_wing_cap_init void
-function bhv_wooden_post_update void
-function bhv_yellow_coin_loop void
 function bhv_yoshi_init void
-function bhv_yoshi_loop void
 function bit_shift_left s32 s32
 function calc_dist_to_volume_range_1 s32 f32
 function calc_dist_to_volume_range_2 s32 f32
@@ -2727,15 +2661,6 @@ function camera_unfreeze void
 function center_free_camera void
 function center_rom_hack_camera void
 function chain_segment_init void 1008
-function check_common_airborne_cancels s32 1058
-function check_common_idle_cancels s32 1058
-function check_common_moving_cancels s32 1058
-function check_common_stationary_cancels s32 1058
-function check_fall_damage s32 1058 u32
-function check_fall_damage_or_get_stuck s32 1058 u32
-function check_ground_dive_or_punch s32 1058
-function check_horizontal_wind s32 1058
-function check_kick_or_dive_in_air s32 1058
 function clear_particle_flags void u32
 function clear_time_stop_flags void s32
 function climb_up_ledge void 1058
@@ -2771,7 +2696,6 @@ function cur_obj_enable_rendering void
 function cur_obj_enable_rendering_2 void
 function cur_obj_enable_rendering_and_become_tangible void 1065
 function cur_obj_enable_rendering_if_mario_in_room void
-function cur_obj_end_dialog void 1058 s32 s32
 function cur_obj_extend_animation_if_at_end void
 function cur_obj_find_nearest_pole 1065
 function cur_obj_follow_path s32 s32
@@ -2819,7 +2743,6 @@ function cur_obj_scale_over_time void s32 s32 f32 f32
 function cur_obj_set_anim_if_at_end s32 s32
 function cur_obj_set_billboard_if_vanilla_cam void
 function cur_obj_set_face_angle_to_move_angle void
-function cur_obj_set_hitbox_and_die_if_attacked s32 1066 s32 s32
 function cur_obj_set_hitbox_radius_and_height void f32 f32
 function cur_obj_set_home_once void
 function cur_obj_set_hurtbox_radius_and_height void f32 f32
@@ -3032,7 +2955,6 @@ function hud_set_flash void s8
 function hud_set_value void s32 s32
 function hud_show void
 function increment_velocity_toward_range f32 f32 f32 f32 f32
-function initiate_painting_warp void s16
 function is_anim_at_end s32 1058
 function is_anim_past_end s32 1058
 function is_anim_past_frame s32 1058 s16
@@ -3066,11 +2988,8 @@ function le_light_exists bool s16
 function level_control_timer_running u8
 function level_is_vanilla_level bool s16
 function level_register s16 str s16 str str u32 u32 u32 u32
-function load_object_collision_model void
-function load_static_object_collision 1080
 function lower_background_noise void s32
 function mario_can_bubble bool 1058
-function mario_drop_held_object void 1058
 function mario_facing_downhill s32 1058 s32
 function mario_get_collided_object 1065 1058 u32
 function mario_get_terrain_sound_addend u32 1058
@@ -3084,15 +3003,10 @@ function mario_lose_cap_to_enemy u32 1058 u32
 function mario_moving_fast_enough_to_make_piranha_plant_bite s32
 function mario_obj_angle_to_object s16 1058 1065
 function mario_ready_to_speak s32 1058
-function mario_retrieve_cap void 1058
 function mario_set_flag void s32
 function mario_set_forward_vel void 1058 f32
-function mario_stop_riding_and_holding void 1058
-function mario_stop_riding_object void 1058
 function mario_update_moving_sand u32 1058
-function mario_update_quicksand u32 1058 f32
 function mario_update_wall void 1058 1084
-function mario_update_windy_ground u32 1058
 function mod_file_exists bool str
 function mod_fs_clear bool 1061
 function mod_fs_copy_file bool 1061 str str bool
@@ -3151,7 +3065,6 @@ function obj_build_relative_transform void 1065
 function obj_build_transform_from_pos_and_angle void 1065 s16 s16
 function obj_build_transform_relative_to_parent void 1065
 function obj_build_vel_from_transform void 1065
-function obj_check_attacks s32 1066 s32
 function obj_check_floor_death void s16 1081
 function obj_check_hitbox_overlap bool 1065 1065
 function obj_check_if_collided_with_object s32 1065 1065
@@ -3166,7 +3079,6 @@ function obj_copy_pos_and_angle void 1065 1065
 function obj_copy_scale void 1065 1065
 function obj_count_objects_with_behavior_id s32 s32
 function obj_create_transform_from_self void 1065
-function obj_die_if_above_lava_and_health_non_positive s32
 function obj_face_pitch_approach s32 s16 s16
 function obj_face_roll_approach s32 s16 s16
 function obj_face_yaw_approach s32 s16 s16
@@ -3251,7 +3163,6 @@ function obj_set_secondary_camera_focus void
 function obj_set_throw_matrix_from_transform void 1065
 function obj_set_vel void 1065 f32 f32 f32
 function obj_skip_interpolation void 1065
-function obj_splash void s32 s32
 function obj_translate_local void 1065 s16 s16
 function obj_translate_xyz_random void 1065 f32
 function obj_translate_xz_random void 1065 f32
@@ -3259,15 +3170,10 @@ function obj_turn_pitch_toward_mario s16 1058 f32 s16
 function obj_turn_toward_object s16 1065 1065 s16 s16
 function obj_update_gfx_pos_and_angle void 1065
 function obj_update_pos_vel_xz void
-function obj_update_standard_actions s32 f32
 function obj_y_vel_approach s32 f32 f32
 function offset_yaw_outward_radial s32 1007 s16
 function passes_pvp_interaction_checks u8 1058 1058
 function play_cutscene void 1007
-function play_far_fall_sound void 1058
-function play_infinite_stairs_music void
-function play_penguin_walking_sound void s32
-function play_sound_if_cam_switched_to_lakitu_or_mario void
 function player_performed_grab_escape_action s32
 function position_based_random_float_position f32
 function position_based_random_u16 u16
@@ -3419,10 +3325,8 @@ function sound_banks_enable void u8 u16
 function sound_get_level_intensity f32 f32
 function sound_reset_background_music_default_volume void u8
 function sound_set_background_music_default_volume void u8 u8
-function spawn_star_number void
 function start_cutscene void 1007 u8
 function start_object_cutscene_without_focus u8 u8
-function stationary_ground_step s32 1058
 function stop_and_set_height_to_floor void 1058
 function stop_secondary_music void u16
 function stop_sounds_in_continuous_banks void
@@ -3442,11 +3346,8 @@ function toggle_static_object_collision void 1080 bool
 function transition_next_state void 1007 s16
 function trigger_cutscene_dialog s32 s32
 function turn_obj_away_from_steep_floor s8 1081 f32 f32 f32
-function update_air_with_turn void 1058
-function update_air_without_turn void 1058
 function update_all_mario_stars void
 function update_character_anim_offset void 1058
-function update_decelerating_speed s32 1058
 function update_flying void 1058
 function update_flying_pitch void 1058
 function update_flying_yaw void 1058
@@ -3454,7 +3355,6 @@ function update_hang_stationary void 1058
 function update_lava_boost_or_twirling void 1058
 function update_ledge_climb_camera void 1058
 function update_mario_pos_for_anim void 1058
-function update_sliding_angle void 1058 f32 f32
 function uv_update_scroll void
 function vtx_copy void 1083 1083 u32
 function vtx_create 1083 str u32

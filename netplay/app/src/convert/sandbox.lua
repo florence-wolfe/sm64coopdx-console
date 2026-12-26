@@ -63,12 +63,15 @@ end
 -- What its scripts give the characters: moves by a character's number, animations by its model.
 local moved, animated = {}, {}
 
--- the sounds they play themselves
-local played = {}
+-- the sounds they play themselves, and of those what they give Character Select's menu to play
+local played, file_of, menu = {}, {}, {}
 for _, name in ipairs({ "audio_sample_load", "audio_stream_load" }) do
     _G[name] = function(file)
-        if type(file) == "string" then played[#played + 1] = file end
-        return dummy
+        if type(file) ~= "string" then return dummy end
+        played[#played + 1] = file
+        local sound = setmetatable({}, mt)
+        file_of[sound] = file
+        return sound
     end
 end
 
@@ -160,8 +163,12 @@ for _, name in ipairs({ "character_add_celebration_star", "character_add_health_
         "get_options_status", "set_options_status", "dialog_set_replace_name", "update_preset_palette",
         "hook_allow_menu_open", "hook_render_in_menu", "hook_on_character_change", "hook_on_save_data_reset",
         "config_character_sounds", "character_get_moveset", "character_add_moveset_tutorial",
-        "character_is_vanilla", "character_add_menu_instrumental", "character_get_graffiti", "char_meter_render" }) do
+        "character_is_vanilla", "character_get_graffiti", "char_meter_render" }) do
     cs[name] = give_dummy
+end
+function cs.character_add_menu_instrumental(_, sound)
+    if sound ~= nil then menu[#menu + 1] = file_of[sound] end
+    return dummy
 end
 for _, name in ipairs({ "optionTableRef", "controller", "gCSPlayers", "CUTSCENE_CS_MENU", "CS_ANIM_MENU" }) do
     cs[name] = dummy
@@ -197,7 +204,8 @@ end
 
 local function model_name(id) return type(id) == "number" and models[id - MODEL_BASE] or nil end
 
--- The characters (each costume one of its own), with what each has, by names; coopdx's own that it gives moves; and those sounds.
+-- The characters (each costume one of its own), with what each has, by names; coopdx's own that it gives moves; those sounds; and
+-- the menu's.
 -- `does`: its scripts have Mario do something themselves, and look which character he is: it's any's of them, if none has a moveset.
 local function report(does)
     local out, own = {}, {}
@@ -244,7 +252,7 @@ local function report(does)
             one(FIRST + n, k.name or c.name, k.model or c.model, k.base or c.base, k.icon or c.icon, c.name)
         end
     end
-    return out, own, played
+    return out, own, played, menu
 end
 
 return after_constants, loaded_hooks, report

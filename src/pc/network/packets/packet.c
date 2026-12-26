@@ -161,6 +161,67 @@ void packet_process(struct Packet* p) {
     }
 }
 
+static bool packet_seen(struct Packet* p) {
+    if (p->localIndex == 0 || p->localIndex == UNKNOWN_LOCAL_INDEX || p->seqId == 0 || !gNetworkPlayers[p->localIndex].connected) { return false; }
+    u32 packetHash = packet_hash(p);
+    struct NetworkPlayer* np = &gNetworkPlayers[p->localIndex];
+    for (s32 i = 0; i < MAX_RX_SEQ_IDS; i++) {
+        if (np->rxSeqIds[i] == p->seqId && np->rxPacketHash[i] == packetHash) {
+            LOG_INFO("received duplicate packet %u", p->buffer[0]);
+            return true;
+        }
+    }
+    // remember seq id
+    np->rxSeqIds[np->onRxSeqId] = p->seqId;
+    np->rxPacketHash[np->onRxSeqId] = packetHash;
+    np->onRxSeqId = (np->onRxSeqId + 1) % MAX_RX_SEQ_IDS; // a u8 wrapped by itself at 256, but not at 128
+    return false;
+}
+
+static bool packet_for_another(struct Packet* p) {
+    return gNetworkType == NT_SERVER && p->destGlobalId != PACKET_DESTINATION_BROADCAST && p->destGlobalId != 0 && p->packetType != PACKET_ACK && p->packetType != PACKET_MOD_LIST_REQUEST;
+}
+
+#ifdef TARGET_N64
+// the console's: this packet itself, which nothing reads after this, for every other player, sent once
+// (network.c's network_send_to_many)
+static void packet_pass_on(struct Packet* p) {
+    void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count);
+    u8 to[MAX_PLAYERS], count = 0;
+    for (s32 i = 1; i < MAX_PLAYERS; i++) {
+        if (!gNetworkPlayers[i].connected || i == p->localIndex) { continue; }
+        if (p->packetType == PACKET_LUA_SYNC_TABLE && network_lua_sync_table_behind(i)) { continue; } // (it gets all of it later)
+        to[count++] = i;
+    }
+    if (count != 0) {
+        packet_send_on(p);
+        network_send_to_many(p, to, count);
+    }
+}
+
+// A player's to its host, whose console is loading a level (n64/src/net.c's n64_net_meanwhile): what the others wait for, its answer and its being passed on
+// (false: it has come before). And once it has loaded, the rest: what's in it for the host.
+bool packet_receive_early(struct Packet* p) {
+    network_send_ack(p);
+    if (packet_seen(p)) { return false; }
+    packet_initial_read(p);
+    if (packet_for_another(p)) {
+        PACKET_NEW(p2);
+        packet_duplicate(p, &p2);
+        network_send_to(p->destGlobalId, &p2);
+        return false;
+    }
+    if (p->requestBroadcast) { packet_pass_on(p); }
+    return true;
+}
+void packet_receive_late(struct Packet* p) {
+    memcpy(&p->seqId, &p->buffer[1], 2);
+    p->reliable = p->seqId != 0;
+    packet_initial_read(p);
+    if (p->orderedGroupId != 0) { packet_ordered_add(p); } else { packet_process(p); }
+}
+#endif
+
 void packet_receive(struct Packet* p) {
     u8 packetType = (u8)p->buffer[0];
 
@@ -201,24 +262,11 @@ void packet_receive(struct Packet* p) {
     }
 
     // check if we've already seen this packet
-    if (p->localIndex != 0 && p->localIndex != UNKNOWN_LOCAL_INDEX && p->seqId != 0 && gNetworkPlayers[p->localIndex].connected) {
-        u32 packetHash = packet_hash(p);
-        struct NetworkPlayer* np = &gNetworkPlayers[p->localIndex];
-        for (s32 i = 0; i < MAX_RX_SEQ_IDS; i++) {
-            if (np->rxSeqIds[i] == p->seqId && np->rxPacketHash[i] == packetHash) {
-                LOG_INFO("received duplicate packet %u", packetType);
-                return;
-            }
-        }
-        // remember seq id
-        np->rxSeqIds[np->onRxSeqId] = p->seqId;
-        np->rxPacketHash[np->onRxSeqId] = packetHash;
-        np->onRxSeqId = (np->onRxSeqId + 1) % MAX_RX_SEQ_IDS; // a u8 wrapped by itself at 256, but not at 128
-    }
+    if (packet_seen(p)) { return; }
 
     // parse the packet without processing the rest
     if (packet_initial_read(p)) {
-        if (gNetworkType == NT_SERVER && p->destGlobalId != PACKET_DESTINATION_BROADCAST && p->destGlobalId != 0 && packetType != PACKET_ACK && packetType != PACKET_MOD_LIST_REQUEST) {
+        if (packet_for_another(p)) {
             // this packet is meant for someone else
             PACKET_NEW(p2);
             packet_duplicate(p, &p2);
@@ -238,19 +286,7 @@ void packet_receive(struct Packet* p) {
     if (p->requestBroadcast) {
         if (gNetworkType == NT_SERVER && gNetworkSystem->requireServerBroadcast) {
 #ifdef TARGET_N64
-            // the console's: this packet itself, which nothing reads after this, for every other player, sent once
-            // (network.c's network_send_to_many)
-            void network_send_to_many(struct Packet* p, const u8* localIndices, u8 count);
-            u8 to[MAX_PLAYERS], count = 0;
-            for (s32 i = 1; i < MAX_PLAYERS; i++) {
-                if (!gNetworkPlayers[i].connected || i == p->localIndex) { continue; }
-                if (packetType == PACKET_LUA_SYNC_TABLE && network_lua_sync_table_behind(i)) { continue; } // (it gets all of it later)
-                to[count++] = i;
-            }
-            if (count != 0) {
-                packet_send_on(p);
-                network_send_to_many(p, to, count);
-            }
+            packet_pass_on(p);
             return;
 #endif
             for (s32 i = 1; i < MAX_PLAYERS; i++) {

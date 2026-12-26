@@ -844,7 +844,8 @@ struct SPTask *create_next_audio_frame_task(void) {
     OSTask_t *task;
 
     gAudioFrameCount++;
-    if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING) {
+    extern volatile bool gN64SoundWaits; // src/audio/heap.c
+    if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING || gN64SoundWaits) {
         sAudioCountsStale = TRUE;
         return NULL;
     }

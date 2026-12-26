@@ -175,13 +175,15 @@ def lua_free(path, names):
     sections = [struct.unpack_from(">10I", elf, shoff + size * i) for i in range(count)]
     symbols = next(s for s in sections if s[1] == 2)
     strings = sections[symbols[6]][4]
-    code, places = {}, {}
+    code, places, colds = {}, {}, {}
     for o in range(symbols[4], symbols[4] + symbols[5], 16):
         n, value, length, info, _, section = struct.unpack_from(">IIIBBH", elf, o)
         if info & 15 == 2 and length and 0 < section < count:
             name = elf[strings + n:elf.index(b"\0", strings + n)].decode()
             code[value] = (name, length, sections[section][4] + value - sections[section][3])
             places.setdefault(name, value)
+            if name.endswith(".cold"):  # (a function's part that's rarely run, which it branches to: n64/tools/icache)
+                colds.setdefault(name[:-5], []).append(value)
     calls = {}
 
     def called(a):
@@ -202,7 +204,7 @@ def lua_free(path, names):
                     regs.pop(w >> 11 & 31, None)
                 elif 8 <= op < 40:
                     regs.pop(rt, None)
-            calls[a] = [t for t in out if t in code]
+            calls[a] = [t for t in out if t in code] + colds.get(code[a][0], [])
         return calls[a]
 
     out = {}

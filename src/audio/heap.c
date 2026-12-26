@@ -1153,10 +1153,22 @@ void wait_for_audio_frames(UNUSED s32 frames) {
     // them). audio_reset_session waits so for the notes and reverb to fade and, with the load lock
     // taken, for the audio frames being made and played to finish before it repurposes their memory:
     // without it, the RSP and the sample DMAs wrote into the new session's (and the heap's) memory.
-    while (gAudioFrameCount < frames) {
-    }
+    void n64_net_meanwhile(void); // n64/src/net.c: as a level's loaded
+    while (gAudioFrameCount < frames) { n64_net_meanwhile(); }
 #endif
 }
+#endif
+
+#ifdef TARGET_N64
+// As a level's begun (src/game/level_update.c's init_level, n64/src/warps.c) its mods may put music of their own in place of its, each
+// time with a session of its own. On PC all of that's between two of its sound's frames. Here the sound waits too, from the first
+// session to the end of the level's script for the frame (gN64SoundWaits): only the last one's heard, and there's nothing for it to wait
+// for below.
+bool gN64SoundToWait;
+volatile bool gN64SoundWaits;
+#define SOUND_WAITS gN64SoundWaits
+#else
+#define SOUND_WAITS FALSE
 #endif
 
 #if defined(VERSION_JP) || defined(VERSION_US)
@@ -1187,7 +1199,7 @@ void audio_reset_session(void) {
     eu_stubbed_printf_1("Heap Reconstruct Start %x\n", gAudioResetPresetIdToLoad);
 
 #if defined(VERSION_JP) || defined(VERSION_US)
-    if (gAudioLoadLock != AUDIO_LOCK_UNINITIALIZED) {
+    if (gAudioLoadLock != AUDIO_LOCK_UNINITIALIZED && !SOUND_WAITS) {
         decrease_reverb_gain();
         for (i = 0; i < gMaxSimultaneousNotes; i++) {
             if (gNotes[i].enabled && gNotes[i].adsr.state != ADSR_STATE_DISABLED) {
@@ -1521,6 +1533,9 @@ void audio_reset_session(void) {
 
 #if defined(VERSION_JP) || defined(VERSION_US)
     if (gAudioLoadLock != AUDIO_LOCK_UNINITIALIZED) {
+#ifdef TARGET_N64
+        gN64SoundWaits = gN64SoundToWait;
+#endif
         gAudioLoadLock = AUDIO_LOCK_NOT_LOADING;
     }
 #endif

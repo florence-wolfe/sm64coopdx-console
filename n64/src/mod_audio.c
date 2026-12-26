@@ -1,8 +1,8 @@
 /* coopdx's functions for a mod's own sounds and music (src/pc/lua/utils/smlua_audio_utils.c), for the console: paged. The app makes
  * each of the mod's sound/ files ADPCM, which stays in the cartridge (netplay/app/src/convert/sounds.rs), and the sound
- * engine plays it (n64/src/mod_sounds.c). A stream plays as a sample does, but once at a time and in no place: looping one
- * isn't done, nor its position or frequency, and one that's paused starts anew. One with no samples here (too long, or a kind of file the app doesn't read) is
- * silent.
+ * engine plays it (n64/src/mod_sounds.c). A stream, a whole song maybe, plays as a sample does, but once at a time and in no
+ * place, and it can go round, go on from anywhere and play faster or slower. One with no samples here (a kind of file the app
+ * doesn't read, or no room for it) is silent.
  * A sequence (.m64) is in the cartridge as its file is, and read into the heap as it starts, with the instruments it uses of
  * its bank (Flood's 140: 11 KB in the middle, 34 the most). */
 #include <ultra64.h>
@@ -34,12 +34,14 @@
 f32 sound_get_level_intensity(f32 distance); /* src/audio/external.c */
 f32 get_sound_pan(f32 x, f32 z);
 
-#define TICKS_PER_SECOND 96 /* the sound player's */
-
 struct Sound {
     struct ModAudio audio;
     const struct laot_Sound *row;
     u32 rom; /* its samples' place */
+    f32 pitch; /* a stream's, as the rest: how fast it plays, */
+    bool looping;
+    u32 loopStart, loopEnd; /* where it goes round, */
+    u32 position; /* and the sample it stopped at */
     struct Sound *next;
 };
 static struct Sound *sSounds;
@@ -84,6 +86,8 @@ static struct ModAudio *mod_sound_load(const char *filename, bool isStream) {
     s->audio.loaded = s->audio.alive = true;
     s->row = row;
     s->rom = rom;
+    s->pitch = 1.0f;
+    s->loopEnd = row->samples;
     s->next = sSounds;
     sSounds = s;
     return &s->audio;
@@ -105,18 +109,19 @@ static f32 note_volume(f32 volume, f32 pan) {
 }
 
 static void mod_sound_play(struct ModAudio *audio, f32 volume, f32 pan) {
-    const struct laot_Sound *row = ((struct Sound *) audio)->row;
+    const struct Sound *sound = (const struct Sound *) audio;
+    const struct laot_Sound *row = sound->row;
     struct N64ModSound *s = NULL;
     for (u32 i = 0; i < MOD_SOUNDS && s == NULL; i++) {
         if (gN64ModSounds[i].state == MOD_SOUND_FREE) { s = &gN64ModSounds[i]; }
     }
     if (s == NULL || row->size == 0) { return; } /* (as many as there are dying away; or silent) */
     static struct AdsrEnvelope sEnvelope[] = { { 1, 32700 }, { ADSR_HANG, 0 } };
-    s->loop.end = row->samples;
+    s->loop = (struct N64ModLoop) { .end = row->samples };
     s->book.order = 2;
     s->book.npredictors = 2;
     memcpy(s->book.book, row->book, sizeof(s->book.book));
-    s->sample = (struct AudioBankSample) { .loaded = 1, .sampleAddr = (u8 *) ((struct Sound *) audio)->rom,
+    s->sample = (struct AudioBankSample) { .loaded = 1, .sampleAddr = (u8 *) sound->rom,
                                            .loop = (struct AdpcmLoop *) &s->loop, .book = (struct AdpcmBook *) &s->book, .sampleSize = row->size };
     s->instrument = (struct Instrument) { .loaded = 1, .normalRangeHi = 127, .releaseRate = 208, .envelope = sEnvelope,
                                           .normalNotesSound = { &s->sample, row->rate / 32000.0f } };
@@ -125,7 +130,14 @@ static void mod_sound_play(struct ModAudio *audio, f32 volume, f32 pan) {
     s->of = audio;
     s->volume = note_volume(volume, pan);
     s->pan = pan;
-    s->ticks = MIN(0x7FFF, row->samples * (u64) TICKS_PER_SECOND / row->rate + 2);
+    s->pitch = sound->pitch;
+    s->stream = audio->isStream;
+    s->samples = row->samples;
+    s->loopStart = sound->loopStart;
+    s->loopEnd = sound->looping ? sound->loopEnd : 0;
+    s->loopChanged = sound->looping;
+    s->seek = -1;
+    s->position = 0;
     s->stop = false;
     __asm__ volatile("" ::: "memory"); /* (the sound thread takes it from here) */
     s->state = MOD_SOUND_READY;
@@ -187,32 +199,49 @@ static void stream_volume_changed(struct ModAudio *audio) {
     }
 }
 
+/* what plays it, if anything does */
+static struct N64ModSound *stream_playing(const struct ModAudio *audio) {
+    for (u32 i = 0; i < MOD_SOUNDS; i++) {
+        struct N64ModSound *s = &gN64ModSounds[i];
+        if (s->of == audio && !s->stop && s->state != MOD_SOUND_FREE && s->state != MOD_SOUND_ENDING) { return s; }
+    }
+    return NULL;
+}
+
+/* the sample it's at, or stopped at */
+static u32 stream_position(const struct ModAudio *audio) {
+    const struct N64ModSound *s = stream_playing(audio);
+    s32 seek = s != NULL ? s->seek : -1;
+    return s == NULL ? ((const struct Sound *) audio)->position : seek >= 0 ? (u32) seek : s->position;
+}
+
 void audio_stream_destroy(struct ModAudio *audio) {
     if (audio_sanity_check(audio, true, "destroy")) { mod_sound_destroy(audio); }
 }
 
 void audio_stream_stop(struct ModAudio *audio) {
-    if (audio_sanity_check(audio, true, "stop")) { mod_sound_stop(audio); }
+    if (!audio_sanity_check(audio, true, "stop")) { return; }
+    mod_sound_stop(audio);
+    ((struct Sound *) audio)->position = 0;
 }
 
+/* (played again it starts anew, as coopdx's does) */
 void audio_stream_pause(struct ModAudio *audio) {
-    if (audio_sanity_check(audio, true, "pause")) { mod_sound_stop(audio); }
+    if (!audio_sanity_check(audio, true, "pause")) { return; }
+    ((struct Sound *) audio)->position = stream_position(audio);
+    mod_sound_stop(audio);
 }
 
 void audio_stream_play(struct ModAudio *audio, bool restart, f32 volume) {
     if (!audio_sanity_check(audio, true, "play")) { return; }
     audio->baseVolume = volume;
-    bool playing = false;
-    for (u32 i = 0; i < MOD_SOUNDS; i++) {
-        struct N64ModSound *s = &gN64ModSounds[i];
-        playing |= s->of == audio && !s->stop && s->state != MOD_SOUND_FREE && s->state != MOD_SOUND_ENDING;
-    }
-    if (playing && !restart) {
+    if (stream_playing(audio) != NULL && !restart) {
         stream_volume_changed(audio);
         return;
     }
     mod_sound_stop(audio);
     mod_sound_play(audio, stream_volume(audio), 0.5f);
+    ((struct Sound *) audio)->position = ((struct Sound *) audio)->row->samples; /* (if nothing stops it before its end) */
 }
 
 f32 audio_stream_get_volume(struct ModAudio *audio) {
@@ -239,27 +268,68 @@ u8 audio_stream_get_volume_channel(struct ModAudio *audio) {
     return audio_sanity_check(audio, true, "get stream volume channel from") ? audio->volChannel : 0;
 }
 
-/* (as each plays here) */
+/* (in its file's seconds; coopdx's are, of a file at the rate its player plays at) */
 f32 audio_stream_get_position(struct ModAudio *audio) {
-    audio_sanity_check(audio, true, "get stream position from");
-    return 0;
+    if (!audio_sanity_check(audio, true, "get stream position from")) { return 0; }
+    const struct laot_Sound *row = ((struct Sound *) audio)->row;
+    return row->rate == 0 ? 0 : (f32) stream_position(audio) / row->rate;
+}
+
+void audio_stream_set_position(struct ModAudio *audio, f32 pos) {
+    if (!audio_sanity_check(audio, true, "set stream position for")) { return; }
+    const struct laot_Sound *row = ((struct Sound *) audio)->row;
+    f32 at = MAX(pos, 0.0f) * row->rate;
+    u32 to = at < row->samples ? (u32) at : row->samples;
+    struct N64ModSound *s = stream_playing(audio);
+    if (s != NULL) { s->seek = to; } else { ((struct Sound *) audio)->position = to; }
+}
+
+static void stream_loop_changed(struct ModAudio *audio) {
+    const struct Sound *sound = (const struct Sound *) audio;
+    struct N64ModSound *s = stream_playing(audio);
+    if (s == NULL) { return; }
+    s->loopStart = sound->loopStart;
+    s->loopEnd = sound->looping ? sound->loopEnd : 0;
+    __asm__ volatile("" ::: "memory");
+    s->loopChanged = true;
 }
 
 bool audio_stream_get_looping(struct ModAudio *audio) {
-    audio_sanity_check(audio, true, "get stream looping from");
-    return false;
+    return audio_sanity_check(audio, true, "get stream looping from") && ((struct Sound *) audio)->looping;
+}
+
+void audio_stream_set_looping(struct ModAudio *audio, bool looping) {
+    if (!audio_sanity_check(audio, true, "set stream looping for")) { return; }
+    ((struct Sound *) audio)->looping = looping;
+    stream_loop_changed(audio);
+}
+
+/* in its file's samples, from its end if they're negative (an end of 0 too) */
+void audio_stream_set_loop_points(struct ModAudio *audio, s64 loopStart, s64 loopEnd) {
+    if (!audio_sanity_check(audio, true, "set stream loop points for")) { return; }
+    struct Sound *sound = (struct Sound *) audio;
+    const struct laot_Sound *row = sound->row;
+    if (row->rate == 0) { return; }
+    s64 length = (u64) row->samples * row->file_rate / row->rate;
+    if (loopStart < 0) { loopStart += length; }
+    if (loopEnd <= 0) { loopEnd += length; }
+    loopEnd = MIN(loopEnd, length);
+    /* (one shorter than 16 ms would have the sound engine go round more often than it has room for in a frame's commands) */
+    if (loopStart < 0 || loopEnd - loopStart < row->file_rate / 64) { return; }
+    sound->loopStart = (u64) loopStart * row->rate / row->file_rate;
+    sound->loopEnd = (u64) loopEnd * row->rate / row->file_rate;
+    stream_loop_changed(audio);
 }
 
 f32 audio_stream_get_frequency(struct ModAudio *audio) {
-    return audio_sanity_check(audio, true, "get stream frequency from") ? 1 : 0;
+    return audio_sanity_check(audio, true, "get stream frequency from") ? ((struct Sound *) audio)->pitch : 0;
 }
 
-void audio_stream_set_looping(struct ModAudio *audio, UNUSED bool looping) {
-    audio_sanity_check(audio, true, "set stream looping for");
-}
-
-void audio_stream_set_loop_points(struct ModAudio *audio, UNUSED s64 loopStart, UNUSED s64 loopEnd) {
-    audio_sanity_check(audio, true, "set stream loop points for");
+void audio_stream_set_frequency(struct ModAudio *audio, f32 freq) {
+    if (!audio_sanity_check(audio, true, "set stream frequency for") || freq <= 0) { return; }
+    ((struct Sound *) audio)->pitch = freq;
+    struct N64ModSound *s = stream_playing(audio);
+    if (s != NULL) { s->pitch = freq; }
 }
 
 /* Lua stopped */

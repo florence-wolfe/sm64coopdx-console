@@ -10,17 +10,26 @@
 #define MOD_SOUND_CHANNELS 3
 #define MOD_SOUND_CHANNEL 13
 
+/* struct AdpcmLoop: at `end` a sound goes on from `start`, if count isn't 0, whose 16 samples (those it's among) are in
+ * `state`. The sound engine goes on by one from anywhere else too, with the samples there in it. */
+struct N64ModLoop { u32 start, end, count, pad; s16 state[16]; } ALIGNED8;
+
 /* A sound as it's played: the sound engine's instrument for it, by which its notes find its samples and codebook until
- * they've died away. The game's thread fills one that's free; from ready on it's the sound thread's until it's free. */
+ * they've died away. The game's thread fills one that's free; from ready on it's the sound thread's until it's free, which
+ * does what the game's asks of it meanwhile (its loop, where it goes on from) before the next sound it makes. */
 enum { MOD_SOUND_FREE, MOD_SOUND_READY, MOD_SOUND_STARTED, MOD_SOUND_PLAYING, MOD_SOUND_ENDING };
 struct N64ModSound {
-    struct { u32 start, end, count, pad; } ALIGNED8 loop; /* struct AdpcmLoop's, of one that doesn't */
+    struct N64ModLoop loop;
     struct { s32 order, npredictors; s16 book[32]; } ALIGNED8 book;
     struct AudioBankSample sample;
     struct Instrument instrument, *instruments;
     const void *of; /* what plays it (its struct ModAudio) */
-    f32 volume, pan;
-    u16 ticks; /* its length in the sound player's */
+    f32 volume, pan, pitch;
+    bool stream; /* it keeps its channel before any sample */
+    u32 samples, loopStart, loopEnd; /* how many it has, and where it goes round (loopEnd 0: it doesn't) */
+    volatile bool loopChanged;
+    volatile s32 seek; /* the sample it goes on from next; -1: none */
+    volatile u32 position; /* the sample it's at */
     u32 started;
     volatile u8 state;
     volatile bool stop;

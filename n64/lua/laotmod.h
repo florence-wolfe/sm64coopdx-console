@@ -54,11 +54,12 @@ struct laot_Collision {
   const short *words;
 };
 
-/* a sound file, ADPCM: its bytes (none: it's silent here), its samples and rate, and its
-** codebook (two predictors of order 2) */
+/* a sound file, ADPCM: its bytes (none: it's silent here; after them the two samples
+** before every 32nd 9 of them: n64/src/mod_sounds.c), its samples, their rate and its
+** file's, and its codebook (two predictors of order 2) */
 struct laot_Sound {
   const char *name;
-  unsigned int at, size, samples, rate;
+  unsigned int at, size, samples, rate, file_rate;
   short book[32];
 };
 

@@ -78,6 +78,8 @@ pub struct Found {
     pub own_moves: Vec<u8>,
     /// The sounds they play themselves (files in the mod's sound/).
     pub sounds: HashSet<String>,
+    /// Those of them that they give Character Select's menu to play, which the console hasn't.
+    pub menu: HashSet<String>,
     pub errors: Vec<String>,
 }
 
@@ -245,9 +247,10 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
     }
 
     let mut characters = vec![];
-    let (report, own, played): (Table, Table, Table) = report.call(whose && loader.borrow().moves).map_err(fail)?;
+    let (report, own, played, menu): (Table, Table, Table, Table) = report.call(whose && loader.borrow().moves).map_err(fail)?;
     let own_moves = own.sequence_values().collect::<mlua::Result<_>>().map_err(fail)?;
     let sounds = played.sequence_values().collect::<mlua::Result<_>>().map_err(fail)?;
+    let menu = menu.sequence_values().collect::<mlua::Result<_>>().map_err(fail)?;
     for r in report.sequence_values::<Table>() {
         let r = r.map_err(fail)?;
         let get = |key: &str| r.get::<Option<String>>(key).map_err(fail);
@@ -285,7 +288,7 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
         });
     }
     let errors = std::mem::take(&mut loader.borrow_mut().errors);
-    Ok(Found { characters, own_moves, sounds, errors })
+    Ok(Found { characters, own_moves, sounds, menu, errors })
 }
 
 #[cfg(test)]
@@ -302,6 +305,21 @@ mod tests {
     fn moves(script: &str) -> (Vec<(String, Own)>, Vec<u8>) {
         let found = found(script);
         (found.characters.into_iter().map(|c| (c.name, c.own)).collect(), found.own_moves)
+    }
+
+    #[test]
+    fn the_songs_of_character_select_s_menu() {
+        let found = found(
+            r#"
+            local menu, own = audio_stream_load("menu.ogg"), audio_stream_load("own.ogg")
+            local one = charSelect.character_add("One", "", "", "ffffff", smlua_model_util_get_id("one_geo"), CT_MARIO)
+            charSelect.character_add_menu_instrumental(one, menu)
+            charSelect.character_add_menu_instrumental(one, nil)
+            audio_stream_play(own, false, 1)
+        "#,
+        );
+        assert_eq!(found.menu, HashSet::from(["menu.ogg".into()]));
+        assert_eq!(found.sounds, HashSet::from(["menu.ogg".into(), "own.ogg".into()]));
     }
 
     /// Character Select's functions as the console has them (character_select.lua, whose console's part is n64/src/moves.c), on a

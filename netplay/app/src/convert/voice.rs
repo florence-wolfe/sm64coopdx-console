@@ -19,9 +19,10 @@ const TICKS_PER_SECOND: f64 = 96.0;
 const ORDER: usize = 2;
 const PREDICTORS: usize = 2;
 
-/// A clip: mono, 16-bit.
+/// A clip: mono, 16-bit. Its file's rate may be higher.
 pub struct Clip {
     pub rate: f64,
+    pub file_rate: f64,
     pub samples: Vec<i16>,
 }
 
@@ -83,7 +84,7 @@ pub fn read_aiff(bytes: &[u8]) -> Result<Clip, String> {
     let ssnd = ssnd.ok_or("an AIFF file with no SSND chunk")?;
     let offset = 8 + u32::from_be_bytes(ssnd.get(..4).ok_or("an AIFF file cut short")?.try_into().unwrap()) as usize;
     let data = ssnd.get(offset..offset + frames * 2).ok_or("an AIFF file cut short")?;
-    Ok(Clip { rate, samples: data.chunks(2).map(|s| i16::from_be_bytes([s[0], s[1]])).collect() })
+    Ok(Clip { rate, file_rate: rate, samples: data.chunks(2).map(|s| i16::from_be_bytes([s[0], s[1]])).collect() })
 }
 
 /// An Ogg Vorbis clip as the build has ffmpeg decode it (characters.py's voices): its channels mixed into one, at
@@ -116,10 +117,15 @@ pub fn read_mp3(bytes: &[u8], most: f64) -> Result<Clip, String> {
 }
 
 /// Samples from -1 to 1 as a clip, resampled if their rate's above `most`.
-fn mono(rate: f64, mixed: Vec<f32>, most: f64) -> Clip {
-    let (rate, mixed) = if rate > most { (most, resample(&mixed, rate as u64, most as u64)) } else { (rate, mixed) };
+fn mono(file_rate: f64, mixed: Vec<f32>, most: f64) -> Clip {
+    let (rate, mixed) = if file_rate > most { (most, resample(&mixed, file_rate as u64, most as u64)) } else { (file_rate, mixed) };
     let samples = mixed.iter().map(|x| (x * 32768.0).round_ties_even().clamp(-32768.0, 32767.0) as i16).collect();
-    Clip { rate, samples }
+    Clip { rate, file_rate, samples }
+}
+
+/// A clip at a rate of `most` at most.
+pub fn at_most(clip: Clip, most: f64) -> Clip {
+    if clip.rate <= most { clip } else { mono(clip.rate, clip.samples.iter().map(|&s| f32::from(s) / 32768.0).collect(), most) }
 }
 
 /// The modified Bessel function of order 0 (a Kaiser window's).
@@ -644,9 +650,13 @@ pub fn vadpcm(samples: &[i16], book: &[i32]) -> Vec<u8> {
 }
 
 /// A clip as the console's microcode plays it back (n64/rsp/audio.s): 16 samples of each 9 bytes.
-#[cfg(test)]
 pub fn decode(clip: &Encoded) -> Vec<i16> {
-    let (mut out, mut last) = (vec![], [0i32; 2]);
+    decode_after(clip, [0; 2])
+}
+
+/// The same, after the two samples before it.
+pub fn decode_after(clip: &Encoded, mut last: [i32; 2]) -> Vec<i16> {
+    let mut out = Vec::with_capacity(clip.data.len() / 9 * 16);
     for frame in clip.data.chunks_exact(9) {
         let (scale, book) = (frame[0] >> 4, &clip.book[usize::from(frame[0] & 15) * 16..]);
         let e: Vec<i32> = frame[1..].iter().flat_map(|b| [*b as i8 >> 4, (*b << 4) as i8 >> 4]).map(|x| i32::from(x) << scale).collect();

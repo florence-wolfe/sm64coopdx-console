@@ -406,10 +406,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   float, an address of one of the game's objects, as far as the script says what they are, and what isn't so is seen as it
   runs: then the function goes on in its other form, from that instruction on (`luaV_aotbail`; a function that does so 200
   times is only run in its other form from then on, half of its times forgotten every few seconds). What the app knows for
-  that is `n64/tools/lua_known.txt`: where each field of coopdx's objects is on the console and its type, and which 147 of its
+  that is `n64/tools/lua_known.txt`: where each field of coopdx's objects is on the console and its type, and which 1,062 of its
   functions can be called as C's, with what they take (made by `make -f n64/Makefile N64_F3DEX3=1 N64_AUTOPLAY=1 lua_known`,
-  `n64/tools/lua_known.py`, of the console's own build: none of them reaches Lua); a pack's number for it must be the ROM's, or
-  its functions are run in their other forms. An argument is taken for the kind of object that has the fields it's looked in for
+  `n64/tools/lua_known.py`, of the console's own build: none of them reaches Lua, a mod's hook that is, nor does the part of one
+  that's rarely run, which the build puts elsewhere, `NAME.cold`: up to v0.1.5 those weren't looked at, and 105 did); a pack's
+  number for it must be the ROM's, or its functions are run in their other forms. An argument is taken for the kind of object that has the fields it's looked in for
   (a player's Mario if several do); a script's own `local m = gMarioStates[0]` for what it was made. A global that's one of
   coopdx's constants or functions, or a mod's own that's set once to a number, is taken for that: looked at once the scripts
   have run, and as such a name gets another value (`luaV_aotready`, `luaV_aotwrites`). `m.pos.y + 100 > gLevelValues.x` so is a
@@ -455,11 +456,11 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s,
-  1,962 of 2,001, each coopdx's own by its generated binding, paged: most are the game's, which is here anyway, and with
+  1,964 of 2,001, each coopdx's own by its generated binding, paged: most are the game's, which is here anyway, and with
   all of them the heap has 32 KB less than with the 218 that Flood uses. The others are stand-ins, which say so in the log once
   and give nothing: what sets the PC renderer's shaders, fog and light (what reads them gives what it is with none set), its
-  lighting engine's lights, another level's skybox, a texture in place of the game's, a list or vertices made longer, a
-  stream's place and pitch, and the menus' own objects. The app names those a mod uses. What the console has otherwise:
+  lighting engine's lights, another level's skybox, a texture in place of the game's, a list or vertices made longer, and the
+  menus' own objects. The app names those a mod uses. What the console has otherwise:
   - `n64/src/warps.c`: the warps to a node, into a level again, out of one and to where a game starts, and what reads a
     level's script (`level_script_parse`) and collision. Another level's own data is in the cartridge, compressed: its
     areas and objects are given, its macro objects and collision aren't.
@@ -495,7 +496,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Lua object of what it gives, was 25 to 33 us; so Lua's runtime does them itself (`n64/src/lua_fields.c`): where each
   field is and its type, by the name's string and the object's type, and the Lua objects lately pushed, are kept as
   coopdx's functions find them (6 KB of heap while Lua's on), and what isn't kept or isn't a number, a boolean or an
-  object goes coopdx's way. The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
+  object goes coopdx's way. The first time, a field is found by 48 bits of its name's hash in one table of all 2,158
+  (`n64_lua_field_find`): coopdx's search reads the names themselves, for each some pages of the cartridge, which was most of
+  a mod's first frame. The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
   and writes, the same. An object no script has is freed (coopdx keeps each it ever gave a script).
   In Ares (`n64/tools/lua_tests/speed`): a table's field 1 us, `m.action` 3 (27 before), an object's field 3 (33),
   `gMarioStates[0].pos.x` 11 (73), a Lua function's call 5-6, a C function's 7-9 (`sins(1)`; 9 and more before:
@@ -638,16 +641,20 @@ near a player would need coopdx's network spawning, so their ids agree between c
   animations then has none, and Mario his own again before he's next drawn; the objects of its own behaviors go, and one of
   the game's that it only hooked is the game's again (`smlua_unhook_objects`, `src/pc/lua/smlua_hooks.c`). A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
-  A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF; one of more than 20 seconds is silent, and the
-  app says so): the app makes each ADPCM as a character's voices are, at up to 32 kHz, one channel
-  (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. They play as the voices do, by the same script, on
+  A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF), whole songs too: the app makes each ADPCM as a character's
+  voices are, at up to 32 kHz, one channel (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. A song takes a
+  megabyte a minute, and all of a mod's sounds 16 at most: where they'd take more, those of more than 20 seconds are at 22, 16 or
+  11 kHz, and if they still would the longest are silent, and the app says so. They play as the voices do, by the same script, on
   three of the sound player's channels that vanilla's leaves unused (`n64/src/mod_sounds.c`): three at once, another
-  taking the channel of the one started first, each with a bank of its one instrument. They're as loud as on PC, where a
-  sound's samples play as they are and the game's own sounds at .7 of theirs at most. A stream (Flood's menus' sounds)
-  plays as a sample, but once at a time and in no place; it doesn't loop (`n64/src/mod_audio.c`, paged: coopdx's functions).
-  Flood's 23 are 639 KB, and with them loaded 13 KB more of the heap are taken; its frames are as long as before them, and
-  51-55 ms on the host of three linked consoles. `n64/tools/lua_tests/sounds` plays tones,
-  and the console's side of the test measures each in the buffers that the sound chip is sent.
+  taking the channel of the sample started first (a stream's only if all three are), each with a bank of its one instrument.
+  They're as loud as on PC, where a sound's samples play as they are and the game's own sounds at .7 of theirs at most. A stream
+  plays as a sample, but once at a time and in no place, and round (from its end, or by its loop points), on from anywhere, and
+  faster or slower, as its mod asks (`n64/src/mod_audio.c`, paged: coopdx's functions). To go on from somewhere the RSP wants the 16
+  samples there, and each is worked out of the two before it: so after its ADPCM a sound has the two before every 512th, from which
+  the console works out those there exactly. A stream goes on through a level's load, which ends every note, as on a PC. The
+  songs that a mod gives only to Character Select's menu, which the console hasn't, are left out.
+  Flood's 23 sounds are 2.2 MB, a song of 88 seconds among them. `n64/tools/lua_tests/sounds` and `songs` play tones,
+  and the console's side of the test measures each in the buffers that the sound chip is sent (in Ares; the simulator makes no sound).
   A mod's own music (`smlua_audio_utils_replace_sequence`, `n64/src/mod_audio.c`; Flood's 140 sequences, 761 KB) is in the
   cartridge as its `.m64` files are, read into the heap as a player starts one and given back as it starts another, coopdx's
   or the game's. With it are the instruments it uses of the bank it's given, put together in one block, 6 KB in the middle
@@ -667,6 +674,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   35-44 in BOB. In the menus (the title screen, the file select: the console's own, before a game) mods' hooks aren't
   called, but for the network's (`n64_lua_playing`): with the Mario head's, Flood's pages were 58 a frame, 86 ms. (The profiler's samples in
   Ares fall at the starts of blocks of code, so that short ones, as the table of jumps, seem more than they are.)
+- **A mod loaded as the game goes on** (`n64/src/apart.c`, `n64/asm/apart.s`; December 2026): a mod's scripts take up to a second
+  and a half to load, a third of it pages copied from the cartridge and a fifth Lua's collector. The game stood still for it, and
+  a host's for everyone, as it passes on what its players tell each other. So a mod switched on in a game, characters' moves and a
+  new course's collection of Lua's garbage are done in the time that each frame has left before the screen takes its picture, or
+  3 ms of one that has none, on a stack of their own in the heap. It's the game's thread that does both, by turns, and the work is
+  left only where it says it may be (`n64_apart_pause`): between two calls of the script that's loading (`ldo.c`, by a bit of the
+  state's `hookmask`, which costs a script that isn't nothing), as its strings and names are looked for, and between two steps of
+  the collector; never in one of the game's functions, which may have something half done. Until all of it is there the game has
+  Lua as it was: what's one's and the other's of what they both have is changed as they take turns (`n64/src/lua_calls.c`'s
+  `VIEWED`), the new mod's hooks are passed over (`gN64LuaApartFrom`), and packets for mods wait for it, 128 at most, to be taken
+  in as they came. A popup says that a mod's loading.
+  Extra Characters' moves were a stop of 1.25 s; they come 3.3 s after they're asked for now, a frame meanwhile 33.6 ms in the
+  middle and 44 at most (in the simulator, a console's costs). The first frame that has them was 191 ms, for want of all it runs in RAM:
+  what the new mod's hooks need is read there first (`n64_lua_code_warm`), and it's 80. As a game starts or is joined all is
+  still loaded at once, with nothing going on yet.
+  `N64_AUTOPLAY_DO=movesapart` has the moves tests' mods and `n64/tools/lua_tests/apart` loaded with the work left at every
+  point there is, some 660, stopped in the middle, and beside a mod that's on: no errors, and nothing of the heap lost.
 - **Boot**: vanilla's title screen (the logo, the Mario head) and file select, the console's lobby
   (`levels/entry.c`), where coopdx goes straight to the castle grounds under its own menu. Goddard's Mario
   head gets its 900 KB in the regions of the segments the game loads when it starts (3 to 6, free until
@@ -1032,8 +1056,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   once), which keeps the characters and their costumes as the scripts give them, and does nothing for what the console has its
   own way of (the menu, colors, voices). What a mod's health meter leaves out, in most the pie, is the game's. A character's hooks
   are the console's (`character_hook_moveset`, a hook's number beside each, `src/pc/lua/smlua_hooks.c`), called for its players only.
-  Such a mod isn't in the pause menu's Mods: it's loaded beside those that are on, while the game goes on, once a player in the
-  game is one of its characters with its moves on (Extra Characters' in 1.3 seconds, in which the game stands still). For the one
+  Such a mod isn't in the pause menu's Mods: it's loaded beside those that are on, while the game goes on (above), once a player in the
+  game is one of its characters with its moves on; until then they play as before. For the one
   who plays here that's as the Player menu closes, so none's loaded for a character only passed by in it, here or on the others'
   consoles; and it stays till no one's had any for ten seconds, or Lua starts again. With no room for it, it goes, and its
   characters play as before.
@@ -1221,7 +1245,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the cartridge, more each frame than the bus carries, so notes were mixed from buffers not yet filled
   (in BitDW and PSS, 38 DMAs behind on average): the crackling.
 - **Loading.** A level's MIO0 segments are decompressed straight from the ROM, read ahead a buffer at a
-  time while the last is decompressed (`n64/src/segments.c`). The frame a level's end draws (the screen in
+  time while the last is decompressed (`n64/src/segments.c`). Another level's music has the sound engine start anew (`src/audio/heap.c`), which
+  waits some 120 ms for the notes, the reverb and what's being played. A mod that puts its own music in place of a level's as it's told of
+  it (`HOOK_ON_WARP`: Flood) had that twice, and the level's own heard in between: the sound waits for it now, as on PC, where it's all
+  between two of the sound's frames, and the second time takes none (Flood's levels: 0.5 to 0.8 s, 0.6 to 0.9 before). The frame a level's end draws (the screen in
   its transition's color) is shown as soon as it's drawn (`src/game/game_init.c`): the next frame is the
   next level's load, which the screen would otherwise show the transition's last frame through (Mario's
   head not quite closed).
@@ -1337,8 +1364,10 @@ Server closed" shown once that's up (its load and fade in would have taken the p
 show on both consoles; an object's owner
 (the nearer player's console) runs it and the other follows its packets, and its death reaches the other
 (`N64_AUTOPLAY_DO=goomba`). With three, as with coopdx's sockets, the clients send only to the host, which
-passes on what's for the others; the link gives each datagram a peer, the host's computer numbering its
-guests. A host's packet for several players (its own broadcasts, and each it passes on) goes to its computer once,
+passes on what's for the others (as its console loads a level too, half a second to a second, in which the others had nothing of each
+other: `n64_net_meanwhile`, `n64/src/net.c`, reads what comes, answers it and passes it on, and keeps it to be taken in once the level's
+there; `N64_AUTOPLAY_DO=passon`, three consoles: never 8 frames without a packet, 19 before); the link gives each datagram a peer, the
+host's computer numbering its guests. A host's packet for several players (its own broadcasts, and each it passes on) goes to its computer once,
 for those peers (`LINK_PEER_MANY`), which sends each its copy: coopdx made and sent a copy a player, 12-14 a frame
 for a host of five in Ares, now 4-5 (its network 0.5-0.9 ms less a frame). Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
 0.1-0.25 ms more logic a frame).

@@ -64,7 +64,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app, for another game (pack.rs's abi) or with another compiler are made again.
-const REVISION: u32 = 12;
+const REVISION: u32 = 13;
 
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {
@@ -303,6 +303,7 @@ pub fn moves_pack(path: &std::path::Path, source: &Source, found: &Found, packs:
         models: found.characters.iter().flat_map(geos).flatten().collect(),
         shapes,
         sounds: found.characters.iter().flat_map(|c| c.voices.iter().flat_map(|(_, files)| files.clone())).filter(|f| !found.sounds.contains(f)).collect(),
+        unheard: found.menu.clone(),
     };
     let (block, issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?, select)?;
     Ok((pack::pack(&[], &[], &[], &[block])?, issues))

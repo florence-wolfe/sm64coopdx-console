@@ -3,7 +3,7 @@
 smlua_cobject_autogen.c) as the console's structures have them: coopdx's generator writes each field's type as a PC's (a
 pointer's number and a size 8 bytes, a vertex's place floats), and a read or write of another size than the field's would
 take in or spoil what's beside it. After them, a check of each field's size and kind as the compiler has it, so that one
-of a coopdx to come that isn't so stops the build."""
+of a coopdx to come that isn't so stops the build. And the tables once more, to find a field in by its name's hash."""
 import re
 import sys
 
@@ -21,6 +21,76 @@ CHECK = """
     _Static_assert(sizeof(((type *) 8)->field) == (size) && IS_F32(((type *) 8)->field first) == (f32s), \\
                    "Lua's " #type "." #field " isn't the console's (n64/tools/lua_fields.py)")
 """
+
+
+FIND = """
+/* The same to find a field in (n64/tools/lua_fields.py): coopdx's way, by halves through its object's names, reads some ten of them, each on a
+ * page of the cartridge's (n64/src/paging.c), and as many rows. These are its object's by their names' hash, 48 bits, which no two of an object's
+ * have the same, nor, as good as surely, one that isn't its. A function's or a list's is looked for in coopdx's. */
+struct Found {
+    u32 hash;
+    u16 more, offset, lot;
+    u8 type, immutable;
+};
+#define COOPDXS 0xFF
+_Static_assert(LVT_MAX < COOPDXS, "a type's a byte in Found");
+static const struct Found sFound[] = {
+%s
+};
+static const u16 sFoundFrom[] = { %s };
+static struct LuaObjectField *(*const sCoopdxs)(struct LuaObjectTable *, const char *) = smlua_get_object_field_from_ot;
+struct LuaObjectField *n64_lua_field_find(u16 lot, const char *key, struct LuaObjectField *found) {
+    if (lot <= LOT_AUTOGEN_MIN || lot >= LOT_AUTOGEN_MAX) { return smlua_get_object_field(lot, key); }
+    u32 of = lot - LOT_AUTOGEN_MIN - 1, hash = 0x811C9DC5, more = 0;
+    for (const char *c = key; *c != '\\0'; c++) {
+        hash = (hash ^ (u8) *c) * 0x01000193;
+        more = more * 31 + (u8) *c;
+    }
+    const struct Found *low = &sFound[sFoundFrom[of]], *high = &sFound[sFoundFrom[of + 1]];
+    while (low < high) {
+        const struct Found *f = low + (high - low) / 2;
+        if (f->hash == hash) {
+            if (f->more != (u16) more) { return NULL; }
+            if (f->type == COOPDXS) { return sCoopdxs(&sLuaObjectAutogenTable[of], key); }
+            *found = (struct LuaObjectField) { .key = key, .valueType = f->type, .valueOffset = f->offset, .immutable = f->immutable, .lot = f->lot };
+            return found;
+        }
+        if (f->hash < hash) { low = f + 1; } else { high = f; }
+    }
+    return NULL;
+}
+"""
+
+
+def hashes(name):
+    h, more = 0x811C9DC5, 0
+    for c in name.encode():
+        h = (h ^ c) * 0x01000193 & 0xFFFFFFFF
+        more = more * 31 + c & 0xFFFF
+    return h, more
+
+
+def find(lines):
+    """FIND's, of the console's tables, in the order of sLuaObjectAutogenTable's"""
+    fields, table, order = {}, None, []
+    for line in lines:
+        m = re.match(r"static struct LuaObjectField (s\w+Fields)\[", line)
+        if m:
+            table = fields.setdefault(m[1], [])
+        elif line.startswith("};"):
+            table = None
+        elif m := re.match(r"    \{ LOT_\w+,\s*(s\w+Fields),", line):
+            order.append(m[1])
+        elif table is not None and (m := re.match(r'\s*\{ "(\w+)",\s*(LVT_\w+),\s*(.*?)\s*\},?$', line)):
+            name, lvt, rest = m.groups()
+            plain = re.match(r"(offsetof\(.+?, \w+\)),\s*(true|false),\s*(LOT_\w+)$", rest)
+            table.append((*hashes(name), f"{plain[1]}, {plain[3]}, {lvt}, {plain[2]}" if plain else "0, 0, COOPDXS, 0", name))
+    rows, starts = [], []
+    for t in order:
+        assert len({h for h, *_ in fields[t]}) == len(fields[t]), f"{t}: two names with one hash"
+        starts.append(len(rows))
+        rows += [f"    {{ 0x{h:08X}, 0x{more:04X}, {rest} }}, /* {t[1:-6]}.{name} */" for h, more, rest, name in sorted(fields[t])]
+    return FIND % ("\n".join(rows), ", ".join(map(str, [*starts, len(rows)])))
 
 
 def main():
@@ -49,7 +119,7 @@ def main():
         lines.append(line)
     assert fixed == set(CONSOLES), f"not there now: {set(CONSOLES) - fixed}"
     assert offsets == sum(1 for line in lines if ROW.match(line)), "a field's row this doesn't read"
-    open(out, "w").write("\n".join(lines) + "\n" + CHECK + "\n".join(checks) + "\n")
+    open(out, "w").write("\n".join(lines) + "\n" + CHECK + "\n".join(checks) + "\n" + find(lines))
 
 
 main()

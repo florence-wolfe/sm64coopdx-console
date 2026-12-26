@@ -8,6 +8,9 @@ void n64_lua_push_mario(lua_State *L, int i);
 void n64_lua_hooks_stop(void); /* Lua's closed */
 extern int gN64LuaHooksFrom; /* src/pc/lua/smlua_hooks.c's */
 int smlua_hooked_count(int hookType);
+void n64_lua_hooks_warm(const u8 *numbers); /* (paged) */
+void n64_lua_code_warm_too(const void *function); /* n64/src/lua_code.c */
+extern s32 gN64LuaApartFrom; /* the mods from there on are being loaded (n64/src/lua_calls.c): what they've hooked isn't called yet */
 int smlua_hook_event(lua_State *L);
 int smlua_hook_character_event(lua_State *L);
 

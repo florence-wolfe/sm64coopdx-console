@@ -18,6 +18,7 @@
 #include "n64/src/lua_hooks.h"
 #include "n64/src/moves.h"
 #include "n64/src/lua_host.h"
+#include "n64/src/apart.h"
 #endif
 
 lua_State* gLuaState = NULL;
@@ -350,7 +351,9 @@ void smlua_init(void) {
     gLuaState = n64_lua_open(); // with its libraries, and coopdx's names as they're used
     if (gLuaState == NULL) { return; }
     lua_State* L = gLuaState;
+    n64_apart_pause(); // (n64/src/apart.c: loaded apart from the game, it goes on here)
     n64_lua_globals(L);
+    n64_apart_pause();
 #else
     gLuaState = luaL_newstate();
     lua_State* L = gLuaState;
@@ -380,7 +383,9 @@ void smlua_init(void) {
     smlua_init_require_system();
 
 #ifdef TARGET_N64
+    n64_apart_pause();
     n64_lua_prelude(L);
+    n64_apart_pause();
 #else
     extern const char gSmluaConstants[];
     smlua_exec_str(gSmluaConstants);
@@ -390,7 +395,9 @@ void smlua_init(void) {
     smlua_model_util_initialize();
 
     // load scripts
-#ifndef TARGET_N64
+#ifdef TARGET_N64
+    n64_apart_pause();
+#else
     mods_size_enforce(&gActiveMods);
 #endif
     LOG_INFO("Loading scripts:");
@@ -448,9 +455,13 @@ static void smlua_init_mods(int from) {
             }
 
             lua_settop(L, 0);
+#ifdef TARGET_N64
+            n64_apart_pause();
+#endif
         }
 #ifdef TARGET_N64
         n64_moves_scripts_loaded(L);
+        n64_apart_pause();
 #endif
         gLuaActiveMod = NULL;
         gLuaActiveModFile = NULL;
