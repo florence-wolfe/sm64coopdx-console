@@ -686,22 +686,30 @@ void n64_lua_mods_delivered_forget(void) {
     n64_host_settings_keep();
 }
 
+/* What the last level left of Lua's is collected as the next is loaded, 40 to 150 ms: meanwhile that waits some 120 for the last one's sound
+ * (src/audio/heap.c), so that's done then, but for what's left of it once the level's there (n64_lua_mods_update), or all if there was no wait. */
+static s16 sLevel;
 static void collect_turn(UNUSED bool works) {}
+void n64_lua_meanwhile(void) {
+    if (!sOn || gLuaState == NULL || gLuaState->ci != &gLuaState->base_ci) { return; } /* (a script's call may be what waits) */
+    if (!gN64Apart && sLevel != gCurrLevelNum) {
+        sCollects = n64_apart_begin(n64_lua_collect, collect_turn);
+        if (sCollects) { sLevel = gCurrLevelNum; }
+    }
+    if (sCollects && gN64Apart) { n64_apart_turn(46875); }
+}
 
 /* each frame (n64/src/mods.c), before its hooks */
 void n64_lua_mods_update(void) {
     void n64_lua_code_update(void); /* n64/src/lua_code.c */
-    static s16 sLevel; /* what the last one left, collected as the next has loaded: 40 to 150 ms */
     if (sLoads && !sLoading) {
         sLoads = false;
         loaded();
     }
-    sCollects &= gN64Apart;
-    if (sOn && !gN64Apart && sLevel != gCurrLevelNum) {
-        sCollects = n64_apart_begin(n64_lua_collect, collect_turn);
-        if (!sCollects) { n64_lua_collect(); }
-    }
-    if (!gN64Apart || sCollects) { sLevel = gCurrLevelNum; }
+    while (sCollects && gN64Apart) { n64_apart_turn(46875000); }
+    sCollects = false;
+    if (sOn && !gN64Apart && sLevel != gCurrLevelNum) { n64_lua_collect(); }
+    if (!gN64Apart) { sLevel = gCurrLevelNum; }
     if (sOn) { n64_lua_code_update(); }
     if (gN64LuaStorageChanged && gGlobalTimer % 32 == 0) { n64_lua_storage_write(); }
     if (n64_lua_mods_stale()) { /* the game goes on while they're loaded */

@@ -20,6 +20,7 @@ extern u32 gN64ApartUntil;
 void n64_apart_drop(void);
 /* from the game's loop, its frame drawn: the work has its turn, till a millisecond before the vblank the next frame is due at */
 void n64_apart_frame(u32 due);
+void n64_apart_turn(u32 counts); /* one now, of that many of the CPU's counts */
 
 extern u8 *gN64StackEnd; /* of the stack that's in use, where it can grow no more */
 #ifdef N64_AUTOPLAY

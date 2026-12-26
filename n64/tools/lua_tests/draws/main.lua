@@ -10,9 +10,8 @@ end
 
 local STILL, MOVING, CONSOLE_S_REPLACED, OTHER_ARGUMENTS, STILL_AGAIN, OWN_REPLACED, DONE = 1, 2, 3, 4, 5, 6, 7
 local EVERY = 17 -- frames of each (the test turns it off after 110)
--- the first of them, which can have what was drawn before: 10, and more after one that's kept (for half a millisecond of
--- what it takes a frame each)
-local LATE = { [STILL] = 3, [MOVING] = 14, [STILL_AGAIN] = 3, [OWN_REPLACED] = 14 }
+-- (it isn't called in the first of them, by which what it drew before is drawn again no more, however long it was to be: 6 frames
+-- to 30, by what it took, which is 6 to 8 ms here with the sound's work in between)
 phase = STILL
 
 -- (long enough to tell from its picture drawn again by the time it takes: 3 ms and more, that 2 at most, with the sound's work in
@@ -45,10 +44,15 @@ end
 
 local frame, began, slow, frames = 0, 0, {}, {}
 hook_event(HOOK_ON_HUD_RENDER, function() began = clock_elapsed_f64() end)
-hook_event(HOOK_ON_HUD_RENDER, draw_two)
+local calls = 0
+hook_event(HOOK_ON_HUD_RENDER, function()
+    if frame % EVERY == 0 then return end
+    calls = calls + 1
+    draw_two()
+end)
 hook_event(HOOK_ON_HUD_RENDER, function()
     local took = clock_elapsed_f64() - began
-    if phase ~= DONE and frame % EVERY >= (LATE[phase] or 10) then
+    if phase ~= DONE and frame % EVERY ~= 0 then
         slow[phase] = (slow[phase] or 0) + (took > SLOW and 1 or 0)
         frames[phase] = (frames[phase] or 0) + 1
     end
@@ -85,13 +89,14 @@ hook_event(HOOK_UPDATE, function()
     if frame == EVERY * (DONE - 1) + 1 then
         local s = function(p) return slow[p] .. " of " .. frames[p] end
         -- (three frames till it's known to be, one for its list, and one in six from then on)
-        check("what's still but for its texts is run a few frames, then one in six at most", slow[STILL] >= 1 and slow[STILL] <= 5, s(STILL))
+        check("what's still but for its texts is run a few frames, then one in six at most", slow[STILL] >= 1 and slow[STILL] <= 6, s(STILL))
         check("what moves is run each frame", slow[MOVING] == frames[MOVING], s(MOVING))
         check("one that calls another of the console's functions now is run each frame", slow[CONSOLE_S_REPLACED] == frames[CONSOLE_S_REPLACED], s(CONSOLE_S_REPLACED))
-        check("and all that does is done", rects >= 2 * (EVERY - 10), rects)
+        check("and all that does is done", rects >= 2 * (EVERY - 1), rects)
         check("one with other arguments is run each frame", other_slow == EVERY, other_slow)
-        check("one that calls what it did is drawn again", slow[STILL_AGAIN] <= 3, s(STILL_AGAIN))
+        check("one that calls what it did is drawn again", slow[STILL_AGAIN] >= 1 and slow[STILL_AGAIN] <= 6, s(STILL_AGAIN))
         check("one that calls another of its mod's is run each frame", slow[OWN_REPLACED] == frames[OWN_REPLACED], s(OWN_REPLACED))
-        check("and all that does is done too", boxes >= 2 * (EVERY - LATE[OWN_REPLACED]), boxes)
+        check("and all that does is done too", boxes >= 2 * (EVERY - 1), boxes)
+        check("each called but in the first frame of each", calls == (DONE - 1) * (EVERY - 1), calls)
     end
 end)

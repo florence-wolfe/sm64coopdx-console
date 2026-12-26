@@ -294,6 +294,18 @@ static void link_thread(UNUSED void *arg) {
     }
 }
 
+/* How the PI reads the cartridge: a ROM's header has it as any cartridge could take it, and so slow. The SummerCart64 has the next 8 bytes read ahead,
+ * so it takes the shorter pulses that libcart has for it: 256 ns for 2 bytes, not 368 (a page of the code's comes in 0.64 ms, not 0.88). How long an
+ * address waits for its first bytes stays as it was: the cartridge's memory may have the computer's to take then. */
+#define PI_DOMAIN1_PULSE (*(volatile u32 *) 0xA4600018)
+#define PI_DOMAIN1_RELEASE (*(volatile u32 *) 0xA4600020)
+static void read_faster(void) {
+    OSIntMask mask = pi_take();
+    PI_DOMAIN1_PULSE = 0x0C;
+    PI_DOMAIN1_RELEASE = 2;
+    __osRestoreInt(mask);
+}
+
 /* The cartridge's registers are locked at power-on and reset. What the computer wrote before, an earlier game's, isn't this one's. */
 void link_init(void) {
     osCreateMesgQueue(&sNapQueue, &sNapMesg, 1);
@@ -306,6 +318,7 @@ void link_init(void) {
         printf("link: no SummerCart64 (identifier %x)\n", id);
         return;
     }
+    read_faster();
     sInbox = pi_read32(UNCACHED(INBOX)) == INBOX_MAGIC;
     if (sInbox) { sRead = sFetched = inbox_written(); }
     osCreateMesgQueue(&sDmaQueue, &sDmaMesg, 1);

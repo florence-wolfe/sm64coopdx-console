@@ -1154,7 +1154,11 @@ void wait_for_audio_frames(UNUSED s32 frames) {
     // taken, for the audio frames being made and played to finish before it repurposes their memory:
     // without it, the RSP and the sample DMAs wrote into the new session's (and the heap's) memory.
     void n64_net_meanwhile(void); // n64/src/net.c: as a level's loaded
-    while (gAudioFrameCount < frames) { n64_net_meanwhile(); }
+    void n64_lua_meanwhile(void); // n64/src/lua_calls.c
+    while (gAudioFrameCount < frames) {
+        n64_net_meanwhile();
+        n64_lua_meanwhile();
+    }
 #endif
 }
 #endif

@@ -104,8 +104,12 @@ void n64_apart_pause(void) {
 
 void n64_apart_frame(u32 due) {
     s32 left = (s32) (due - gNumVblanks) * VBLANK - (s32) (osGetCount() - gN64VblankTime) - MS;
+    n64_apart_turn(MAX(left, LEAST));
+}
+
+void n64_apart_turn(u32 counts) {
     sTurn(true);
-    gN64ApartUntil = osGetCount() + MAX(left, LEAST);
+    gN64ApartUntil = osGetCount() + counts;
 #ifdef N64_AUTOPLAY
     if (gN64ApartTurn != 0) { gN64ApartUntil = osGetCount() + gN64ApartTurn; }
     gN64ApartTurns++;

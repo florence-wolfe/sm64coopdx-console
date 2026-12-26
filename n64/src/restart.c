@@ -22,6 +22,7 @@ void __osRestoreInt(OSIntMask mask);
 #define AI_LEN REG(0x04500004)
 #define AI_STATUS REG(0x0450000C)
 #define PI_STATUS REG(0x04600010)
+#define PI_DOMAIN1(at) REG(0x04600014 + (at)) /* its latency, pulse, page and release */
 #define SI_STATUS REG(0x04800018)
 
 #define SC64_SCR 0x1FFF0000
@@ -69,6 +70,12 @@ static void restart(void) {
     MI_MODE = 0x800;
     SI_STATUS = 0;
     for (u32 at = 0; at < 0x1000; at += 4) { SP_DMEM(at) = cart_read(0x10000000 + at); }
+    /* how the PI reads the cartridge, by the ROM's header, as the PIF's own program sets it: not as the last game had it */
+    u32 timing = SP_DMEM(0);
+    PI_DOMAIN1(0x0) = timing & 0xFF;
+    PI_DOMAIN1(0x4) = timing >> 8 & 0xFF;
+    PI_DOMAIN1(0x8) = timing >> 16 & 0xF;
+    PI_DOMAIN1(0xC) = timing >> 20 & 3;
     PI_STATUS = 3;
     u32 tv = osTvType;
     osWritebackDCacheAll();

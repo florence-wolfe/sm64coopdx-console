@@ -1681,6 +1681,56 @@ static void luamod_steps(OSContPad *pad, u32 t) {
  * Each gives what it should (the cartridge's code, not a frame's from before), what's mapped isn't copied again, and
  * with a call a frame for 300 frames, each copying, the game and its music go on; and what a copy costs. Last, a read
  * past the code paged, which is a fault as any other (the log's FAULT, its address that read's). */
+/* N64_AUTOPLAY_DO=cart (a real console with a SummerCart64, alone): 24 MB of the cartridge read again and again as the link has the PI read it
+ * (n64/src/link_sc64.c's read_faster), each 16 KB's sum the one it has as the ROM's header has it read. What the cartridge itself has seen,
+ * `sc64deployer info` says after: its PI FIFO flags, none if it always had the next bytes ready. */
+#ifdef N64_AUTOPLAY_DO_cart
+static u32 cart_sum(u32 at, u32 pulse, u32 release) { /* the PI's registers, with nothing else to be read meanwhile */
+#define PI(at) (*(volatile u32 *) (0xA4600000 + (at)))
+    enum { BLOCK = 0x4000 };
+    static u8 sBlock[BLOCK] ALIGNED16;
+    OSIntMask __osDisableInt(void);
+    void __osRestoreInt(OSIntMask mask);
+    osInvalDCache(sBlock, BLOCK);
+    OSIntMask mask;
+    /* (nor may another's interrupt be waiting, that it's done, which this one's end below would take away) */
+    while (mask = __osDisableInt(), PI(0x10) & 3 || *(volatile u32 *) 0xA4300008 & 0x10) { __osRestoreInt(mask); }
+    u32 was[2] = { PI(0x18), PI(0x20) };
+    PI(0x18) = pulse;
+    PI(0x20) = release;
+    PI(0) = (u32) sBlock & 0x1FFFFFFF;
+    PI(4) = 0x10000000 + at;
+    PI(0xC) = BLOCK - 1;
+    while (PI(0x10) & 3) {}
+    PI(0x10) = 2; /* (its interrupt's) */
+    PI(0x18) = was[0];
+    PI(0x20) = was[1];
+    __osRestoreInt(mask);
+    u32 sum = 0;
+    for (const u32 *w = (const u32 *) sBlock; w < (const u32 *) (sBlock + BLOCK); w++) { sum = sum * 31 + *w; }
+    return sum;
+}
+static void cart_steps(u32 t) {
+    enum { BLOCKS = 0x1800000 / 0x4000, PASSES = 12 };
+    static u32 *sSums, sAt, sPass, sWrong;
+    if (t == 0) { sSums = malloc(BLOCKS * sizeof(u32)); }
+    if (sPass > PASSES) { return; }
+    for (u32 began = osGetCount(); osGetCount() - began < 46875 * 500;) { /* (half a second of each frame) */
+        if (sPass == 0) {
+            sSums[sAt] = cart_sum(sAt * 0x4000, 0x12, 3);
+        } else {
+            sWrong += cart_sum(sAt * 0x4000, PI(0x18), PI(0x20)) != sSums[sAt];
+        }
+        if (++sAt < BLOCKS) { continue; }
+        printf("autoplay: cart: pass %u, pulse %x, release %x: %u wrong of %u\n", sPass, sPass == 0 ? 0x12 : PI(0x18), sPass == 0 ? 3 : PI(0x20), sWrong, sPass * BLOCKS);
+        sAt = 0;
+        if (++sPass <= PASSES) { break; }
+        check(PI(0x18) < 0x12 && sWrong == 0, "288 MB of the cartridge read, faster, as it is", sWrong);
+        printf("autoplay: checks done\n");
+        break;
+    }
+}
+#endif
 #ifdef N64_AUTOPLAY_DO_paging
 static void paging_steps(OSContPad *pad, u32 t) {
     extern u32 (*const gN64PagedTest[4])(u32);
@@ -4655,6 +4705,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_paging
     if (t >= 240) { paging_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_cart
+    if (t >= 240) { cart_steps(t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_lua
     if (t >= 240) { lua_steps(pad, t - 240); return; }

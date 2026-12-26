@@ -262,6 +262,12 @@ hand. What Ares doesn't show (24 December 2026):
   20 when many follow each other (5), a line of code not in the cache some 50 wherever it's come to; a miss of the data cache 41, 77 with
   a line to write back, as in Ares. `COSTS=console` has `n64sim` count so. A frame's work is then what the console's is but for what the
   RDP and the RSP hold the memory up: 5% more where they do little, 20-28% where they're busy.
+- **The cartridge**: a ROM's header has the PI read it as any cartridge could take it, 368 ns for 2 bytes. A SummerCart64 has the next
+  8 bytes read ahead, and `link_sc64.c`'s `read_faster` gives it the shorter pulses that libcart has for it, 256 ns: a page of 4 KB comes
+  in 0.64 ms, not 0.88, a level some 30 ms sooner. `N64_AUTOPLAY_DO=cart` reads 24 MB again and again at each: 288 MB of them right, and
+  so they were at a third of that pulse, with the first of 1,536 blocks of 16 KB wrong at a quarter. `sc64deployer info` says
+  whether the console ever read before the bytes were there (`PI FIFO flags`: none, but "Read wait, Read failure" once that test had
+  gone past the limit).
 - **The RDP**: Ares's takes no time, the console's 20-45 ms a frame of Flood's at first, more than a frame has in a third of its levels.
   `N64_RDP_TRY=1` with `N64_AUTOPLAY_DO=flood` measures a still scene drawn several ways by the RDP's own counter (`n64/src/rdp_try.c`), and
   `n64/tools/icache/rdpsim.c` says what a frame's list gives it, from a dump of the simulator's, and about how long that takes: a
@@ -676,9 +682,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Ares fall at the starts of blocks of code, so that short ones, as the table of jumps, seem more than they are.)
 - **A mod loaded as the game goes on** (`n64/src/apart.c`, `n64/asm/apart.s`; December 2026): a mod's scripts take up to a second
   and a half to load, a third of it pages copied from the cartridge and a fifth Lua's collector. The game stood still for it, and
-  a host's for everyone, as it passes on what its players tell each other. So a mod switched on in a game, characters' moves and a
-  new course's collection of Lua's garbage are done in the time that each frame has left before the screen takes its picture, or
-  3 ms of one that has none, on a stack of their own in the heap. It's the game's thread that does both, by turns, and the work is
+  a host's for everyone, as it passes on what its players tell each other. So a mod switched on in a game and characters' moves
+  are loaded in the time that each frame has left before the screen takes its picture, or 3 ms of one that has none, on a stack of
+  their own in the heap. It's the game's thread that does both, by turns, and the work is
   left only where it says it may be (`n64_apart_pause`): between two calls of the script that's loading (`ldo.c`, by a bit of the
   state's `hookmask`, which costs a script that isn't nothing), as its strings and names are looked for, and between two steps of
   the collector; never in one of the game's functions, which may have something half done. Until all of it is there the game has
@@ -1248,7 +1254,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   time while the last is decompressed (`n64/src/segments.c`). Another level's music has the sound engine start anew (`src/audio/heap.c`), which
   waits some 120 ms for the notes, the reverb and what's being played. A mod that puts its own music in place of a level's as it's told of
   it (`HOOK_ON_WARP`: Flood) had that twice, and the level's own heard in between: the sound waits for it now, as on PC, where it's all
-  between two of the sound's frames, and the second time takes none (Flood's levels: 0.5 to 0.8 s, 0.6 to 0.9 before). The frame a level's end draws (the screen in
+  between two of the sound's frames, and the second time takes none (Flood's levels: 0.5 to 0.8 s, 0.6 to 0.9 before). While it waits what the last level left of
+  Lua's is collected (`n64_lua_meanwhile`, `n64/src/lua_calls.c`), 40 to 150 ms that were in the next level's first frame. (In
+  what time its frames had left it was no good: a slow level's have none, and with the collector's own steps stopped meanwhile
+  90 KB more of the heap were taken.) The frame a level's end draws (the screen in
   its transition's color) is shown as soon as it's drawn (`src/game/game_init.c`): the next frame is the
   next level's load, which the screen would otherwise show the transition's last frame through (Mario's
   head not quite closed).
