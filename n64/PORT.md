@@ -1019,21 +1019,26 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (yah-wah-hoo, panting, yahoo-waha-yippee) as many, each a clip of the voice's in turn; those a pack character
   hasn't are its base's.
 - **Characters' own moves** (`n64/src/moves.c`, paged; December 2026): what a Character Select mod's scripts give its
-  characters, their moves, animations, balls and health meters, for each player who has them on. The app compiles the mod's
-  scripts as a game mod's into a pack beside its characters', `_moves.pack` (`netplay/app/src/convert/mod.rs`'s `moves_pack`),
-  with a list of whose they are (`n64/lua/laotmod.h`'s `laot_Character`). Which have any it finds by running the scripts
-  (`sandbox.lua`): a hook, an animation or a health meter given to a character, or, where none is, an action or an object of
-  the mod's that's any of theirs. A character's row in the app's window says "moves", with what was left out, or why they
-  couldn't be made.
+  characters, their moves and animations, with their balls and health meters, for each player who has them on. The app compiles
+  the mod's scripts as a game mod's into a pack beside its characters', `_moves.pack` (`netplay/app/src/convert/mod.rs`'s
+  `moves_pack`), with a list of whose they are (`n64/lua/laotmod.h`'s `laot_Character`). Which have any it finds by running the
+  scripts (`sandbox.lua`). Moves are what one plays otherwise with: hooks given to a character (`character_hook_moveset`), or,
+  in a mod that gives them to none, scripts that have Mario do something, an action of their own, or set his or his speed (their
+  bytecode's read, `lua.rs`'s `moves_mario`), if they look which character a player is: else that's everyone's. Animations
+  alone (`character_add_animations`) are a model's. A health meter, sounds, eyes or objects are neither, and a mod whose characters
+  have no more (Bone Bros, Fazbear 64) has no such pack, so nothing of it is loaded. A character's row in the app's window says
+  "moves" or "animations", with what was left out, or why they couldn't be made.
   Character Select itself isn't converted: its functions are Lua of our own (`character_select.lua`, in each such pack and run
   once), which keeps the characters and their costumes as the scripts give them, and does nothing for what the console has its
   own way of (the menu, colors, voices). What a mod's health meter leaves out, in most the pie, is the game's. A character's hooks
   are the console's (`character_hook_moveset`, a hook's number beside each, `src/pc/lua/smlua_hooks.c`), called for its players only.
   Such a mod isn't in the pause menu's Mods: it's loaded beside those that are on, while the game goes on, once a player in the
-  game is one of its characters with its moves on (Bone Bros' in 0.24 seconds, Extra Characters' in 1.3, in which the game
-  stands still), and stays until Lua starts again. With no room for it, it goes, and its characters play as before.
-  A player's switch for a character is under its name in the Player menu, kept in the save: a mod's own characters have their
-  moves on at first, coopdx's five (to which a mod may give some, as Extra Characters does) not. The last row of the host's Mods
+  game is one of its characters with its moves on (Extra Characters' in 1.3 seconds, in which the game stands still). For the one
+  who plays here that's as the Player menu closes, so none's loaded for a character only passed by in it, here or on the others'
+  consoles; and it stays till no one's had any for ten seconds, or Lua starts again. With no room for it, it goes, and its
+  characters play as before.
+  A player's switch for a character is under its name in the Player menu, off at first; those on are kept in the save, among what
+  mods keep there (`n64/src/mod_files.c`'s, 64 of them by their names' hashes). The last row of the host's Mods
   has them off for everyone, and a Lua game mode has too (its memory, and its fairness). Each console tells the others whether
   its player has them on (`packet_player_settings`), and only if it has that mod: a player who hasn't the mod sees one who does
   as any other Mario, moving as told. `sync.rs`'s `without`: a guest's app makes a mod's moves only of its own copy of it,
@@ -1047,9 +1052,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   given back 300 frames after it last was (`n64_moves_shape`): in the block they'd make Sonic too big for the characters' memory.
   A mod that moves its models' nodes about itself (`sharedChild`, Mega Man X) has them as they were, all in the block, and no far
   model. Lua has 495 KB of the heap once Extra Characters' moves are loaded and up to 771 as they're used, which leaves 335 KB
-  in BOB. In the simulator the busiest frames of Sonic and all his moves take 33 to 35 ms, those of Extra Characters' others,
-  Bone Bros, Fazbear, Spongebob and the Triple Baka Pack about 33; Mega Man X's scripts are too much for the console, 41 to
-  270 ms a frame, and fill its memory.
+  in BOB. In the simulator the busiest frames of Sonic and all his moves take 33 to 35 ms, those of Extra Characters' others
+  and the Triple Baka Pack about 33; Mega Man X's scripts are too much for the console, 41 to 270 ms a frame, and fill its memory.
   A mod's `add_option` settings have no menu yet, so each is what the mod says it is at first.
   `N64_AUTOPLAY_DO=moves` presses a character's buttons (`N64_AUTOPLAY_CHARACTER=5`, with any mod's packs); `movestest` checks
   the console's side on a mod of our own (`n64/tools/lua_tests/moves`), its menus' switches too, and `moveslink` on linked ones,
@@ -1236,7 +1240,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   PC; L held shows the player list (a key on PC); the controller's selection shows as the highlighted
   element (the PC's hand cursor isn't drawn); its stick, within coopdx's deadzone (`configStickDeadzone`, 16:
   about 12 of an N64 stick's 80), is centred, as the PC's controllers' are (`src/game/game_init.c`), as
-  DJUI takes any other for a direction. Where coopdx's code assumed a PC: libultra's
+  DJUI takes any other for a direction; a held direction's next step comes after so many frames, not so much time, or a press in a
+  frame that takes long, as one that loads something, would be two. Where coopdx's code assumed a PC: libultra's
   `osContGetReadData` fills a pad for each controller port (into DJUI's one pad, it overwrote the flag
   after it), the HUD's patching each frame (`n64/src/frame.c`) frees its interpolation records, and the
   console joins with its game running, so nametags wait for the local player; HUD text
@@ -1745,6 +1750,7 @@ Open:
   `n64sim boot ROM` runs one from its start, with no window, picture or sound, as fast as it goes or at a console's speed, and
   answers what the tests' tools ask of Ares's debug server: `ARES_RUN=n64/tools/icache/boot.sh` in front of `trace.sh`,
   `link_test.sh` or the others has it in Ares's place, linked consoles too. What looks at pictures or listens needs Ares.
+  Its save's empty, unless `SAVE=FILE` keeps it in a file, for a second run to find.
   Each frame's display list is walked as the RSP does it, and what can't be right in one, which hangs a console, is a `FAULT` in its log
   (`lists_check`); in Ares it hangs, as the RSP's own program runs there.
   With `RDP=1` each frame's list is drawn by `rdpsim.c`, whose estimate of a console's RDP is how long its task takes, and which gives

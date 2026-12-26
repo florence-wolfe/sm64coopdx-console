@@ -5,7 +5,7 @@
 //! hosts have sent it as a guest (packs.rs's received/), but those it has of its own. A thread looks in the folder every
 //! few seconds and makes what's new.
 
-use crate::convert::{self, Source};
+use crate::convert::{self, Own, Source};
 use crate::packs::Weight;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -85,14 +85,14 @@ pub struct Character {
     pub pack: Result<String, String>,
     /// What of it the console leaves out.
     pub issues: Vec<String>,
-    /// Whether its mod gives it moves, animations or a health meter of its own.
-    pub moves: bool,
+    /// What its mod gives it of its own to play with.
+    pub own: Own,
 }
 
 impl Listing {
     /// The packs of characters' moves that go with `ticked`: each of a mod with such a character among them.
     pub fn moves(&self, ticked: &[String]) -> Vec<String> {
-        let has = |m: &&Mod| m.characters.iter().any(|c| c.moves && c.pack.as_ref().is_ok_and(|p| ticked.contains(p)));
+        let has = |m: &&Mod| m.characters.iter().any(|c| c.own.any() && c.pack.as_ref().is_ok_and(|p| ticked.contains(p)));
         self.mods.iter().filter(has).filter_map(|m| m.moves.as_ref()?.pack.clone().ok()).collect()
     }
 
@@ -170,7 +170,7 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
             written.push(name.clone());
             Ok(format!("{name}.pack"))
         });
-        listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues, moves: c.moves });
+        listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues, own: c.own });
     }
     if convert::has_moves(&found) {
         let made = convert::moves_pack(path, &source, &found, &checksums, shapes).and_then(|(bytes, issues)| {
@@ -271,7 +271,7 @@ fn indexed(folder: &Path, file: &str, fingerprint: &str) -> Option<Mod> {
                 None => Err(c["problem"].as_str().unwrap_or_default().into()),
             },
             issues: strings(&c["issues"]),
-            moves: c["moves"] == true,
+            own: Own::of(c["own"].as_str().unwrap_or_default()),
         })
         .collect();
     let game = |g: &serde_json::Value| {
@@ -297,7 +297,7 @@ fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
                 Ok(path) => (path.rsplit('/').next(), None),
                 Err(why) => (None, Some(why)),
             };
-            serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues, "moves": c.moves })
+            serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues, "own": c.own.text() })
         })
         .collect();
     let game = |g: &Game| {

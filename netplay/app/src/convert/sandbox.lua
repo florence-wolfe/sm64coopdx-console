@@ -1,7 +1,7 @@
 -- What coopdx gives a mod's scripts, enough to run them as coopdx loads them (convert/lua.rs), and Character
 -- Select's calls recorded: run with coopdx's function names, before coopdx's constants' script; returns what to run
 -- after it, and what reports the characters found once the mods' scripts have run.
-local names, snores = ...
+local names = ...
 local type, pairs, ipairs, setmetatable, tostring, tonumber, floor = type, pairs, ipairs, setmetatable, tostring, tonumber, math.floor
 
 -- Anything: what each of coopdx's functions gives (but those below), its objects (gMarioStates...), and what a
@@ -60,13 +60,8 @@ function get_texture_info(name)
     return t
 end
 
--- What its scripts give the characters to do: moves by a character's number, animations by its model; and whether they do
--- anything else than their voices themselves, which can be any of its characters'. Actions and objects alone are those' that they
--- give moves, if there are any.
-local moved, animated, does, acts = {}, {}, false, false
-for _, name in ipairs({ "hook_mario_action", "hook_behavior" }) do
-    _G[name] = function() acts = true return dummy end
-end
+-- What its scripts give the characters: moves by a character's number, animations by its model.
+local moved, animated = {}, {}
 
 -- the sounds they play themselves
 local played = {}
@@ -78,14 +73,9 @@ for _, name in ipairs({ "audio_sample_load", "audio_stream_load" }) do
 end
 
 local loaded_hooks = {}
-local MODS_LOADED, MARIO_UPDATE, CHARACTER_SOUND
+local MODS_LOADED
 function hook_event(hook, fn)
-    if type(fn) ~= "function" then return end
-    if hook == MODS_LOADED then
-        loaded_hooks[#loaded_hooks + 1] = fn
-    elseif hook ~= CHARACTER_SOUND and not (hook == MARIO_UPDATE and snores(fn)) then
-        does = true
-    end
+    if hook == MODS_LOADED and type(fn) == "function" then loaded_hooks[#loaded_hooks + 1] = fn end
 end
 
 function table_copy(t)
@@ -151,12 +141,8 @@ function cs.character_add_animations(model, ...)
         if model ~= nil and type(t) == "table" then animated[model] = true end
     end
 end
-function cs.character_add_health_meter(n, meter)
-    if type(n) == "number" and meter ~= nil then moved[n] = true end
-end
-function cs.character_add_costume_health_meter(n, _, meter) cs.character_add_health_meter(n, meter) end
 cs.voice = { sound = give_dummy, snore = give_dummy }
-for _, name in ipairs({ "character_add_celebration_star",
+for _, name in ipairs({ "character_add_celebration_star", "character_add_health_meter", "character_add_costume_health_meter",
         "character_add_graffiti", "character_set_category", "character_get_current_number",
         "character_get_number_from_string", "character_set_nickname", "character_get_nickname", "character_get_caps",
         "character_add_costume_course_texture", "character_add_course_texture",
@@ -185,7 +171,7 @@ local sounds, parts = {}, {}
 
 -- After coopdx's constants' script: its objects, and Character Select.
 local function after_constants()
-    MODS_LOADED, MARIO_UPDATE, CHARACTER_SOUND = HOOK_ON_MODS_LOADED, HOOK_MARIO_UPDATE, HOOK_CHARACTER_SOUND
+    MODS_LOADED = HOOK_ON_MODS_LOADED
     for k, v in pairs(_G) do
         if type(k) == "string" and k:sub(1, 11) == "CHAR_SOUND_" and k ~= "CHAR_SOUND_MAX" then sounds[v] = k:sub(12) end
     end
@@ -212,15 +198,17 @@ end
 local function model_name(id) return type(id) == "number" and models[id - MODEL_BASE] or nil end
 
 -- The characters (each costume one of its own), with what each has, by names; coopdx's own that it gives moves; and those sounds.
-local function report()
+-- `does`: its scripts have Mario do something themselves, and look which character he is: it's any's of them, if none has a moveset.
+local function report(does)
     local out, own = {}, {}
+    does = does and next(moved) == nil
     for n = 0, FIRST - 1 do
         if moved[n] then own[#own + 1] = n end
     end
     local function one(n, name, model, base, icon, of)
         if type(name) ~= "string" then return end
         local r = { name = name, model = model_name(model), base = tonumber(base) or 0, icon = textures[icon] or nil, costume_of = of,
-            moves = does or moved[n] or animated[model] or (acts and next(moved) == nil) }
+            own = (does or moved[n]) and "moves" or animated[model] and "animations" or nil }
         local c = caps[model]
         if type(c) == "table" then
             r.caps = { model_name(c.normal), model_name(c.metal), model_name(c.wing), model_name(c.metalWing) }

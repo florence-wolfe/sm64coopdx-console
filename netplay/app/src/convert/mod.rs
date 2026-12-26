@@ -22,7 +22,7 @@ mod typed;
 mod voice;
 
 use gbi::Pointer;
-pub use lua::{Character, Found};
+pub use lua::{Character, Found, Own};
 pub use pack::abi;
 pub use source::Source;
 use std::collections::BTreeMap;
@@ -64,7 +64,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app, for another game (pack.rs's abi) or with another compiler are made again.
-const REVISION: u32 = 11;
+const REVISION: u32 = 12;
 
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {
@@ -147,7 +147,7 @@ fn body(source: &Source, c: &Character) -> Result<(dynos::Model, Vec<Shape>), St
     let file = format!("actors/{}.bin", c.model.as_ref().ok_or("its model isn't one of its mod's")?);
     let data = source.read(&file).ok_or_else(|| format!("{file} isn't in its mod"))??;
     let mut m = dynos::Model::read(&data).map_err(|e| format!("{file}: {e}"))?;
-    let shapes = if c.moves && !c.walked { model::shapes::split(&mut m)? } else { vec![] };
+    let shapes = if c.own.any() && !c.walked { model::shapes::split(&mut m)? } else { vec![] };
     Ok((m, shapes))
 }
 
@@ -187,7 +187,7 @@ pub fn convert(source: &Source, c: &Character, cache: &mut Clips) -> Result<(Vec
             _ => {} // (as the build: a voice whose clip isn't there isn't one)
         }
     }
-    let (shapes, sites) = match c.moves.then(|| shapes(source, c)) {
+    let (shapes, sites) = match c.own.any().then(|| shapes(source, c)) {
         Some(Ok(made)) => made,
         Some(Err(e)) => {
             issues.push(format!("its shapes, but the first of each: {e}"));
@@ -280,23 +280,23 @@ pub fn lua_pack(path: &std::path::Path) -> Result<(Vec<u8>, Vec<String>), String
     Ok((pack::pack(&[], &[], &[], &[block])?, issues))
 }
 
-/// Whether a Character Select mod's scripts give characters moves, animations or health meters of their own: then it has a pack
-/// of those too (moves_pack).
+/// Whether a Character Select mod's scripts give characters moves or animations of their own: then it has a pack of those too
+/// (moves_pack).
 pub fn has_moves(found: &Found) -> bool {
-    !found.own_moves.is_empty() || found.characters.iter().any(|c| c.moves)
+    !found.own_moves.is_empty() || found.characters.iter().any(|c| c.own.any())
 }
 
 /// A Character Select mod's characters' moves (the mod at `path`): its scripts, which run while a player is one of them
 /// (n64/src/moves.c), with the textures, models and sounds they use, and which characters are whose: `packs`, the checksum of
 /// each one's pack, in their order (None: it couldn't be made); their shapes; and what was left out.
 pub fn moves_pack(path: &std::path::Path, source: &Source, found: &Found, packs: &[Option<u32>], shapes: Vec<models::Model>) -> Result<(Vec<u8>, Vec<String>), String> {
-    let own = |own: &u8| lua_c::Listed { pack: 0, name: String::new(), own: *own, moves: true, geos: Default::default() };
+    let own = |own: &u8| lua_c::Listed { pack: 0, name: String::new(), own: *own, moves: Own::Moves, geos: Default::default() };
     let geos = |c: &Character| {
         let [normal, metal, wing, metal_wing] = c.caps.clone();
         [c.model.clone(), normal, metal, wing, metal_wing]
     };
     let listed = |(c, pack): (&Character, &Option<u32>)| {
-        lua_c::Listed { pack: pack.unwrap_or(u32::MAX), name: c.name.clone(), own: 0, moves: c.moves, geos: geos(c) }
+        lua_c::Listed { pack: pack.unwrap_or(u32::MAX), name: c.name.clone(), own: 0, moves: c.own, geos: geos(c) }
     };
     let select = lua_c::Select {
         characters: found.own_moves.iter().map(own).chain(found.characters.iter().zip(packs).map(listed)).collect(),
@@ -375,7 +375,7 @@ fn converted(
             }
         }
     }
-    let mut conv = if c.moves { model::Converter::with_moves(files, cap, c.walked)? } else { model::Converter::new(files, cap)? };
+    let mut conv = if c.own.any() { model::Converter::with_moves(files, cap, c.walked)? } else { model::Converter::new(files, cap)? };
     conv.color_sites = sites.clone();
     if far {
         conv.far_body()?;
@@ -603,7 +603,7 @@ mod tests {
         let c = found.characters.iter().find(|c| c.name == name).expect("a character of the name");
         let (m, _) = super::body(&source, c).unwrap();
         let files = vec![("body.bin".into(), m)];
-        let objects = if c.moves { model::Converter::with_moves(files, None, c.walked) } else { model::Converter::new(files, None) }.unwrap().write().unwrap();
+        let objects = if c.own.any() { model::Converter::with_moves(files, None, c.walked) } else { model::Converter::new(files, None) }.unwrap().write().unwrap();
         let placed = block::layout(&objects, 0).unwrap();
         let mut sizes: Vec<(usize, &str)> = placed.iter().map(|&(i, _)| (objects[i].bytes.len(), objects[i].name.as_str())).collect();
         sizes.sort();
@@ -611,7 +611,7 @@ mod tests {
         for (size, object) in sizes.iter().rev().take(20) {
             println!("  {size:6} {object}");
         }
-        for s in if c.moves { super::shapes(&source, c).unwrap().0 } else { vec![] } {
+        for s in if c.own.any() { super::shapes(&source, c).unwrap().0 } else { vec![] } {
             println!("  shape {}: {} bytes, and {} of graph nodes", s.name, s.block.data.len(), s.nodes);
         }
     }
@@ -646,8 +646,8 @@ mod tests {
         }
         for f in &found.characters {
             let caps = f.caps.iter().filter(|c| c.is_some()).count();
-            println!("{} ({:?}, a costume of {:?}): base {}, {} caps, {} voices, palette {}, icon {:?}, moves {}",
-                f.name, f.model, f.costume_of, f.base, caps, f.voices.len(), f.palette.is_some(), f.icon, f.moves);
+            println!("{} ({:?}, a costume of {:?}): base {}, {} caps, {} voices, palette {}, icon {:?}, its own {:?}",
+                f.name, f.model, f.costume_of, f.base, caps, f.voices.len(), f.palette.is_some(), f.icon, f.own);
         }
         println!("moves for coopdx's own: {:?}", found.own_moves);
         let Ok(manifest) = std::fs::read(&manifest) else { return };
@@ -722,7 +722,7 @@ mod tests {
                 palette: c.get("palette").map(|p| parts.map(|part| u32::from_str_radix(p[part].as_str().unwrap(), 16).unwrap())),
                 icon: s(&c["icon"]),
                 voices,
-                moves: false,
+                own: Default::default(),
                 walked: false,
             };
             let mut clips = BTreeMap::new();

@@ -37,18 +37,15 @@ MOVES_CALL u32 n64_moves_shapes(void); /* how many of those are in the heap */
 /* the model a player's Mario has instead of its character's, if a mod has given it another (0: none), an extended id */
 MOVES_CALL u32 n64_moves_model(u8 localIndex);
 
-/* The player's switch for a character (gCharacters' index): whether a pack gives it any, and whether they're on: at first a
- * mod's own characters' are, and coopdx's five's not. In a game each player's is its own. */
-MOVES_CALL bool n64_moves_has(u8 character);
+/* The player's switch for a character (gCharacters' index): what a pack gives it, and whether that's on: no one's is at first. In a game
+ * each player's is its own. */
+enum { MOVES_NONE, MOVES_OWN, MOVES_ANIMATIONS /* those alone */ }; /* n64/lua/laotmod.h's laot_Character has them */
+MOVES_CALL u8 n64_moves_has(u8 character);
 MOVES_CALL bool n64_moves_on(u8 character);
 MOVES_CALL void n64_moves_switch(u8 character, bool on);
+MOVES_CALL void n64_moves_save(void); /* the switches, if they changed: as the player's panels close */
 MOVES_CALL bool n64_moves_of(u8 localIndex); /* a player's in the game */
-struct N64MovesSaved {
-    u8 own; /* coopdx's five with theirs on, a bit each */
-    u8 unused;
-    u16 off[7]; /* other characters with theirs off, by their names' hashes, the last switched off first */
-};
-extern struct N64MovesSaved gN64MovesSaved; /* in the save (n64/src/settings.c) */
+MOVES_CALL bool n64_moves_tell(void);        /* the one's who plays here, for the others: about to be sent */
 
 /* Its health meter: whether the one who plays here has one of its own, and where the game would have drawn its (src/game/hud.c) */
 extern bool gN64MovesMeter;

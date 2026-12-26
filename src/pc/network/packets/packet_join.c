@@ -57,7 +57,7 @@ void network_send_join_request(void) {
     packet_write(&p, &configPlayerPalette, sizeof(struct PlayerPalette));
     packet_write(&p, &configPlayerName,    sizeof(u8) * MAX_CONFIG_STRING);
 #ifdef TARGET_N64
-    bool moves = n64_moves_of(0);
+    bool moves = n64_moves_tell();
     packet_write(&p, &moves, sizeof(u8));
 #endif
 

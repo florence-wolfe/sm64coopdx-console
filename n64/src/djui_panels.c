@@ -385,19 +385,24 @@ static void djui_panel_player_edit_palette_create(struct DjuiBase *caller) {
 }
 
 /* Whether the character has the moves of its own that its mod gives it, or Mario's (n64/src/moves.c), under its name; greyed for
- * one that has none, and while no one has them in this game */
+ * one that has none, and while no one has them in this game. As the panel closes they're loaded, and the others told. */
 static struct DjuiCheckbox *sMovesBox;
 static bool sMovesOn;
 static void djui_panel_player_moves_changed(UNUSED struct DjuiBase *caller) {
     n64_moves_switch(configPlayerModel, sMovesOn);
-    if (gNetworkType != NT_NONE) { network_send_player_settings(); }
 }
 static void djui_panel_player_update_moves(void) {
     if (sMovesBox == NULL) { return; }
-    bool has = n64_moves_has(configPlayerModel), off = gN64HostMovesOff || n64_lua_game_mode();
-    sMovesOn = has && !off && n64_moves_on(configPlayerModel);
-    djui_text_set_text(sMovesBox->text, has && off ? "Its own moves (off in this game)" : "Its own moves");
-    djui_base_set_enabled(&sMovesBox->base, has && !off);
+    static const char *const sTexts[][2] = {
+        { "Own moves", "Own moves" },
+        [MOVES_OWN] = { "Own moves", "Own moves (off now)" },
+        [MOVES_ANIMATIONS] = { "Own animations", "Own animations (off now)" }, /* (there's no room beside the box for more) */
+    };
+    u8 has = n64_moves_has(configPlayerModel);
+    bool off = gN64HostMovesOff || n64_lua_game_mode();
+    sMovesOn = has != MOVES_NONE && !off && n64_moves_on(configPlayerModel);
+    djui_text_set_text(sMovesBox->text, sTexts[has][off]);
+    djui_base_set_enabled(&sMovesBox->base, has != MOVES_NONE && !off);
 }
 
 static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
@@ -442,6 +447,7 @@ static void djui_panel_player_destroy(UNUSED struct DjuiBase *caller) {
     sCharacterName = sPresetName = NULL;
     sMovesBox = NULL;
     n64_settings_save();
+    n64_moves_save();
 }
 
 void djui_panel_player_create(struct DjuiBase *caller) {

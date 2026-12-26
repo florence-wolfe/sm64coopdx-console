@@ -5,7 +5,7 @@
 //! It plays the game (play.rs) on another thread, which reports here through channels, with the console
 //! on a SummerCart64 (Ares is for testing, from the command line).
 
-use crate::convert;
+use crate::convert::{self, Own};
 use crate::download;
 use crate::library::{self, Library, Listing};
 use crate::link::CHAT_MAX;
@@ -316,22 +316,23 @@ fn weight(ui: &mut egui::Ui, w: &packs::Weight, several: bool) {
         .on_hover_text(&hover);
 }
 
-/// That a character has moves of its own, at its row's end: or that they couldn't be made, why on hover.
-fn own_moves(ui: &mut egui::Ui, made: &library::Game) {
-    let text = RichText::new("moves").small();
+/// That a character has moves of its own, or animations, at its row's end: or that they couldn't be made, why on hover.
+fn own_moves(ui: &mut egui::Ui, own: Own, made: &library::Game) {
+    let (what, text) = (own.text(), RichText::new(own.text()).small());
     match &made.pack {
         Ok(_) => {
-            let mut about = "It has moves of its own, from its mod's scripts. They're on at first: the pause menu's Player (pause, then R) \
-                             has a switch for each character, and a host's Mods one for everyone. A guest has them only with the same version of \
-                             the mod in their folder; without it they see this character play as the others do."
-                .to_string();
+            let mut about = format!(
+                "It has {what} of its own, from its mod's scripts. They're off at first: the pause menu's Player (pause, then R) has a \
+                 switch for each character. A host's Mods has one that keeps them off for everyone. A guest has them only with the same \
+                 version of the mod in their folder; without it they see this character play as the others do."
+            );
             if !made.issues.is_empty() {
                 about = format!("{about}\n\n{}", left_out(&made.issues));
             }
             ui.label(text.color(MUTED)).on_hover_text(about);
         }
         Err(why) => {
-            ui.label(text.strikethrough().color(WARN)).on_hover_text(format!("Its own moves couldn't be made, so it plays without them: {why}"));
+            ui.label(text.strikethrough().color(WARN)).on_hover_text(format!("Its own {what} couldn't be made, so it plays without them: {why}"));
         }
     }
 }
@@ -1066,8 +1067,8 @@ impl App {
                                         if let Some(w) = weights.get(path) {
                                             weight(ui, w, false);
                                         }
-                                        if let Some(made) = m.moves.as_ref().filter(|_| c.moves) {
-                                            own_moves(ui, made);
+                                        if let Some(made) = m.moves.as_ref().filter(|_| c.own.any()) {
+                                            own_moves(ui, c.own, made);
                                         }
                                     },
                                     |ui| {
@@ -1419,13 +1420,13 @@ mod tests {
             packs_ticked: ["wario.pack", "gone.pack", "luigi.pack", "a/Sonic.pack", "a/Peach.pack", "b/Miku.pack"].map(String::from).into(),
         };
         // (Miku has no moves of her own; Teto, of the same mod, has, and isn't ticked)
-        let of = |file: &str, characters: &[(&str, bool)]| crate::library::Mod {
+        let of = |file: &str, characters: &[(&str, Own)]| crate::library::Mod {
             file: file.into(),
             name: file.into(),
             state: crate::library::State::Done,
             characters: characters
                 .iter()
-                .map(|(name, moves)| crate::library::Character { name: (*name).into(), costume_of: None, pack: Ok(format!("{file}/{name}.pack")), issues: vec![], moves: *moves })
+                .map(|(name, own)| crate::library::Character { name: (*name).into(), costume_of: None, pack: Ok(format!("{file}/{name}.pack")), issues: vec![], own: *own })
                 .collect(),
             game: None,
             moves: Some(crate::library::Game { levels: vec![], pack: Ok(format!("{file}/_moves.pack")), issues: vec![] }),
@@ -1433,7 +1434,7 @@ mod tests {
         };
         let found = crate::library::Listing {
             packs: ["luigi.pack", "toad.pack", "wario.pack"].map(String::from).into(),
-            mods: vec![of("a", &[("Sonic", true), ("Peach", true), ("Daisy", true)]), of("b", &[("Miku", false), ("Teto", true)])],
+            mods: vec![of("a", &[("Sonic", Own::Moves), ("Peach", Own::Animations), ("Daisy", Own::Moves)]), of("b", &[("Miku", Own::Nothing), ("Teto", Own::Animations)])],
             ..Default::default()
         };
         let packs = ["luigi.pack", "wario.pack", "a/Sonic.pack", "a/Peach.pack", "b/Miku.pack", "a/_moves.pack"].map(|p| Path::new("/packs").join(p));

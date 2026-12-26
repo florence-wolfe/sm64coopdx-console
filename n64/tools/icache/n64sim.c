@@ -10,8 +10,8 @@
  * n64sim boot ROM [PORT]: a ROM from its start, as run_ares.sh would, but with no window, picture or sound: its log on the
  * standard output, at a console's speed, a debug server at PORT with what the tests' tools ask of Ares's (n64/tools/relay.py,
  * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE
- * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
- * launcher for ARES_RUN. A display list that would hang the RSP is a FAULT in the log (lists_check).
+ * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty, or SAVE=FILE's, kept there.
+ * boot.sh is a launcher for ARES_RUN. A display list that would hang the RSP is a FAULT in the log (lists_check).
  *
  * RDP=1: each frame's drawn by rdpsim.c, whose estimate of a console's RDP is how long its task takes (times that), and which gives
  * n64/src/hidden.c the depths it asks for: what's hidden is left out as on a console, which it isn't without. */
@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -260,7 +261,7 @@ static void timer_set(void) {
     evTimer = cyc + 2 * (u64)d;
     sched();
 }
-static u8 sram[0x8000];
+static u8 noSave[0x8000], *sram = noSave;
 static u8 pif[64];
 static void joybus(void) { /* what the PIF's 64 bytes ask of the controllers: the first is there, nothing pressed */
     int channel = 0;
@@ -284,7 +285,7 @@ static void joybus(void) { /* what the PIF's 64 bytes ask of the controllers: th
 }
 static u32 io_read(u32 a) {
     cost(C_UNC, 20);
-    if (a >= 0x08000000 && a < 0x08000000 + sizeof(sram)) { return B32(*(u32 *)(sram + a - 0x08000000)); }
+    if (a >= 0x08000000 && a < 0x08000000 + sizeof(noSave)) { return B32(*(u32 *)(sram + a - 0x08000000)); }
     if (a >= 0x10000000 && a < 0x1FC00000) {
         cost(C_UNC, 100);
         if (a - 0x10000000 + 4 <= romsize) { return B32(*(u32 *)(rom + a - 0x10000000)); }
@@ -414,7 +415,7 @@ static void dump_at(u32 n) {
 }
 static void io_write(u32 a, u32 v) {
     cost(C_UNC, 10);
-    if (a >= 0x08000000 && a < 0x08000000 + sizeof(sram)) {
+    if (a >= 0x08000000 && a < 0x08000000 + sizeof(noSave)) {
         *(u32 *)(sram + a - 0x08000000) = B32(v);
         return;
     }
@@ -1734,6 +1735,8 @@ static int boot(const char *path, int port) { /* as the boot code leaves it: the
     rom = malloc(romsize + 8);
     if (fread(rom, 1, romsize, i) != romsize) { return 1; }
     fclose(i);
+    int save = getenv("SAVE") ? open(getenv("SAVE"), O_RDWR | O_CREAT, 0644) : -1;
+    if (save >= 0 && ftruncate(save, sizeof(noSave)) == 0) { sram = mmap(NULL, sizeof(noSave), PROT_READ | PROT_WRITE, MAP_SHARED, save, 0); }
     ram = calloc(1, RAMSIZE + 16);
     fn_win = calloc(WINSIZE / 4, 4);
     costs_set();

@@ -19,7 +19,7 @@ void network_send_player_settings(void) {
     packet_write(&p, &playerModel, sizeof(u8));
     packet_write(&p, &configPlayerPalette, sizeof(struct PlayerPalette));
 #ifdef TARGET_N64
-    bool moves = n64_moves_of(0);
+    bool moves = n64_moves_tell();
     packet_write(&p, &moves, sizeof(u8));
 #endif
 

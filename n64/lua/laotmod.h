@@ -68,12 +68,12 @@ struct laot_Music {
   unsigned int at, size;
 };
 
-/* One of the characters that a Character Select mod gives moves, animations or
-** a health meter of their own (n64/src/moves.c): the checksum of its pack, or 0
-** for one of coopdx's own; its name there, or in 'own' which of coopdx's it is
-** (CT_*); and its body's and its caps' geo layouts, by whose names the scripts
-** ask for them (gCharacters' model ids in their order; NULL: Mario's). Those of
-** its characters that have none are here too, for the scripts ('moves' 0). */
+/* One of a Character Select mod's characters, of which some have moves of their
+** own ('moves' 1) or animations alone (2), the others being here for the
+** scripts (0; n64/src/moves.c): the checksum of its pack, or 0 for one of
+** coopdx's own; its name there, or in 'own' which of coopdx's it is (CT_*); and
+** its body's and its caps' geo layouts, by whose names the scripts ask for them
+** (gCharacters' model ids in their order; NULL: Mario's). */
 struct laot_Character {
   unsigned int pack;
   const char *name;

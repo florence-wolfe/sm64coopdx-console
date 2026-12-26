@@ -300,7 +300,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_moves)
 #define COURSE_FRAMES (240 + 1120) /* its buttons, twice */
 #elif defined(N64_AUTOPLAY_DO_movestest)
-#define COURSE_FRAMES (240 + 1500) /* its steps */
+#define COURSE_FRAMES (240 + 2090) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_moveslink)
 #define COURSE_FRAMES 4500 /* one that joins 70 seconds in */
 #else
@@ -988,7 +988,7 @@ static void movestest_steps(OSContPad *pad, u32 t) {
     enum { HOPPER = CT_N64_PACK, PLAIN };
     static const struct { u16 at, button; } sPresses[] = { /* each for 3 frames */
         { 150, A_BUTTON },
-        { 270, START_BUTTON }, { 300, R_TRIG }, { 330, A_BUTTON }, { 346, D_JPAD }, { 362, A_BUTTON }, { 390, A_BUTTON }, { 460, START_BUTTON }, /* Player */
+        { 270, START_BUTTON }, { 300, R_TRIG }, { 330, A_BUTTON }, { 346, R_JPAD }, { 366, L_JPAD }, { 386, D_JPAD }, { 402, A_BUTTON }, { 430, A_BUTTON }, { 460, START_BUTTON }, /* Player */
         { 490, START_BUTTON }, { 520, R_TRIG }, { 540, D_JPAD }, { 556, D_JPAD }, { 572, A_BUTTON }, /* Mods, the row after the mods' */
         { 650, A_BUTTON }, { 690, A_BUTTON }, { 740, START_BUTTON },
     };
@@ -997,6 +997,9 @@ static void movestest_steps(OSContPad *pad, u32 t) {
     static u32 sHeap;
     static s32 sHops;
     static bool sPlain;
+    static bool sAgain; /* a second run with the first's save (n64/tools/icache/n64sim.c's SAVE) */
+    u32 size = 0, on = 0;
+    u8 *saved;
     pad->button = 0;
     pad->stick_x = 0;
     pad->stick_y = t >= 100 && t < 140 ? 80 : 0;
@@ -1004,8 +1007,11 @@ static void movestest_steps(OSContPad *pad, u32 t) {
         if (t >= sPresses[i].at && t < sPresses[i].at + 3u) { pad->button = sPresses[i].button; }
     }
     if (t >= 590 && t < 590 + 8u * gBuiltinModCount && (t - 590) % 8 < 3) { pad->button = D_JPAD; }
+    if (t == 347 || t == 367) { /* a frame that takes long in the middle of a press, as one that loads something does */
+        for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 10 * 4;) {}
+    }
     /* where to look at it, in an emulator with a picture */
-    static const u16 sEyes[] = { 60, 80, 100, 158, 240, 262, 344, 376, 630, 674, 990 };
+    static const u16 sEyes[] = { 60, 80, 100, 158, 240, 262, 344, 416, 630, 674, 1290 };
     for (u32 i = 0; i < ARRAY_COUNT(sEyes); i++) {
         if (t == sEyes[i]) { printf("autoplay: eye %u\n", i + 1); }
     }
@@ -1014,13 +1020,16 @@ static void movestest_steps(OSContPad *pad, u32 t) {
     switch (t) {
         case 1:
             check(strcmp(gCharacters[HOPPER].name, "Test Hopper") == 0 && strcmp(gCharacters[PLAIN].name, "Test Plain") == 0, "the test's characters", 0);
-            check(n64_moves_has(HOPPER) && n64_moves_on(HOPPER), "a mod's character has moves, on at first", 0);
+            free(saved = n64_files_saved("characters' moves", &size));
+            sAgain = saved != NULL;
+            check(n64_moves_has(HOPPER) && n64_moves_on(HOPPER) == sAgain, sAgain ? "a mod's character has moves, on as saved" : "a mod's character has moves, off at first", 0);
             check(!n64_moves_has(PLAIN), "one with none hasn't", 0);
-            check(n64_moves_has(CT_LUIGI) && !n64_moves_on(CT_LUIGI), "Luigi's, which one gives him, aren't on", 0);
-            check(gN64Moves[0] != 0, "its scripts there", gN64Moves[0]);
+            check(n64_moves_has(CT_LUIGI) && !n64_moves_on(CT_LUIGI), "nor are Luigi's on, which one gives him", 0);
+            check((gN64Moves[0] != 0) == sAgain && (gLuaState != NULL) == sAgain, sAgain ? "its scripts there" : "none of its scripts loaded", gN64Moves[0]);
+            n64_moves_switch(HOPPER, true);
             break;
         case 90:
-            check(moves_count("hopperUpdates") >= 80, "its hook called each frame", moves_count("hopperUpdates"));
+            check(moves_count("hopperUpdates") >= 60, "its hook called each frame, switched on", moves_count("hopperUpdates"));
             check(animated("test_hopper_still"), "standing as it does", m->marioObj->header.gfx.animInfo.animID);
             check(m->marioBodyState->eyeState == MARIO_EYES_DEAD, "with eyes of its own", m->marioBodyState->eyeState);
             break;
@@ -1044,40 +1053,57 @@ static void movestest_steps(OSContPad *pad, u32 t) {
             check(gN64MovesMeter && moves_count("hopperMeter") > 20, "a health meter of its own", moves_count("hopperMeter"));
             check(moves_count("hopperOthers") == 0, "its hooks called for no one else", moves_count("hopperOthers"));
             break;
-        case 380:
-            check(!n64_moves_on(HOPPER) && gN64Moves[0] == 0, "switched off in the Player menu", gN64Moves[0]);
-            check(gLuaState == NULL, "Lua's memory given back, no mod on", gN64LuaHeap);
+        case 362:
+            check(configPlayerModel == PLAIN, "one step a press in the Player menu, though a frame took long", configPlayerModel);
+            check(gN64Moves[0] == 0 && gLuaState != NULL, "another character there without, their mod still loaded", gN64Moves[0]);
             break;
+        case 382: check(configPlayerModel == HOPPER && gN64Moves[0] != 0, "and back, with them again", configPlayerModel); break;
+        case 420: check(!n64_moves_on(HOPPER) && gN64Moves[0] != 0, "switched off there, theirs till it closes", gN64Moves[0]); break;
         case 440: check(n64_moves_on(HOPPER) && gN64Moves[0] != 0, "and on again", gN64Moves[0]); break;
-        case 484: check(moves_count("hopperUpdates") > 0, "which goes on with the game", moves_count("hopperUpdates")); break;
+        case 484:
+            free(saved = n64_files_saved("characters' moves", &size));
+            check(saved != NULL && size == 2, "kept in the save", size);
+            /* (loaded again as it came back in the menu it'd be under 140) */
+            check(moves_count("hopperUpdates") > 300, "which go on with the game, loaded once in all", moves_count("hopperUpdates"));
+            break;
         case 680: check(gN64HostMovesOff && gN64Moves[0] == 0, "the host's switch off, for all", gN64Moves[0]); break;
         case 730: check(!gN64HostMovesOff && gN64Moves[0] != 0, "and on", gN64Moves[0]); break;
-        case 800: play_as(PLAIN); break;
-        case 830: check(gN64Moves[0] == 0 && gLuaState == NULL, "none for one with none", gN64Moves[0]); break;
-        case 860: sHeap = gHeapUsed; play_as(CT_LUIGI); break;
-        case 890:
+        case 750: n64_moves_switch(HOPPER, false); break;
+        case 760: check(gN64Moves[0] == 0 && gLuaState != NULL, "its own switch off, none", gN64Moves[0]); break;
+        case 761: n64_moves_switch(HOPPER, true); break;
+        case 800:
+            check(gN64Moves[0] != 0, "and on", gN64Moves[0]);
+            play_as(PLAIN);
+            break;
+        case 830: check(gN64Moves[0] == 0, "none for one with none", gN64Moves[0]); break;
+        case 1130: check(gLuaState == NULL, "Lua's memory given back once no one's had them for a while, no mod on", gN64LuaHeap); break;
+        case 1160: sHeap = gHeapUsed; play_as(CT_LUIGI); break;
+        case 1190:
             check(gN64Moves[0] == 0, "nor for Luigi", gN64Moves[0]);
             n64_moves_switch(CT_LUIGI, true);
             break;
-        case 930:
+        case 1230:
             check(moves_count("luigiUpdates") > 20 && moves_count("hopperUpdates") == 0, "Luigi's, switched on", moves_count("luigiUpdates"));
             check(gN64MovesMeter && moves_count("luigiMeter") == 64 + 32 + 32, "a health meter's parts that the mod leaves out", moves_count("luigiMeter"));
             n64_moves_switch(CT_LUIGI, false);
             n64_moves_switch(CT_LUIGI, true);
             play_as(HOPPER);
             break;
-        case 970:
+        case 1270:
             check(moves_count("hopperUpdates") > 20 && moves_count("hopperChanges") > 0, "another character, told to its mod", moves_count("hopperChanges"));
             sPlain = false;
             break;
-        case 1330:
+        case 1630:
             check(sPlain, "another model for a while, as its mod said", 0);
             check(m->marioObj->header.gfx.sharedChild == dynos_model_get_geo(gCharacters[HOPPER].modelId), "then its own", 0);
             n64_moves_switch(CT_LUIGI, false);
             play_as(PLAIN);
             break;
-        case 1400:
+        case 1990:
             check(gLuaState == NULL && gHeapUsed <= sHeap + 64, "no more of the heap kept than the first time", gHeapUsed - sHeap);
+            for (u8 i = 0; i < CT_MAX; i++) { n64_moves_switch(i, true); }
+            for (u8 i = 0; i < CT_MAX; i++) { on += n64_moves_on(i); }
+            check(on == CT_MAX, "every character's switch remembered", on);
             printf("autoplay: checks done\n");
             break;
     }
@@ -1112,7 +1138,16 @@ static void moveslink_steps(OSContPad *pad, u32 t) {
     }
     pad->button = host && t >= 400 && t < 403 ? A_BUTTON : 0;
     pad->stick_x = pad->stick_y = 0;
-    if (t == 240) { sLate = hopper < 0; }
+    if (t == 240) {
+        sLate = hopper < 0;
+        if (host) { /* (the guests had theirs on as they joined) */
+            check(gN64Moves[0] == 0, "its own off at first", gN64Moves[0]);
+            n64_moves_switch(HOPPER, true);
+        }
+    }
+    /* the host's Player menu, another character passed by in it: no console loads theirs again for it (their counts below would start again) */
+    if (host && (t == 560 || t == 590)) { gDjuiInPlayerMenu = t == 560; }
+    if (host && (t == 561 || t == 580)) { configPlayerModel = t == 561 ? PLAIN : HOPPER; }
     if (hopper > 0 && has) { sHopped |= gMarioStates[hopper].action == (u32) moves_count("hopperAction") && moves_count("hopperAction") != 0; }
     if (sDone) { return; }
     if (!has) {
@@ -4919,8 +4954,12 @@ void n64_autoplay(OSContPad *pad) {
 #endif
 #if defined(N64_AUTOPLAY_DO_movestest) || defined(N64_AUTOPLAY_DO_moveslink)
 #ifdef N64_AUTOPLAY_DO_moveslink
-    if (gNetworkType == NT_CLIENT) { play_as(DROPPER); }
+    if (gNetworkType == NT_CLIENT && sPlaysAs != DROPPER) {
+        play_as(DROPPER);
+        n64_moves_switch(DROPPER, true);
+    }
 #endif
+    if (gDjuiInPlayerMenu) { play_as(configPlayerModel); } /* (as it picks there) */
     if (configPlayerModel != sPlaysAs || gNetworkPlayers[0].modelIndex != sPlaysAs) {
         configPlayerModel = gNetworkPlayers[0].modelIndex = gNetworkPlayers[0].overrideModelIndex = sPlaysAs;
         if (gNetworkType != NT_NONE && gNetworkPlayerLocal != NULL) { network_send_player_settings(); }

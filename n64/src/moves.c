@@ -2,8 +2,8 @@
  * mod give them. The player's computer makes those a pack beside its characters' (netplay/app/src/convert/mod.rs's moves_pack),
  * its mod's list saying whose they are (n64/lua/laotmod.h's laot_Character). Such a mod isn't one of those that Mods lists:
  * it's loaded, beside those that are on, once a player in the game is one of its characters with its moves on (the Player
- * menu's Moves, each player's own), and stays until Lua starts again. A console whose computer hasn't the mod plays that
- * player's character as it does any other, and gets where it is as ever.
+ * menu's switch, each player's own, off at first), and stays until no one's had any for a while, or Lua starts again. A
+ * console whose computer hasn't the mod plays that player's character as it does any other, and gets where it is as ever.
  * A Lua game mode takes the memory they would, and is fairer without: while one's on nobody has any.
  * The scripts call Character Select's functions, which are Lua's own (netplay/app/src/convert/character_select.lua, in each
  * such pack, run once before the first's scripts) but for what's here: the hooks of a character, which are called for its
@@ -27,6 +27,7 @@
 #include "lua_hooks.h"
 #include "lua_host.h"
 #include "mod_assets.h"
+#include "mods.h"
 #include "moves.h"
 #include "game/characters.h"
 #include "game/level_update.h"
@@ -49,7 +50,6 @@ extern u32 gGlobalTimer;
 u8 gN64Moves[MAX_PLAYERS];
 u32 gN64MovesPacks;
 bool gN64MovesOff;
-struct N64MovesSaved gN64MovesSaved;
 bool gN64MovesMeter;
 s16 gN64MeterY;
 u32 gN64MeterFrame;
@@ -82,6 +82,9 @@ static bool sTell; /* they've changed since the host told them */
 #define MODELS_APART 16 /* for those that the mods before it still make as the game goes on */
 static u32 sNow;    /* who's who, as it was when the players' characters were last told */
 static u32 sNoRoom; /* the mods that had no room, a bit each */
+static u32 sLeft;   /* the frame since which no one's had any (0: someone has): their scripts are kept a while, as loading them takes a second */
+#define MOVES_KEPT 300
+#define MAX_SWITCHES 64
 
 /* ---- whose they are ---- */
 
@@ -95,45 +98,72 @@ static const struct laot_Character *listed(const struct laot_Mod *mod, u8 charac
     return NULL;
 }
 
-bool n64_moves_has(u8 character) {
+u8 n64_moves_has(u8 character) {
     const struct laot_Mod *mod;
     for (u32 k = 0; (mod = n64_lua_moves(k)) != NULL; k++) {
-        if (listed(mod, character) != NULL) { return true; }
+        const struct laot_Character *is = listed(mod, character);
+        if (is != NULL) { return is->moves; }
+    }
+    return MOVES_NONE;
+}
+
+/* The characters whose switch is on, by their names' hashes, the last switched on first (coopdx's five by their numbers, from 1); in the save
+ * among what the mods keep there, under a name of its own */
+#define SAVED_AS "characters' moves"
+static struct { u8 header[sizeof(struct StorageHeader)]; u16 on[MAX_SWITCHES]; } sSwitches ALIGNED8;
+static u32 sSwitchCount;
+static bool sSwitchesRead, sSwitchesChanged;
+
+static u16 switch_of(u8 character) {
+    if (character < CT_N64_PACK) { return character + 1; }
+    u32 h = 0x811C9DC5;
+    for (const char *s = gCharacters[character].name; *s != '\0'; s++) { h = (h ^ (u8) *s) * 0x01000193; }
+    return MAX((h ^ h >> 16) & 0xFFFF, CT_N64_PACK + 1);
+}
+
+static void switches_read(void) {
+    if (sSwitchesRead) { return; }
+    sSwitchesRead = true;
+    u32 size = 0;
+    u8 *saved = n64_files_saved(SAVED_AS, &size);
+    if (saved == NULL) { return; }
+    sSwitchCount = MIN(size / sizeof(u16), MAX_SWITCHES);
+    memcpy(sSwitches.on, saved, sSwitchCount * sizeof(u16));
+    free(saved);
+}
+
+bool n64_moves_on(u8 character) {
+    switches_read();
+    if (sSwitchCount == 0 || character >= CT_MAX) { return false; }
+    u16 it = switch_of(character);
+    for (u32 i = 0; i < sSwitchCount; i++) {
+        if (sSwitches.on[i] == it) { return true; }
     }
     return false;
 }
 
-static u16 hash_of(u8 character) {
-    u32 h = 0x811C9DC5;
-    for (const char *s = gCharacters[character].name; *s != '\0'; s++) { h = (h ^ (u8) *s) * 0x01000193; }
-    return MAX((h ^ h >> 16) & 0xFFFF, 1); /* (0: none) */
-}
-
-bool n64_moves_on(u8 character) {
-    if (character >= CT_MAX) { return false; }
-    if (character < CT_N64_PACK) { return (gN64MovesSaved.own >> character) & 1; }
-    for (u32 i = 0; i < ARRAY_COUNT(gN64MovesSaved.off); i++) {
-        if (gN64MovesSaved.off[i] == hash_of(character)) { return false; }
-    }
-    return true;
-}
-
 void n64_moves_switch(u8 character, bool on) {
-    u16 *off = gN64MovesSaved.off, hash;
-    n64_moves_again();
-    if (character < CT_N64_PACK) {
-        gN64MovesSaved.own = (gN64MovesSaved.own & ~(1 << character)) | on << character;
-        return;
-    }
+    u16 *list = sSwitches.on, it = switch_of(character);
     u32 count = 0;
-    hash = hash_of(character);
-    for (u32 i = 0; i < ARRAY_COUNT(gN64MovesSaved.off); i++) {
-        if (off[i] != hash) { off[count++] = off[i]; }
+    switches_read();
+    n64_moves_again();
+    for (u32 i = 0; i < sSwitchCount; i++) {
+        if (list[i] != it) { list[count++] = list[i]; }
     }
-    while (count < ARRAY_COUNT(gN64MovesSaved.off)) { off[count++] = 0; }
-    if (on) { return; }
-    for (u32 i = ARRAY_COUNT(gN64MovesSaved.off) - 1; i > 0; i--) { off[i] = off[i - 1]; }
-    off[0] = hash;
+    if (on) {
+        count = MIN(count, MAX_SWITCHES - 1);
+        memmove(&list[1], &list[0], count * sizeof(u16));
+        list[0] = it;
+        count++;
+    }
+    sSwitchCount = count;
+    sSwitchesChanged = true;
+}
+
+void n64_moves_save(void) {
+    if (!sSwitchesChanged) { return; }
+    sSwitchesChanged = false;
+    n64_files_save(SAVED_AS, sSwitches.header, sSwitchCount * sizeof(u16));
 }
 
 static u8 character_of(u32 i) {
@@ -141,10 +171,23 @@ static u8 character_of(u32 i) {
     return character < CT_MAX ? character : CT_MARIO;
 }
 
-/* (none that this console hasn't: the others, who may have them, would move it by them) */
+/* The one's who plays here are as the Player menu was last closed: none of a character that's only passed by in it, for which every console
+ * would load its mod, a second in which it stands still. (And none that this console hasn't: the others, who may have them, would move it by them.) */
 bool n64_moves_of(u8 localIndex) {
-    u8 character = character_of(localIndex);
-    return localIndex == 0 ? n64_moves_on(character) && n64_moves_has(character) : gNetworkPlayers[localIndex].moves;
+    static struct { u8 character; bool on; } sMine;
+    if (localIndex != 0) { return gNetworkPlayers[localIndex].moves; }
+    u8 character = character_of(0);
+    if (!gDjuiInPlayerMenu) {
+        sMine.character = character;
+        sMine.on = n64_moves_on(character) && n64_moves_has(character) != MOVES_NONE;
+    }
+    return sMine.on && sMine.character == character;
+}
+
+static bool sTold; /* the others, last */
+bool n64_moves_tell(void) {
+    sTold = n64_moves_of(0);
+    return sTold;
 }
 
 static bool wants(u32 i) {
@@ -275,6 +318,10 @@ static void shapes_gone(u32 frames) {
 void n64_moves_update(void) {
     if (gGlobalTimer % 32 == 0) { shapes_gone(SHAPE_KEPT); }
     if (n64_lobby_in_menus()) { return; }
+    if (gNetworkType != NT_NONE && gNetworkPlayerLocal != NULL && sTold != n64_moves_of(0)) { network_send_player_settings(); }
+    if (sLeft != 0 && gGlobalTimer - sLeft > MOVES_KEPT && !gDjuiInPlayerMenu && sChanged != LUA_NOREF && !n64_lua_mods_on()) {
+        n64_lua_without(); /* the memory theirs no more */
+    }
     if (gN64LuaOut && sChanged != LUA_NOREF && !n64_lua_mods_on()) { /* (its characters' moves have filled the memory) */
         sNoRoom = ~0;
         n64_lua_without();
@@ -290,6 +337,7 @@ void n64_moves_update(void) {
 
     const struct laot_Mod *mods[MAX_MOVES], *mod;
     u32 count = n64_moves_wanted(mods);
+    if (count != 0 || sLeft == 0) { sLeft = count != 0 ? 0 : gGlobalTimer; }
     for (u32 i = 0; i < count; i++) {
         if (n64_lua_loaded(mods[i]) >= 0) { continue; }
         if (!n64_lua_more(mods[i])) {
@@ -298,7 +346,6 @@ void n64_moves_update(void) {
         }
         return; /* (the rest next frame) */
     }
-    if (count == 0 && sChanged != LUA_NOREF && !n64_lua_mods_on()) { n64_lua_without(); } /* the memory theirs no more */
     for (u32 i = 0; sChanged != LUA_NOREF && i < MAX_PLAYERS; i++) { tell(i); }
     sNow = now;
 }

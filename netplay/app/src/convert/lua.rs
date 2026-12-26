@@ -5,7 +5,7 @@
 //! is reported and the next one run, as coopdx does; a mod's scripts are given so much memory and so many
 //! instructions, past which they fail.
 
-use super::luac::{self, Constant, Op};
+use super::luac::{self, Constant, Op, Rk};
 use mlua::chunk::ChunkMode;
 use mlua::{HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, Value, VmState};
 use std::cell::{Cell, RefCell};
@@ -18,6 +18,35 @@ const SANDBOX: &str = include_str!("sandbox.lua");
 const MEMORY: usize = 256 << 20;
 /// Instructions, in thousands.
 const INSTRUCTIONS: u32 = 200_000;
+
+/// What the mod's scripts give a character of its own, which is what they're run for on the console: moves, or animations alone
+/// (as numbers, laot_Character's `moves`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Own {
+    #[default]
+    Nothing,
+    Moves,
+    Animations,
+}
+
+impl Own {
+    pub fn any(self) -> bool {
+        self != Own::Nothing
+    }
+
+    /// What it's called, in the app's window and the mod's index: nothing if there's none.
+    pub fn text(self) -> &'static str {
+        match self {
+            Own::Nothing => "",
+            Own::Moves => "moves",
+            Own::Animations => "animations",
+        }
+    }
+
+    pub fn of(text: &str) -> Own {
+        [Own::Moves, Own::Animations].into_iter().find(|o| o.text() == text).unwrap_or_default()
+    }
+}
 
 /// A character a mod adds to Character Select (each costume one of its own).
 #[derive(Clone, Debug, PartialEq)]
@@ -37,8 +66,7 @@ pub struct Character {
     pub palette: Option<[u32; 8]>,
     /// Its life icon's texture (the mod's textures/NAME.png or .tex).
     pub icon: Option<String>,
-    /// Whether the mod's scripts give it moves, animations or a health meter of its own.
-    pub moves: bool,
+    pub own: Own,
     /// Whether they go through its model's nodes by their places in it, which are left as they are then.
     pub walked: bool,
 }
@@ -61,6 +89,8 @@ struct Loader {
     loading: Table,
     running: Vec<String>,
     errors: Vec<String>,
+    /// Whether one of them moves Mario.
+    moves: bool,
 }
 
 /// The folder of a mod's file (relative to the mod's, with /).
@@ -101,7 +131,11 @@ fn run(lua: &Lua, loader: &Rc<RefCell<Loader>>, path: &str) -> mlua::Result<Valu
         return Ok(Value::Nil);
     }
     loader.borrow_mut().running.push(path.to_string());
-    let result = lua.load(&source[..]).set_name(format!("@{path}")).set_mode(ChunkMode::Text).set_environment(env).call::<MultiValue>(());
+    let script = lua.load(&source[..]).set_name(format!("@{path}")).set_mode(ChunkMode::Text).set_environment(env).into_function();
+    let result = script.and_then(|script| {
+        loader.borrow_mut().moves |= luac::read(&script.dump(false)).is_ok_and(|f| moves_mario(&f));
+        script.call::<MultiValue>(())
+    });
     loader.borrow_mut().running.pop();
     match result {
         Ok(values) => {
@@ -116,17 +150,25 @@ fn run(lua: &Lua, loader: &Rc<RefCell<Loader>>, path: &str) -> mlua::Result<Valu
     }
 }
 
-/// Whether a function does no more than have a character snore, as most mods with voices hook one for: it stores nothing and
-/// calls none of coopdx's functions.
-fn snores(f: &mlua::Function) -> bool {
-    let bytecode = f.dump(false);
-    let Ok(f) = luac::read(&bytecode) else { return false };
-    let text = |k: &Constant, of: &[&str]| matches!(k, Constant::String(s) if of.iter().any(|o| o.as_bytes() == s));
-    let coopdx: Vec<&str> = FUNCTIONS.lines().collect();
-    f.functions.is_empty()
-        && f.constants.iter().any(|k| text(k, &["snore"]))
-        && !f.constants.iter().any(|k| text(k, &coopdx))
-        && !f.code.iter().any(|i| matches!(i.op(), Op::SetTable | Op::SetTabUp | Op::SetUpval))
+/// Whether a function moves Mario, or one in it does: it has an action of its own, or sets his, or his speed.
+fn moves_mario(f: &luac::Function) -> bool {
+    let named = |rk: u32, names: &[&str]| match luac::rk(rk) {
+        Rk::Constant(k) => matches!(f.constants.get(k as usize), Some(Constant::String(s)) if names.iter().any(|n| n.as_bytes() == s)),
+        Rk::Register(_) => false,
+    };
+    let mut speed = None; // the register with his vel, until it has something else
+    for i in &f.code {
+        match i.op() {
+            Op::SetTable if named(i.b(), &["forwardVel", "slideVelX", "slideVelZ"]) => return true,
+            Op::SetTable if speed == Some(i.a()) && named(i.b(), &["x", "y", "z"]) => return true,
+            Op::SetTable | Op::SetTabUp | Op::SetUpval => {}
+            Op::GetTable if named(i.c(), &["vel"]) => speed = Some(i.a()),
+            _ if speed == Some(i.a()) => speed = None,
+            _ => {}
+        }
+    }
+    let own = |k: &Constant| matches!(k, Constant::String(s) if s.ends_with(b"set_mario_action") || s == b"hook_mario_action" || s == b"mario_set_forward_vel");
+    f.constants.iter().any(own) || f.functions.iter().any(moves_mario)
 }
 
 /// A mod's characters: its files by path (relative to its folder, with /).
@@ -146,13 +188,15 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
         globals.raw_set(name, Value::Nil).map_err(fail)?;
     }
     let names: Vec<&str> = FUNCTIONS.lines().collect();
-    let snoring = lua.create_function(|_, f: mlua::Function| Ok(snores(&f))).map_err(fail)?;
     let (after_constants, hooks, report): (mlua::Function, Table, mlua::Function) =
-        lua.load(SANDBOX).set_name("=sandbox.lua").call((names, snoring)).map_err(fail)?;
+        lua.load(SANDBOX).set_name("=sandbox.lua").call(names).map_err(fail)?;
     lua.load(CONSTANTS).set_name("=coopdx's constants").exec().map_err(fail)?;
     after_constants.call::<()>(()).map_err(fail)?;
 
-    let walked = files.values().any(|f| f.windows(11).any(|w| w == b"sharedChild"));
+    let has = |text: &[u8]| files.values().any(|f| f.windows(text.len()).any(|w| w == text));
+    let walked = has(b"sharedChild");
+    // (whether they look which character a player is)
+    let whose = has(b"character_get_current_") || has(b"gCSPlayers");
     // the mod's own globals (each file's _ENV), which go on to everyone's
     let env = lua.create_table().map_err(fail)?;
     let meta = lua.create_table().map_err(fail)?;
@@ -168,6 +212,7 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
         loading: lua.create_table().map_err(fail)?,
         running: vec![],
         errors: vec![],
+        moves: false,
     }));
     let require = {
         let loader = loader.clone();
@@ -200,7 +245,7 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
     }
 
     let mut characters = vec![];
-    let (report, own, played): (Table, Table, Table) = report.call(()).map_err(fail)?;
+    let (report, own, played): (Table, Table, Table) = report.call(whose && loader.borrow().moves).map_err(fail)?;
     let own_moves = own.sequence_values().collect::<mlua::Result<_>>().map_err(fail)?;
     let sounds = played.sequence_values().collect::<mlua::Result<_>>().map_err(fail)?;
     for r in report.sequence_values::<Table>() {
@@ -235,7 +280,7 @@ pub fn read(files: BTreeMap<String, Vec<u8>>) -> Result<Found, String> {
             voices,
             palette,
             icon: get("icon")?,
-            moves: r.get("moves").map_err(fail)?,
+            own: Own::of(&get("own")?.unwrap_or_default()),
             walked,
         });
     }
@@ -254,9 +299,9 @@ mod tests {
     }
 
     /// Each character's name, and whether it has moves of its own; and coopdx's that have.
-    fn moves(script: &str) -> (Vec<(String, bool)>, Vec<u8>) {
+    fn moves(script: &str) -> (Vec<(String, Own)>, Vec<u8>) {
         let found = found(script);
-        (found.characters.into_iter().map(|c| (c.name, c.moves)).collect(), found.own_moves)
+        (found.characters.into_iter().map(|c| (c.name, c.own)).collect(), found.own_moves)
     }
 
     /// Character Select's functions as the console has them (character_select.lua, whose console's part is n64/src/moves.c), on a
@@ -340,9 +385,11 @@ mod tests {
         assert_eq!(said.lines().collect::<Vec<_>>(), expected.lines().collect::<Vec<_>>());
     }
 
+    /// Moves are what the player plays otherwise with: a moveset, or actions of the mod's own; not looks, sounds or what's everyone's.
     #[test]
     fn a_character_has_moves_if_its_mod_s_scripts_give_it_some() {
-        let has = |names: &[(&str, bool)]| names.iter().map(|(n, m)| (n.to_string(), *m)).collect::<Vec<_>>();
+        use Own::{Animations, Moves, Nothing};
+        let has = |names: [Own; 3]| ["A", "B", "B2"].iter().zip(names).map(|(n, m)| (n.to_string(), m)).collect::<Vec<_>>();
         // (as most mods add theirs, and their voices)
         let add = "local VOICES, loaded = { [CHAR_SOUND_HAHA] = 'haha.ogg' }\n\
             A, B = smlua_model_util_get_id('a_geo'), smlua_model_util_get_id('b_geo')\n\
@@ -359,24 +406,36 @@ mod tests {
               if charSelect.character_get_voice(m) == VOICES then return charSelect.voice.snore(m) end\n\
             end)\n";
         let with = |more: &str| moves(&format!("{add}{more}"));
-        assert_eq!(with(""), (has(&[("A", false), ("B", false), ("B2", false)]), vec![]));
+        assert_eq!(with(""), (has([Nothing, Nothing, Nothing]), vec![]));
         // a moveset is a character's and its costumes', and can be one of coopdx's
         let hooked = "hook_event(HOOK_ON_MODS_LOADED, function() charSelect.character_hook_moveset(b, HOOK_MARIO_UPDATE, function() end)\n\
             charSelect.character_hook_moveset(CT_LUIGI, HOOK_BEFORE_PHYS_STEP, function() end) end)";
-        assert_eq!(with(hooked), (has(&[("A", false), ("B", true), ("B2", true)]), vec![1]));
+        assert_eq!(with(hooked), (has([Nothing, Moves, Moves]), vec![1]));
         // its actions theirs
         let action = "hook_mario_action(allocate_mario_action(0), function() end)";
-        assert_eq!(with(&format!("{hooked}\n{action}")), (has(&[("A", false), ("B", true), ("B2", true)]), vec![1]));
-        // animations are a model's, a health meter a character's
+        let whose = "local function is_a() return charSelect.character_get_current_number(0) == a end";
+        assert_eq!(with(&format!("{hooked}\n{whose}\n{action}")), (has([Nothing, Moves, Moves]), vec![1]));
+        // animations are a model's, with moves or alone; a health meter's a picture
         let drawn = "hook_event(HOOK_ON_MODS_LOADED, function() charSelect.character_add_animations(A, { [CHAR_ANIM_RUNNING] = 'run' })\n\
             charSelect.character_add_animations(B) charSelect.character_add_health_meter(b, function() end) end)";
-        assert_eq!(with(drawn), (has(&[("A", true), ("B", true), ("B2", true)]), vec![]));
-        // what its scripts do themselves can be any's
-        for own in ["hook_event(HOOK_ON_INTERACT, function() end)", "hook_mario_action(allocate_mario_action(0), function() end)",
-            "hook_event(HOOK_MARIO_UPDATE, function(m) if m.playerIndex == 0 then m.vel.y = 9 end end)",
-            "hook_event(HOOK_MARIO_UPDATE, function(m) charSelect.voice.snore(m) if m.action == ACT_JUMP then set_mario_action(m, ACT_IDLE, 0) end end)",
-            "hook_event(HOOK_MARIO_UPDATE, function(m) while m.vel.y < 9 do end end)"] {
-            assert_eq!(with(own), (has(&[("A", true), ("B", true), ("B2", true)]), vec![]), "{own}");
+        assert_eq!(with(drawn), (has([Animations, Nothing, Nothing]), vec![]));
+        assert_eq!(with(&format!("{drawn}\n{hooked}")), (has([Animations, Moves, Moves]), vec![1]));
+        // without a moveset, what its scripts have Mario do can be any's of its characters, if they look who's who
+        let jumps = "hook_event(HOOK_MARIO_UPDATE, function(m) charSelect.voice.snore(m) if m.action == ACT_JUMP then set_mario_action(m, ACT_IDLE, 0) end end)";
+        let runs = "hook_event(HOOK_BEFORE_PHYS_STEP, function(m) if m.playerIndex == 0 then m.forwardVel = m.forwardVel * 2 end end)";
+        let flies = "hook_event(HOOK_MARIO_UPDATE, function(m) if m.playerIndex == 0 then m.vel.y = 9 end end)";
+        let helped = "local function spin(m) set_mario_action(m, ACT_IDLE, 0) end\n\
+            hook_event(HOOK_MARIO_UPDATE, function(m) if m.action == ACT_JUMP then spin(m) end end)";
+        for own in [action, jumps, runs, flies, helped] {
+            assert_eq!(with(&format!("{whose}\n{own}")), (has([Moves, Moves, Moves]), vec![]), "{own}");
+            assert_eq!(with(own), (has([Nothing, Nothing, Nothing]), vec![]), "everyone's: {own}");
+        }
+        // looks, sounds, objects and the health aren't moves, whoever's (as Fazbear 64's, the Triple Baka Pack's and Spongebob's)
+        for own in ["hook_event(HOOK_ON_INTERACT, function(m) audio_sample_play(S, m.pos, 1) end)", "hook_behavior(nil, OBJ_LIST_GENACTOR, true, function() end, nil)",
+            "hook_event(HOOK_MARIO_UPDATE, function(m) if m.vel.y > 10 then m.marioBodyState.eyeState = 6 end end)",
+            "hook_event(HOOK_MARIO_UPDATE, function(m) m.health = m.health + 1 end)",
+            "hook_event(HOOK_MARIO_UPDATE, function(m) if m.action == ACT_WALKING then smlua_anim_util_set_animation(m.marioObj, 'walk') end end)"] {
+            assert_eq!(with(&format!("{whose}\n{own}")), (has([Nothing, Nothing, Nothing]), vec![]), "{own}");
         }
     }
 }

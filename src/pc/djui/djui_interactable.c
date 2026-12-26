@@ -394,14 +394,20 @@ void djui_interactable_update_pad(void) {
         padHoldDirection = (pad->stick_y > 0) ? PAD_HOLD_DIR_UP : PAD_HOLD_DIR_DOWN;
     }
 
+#ifdef TARGET_N64 // by its frames: a press during one that loads something, which takes long, would be one held all that time, a second step
+    static u32 sFrames;
+    f32 now = ++sFrames / 30.0f;
+#else
+    f32 now = clock_elapsed();
+#endif
     bool validPadHold = false;
     if (padHoldDirection == PAD_HOLD_DIR_NONE) {
         // nothing to do
     } else if (padHoldDirection != lastPadHoldDirection) {
-        padHoldTimer = clock_elapsed() + 0.25f;
+        padHoldTimer = now + 0.25f;
         validPadHold = true;
-    } else if (clock_elapsed() > padHoldTimer) {
-        padHoldTimer = clock_elapsed() + 0.10f;
+    } else if (now > padHoldTimer) {
+        padHoldTimer = now + 0.10f;
         validPadHold = true;
     }
 

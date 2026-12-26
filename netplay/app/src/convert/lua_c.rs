@@ -7,6 +7,7 @@
 use super::Source;
 use super::code::Paged;
 use super::draws::{self, Assumed};
+use super::lua::Own;
 use super::luac::{self, Constant, Function, Op, Rk, rk};
 use super::typed::{self, Granted};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -346,7 +347,7 @@ pub struct Listed {
     pub pack: u32,
     pub name: String,
     pub own: u8,
-    pub moves: bool,
+    pub moves: Own,
     pub geos: [Option<String>; 5],
 }
 

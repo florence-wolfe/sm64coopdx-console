@@ -16,7 +16,6 @@
 #include "game/rumble_init.h"
 #include "game/player_palette.h"
 #include "host_settings.h"
-#include "moves.h"
 
 #define SETTINGS_BLOCK 64
 #define SETTINGS_MAGIC 0x4353 /* "CS" */
@@ -30,9 +29,9 @@ struct ConsoleSettings {
     u8 unused[3];
     struct PlayerPalette palette;
     struct HostSettings host; /* from version 2: version 1's end here */
-    struct N64MovesSaved moves; /* from version 3: characters' own moves, on or off (n64/src/moves.h) */
+    u8 unused2[16]; /* in version 3: v0.1.4 had the characters' moves switched off here (now n64/src/moves.c's own entry of the save) */
 };
-static const u16 sSizes[] = { offsetof(struct ConsoleSettings, host), offsetof(struct ConsoleSettings, moves), sizeof(struct ConsoleSettings) }; /* each version's */
+static const u16 sSizes[] = { offsetof(struct ConsoleSettings, host), offsetof(struct ConsoleSettings, unused2), sizeof(struct ConsoleSettings) }; /* each version's */
 STATIC_ASSERT(sizeof(struct ConsoleSettings) == 8 * 8, "the settings fill the save's blocks up to the mods' (n64/src/mods.c's STORAGE_BLOCK)");
 
 extern s8 gEepromProbe; /* src/game/game_init.c: 16 kbit, the SRAM there */
@@ -53,7 +52,6 @@ static void settings_current(struct ConsoleSettings *s) {
     s->playerModel = configPlayerModel;
     s->palette = configPlayerPalette;
     n64_host_settings_own(&s->host);
-    s->moves = gN64MovesSaved;
     s->sum = settings_sum(s, sizeof(*s));
 }
 
@@ -72,7 +70,6 @@ void n64_settings_load(void) {
     configPlayerModel = s.playerModel < CT_MAX ? s.playerModel : CT_MARIO;
     configPlayerPalette = s.palette;
     if (s.version >= 2) { n64_host_settings_load(&s.host); } /* an older version's: the defaults, saved with the next change */
-    if (s.version >= 3) { gN64MovesSaved = s.moves; }
     sSaved = s;
     printf("settings: loaded: character %u, shirt %02x%02x%02x\n", configPlayerModel,
            configPlayerPalette.parts[SHIRT][0], configPlayerPalette.parts[SHIRT][1], configPlayerPalette.parts[SHIRT][2]);
