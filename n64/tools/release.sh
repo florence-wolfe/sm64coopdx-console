@@ -44,12 +44,16 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.1.3**
+**New in v0.1.4**
 
-- Mods have their own menus in the game. Pause, press R and open Mods: a mod that's switched on says "C: menu" if it has anything there. Any C button opens its options and commands, on the host's console and on guests'. If a command takes words, as `/flood start` does, pick them from a list, or enter your own with the D-pad or the stick.
-- The app has a chat box once you're in a game, for the host and for guests. A mod's command typed there runs on your own console (as Flood's host, `/flood start random` starts another round), and anything else is said to everyone in the game. `/help` lists the commands. What mods and players say shows in the app too.
-- Fixed: a message on the screen no longer keeps the A button from working on the part of a menu it covers.
-- Flood and the regular game play as they did in v0.1.2, at the same speed.
+- Characters can have their own moves. The characters of a Character Select mod play with the moves, animations and health meters that their mod gives them, such as Sonic's spin dash and homing attack. Each character has a switch for it under its name in the Player menu (pause, then R). It's on at first for a mod's characters, and off for Mario, Luigi, Toad, Waluigi and Wario, whom some mods give moves too. A host can switch them off for everyone, in the last row of Mods. While Flood or another Lua game mode is on, nobody has any.
+- Guests have those moves only with the same version of the mod in their own folder, or if the host added the mod by its page's address. Without it they can still join, and everyone plays on; they just don't have or see the special moves.
+- [CS] Extra Characters Plus, [CS] Bone Bros., [CS] Fazbear 64, [CS] Supersponge Spongebob V3 and [CS] Triple Baka Pack run at about 30 fps with their moves on, in an emulator so far. Mega Man X's moves are too much for the console: switch them off.
+- Fixed: two different characters from mods beside each other could freeze the consoles. Extra Characters Plus' Daisy and Sonic did.
+- Fixed: GeoGuessr could stop the console when Bob was about to hide. A mod that asks for more memory than there is gets an error now, and the game goes on.
+- Fixed: mods with very long scripts, such as WiddlePets, can be made into packs.
+- Fixed: mods' pictures could take on the color of the last text drawn, and mods couldn't tell where Mario's hands and feet are.
+- Some mods load faster. Flood and the regular game play as they did in v0.1.3, at the same speed.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
@@ -59,7 +63,7 @@ notes=$(cat <<'EOF'
 
 Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried, alone and with three consoles, in an emulator so far. Not everything works yet: lighting, fog and shader effects are left out, a sound or music file longer than 20 seconds is silent, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
 
-**Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), work as before: put them in the same folder, tick those your game is to have, and pick one in the player menu, with its palettes, life icon and voices (no Character Select needed). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list, and movesets aren't in. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
+**Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), go in the same folder: tick those your game is to have, and pick one in the player menu, with its palettes, life icon, voices and its own moves (no Character Select needed; the app's list says "moves" beside a character that has any). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
 
 An early release: up to eight players, five tried so far, one of them on a real console and the others in an emulator.
 
