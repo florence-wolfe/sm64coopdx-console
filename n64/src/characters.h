@@ -101,7 +101,7 @@ struct N64ModAsset {
     u32 bss;          /* its zeroed bytes (paged: its assets', in the ROM after its fixes, n64/src/mod_assets.c) */
     u32 relocs;       /* (paged: its fixes, halfwords) */
     u32 mod;          /* its struct BuiltinMod (paged: its struct laot_Mod, n64/lua/laotmod.h), an offset in its data */
-    u32 paged;        /* 0 or 1 (0 in a pack made before mods were) */
+    u32 paged;        /* 0 or 1 (0 in a pack made before mods were); 2: characters' moves (n64/src/moves.c) */
 };
 /* A place in a block of code made what it points to where the block is: an instruction's field of the address, or a
  * word. Its kind is MIPS's relocation's (N64_RELOC_*); what it points to, the block's start or one of its pack's
@@ -169,6 +169,10 @@ bool n64_characters_deliver(bool delivered);
 u32 n64_characters_delivered(const u32 **checksums);
 /* A character's row, or NULL (Mario). */
 const struct N64CharacterAsset *n64_character_asset(u8 character);
+/* Its pack's checksum; and the first character of that pack's (CT_MARIO: none here), as a mod's list of its characters has
+ * them (n64/lua/laotmod.h's laot_Character). */
+u32 n64_character_pack(u8 character);
+u8 n64_character_of_pack(u32 checksum);
 /* The packs' levels' rows, each level's number CUSTOM_LEVEL_NUM_START on in the order found: a level's, or NULL. */
 const struct N64LevelAsset *n64_level_asset(s16 levelNum);
 /* The level script of the last one loaded (n64/src/levels.c). */
@@ -176,6 +180,12 @@ const LevelScript *n64_custom_level_script(void);
 /* A block (a character's, a level's) read from the ROM into at, with its tables after its data, and its pointers made
  * to point where it is: its relocations, and its imports (from firstImport on in the game's list of the packs' names). */
 void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firstImport);
+bool n64_drawn_all_sent(void); /* the RSP and RDP have drawn every frame sent, waited for */
+/* A node's function as its geo layout has it: a character's mod's in Lua is that function's name there, which the node keeps
+ * (its luaTokenIndex: `name`), and its function this one (src/engine/geo_layout.c). */
+struct GraphNode;
+Gfx *n64_lua_geo(s32 callContext, struct GraphNode *node, void *context);
+void *n64_geo_function(void *function, u32 *name);
 u32 n64_mods_heap(void); /* the heap the packs' mods' code takes */
 /* The character a player picked, loaded into the pool (and marked used this frame); CT_MARIO while it can't
  * be (the pool full of characters in use, or drawn). Only before the frame's drawing (the network update, the

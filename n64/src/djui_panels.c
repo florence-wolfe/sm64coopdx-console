@@ -28,6 +28,7 @@
 #include "lua_calls.h"
 #include "mod_menu.h"
 #include "mods.h"
+#include "moves.h"
 #include "characters.h"
 
 /* ---- pause ---- */
@@ -56,7 +57,7 @@ struct DjuiText *djui_panel_text_create(struct DjuiBase *body, const char *messa
 
 static unsigned int sInteraction, sKnockback, sPvp, sStarExit, sBounds;
 static bool sSkipIntro, sPauseAnywhere, sBubbleDeath, sNametags;
-static bool sModOn[32];
+static bool sModOn[32], sMoves;
 static struct DjuiCheckbox *sModBoxes[32];
 
 /* on a player's console, the host's to see, not to change */
@@ -159,10 +160,16 @@ static void djui_panel_mods_menu_open(struct DjuiBase *body, UNUSED bool *skip) 
     }
 }
 
+/* the characters' own moves (n64/src/moves.c), for everyone in the game */
+static void djui_panel_mods_moves_changed(UNUSED struct DjuiBase *caller) {
+    gN64HostMovesOff = !sMoves;
+    n64_host_settings_keep();
+}
+
 static void djui_panel_mods_create(struct DjuiBase *caller) {
     struct DjuiThreePanel *panel = djui_panel_menu_create(DLANG(HOST_MODS, MODS), false);
     struct DjuiBase *body = djui_three_panel_get_body(panel);
-    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for eight mods and Back */
+    djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for eight rows and Back */
     body->on_render_pre = djui_panel_mods_menu_open;
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         sModOn[i] = (gBuiltinModsEnabled >> i) & 1;
@@ -175,6 +182,10 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
         said->base.on_render_pre = djui_panel_mods_menu_said;
     }
     djui_panel_mods_enable();
+    if (gN64MovesPacks != 0) {
+        sMoves = !gN64HostMovesOff;
+        djui_panel_host_only(&djui_checkbox_create(body, "Characters' own moves", &sMoves, djui_panel_mods_moves_changed)->base);
+    }
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 
     struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);
@@ -373,10 +384,27 @@ static void djui_panel_player_edit_palette_create(struct DjuiBase *caller) {
     djui_panel_add(caller, panel, NULL);
 }
 
+/* Whether the character has the moves of its own that its mod gives it, or Mario's (n64/src/moves.c), under its name; greyed for
+ * one that has none, and while no one has them in this game */
+static struct DjuiCheckbox *sMovesBox;
+static bool sMovesOn;
+static void djui_panel_player_moves_changed(UNUSED struct DjuiBase *caller) {
+    n64_moves_switch(configPlayerModel, sMovesOn);
+    if (gNetworkType != NT_NONE) { network_send_player_settings(); }
+}
+static void djui_panel_player_update_moves(void) {
+    if (sMovesBox == NULL) { return; }
+    bool has = n64_moves_has(configPlayerModel), off = gN64HostMovesOff || n64_lua_game_mode();
+    sMovesOn = has && !off && n64_moves_on(configPlayerModel);
+    djui_text_set_text(sMovesBox->text, has && off ? "Its own moves (off in this game)" : "Its own moves");
+    djui_base_set_enabled(&sMovesBox->base, has && !off);
+}
+
 static void djui_panel_player_value_changed(UNUSED struct DjuiBase *caller) {
     djui_panel_player_update_palette_display();
 
     if (configPlayerModel >= CT_MAX) { configPlayerModel = CT_MARIO; }
+    djui_panel_player_update_moves();
     if (sCharacterName) { djui_text_set_text(sCharacterName, gCharacters[configPlayerModel].name); }
     if (gNetworkPlayers[0].overrideModelIndex == gNetworkPlayers[0].modelIndex) { gNetworkPlayers[0].overrideModelIndex = configPlayerModel; }
     /* a preset's colors follow the character, to its own; colors the player made stay */
@@ -412,6 +440,7 @@ static void djui_panel_player_destroy(UNUSED struct DjuiBase *caller) {
     gDjuiInPlayerMenu = false;
     sPalettePresetSelection = NULL;
     sCharacterName = sPresetName = NULL;
+    sMovesBox = NULL;
     n64_settings_save();
 }
 
@@ -435,6 +464,10 @@ void djui_panel_player_create(struct DjuiBase *caller) {
     djui_selectionbox_create(body, DLANG(PLAYER, MODEL), places, CT_MAX, &configPlayerModel, djui_panel_player_value_changed);
     sCharacterName = djui_panel_text_create(body, "");
     djui_text_set_text(sCharacterName, gCharacters[configPlayerModel < CT_MAX ? configPlayerModel : CT_MARIO].name);
+    if (gN64MovesPacks != 0) {
+        sMovesBox = djui_checkbox_create(body, "", &sMovesOn, djui_panel_player_moves_changed);
+        djui_panel_player_update_moves();
+    }
 
     for (u32 i = 0; i < PRESET_COUNT + 1; i++) { sprintf(texts[i], "%u/%u", i + 1, (u32) PRESET_COUNT + 1); }
     sPalettePresetIndex = djui_panel_player_palette_index();
@@ -445,8 +478,12 @@ void djui_panel_player_create(struct DjuiBase *caller) {
     free(places);
     free(texts);
 
-    djui_button_create(body, DLANG(PLAYER, EDIT_PALETTE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_edit_palette_create);
-    djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
+    struct DjuiButton *edit = djui_button_create(body, DLANG(PLAYER, EDIT_PALETTE), DJUI_BUTTON_STYLE_NORMAL, djui_panel_player_edit_palette_create);
+    struct DjuiButton *back = djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
+    if (sMovesBox != NULL) { /* its row's 40 units are theirs */
+        djui_base_set_size(&edit->base, 1.0f, 44);
+        djui_base_set_size(&back->base, 1.0f, 44);
+    }
     gDjuiPaletteToggle = djui_panel_player_cap_toggle_create(body);
 
     struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);

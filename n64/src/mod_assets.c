@@ -16,6 +16,7 @@
 #include "laotmod.h"
 #include "characters.h"
 #include "data/dynos.c.h"
+#include "game/characters.h"
 #include "pc/rom_assets.h"
 #include "mod_assets.h"
 #include "hud_kept.h"
@@ -23,7 +24,7 @@
 void n64_models_forget(void *start, void *end); /* n64/src/models.c */
 
 #define ALIGN16(val) (((val) + 0xF) & ~0xF)
-#define MAX_MODS_ON 4
+#define MAX_MODS_ON 16 /* n64/src/lua_calls.c's: 4, and those of characters' moves */
 #define CELLS 96
 #define KEPT 60 /* frames since it was drawn */
 #define DRAWN 3 /* frames the RSP may still be reading it */
@@ -37,10 +38,26 @@ void n64_models_forget(void *start, void *end); /* n64/src/models.c */
 PAGED ROM_ASSET_LOAD_TEXTURE(n64_mod_sand, "levels/ssl/2.rgba16.inc.c", 0x003e76b0, 82641, 0x00001000, 2048);
 PAGED ROM_ASSET_LOAD_TEXTURE(n64_mod_waterbox, "textures/segment2/segment2.11C58.rgba16.inc.c", 0x00108a40, 48390, 0x00014ab8, 2048);
 PAGED ROM_ASSET_LOAD_TEXTURE(n64_mod_water, "textures/water/jrb_textures.02800.rgba16.inc.c", 0x00334b30, 35798, 0x00002800, 4096);
-#define GAME_TEXTURE(name, texels, w) { name, w, 32, w, 32, LAOT_GAME, 32, 32, (u32) texels }
+/* the health meter's, which are always there (actors/common1.c) */
+extern Texture texture_power_meter_left_side[], texture_power_meter_right_side[], texture_power_meter_full[], texture_power_meter_seven_segments[],
+    texture_power_meter_six_segments[], texture_power_meter_five_segments[], texture_power_meter_four_segments[],
+    texture_power_meter_three_segments[], texture_power_meter_two_segments[], texture_power_meter_one_segments[];
+#define GAME_TEXTURE(name, texels, w, h) { name, w, h, w, h, LAOT_GAME, 32, 32, (u32) texels }
+#define GAME_METER(name, part, h) GAME_TEXTURE(name, texture_power_meter_ ## part, 32, h)
 static struct laot_Texture sGame[] __attribute__((section(".mod_textures"))) = { /* by their names, in order (never written: with the texels) */
-    GAME_TEXTURE("ssl_pyramid_sand", n64_mod_sand, 32), GAME_TEXTURE("texture_waterbox_water", n64_mod_waterbox, 32),
-    GAME_TEXTURE("water_09002800", n64_mod_water, 64),
+    /* Character Select's own meter, by its names: the game's, whose pie has a thin rim besides */
+    GAME_METER("char_select_custom_meter_left", left_side, 64), GAME_METER("char_select_custom_meter_pie1", one_segments, 32),
+    GAME_METER("char_select_custom_meter_pie2", two_segments, 32), GAME_METER("char_select_custom_meter_pie3", three_segments, 32),
+    GAME_METER("char_select_custom_meter_pie4", four_segments, 32), GAME_METER("char_select_custom_meter_pie5", five_segments, 32),
+    GAME_METER("char_select_custom_meter_pie6", six_segments, 32), GAME_METER("char_select_custom_meter_pie7", seven_segments, 32),
+    GAME_METER("char_select_custom_meter_pie8", full, 32), GAME_METER("char_select_custom_meter_right", right_side, 64),
+    GAME_TEXTURE("ssl_pyramid_sand", n64_mod_sand, 32, 32),
+    GAME_METER("texture_power_meter_five_segments", five_segments, 32), GAME_METER("texture_power_meter_four_segments", four_segments, 32),
+    GAME_METER("texture_power_meter_full", full, 32), GAME_METER("texture_power_meter_left_side", left_side, 64),
+    GAME_METER("texture_power_meter_one_segments", one_segments, 32), GAME_METER("texture_power_meter_right_side", right_side, 64),
+    GAME_METER("texture_power_meter_seven_segments", seven_segments, 32), GAME_METER("texture_power_meter_six_segments", six_segments, 32),
+    GAME_METER("texture_power_meter_three_segments", three_segments, 32), GAME_METER("texture_power_meter_two_segments", two_segments, 32),
+    GAME_TEXTURE("texture_waterbox_water", n64_mod_waterbox, 32, 32), GAME_TEXTURE("water_09002800", n64_mod_water, 64, 32),
 };
 
 static struct N64ModAssets sMods[MAX_MODS_ON];
@@ -284,12 +301,39 @@ static const void *find(const void *rows, u32 count, u32 size, const char *name)
 }
 #define FIND(rows, count, name) find(rows, count, sizeof(*(rows)), name)
 
+/* a mod's model; or one of its characters', in their own packs: its name's place in the mod's list of them */
 const void *dynos_geolayout_get(const char *name) {
     for (u32 i = 0; i < sCount; i++) {
         const void *model = FIND(sMods[i].mod->models, sMods[i].mod->model_count, name);
         if (model != NULL) { return model; }
+        for (u32 k = 0; k < sMods[i].mod->character_count; k++) {
+            const struct laot_Character *c = &sMods[i].mod->characters[k];
+            for (u32 g = 0; g < ARRAY_COUNT(c->geos); g++) {
+                if (c->geos[g] != NULL && strcmp(c->geos[g], name) == 0) { return &c->geos[g]; }
+            }
+        }
     }
     return NULL;
+}
+
+const struct laot_Model *n64_mod_model(u32 i, const char *name, const struct N64ModAssets **of) {
+    if (i >= sCount) { return NULL; }
+    *of = &sMods[i];
+    return FIND(sMods[i].mod->models, sMods[i].mod->model_count, name);
+}
+
+/* such a place's model: the character's, loaded if it wasn't (Mario's if it can't be); 0: another asset */
+u32 n64_mod_character_model(const void *asset) {
+    if (!n64_is_mod_texture(asset)) { return 0; }
+    for (u32 i = 0; i < sCount; i++) {
+        const struct laot_Character *first = sMods[i].mod->characters;
+        u32 k = ((u32) asset - (u32) first) / sizeof(*first);
+        if (asset < (const void *) first || k >= sMods[i].mod->character_count) { continue; }
+        const struct Character *c = &gCharacters[n64_character_use(n64_character_of_pack(first[k].pack))];
+        const u32 ids[] = { c->modelId, c->capModelId, c->capMetalModelId, c->capWingModelId, c->capMetalWingModelId };
+        return ids[((const char *const *) asset - first[k].geos) % ARRAY_COUNT(ids)];
+    }
+    return 0;
 }
 
 Gfx *n64_mod_list(const char *name, u32 *length) {

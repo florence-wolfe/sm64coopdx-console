@@ -9,8 +9,10 @@
 #include "pc/network/packets/packet.h"
 #include "game/object_list_processor.h"
 #include "lua_host.h"
+#include "paging.h"
 #include "lprefix.h"
 #include "lauxlib.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "ltable.h"
 #include "lvm.h"
@@ -34,12 +36,17 @@ static int stand_in(lua_State *L) {
     return 0;
 }
 
+/* (each slot and record looked at by itself: they're all over 60 pages, and a script's names were 150 ms of its loading; what's
+ * given is there till the next) */
 static const struct Record *find(const char *name) {
-    u32 h = 0x811C9DC5;
-    for (const char *c = name; *c != '\0'; c++) { h = (h ^ (u8) *c) * 0x01000193; }
-    for (u32 i = h % SLOTS; gN64LuaSlots[i] != 0; i = (i + 1) % SLOTS) {
-        if (gN64LuaSlots[i] >> 24 != h >> 24) { continue; }
-        const struct Record *r = (const struct Record *) &gN64LuaRecords[gN64LuaSlots[i] & 0xFFFFFF];
+    u32 h = 0x811C9DC5, slot;
+    const char *c = name;
+    for (; *c != '\0'; c++) { h = (h ^ (u8) *c) * 0x01000193; }
+    u32 size = sizeof(struct Record) + (c - name) + 1;
+    for (u32 i = h % SLOTS; (slot = *(const u32 *) n64_paging_peek(&gN64LuaSlots[i], sizeof(u32))) != 0; i = (i + 1) % SLOTS) {
+        if (slot >> 24 != h >> 24) { continue; }
+        const struct Record *r = (const struct Record *) &gN64LuaRecords[slot & 0xFFFFFF];
+        if (size <= 64) { r = n64_paging_peek(r, size); }
         if (strcmp(r->name, name) == 0) { return r; }
     }
     return NULL;
@@ -51,7 +58,19 @@ int n64_lua_global_is(const char *name) { return find(name) != NULL; }
 /* __index(_G, key), from n64_lua_global (n64/src/lua_fields.c) */
 int n64_lua_global_find(lua_State *L) {
     const struct Record *r = lua_type(L, 2) == LUA_TSTRING ? find(lua_tostring(L, 2)) : NULL;
-    if (r == NULL) { return 0; }
+    if (r == NULL) { /* then what a mod's own metatable for _G has */
+        if (!lua_getmetatable(L, 1) || lua_rawgeti(L, -1, AOT_THEIRS) != LUA_TTABLE) { return 0; }
+        lua_pushstring(L, "__index");
+        if (lua_rawget(L, -2) == LUA_TFUNCTION) {
+            lua_pushvalue(L, 1);
+            lua_pushvalue(L, 2);
+            lua_call(L, 2, 1);
+        } else if (!lua_isnil(L, -1)) {
+            lua_pushvalue(L, 2);
+            lua_gettable(L, -2);
+        }
+        return 1;
+    }
     switch (r->kind) {
         case INT: lua_pushinteger(L, r->value.i); break;
         case UINT: lua_pushinteger(L, r->value.u); break;
@@ -68,9 +87,12 @@ int n64_lua_global_find(lua_State *L) {
             }
             break;
     }
-    lua_pushvalue(L, 2);
-    lua_pushvalue(L, -2);
-    lua_rawset(L, 1);
+    /* (not by lua_rawset, which has every script's typed functions looked at again, page after page of them, 10 ms a name: it's
+     * what they take it for) */
+    Table *globals = hvalue(L->ci->func + 1);
+    setobj2t(L, luaH_set(L, globals, L->ci->func + 2), L->top - 1);
+    invalidateTMcache(globals);
+    luaC_barrierback(L, globals, L->top - 1);
     return 1;
 }
 
@@ -92,6 +114,26 @@ int luaV_aotcoopdxs(const TValue *v, const char *name, const lua_AotGranted *g) 
         case FUNCTION: return r->value.function != NULL ? ttislcf(v) && fvalue(v) == r->value.function : ttisCclosure(v) && clCvalue(v)->f == stand_in;
         default: return false;
     }
+}
+
+/* _G's metatable as a mod sets it (Extra Characters: { __index = charSelect }): the one at 2, or nil, becomes one with all it has,
+ * by which coopdx's names are still found first, as on PC, where they're _G's own */
+void n64_lua_global_metatable(lua_State *L) {
+    void n64_lua_fields_unknown(void); /* n64/src/lua_fields.c */
+    lua_newtable(L);
+    if (lua_istable(L, 2)) {
+        for (lua_pushnil(L); lua_next(L, 2); ) {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, -4);
+        }
+        lua_pushvalue(L, 2);
+        lua_rawseti(L, -2, AOT_THEIRS);
+    }
+    lua_pushcfunction(L, n64_lua_global);
+    lua_setfield(L, -2, "__index");
+    lua_replace(L, 2);
+    n64_lua_fields_unknown();
 }
 
 void n64_lua_globals(lua_State *L) {

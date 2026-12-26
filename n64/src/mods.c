@@ -15,6 +15,7 @@
 #include "mods.h"
 #include "lua_calls.h"
 #include "mod_assets.h"
+#include "moves.h"
 #include "hud_kept.h"
 
 static const struct BuiltinMod *const sGameMods[] = {
@@ -137,6 +138,7 @@ void n64_mods_write_enabled(struct Packet *p) {
     for (u8 i = 0; i < gBuiltinModCount; i++) {
         if ((gBuiltinModsEnabled >> i) & 1) { packet_write(p, &sIds[i], sizeof(u32)); }
     }
+    n64_moves_write(p);
 }
 
 /* those this console has (a guest's own others off) */
@@ -155,6 +157,7 @@ void n64_mods_read_enabled(struct Packet *p) {
             printf("mods: the host's mod %08x isn't one this console has\n", id);
         }
     }
+    n64_moves_read(p);
 }
 
 /* ---- shared values: the host's, sent when they change and when someone joins ---- */

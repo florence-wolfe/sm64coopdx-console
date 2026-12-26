@@ -17,6 +17,10 @@
 #endif
 #include "game/mario.h"
 #include "pc/djui/djui_unicode.h"
+#ifdef TARGET_N64
+#include "pc/lua/utils/smlua_obj_utils.h"
+#include "n64/src/moves.h"
+#endif
 
 struct NetworkPlayer gNetworkPlayers[MAX_PLAYERS] = { 0 };
 struct NetworkPlayer *gNetworkPlayerLocal = NULL;
@@ -64,6 +68,12 @@ void network_player_update_model(u8 localIndex) {
     m->character = &gCharacters[index];
 
     if (m->marioObj == NULL || m->marioObj->behavior != bhvMario) { return; }
+#ifdef TARGET_N64 // or another that its character's mod gives it
+    if (gN64Moves[localIndex] != 0 && n64_moves_model(localIndex) != 0) {
+        obj_set_model_extended(m->marioObj, n64_moves_model(localIndex));
+        return;
+    }
+#endif
     obj_set_model(m->marioObj, m->character->modelId);
 }
 

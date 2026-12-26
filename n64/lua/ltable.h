@@ -63,7 +63,10 @@ static inline const TValue *nodekey (const Node *n, TValue *aux) {
    each script's functions run from the cartridge for it */
 #define AOT_KEPT	0x80
 #define aotkept(t)	((t)->flags & AOT_KEPT)
-#define invalidateTMcache(t)	((t)->flags &= AOT_KEPT)
+/* and one more: other tables' globals are looked for in it when they haven't
+   them, their metatables' '__index' */
+#define AOT_BEHIND	0x40
+#define invalidateTMcache(t)	((t)->flags &= AOT_KEPT | AOT_BEHIND)
 /* those of table 't', which goes; all; the name 's''s, which has moved */
 LUAI_FUNC void luaV_aotforget (lua_State *L, const Table *t);
 LUAI_FUNC void luaV_aotreplaceall (lua_State *L);
@@ -84,6 +87,14 @@ LUAI_FUNC void luaV_aotwrites (lua_State *L, Table *t, TString *s,
 #define invalidateTMcache(t)	((t)->flags = 0)
 #define aotwrites(L,t,s,v)	((void)0)
 #define aotwritesto(L,t,k,v)	((void)0)
+#endif
+
+
+#if defined(LUA_AOT)
+/* the list in the cartridge that a table is still (lobject.h), or NULL */
+#define luaH_numbers(t) \
+  ((t)->sizearray == 0 ? (const laot_Numbers *)(t)->array : NULL)
+LUAI_FUNC void luaH_list (lua_State *L, Table *t, const laot_Numbers *n);
 #endif
 
 

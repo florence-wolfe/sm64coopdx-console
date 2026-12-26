@@ -6,6 +6,10 @@
 void n64_lua_push_function(lua_State *L, const void *function, int reference);
 void n64_lua_push_mario(lua_State *L, int i);
 void n64_lua_hooks_stop(void); /* Lua's closed */
+extern int gN64LuaHooksFrom; /* src/pc/lua/smlua_hooks.c's */
+int smlua_hooked_count(int hookType);
+int smlua_hook_event(lua_State *L);
+int smlua_hook_character_event(lua_State *L);
 
 /* An event's calls (n64/tools/lua_hook_events.py): what protects them from an error is set once, before the first; one in
  * a call comes back to `log` it and goes on with the next. */
@@ -23,9 +27,9 @@ struct N64LuaCalls {
 void n64_lua_calls_begin(lua_State *L, struct N64LuaCalls *calls);
 void n64_lua_call_in(lua_State *L, struct N64LuaCalls *calls, int nargs, int nresults, struct Mod *mod, struct ModFile *file);
 void n64_lua_call_failed(lua_State *L, struct N64LuaCalls *calls);
-#define N64_LUA_CALLS_BEGIN(log)            \
+#define N64_LUA_CALLS_BEGIN(from, log)      \
     struct N64LuaCalls calls;               \
-    volatile int i = 0;                     \
+    volatile int i = from;                  \
     n64_lua_calls_begin(L, &calls);         \
     if (setjmp(calls.lua.jump.b) != 0) {    \
         n64_lua_call_failed(L, &calls);     \

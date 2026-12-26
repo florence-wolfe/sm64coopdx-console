@@ -606,6 +606,21 @@ StkId luaV_aotcall (lua_State *L, StkId ra, int b, int results) {
     L->nCcalls--;
     if (called) goto done;
   }
+  /* a loop's 'pairs' or 'ipairs' of a table: what they give, the table
+     being there already */
+  else if (results == 3 && b == 2 && ttislcf(ra) && ttistable(ra + 1) &&
+           hvalue(ra + 1)->metatable == NULL && L->hookmask == 0) {
+    if (fvalue(ra) == luaB_pairs) {
+      setfvalue(ra, luaB_next);
+      setnilvalue(ra + 2);
+      goto done;
+    }
+    if (fvalue(ra) == luaB_ipairs) {
+      setfvalue(ra, luaB_ipairsaux);
+      setivalue(ra + 2, 0);
+      goto done;
+    }
+  }
   luaD_call(L, ra, results);
  done:
   if (results >= 0) L->top = ci->top;

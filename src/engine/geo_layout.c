@@ -6,6 +6,9 @@
 #include "game/memory.h"
 #include "graph_node.h"
 #include "geo_commands.h"
+#ifdef TARGET_N64
+#include "n64/src/characters.h"
+#endif
 
 typedef void (*GeoLayoutCommandProc)(void);
 
@@ -340,13 +343,22 @@ void geo_layout_cmd_node_level_of_detail(void) {
 */
 void geo_layout_cmd_node_switch_case(void) {
     struct GraphNodeSwitchCase *graphNode;
+#ifdef TARGET_N64
+    u32 name;
+    GraphNodeFunc func = (GraphNodeFunc) n64_geo_function(cur_geo_cmd_ptr(0x04), &name);
+#else
+    GraphNodeFunc func = (GraphNodeFunc) cur_geo_cmd_ptr(0x04);
+#endif
 
     graphNode =
         init_graph_node_switch_case(gGraphNodePool, NULL,
                                     cur_geo_cmd_s16(0x02), // parameter used by switch func
                                     0,
-                                    (GraphNodeFunc) cur_geo_cmd_ptr(0x04), // case update function
+                                    func, // case update function
                                     0);
+#ifdef TARGET_N64
+    graphNode->fnNode.luaTokenIndex = name;
+#endif
 
     register_scene_graph_node(&graphNode->fnNode.node);
 
@@ -694,10 +706,19 @@ void geo_layout_cmd_node_object_parent(void) {
 */
 void geo_layout_cmd_node_generated(void) {
     struct GraphNodeGenerated *graphNode;
+#ifdef TARGET_N64
+    u32 name;
+    GraphNodeFunc func = (GraphNodeFunc) n64_geo_function(cur_geo_cmd_ptr(0x04), &name);
+#else
+    GraphNodeFunc func = (GraphNodeFunc) cur_geo_cmd_ptr(0x04);
+#endif
 
     graphNode = init_graph_node_generated(gGraphNodePool, NULL,
-                                          (GraphNodeFunc) cur_geo_cmd_ptr(0x04), // asm function
+                                          func,                                  // asm function
                                           cur_geo_cmd_s16(0x02));                // parameter
+#ifdef TARGET_N64
+    graphNode->fnNode.luaTokenIndex = name;
+#endif
 
     register_scene_graph_node(&graphNode->fnNode.node);
 

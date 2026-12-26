@@ -46,7 +46,11 @@ hook_event(HOOK_ON_HUD_RENDER, function()
     djui_hud_set_resolution(RESOLUTION_N64)
     djui_hud_set_filter(FILTER_NEAREST)
     djui_hud_set_color(255, 255, 255, 255)
-    djui_hud_render_texture(corners, 16, 60, 1, 1)
+    djui_hud_set_font(FONT_NORMAL)
+    djui_hud_set_text_color(255, 0, 0, 255)
+    djui_hud_print_text("red", 16, 44, 0.5)
+    djui_hud_reset_text_color()
+    djui_hud_render_texture(corners, 16, 60, 1, 1) -- in its own colors, whatever the last text's was
     djui_hud_set_font(font)
     djui_hud_print_text("AB A", 16, 130, 1)
     djui_hud_print_text_interpolated("BA", 0, 0, 1, 60, 130, 1)
@@ -108,6 +112,23 @@ is("and by its pointer", gfx_get_length(material), 11)
 is("its texture's image where coopdx has it", gfx_get_op(gfx_get_command(material, 5)), G_SETTIMG)
 is("none past its end", gfx_get_command(material, 11), nil)
 is("a list there isn't", gfx_get_from_name("no_such_list"), nil)
+
+-- commands that a list of its own is given, by the names of the macros that make them
+local commands = gfx_create("test_commands", 5)
+local function command(i, ...)
+    local cmd = gfx_get_command(commands, i)
+    gfx_set_command(cmd, ...)
+    return cmd
+end
+is("a list's command, a color", gfx_get_op(command(0, "gsDPSetPrimColor(%i, %i, %i, %i, %i, %i)", 0, 0, 10, 20, 30, 40)), G_SETPRIMCOLOR)
+is("its numbers in it", gfx_get_command(commands, 0).w1, 10 << 24 | 20 << 16 | 30 << 8 | 40)
+is("another", gfx_get_op(command(1, "gsDPSetEnvColor(1, 2, 3, %i)", 4)), G_SETENVCOLOR)
+is("with its own numbers and one of Lua's", gfx_get_command(commands, 1).w1, 0x01020304)
+is("a combine, by its inputs' names", gfx_get_op(command(2, "gsDPSetCombineLERP(0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0, 0, 0, 0, TEXEL0)")), G_SETCOMBINE)
+is("a texture's as it is", gfx_get_command(commands, 2).w1, 0xFFFCF279)
+is("one whose inputs are colors and an alpha", command(2, "gsDPSetCombineLERP(PRIMITIVE, ENVIRONMENT, TEXEL0_ALPHA, ENVIRONMENT, 1, 0, SHADE, 0, 0, 0, 0, COMBINED, 0, 0, 0, COMBINED)").w0, 0xFC3469FF)
+is("a list called", gfx_get_display_list(command(3, "gsSPDisplayList(%g)", triangles)), triangles)
+gfx_delete(commands)
 
 local signs, images = 0, 0
 function test_sign_geo(node, stack)
@@ -179,7 +200,22 @@ local parts = { 1, 0, 1, 1, 1, 0, 1, 0, 4, 2, 1, 0 }
 for _ = 1, 19 * 3 do parts[#parts + 1] = 1; parts[#parts + 1] = 0 end
 smlua_anim_util_register_animation("test_spin", 0, 189, 0, 0, 4, spin, parts)
 
-local flag, seen, others = nil, {}, 0
+-- and one whose numbers are written out, which stay in the cartridge: moved k to the side, 10 k up and k back in its frame k
+smlua_anim_util_register_animation("test_moved", 0, 0, 0, 0, 4,
+    { 0, 4, 8, 12, 16, 40, 80, 120, 160, 65536 - 4, 65536 - 8, 65536 - 12, 65536 - 16, 0, 0, 0, 0 },
+    { 4, 1, 4, 5, 4, 9, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 })
+
+-- the hooks of a model's nodes that a mod marks: the flag's second half, which is drawn in its first's limb
+local TEST_MARK, before, drawn_, children, far = 77, 0, 0, 0, nil
+hook_event(HOOK_BEFORE_GEO_PROCESS, function(node, stack) if node.hookProcess == TEST_MARK then before = before + 1 end end)
+hook_event(HOOK_ON_GEO_PROCESS, function(node, stack)
+    if node.hookProcess ~= TEST_MARK then return end
+    drawn_ = drawn_ + 1
+    far = gMatStack[stack].m30 ~= nil
+end)
+hook_event(HOOK_ON_GEO_PROCESS_CHILDREN, function(node, stack) if node.hookProcess == TEST_MARK + 1 then children = children + 1 end end)
+
+local flag, seen, others, moved = nil, {}, 0, 0
 hook_event(HOOK_UPDATE, function()
     local m = gMarioStates[0]
     if m.marioObj == nil then return end
@@ -195,6 +231,24 @@ hook_event(HOOK_UPDATE, function()
         smlua_anim_util_set_animation(flag, "no_such_animation")
         is("one there isn't changes nothing", flag.header.gfx.animInfo.curAnim, anim)
     end
+    if updates == 12 then
+        local first = flag.header.gfx.sharedChild.children
+        first.hookProcess = TEST_MARK + 1
+        first.children.hookProcess = TEST_MARK
+    end
+    if updates == 32 then
+        check("a marked node's hooks, before it's drawn", before >= 18, before)
+        is("and after", drawn_, before)
+        is("one for those in a marked one", children, before)
+        is("with where it is", far, true)
+        -- where Mario's parts are, as he was last drawn
+        local head, feet = gVec3fZero(), m.marioObj.header.gfx.pos
+        is("where a part of Mario's is", get_mario_anim_part_pos(m, MARIO_ANIM_PART_HEAD, head), true)
+        local high = head.y - feet.y
+        check("his head above his feet", high > 60 and high < 250 and math.abs(head.x - feet.x) < 150, high)
+        local hand = get_hand_foot_pos_y(m, 0) - feet.y
+        check("his hand between them", hand > 20 and hand < high and math.abs(get_hand_foot_pos_x(m, 0) - feet.x) < 150, hand)
+    end
     if updates > 10 and updates <= 40 then
         local frame = flag.header.gfx.animInfo.animFrame
         if frame >= 0 and frame < 8 then seen[frame] = true else others = others + 1 end
@@ -209,5 +263,16 @@ hook_event(HOOK_UPDATE, function()
         local anim = m.marioObj.header.gfx.animInfo.curAnim
         is("Mario's, one of the mod's", anim and anim.loopEnd, 4)
         is("the first of its name", anim and anim.valuesLength, 6)
+    end
+    if updates > 60 and updates <= 68 then
+        smlua_anim_util_set_animation(m.marioObj, "test_moved")
+        local by = { x = 0, y = 0, z = 0 }
+        find_mario_anim_flags_and_translation(m.marioObj, 0, by)
+        if by.x >= 1 and by.x <= 4 and by.y == 10 * by.x and by.z == -by.x then moved = moved + 1 end
+    end
+    if updates == 68 then
+        is("one of numbers written out, its frames", moved, 8)
+        is("and how many", m.marioObj.header.gfx.animInfo.curAnim.valuesLength, 17)
+        is("and its parts'", m.marioObj.header.gfx.animInfo.curAnim.indexLength, 20)
     end
 end)

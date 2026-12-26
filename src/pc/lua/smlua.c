@@ -15,6 +15,8 @@
 #include "pc/djui/djui.h"
 #include "pc/fs/fmem.h"
 #ifdef TARGET_N64
+#include "n64/src/lua_hooks.h"
+#include "n64/src/moves.h"
 #include "n64/src/lua_host.h"
 #endif
 
@@ -339,6 +341,8 @@ int smlua_load_script(struct Mod* mod, struct ModFile* file, u16 remoteIndex, bo
     return rc;
 }
 
+static void smlua_init_mods(int from);
+
 void smlua_init(void) {
     smlua_shutdown();
 
@@ -390,7 +394,23 @@ void smlua_init(void) {
     mods_size_enforce(&gActiveMods);
 #endif
     LOG_INFO("Loading scripts:");
-    for (int i = 0; i < gActiveMods.entryCount; i++) {
+    smlua_init_mods(0);
+
+    smlua_call_event_hooks(HOOK_ON_MODS_LOADED);
+}
+
+#ifdef TARGET_N64 // one more mod, the last of gActiveMods, beside those there are, whose hooks for this aren't called again
+void smlua_init_more(int index) {
+    gN64LuaHooksFrom = smlua_hooked_count(HOOK_ON_MODS_LOADED);
+    smlua_init_mods(index);
+    smlua_call_event_hooks(HOOK_ON_MODS_LOADED);
+    gN64LuaHooksFrom = 0;
+}
+#endif
+
+static void smlua_init_mods(int from) {
+    lua_State* L = gLuaState;
+    for (int i = from; i < gActiveMods.entryCount; i++) {
         struct Mod* mod = gActiveMods.entries[i];
         LOG_INFO("    %s", mod->relativePath);
         gLuaLoadingMod = mod;
@@ -398,6 +418,9 @@ void smlua_init(void) {
         gLuaLastHookMod = mod;
         gLuaLoadingMod->customBehaviorIndex = 0;
         gPcDebug.lastModRun = gLuaActiveMod;
+#ifdef TARGET_N64
+        n64_lua_loading(i);
+#endif
         for (int j = 0; j < mod->fileCount; j++) {
             struct ModFile* file = &mod->files[j];
             // skip loading non-lua files
@@ -426,12 +449,13 @@ void smlua_init(void) {
 
             lua_settop(L, 0);
         }
+#ifdef TARGET_N64
+        n64_moves_scripts_loaded(L);
+#endif
         gLuaActiveMod = NULL;
         gLuaActiveModFile = NULL;
         gLuaLoadingMod = NULL;
     }
-
-    smlua_call_event_hooks(HOOK_ON_MODS_LOADED);
 }
 
 void smlua_update(void) {

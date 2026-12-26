@@ -738,6 +738,11 @@ int smlua_func_level_script_parse(lua_State* L) {
 ///////////////////////
 
 static u16 *smlua_to_u16_list(lua_State* L, int index, u32* length) {
+#ifdef TARGET_N64 // one that its script writes out stays in the cartridge, and is read there
+    const u16 *n64_lua_numbers(lua_State *L, int index, u32 *count);
+    const u16 *list = n64_lua_numbers(L, index, length);
+    if (list != NULL) { return (u16 *) list; }
+#endif
 
     // Get number of values
     *length = lua_rawlen(L, index);

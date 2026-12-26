@@ -9,6 +9,7 @@ use crate::packs;
 use crate::relay::{self, Side};
 use crate::rooms::{self, lobby};
 use crate::sc64::Sc64;
+use crate::sync::Have;
 use sm64coopdx_online_proto::{Code, Fetch, Offered};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -63,8 +64,8 @@ pub trait Ui {
     /// Guest: no such room (`why`); another code to try, or None to give up.
     fn retry_code(&mut self, why: &str) -> Option<Code>;
     /// Guest: the host's game has these character packs, which its console must have to join (`have`: those it
-    /// has already); the player's yes or no, to get them and join, through `answer`.
-    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]);
+    /// has already, or plays without); the player's yes or no, to get them and join, through `answer`.
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[Have]);
     /// What the person has typed for their console's chat, once there's something: a mod's command, or something to say to everyone.
     fn typed(&mut self) -> Option<String>;
     /// The person left: end the game.

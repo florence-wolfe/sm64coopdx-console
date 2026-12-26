@@ -170,7 +170,8 @@ pub fn check(list: &[Offered]) -> Result<(), String> {
 }
 
 /// Writes the packs that came into the guest's folder (received/, each by its checksum), and gives every pack's
-/// file, in the list's order: those the guest made of their own of the host's mods (make_own), the player's own.
+/// file, in the list's order: those the guest made of their own of the host's mods (make_own), the player's own; and
+/// characters' moves that they have none of (without) left out.
 pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Result<Vec<PathBuf>, String> {
     let dir = folder.join(packs::RECEIVED);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
@@ -180,6 +181,7 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
     }
     Ok(list
         .iter()
+        .filter(|p| !without(folder, p))
         .map(|p| {
             let received = packs::received(folder, p);
             if received.exists() { received } else { own_pack(folder, p.checksum).unwrap_or(received) }
@@ -187,9 +189,28 @@ pub fn keep(folder: &Path, list: &[Offered], files: Vec<(usize, Vec<u8>)>) -> Re
         .collect())
 }
 
-/// Whether the guest has a pack of the host's: one sent before, or its own of the checksum.
-pub fn have(folder: &Path, pack: &Offered) -> bool {
-    packs::have(folder, pack) || own_pack(folder, pack.checksum).is_some()
+/// Whether the guest has a pack of the host's: one sent before, or its own of the checksum; or plays without it, being
+/// characters' moves of a mod that it can't get.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Have {
+    Yes,
+    No,
+    Without,
+}
+
+pub fn have(folder: &Path, pack: &Offered) -> Have {
+    if packs::have(folder, pack) || own_pack(folder, pack.checksum).is_some() {
+        Have::Yes
+    } else if pack.moves && pack.source.is_none() {
+        Have::Without
+    } else {
+        Have::No
+    }
+}
+
+/// Whether the guest plays without a pack of the host's: characters' moves, which are code, of a mod that the guest hasn't.
+fn without(folder: &Path, pack: &Offered) -> bool {
+    pack.moves && own_pack(folder, pack.checksum).is_none()
 }
 
 /// Those of the host's packs made of mods it downloaded, which the guest hasn't, made the guest's own: each one's mod
@@ -199,7 +220,7 @@ pub fn have(folder: &Path, pack: &Offered) -> bool {
 pub fn make_own(folder: &Path, list: &[Offered]) -> Result<(), String> {
     for p in list {
         let Some(source) = &p.source else { continue };
-        if have(folder, p) {
+        if have(folder, p) == Have::Yes {
             continue;
         }
         if !download::site_version(&source.url) {
@@ -392,6 +413,33 @@ mod tests {
         assert!(packs::load(&own_code(&folder, "Host", paths).unwrap()).is_ok());
     }
 
+    /// Characters' moves are code too, but a guest without the mod joins all the same, and isn't sent them: its characters play
+    /// as coopdx's own; one with the mod has its own copy's.
+    #[test]
+    fn a_guest_without_the_mod_goes_without_its_characters_moves() {
+        let mut moves = with_code(packs::named_pack(7, &["Sonic"], 3000), 30);
+        let row = 32 + 136; // its mod's, after its character's
+        moves[row..row + 56].fill(0);
+        moves[row..row + 5].copy_from_slice(b"Extra");
+        moves[row + 52..row + 56].copy_from_slice(&2u32.to_be_bytes());
+        let moves = with_code(moves, 30); // (its checksum again)
+        let files = [packs::named_pack(7, &["Toadette"], 300), moves];
+        let packs = host("moves", &files);
+        let list = packs.offered();
+        assert_eq!(list.iter().map(|p| (p.moves, p.description.as_str())).collect::<Vec<_>>(), [(false, "Toadette"), (true, "Sonic, Extra's moves")]);
+        assert_eq!(packs.mods(), Vec::<String>::new());
+        let folder = dir("moves-guest");
+        assert_eq!(list.iter().map(|p| have(&folder, p)).collect::<Vec<_>>(), [Have::No, Have::Without]);
+        let paths = keep(&folder, &list, vec![(0, files[0].clone())]).unwrap();
+        assert_eq!(own_code(&folder, "Host", paths.clone()).unwrap(), [packs::received(&folder, &list[0])]);
+        let own = folder.join(crate::library::CONVERTED).join("Extra").join("_moves.pack");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, &files[1]).unwrap();
+        assert_eq!(list.iter().map(|p| have(&folder, p)).collect::<Vec<_>>(), [Have::Yes, Have::Yes]);
+        let paths = keep(&folder, &list, vec![]).unwrap();
+        assert_eq!(own_code(&folder, "Host", paths).unwrap(), [packs::received(&folder, &list[0]), own]);
+    }
+
     /// A host's pack made of a mod it downloaded is offered with the mod's address and SHA-256; a guest's app goes to
     /// no address a host names but a mods.sm64coopdx.com version's own.
     #[test]
@@ -448,12 +496,12 @@ mod tests {
 
     #[test]
     fn packs_too_many_or_too_big_for_a_cartridge_are_refused() {
-        let half = Offered { size: (PACKS_ROOM / 2) as u32, checksum: 1, description: "Half".into(), source: None };
+        let half = Offered { size: (PACKS_ROOM / 2) as u32, checksum: 1, description: "Half".into(), source: None, moves: false };
         assert!(check(&[half.clone(), half.clone()]).is_ok());
-        let more = Offered { size: 1, checksum: 2, description: "More".into(), source: None };
+        let more = Offered { size: 1, checksum: 2, description: "More".into(), source: None, moves: false };
         assert!(check(&[half.clone(), half, more]).unwrap_err().contains("room for"));
         assert!(check(&[]).is_ok());
-        let many = vec![Offered { size: 1000, checksum: 1, description: "One".into(), source: None }; MOST_PACKS + 1];
+        let many = vec![Offered { size: 1000, checksum: 1, description: "One".into(), source: None, moves: false }; MOST_PACKS + 1];
         assert!(check(&many).unwrap_err().contains("more than"));
     }
 }

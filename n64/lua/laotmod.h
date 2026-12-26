@@ -38,6 +38,8 @@ struct laot_Model {
   const char *name;
   unsigned int at, size, geo;
   unsigned short relocs, imports;
+  unsigned int nodes;  /* a character's shape's (n64/src/mod_assets.c): its
+    graph nodes' bytes; else 0 */
 };
 
 /* a display list in a model's block that the scripts name */
@@ -66,6 +68,19 @@ struct laot_Music {
   unsigned int at, size;
 };
 
+/* One of the characters that a Character Select mod gives moves, animations or
+** a health meter of their own (n64/src/moves.c): the checksum of its pack, or 0
+** for one of coopdx's own; its name there, or in 'own' which of coopdx's it is
+** (CT_*); and its body's and its caps' geo layouts, by whose names the scripts
+** ask for them (gCharacters' model ids in their order; NULL: Mario's). Those of
+** its characters that have none are here too, for the scripts ('moves' 0). */
+struct laot_Character {
+  unsigned int pack;
+  const char *name;
+  unsigned char own, moves;
+  const char *geos[5];
+};
+
 struct laot_Mod {
   const char *name;
   const char *description;
@@ -87,6 +102,10 @@ struct laot_Mod {
   unsigned int sound_count;
   const struct laot_Music *music;
   unsigned int music_count;
+  int (*select) (struct lua_State *L);  /* a Character Select mod's: that's
+    functions (the app's convert/character_select.lua), the same in each */
+  const struct laot_Character *characters;
+  unsigned int character_count;
   unsigned int count;
   struct laot_Script scripts[];
 };

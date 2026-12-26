@@ -25,7 +25,11 @@
 #ifdef TARGET_N64
 #include "n64/regions.h"
 #include "n64/src/stages.h"
+#include "n64/src/characters.h"
+#include "n64/src/moves.h"
 #include "n64/src/hidden.h"
+#include "n64/src/lua_calls.h"
+#include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "behavior_data.h"
 #include "mario_misc.h"
@@ -567,6 +571,7 @@ static u8 increment_mat_stack(void) {
 
 #ifdef TARGET_N64
 // The stack's matrix as the RSP takes it: what's in the stack is a node's until the next at its depth
+bool gN64GeoHooks; // a mod has a hook for the nodes that it marks (src/pc/lua/smlua_hooks.c)
 static inline Mtx *fixed_matrix(void) {
     Mtx **fixed = &gMatStackFixed[gMatStackIndex];
     if (*fixed == NULL) { *fixed = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); }
@@ -758,6 +763,11 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
  */
 #ifdef TARGET_N64
 static void body_record(Mtx *transform, void *displayList, s16 layer);
+// A player's colors (geo_mario_set_player_colors), whose they are and the layers they've been set in this frame. A model's geo
+// layout has them set in some; a part of it may be in another too (Extra Characters' Daisy's, a decal), where they'd be those of
+// the player drawn before: with fewer than its own lists call, the RSP is lost, and the console hangs.
+static struct { const struct GraphNodeObject *of; void *list; u32 layers; } sColors;
+static void player_colors_in(s16 layer);
 #endif
 
 static void geo_append_display_list(void *displayList, s16 layer) {
@@ -768,6 +778,7 @@ static void geo_append_display_list(void *displayList, s16 layer) {
     if (gCurGraphNodeMasterList != 0) {
 #ifdef TARGET_N64
         if (gCurGraphNodeObject == NULL && gCurGraphNodeCamera != NULL) { n64_hidden_list(displayList, gMatStack[gMatStackIndex]); }
+        if (gCurGraphNodeObject != NULL && gCurGraphNodeObject == sColors.of && !(sColors.layers >> layer & 1)) { player_colors_in(layer); }
         // from the frame's display list memory, which the master list is drawn from this frame: each field set
         // below, without the growing pool's search for room and zeroing (a few hundred nodes a frame)
         struct DisplayListNode *listNode = n64_alloc_display_list_uninit(sizeof(struct DisplayListNode));
@@ -936,6 +947,15 @@ static void geo_process_switch(struct GraphNodeSwitchCase *node) {
     if (node->fnNode.func != NULL) {
         node->fnNode.func(GEO_CONTEXT_RENDER, &node->fnNode.node, gMatStack[gMatStackIndex]);
     }
+#ifdef TARGET_N64
+    if (node->selectedCase != 0 && node->fnNode.func == (GraphNodeFunc) n64_lua_geo) {
+        struct GraphNode *shape = n64_moves_shape(&node->fnNode.node);
+        if (shape != NULL) {
+            geo_process_node_and_siblings(shape);
+            return;
+        }
+    }
+#endif
     for (s32 i = 0; selectedChild != NULL && node->selectedCase > i; i++) {
         selectedChild = selectedChild->next;
     }
@@ -1392,15 +1412,37 @@ static void body_again(struct BodyRecord *body, Mat4 world) {
 }
 #endif
 
+#ifdef TARGET_N64
+static void player_colors_made(void *list, s16 layer) {
+    if (sColors.of != gCurGraphNodeObject || sColors.list != list) {
+        sColors.of = gCurGraphNodeObject;
+        sColors.list = list;
+        sColors.layers = 0;
+    }
+    sColors.layers |= 1 << layer;
+}
+
+static void player_colors_in(s16 layer) {
+    struct BodyRecord *recording = sRecording;
+    sColors.layers |= 1 << layer;
+    sRecording = NULL; // (none of the body's parts: a body drawn again has them by itself)
+    geo_append_display_list(sColors.list, layer);
+    sRecording = recording;
+}
+#endif
+
 static void geo_process_generated_list(struct GraphNodeGenerated *node) {
     if (node->fnNode.func != NULL) {
 #ifdef TARGET_N64
         // a mod's own may write to gMatStack, which on PC what's drawn with this node's matrix has no more of
-        if (node->fnNode.func == (GraphNodeFunc) geo_process_lua_function) { fixed_matrix(); }
+        if (node->fnNode.func == (GraphNodeFunc) geo_process_lua_function || node->fnNode.func == (GraphNodeFunc) n64_lua_geo) { fixed_matrix(); }
 #endif
         Gfx *list = node->fnNode.func(GEO_CONTEXT_RENDER, &node->fnNode.node, gMatStack[gMatStackIndex]);
 
         if (list != NULL) {
+#ifdef TARGET_N64
+            if (node->fnNode.func == (GraphNodeFunc) geo_mario_set_player_colors) { player_colors_made((void *) VIRTUAL_TO_PHYSICAL(list), node->fnNode.node.flags >> 8); }
+#endif
             geo_append_display_list((void *) VIRTUAL_TO_PHYSICAL(list), node->fnNode.node.flags >> 8);
         }
     }
@@ -1550,7 +1592,7 @@ static void anim_process(Vec3f translation, Vec3s rotation, Vec3f scale, u8 *ani
 // An animated part's matrix, `moved` from its parent's and turned as the animation has it: what anim_process,
 // mtxf_rotate_xyz_and_translate and mtxf_mul make of it, float for float, without their calls and what goes through memory from one to
 // the next. A console draws some 30 for each player. For those only turned, all of a body's but its first; false for others.
-static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent) {
+static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent, Vec3s turned) {
     const struct Animation *anim = gCurAnim;
     const u16 *attribute = gCurrAnimAttribute;
     if (gCurAnimType != ANIM_TYPE_ROTATION || attribute == NULL || (anim->flags & (ANIM_FLAG_BONE_SCALE | ANIM_FLAG_BONE_TRANS))) { return false; }
@@ -1559,7 +1601,6 @@ static OPTIMIZE_O3 bool turned_part(Mat4 dest, const Vec3s moved, Mat4 parent) {
 
     // retrieve_animation_value's, of the three
     s32 frame = gCurrAnimFrame < 0 ? 0 : gCurrAnimFrame, values = anim->valuesLength;
-    s16 turned[3];
     for (u32 i = 0; i < 3; i++) {
         s32 index = attribute[2 * i + 1] + (frame < attribute[2 * i] ? frame : attribute[2 * i] - 1);
         if (index < 0) { index = 0; }
@@ -1612,9 +1653,9 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
         if (body != NULL) { body->currAnimPart++; }
         if ((gMatStackIndex + 1) >= MATRIX_STACK_SIZE) { LOG_ERROR("Exceeded matrix stack size."); break; }
         f32 (*parent)[4] = gMatStack[gMatStackIndex], (*own)[4] = gMatStack[gMatStackIndex + 1];
-        if (!turned_part(own, node->translation, parent)) {
+        Vec3s rotation = { 0, 0, 0 };
+        if (!turned_part(own, node->translation, parent, rotation)) {
             Mat4 matrix;
-            Vec3s rotation = { 0, 0, 0 };
             Vec3f translation, scale = { 1.0f, 1.0f, 1.0f };
             vec3s_to_vec3f(translation, node->translation);
             anim_process(translation, rotation, scale, &gCurAnimType, gCurrAnimFrame, &gCurrAnimAttribute);
@@ -1623,7 +1664,10 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
             mtxf_mul(own, matrix, parent);
         }
         increment_mat_stack();
-        // (animPartsPos and animPartsRot, which PC has here, only Lua's utilities read: smlua_misc_utils.c, which the console hasn't)
+        if (gLuaState != NULL && body != NULL && body->currAnimPart > MARIO_ANIM_PART_NONE && body->currAnimPart < MARIO_ANIM_PART_MAX) { // (only Lua's functions read them)
+            get_pos_from_transform_mtx(body->animPartsPos[body->currAnimPart], own, *gCurGraphNodeCamera->matrixPtr);
+            vec3s_set(body->animPartsRot[body->currAnimPart], rotation[2], rotation[0], rotation[1]);
+        }
         if (gCurGraphNodeMarioState != NULL) {
             Vec3f translated;
             get_pos_from_transform_mtx(translated, own, *gCurGraphNodeCamera->matrixPtr);
@@ -1632,7 +1676,7 @@ static void geo_process_animated_part(struct GraphNodeAnimatedPart *node) {
         if (node->displayList != NULL) { geo_append_display_list(node->displayList, node->node.flags >> 8); }
         struct GraphNode *child = node->node.children;
         if (child == NULL) { break; }
-        if (child->next != child || child->type != GRAPH_NODE_TYPE_ANIMATED_PART || (child->flags & (GRAPH_RENDER_ACTIVE | GRAPH_RENDER_CHILDREN_FIRST)) != GRAPH_RENDER_ACTIVE) {
+        if ((gN64GeoHooks && (node->node.hookProcess || child->hookProcess)) || child->next != child || child->type != GRAPH_NODE_TYPE_ANIMATED_PART || (child->flags & (GRAPH_RENDER_ACTIVE | GRAPH_RENDER_CHILDREN_FIRST)) != GRAPH_RENDER_ACTIVE) {
             geo_process_node_and_siblings(child);
             break;
         }
@@ -2465,9 +2509,8 @@ static void geo_process_bone(struct GraphNodeBone *node) {
     if (!increment_mat_stack()) { return; }
 
     // Mario anim part pos and rot
-#ifdef TARGET_N64
-    // none on the console: only Lua's utilities read them (smlua_misc_utils.c, which it hasn't)
-    if (FALSE) {
+#ifdef TARGET_N64 // (only Lua's functions read them)
+    if (gLuaState != NULL && gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
 #else
     if (gCurMarioBodyState && !gCurGraphNodeHeldObject && gCurMarioBodyState->currAnimPart > MARIO_ANIM_PART_NONE && gCurMarioBodyState->currAnimPart < MARIO_ANIM_PART_MAX) {
 #endif
@@ -2510,8 +2553,23 @@ void geo_try_process_children(struct GraphNode *node) {
  * The first argument is the start node, and all its siblings will
  * be iterated over.
  */
+#ifdef TARGET_N64
+/* A mod's hook for a node that it marked. It may write to gMatStack, which on PC what's drawn with a node's matrix has no more of */
+static NOINLINE void hooked_node(u32 hook, struct GraphNode *node, s32 index) {
+    if (index == gMatStackIndex) { fixed_matrix(); }
+    switch (hook) {
+        case HOOK_BEFORE_GEO_PROCESS: smlua_call_event_hooks(HOOK_BEFORE_GEO_PROCESS, node, index); break;
+        case HOOK_ON_GEO_PROCESS: smlua_call_event_hooks(HOOK_ON_GEO_PROCESS, node, index); break;
+        case HOOK_ON_GEO_PROCESS_CHILDREN: smlua_call_event_hooks(HOOK_ON_GEO_PROCESS_CHILDREN, node, index); break;
+    }
+}
+#endif
+
 void geo_process_node_and_siblings(struct GraphNode *firstNode) {
     s16 iterateChildren = TRUE;
+#ifdef TARGET_N64
+    const bool hooks = gN64GeoHooks;
+#endif
     struct GraphNode *curGraphNode = firstNode;
     if (curGraphNode == NULL) { return; }
     u32 depthSanity = 0;
@@ -2523,7 +2581,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
     if (parent != NULL) {
         iterateChildren = (parent->type != GRAPH_NODE_TYPE_SWITCH_CASE);
 
-#ifndef TARGET_N64 // no Lua on the console, which sets hookProcess (and the check read a second line of each node)
+#ifdef TARGET_N64 // (each check read a second line of each node)
+        if (hooks && parent->hookProcess) { hooked_node(HOOK_ON_GEO_PROCESS_CHILDREN, parent, gMatStackIndex); }
+#else
         if (parent->hookProcess) smlua_call_event_hooks(HOOK_ON_GEO_PROCESS_CHILDREN, parent, gMatStackIndex);
 #endif
     }
@@ -2554,7 +2614,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
         }
 
         if (curGraphNode->flags & GRAPH_RENDER_ACTIVE) {
-#ifndef TARGET_N64
+#ifdef TARGET_N64
+            if (hooks && curGraphNode->hookProcess) { hooked_node(HOOK_BEFORE_GEO_PROCESS, curGraphNode, gMatStackIndex); }
+#else
             if (curGraphNode->hookProcess) smlua_call_event_hooks(HOOK_BEFORE_GEO_PROCESS, curGraphNode, gMatStackIndex);
 #endif
             if (curGraphNode->flags & GRAPH_RENDER_CHILDREN_FIRST) {
@@ -2630,7 +2692,9 @@ void geo_process_node_and_siblings(struct GraphNode *firstNode) {
                         break;
                 }
             }
-#ifndef TARGET_N64
+#ifdef TARGET_N64
+            if (hooks && curGraphNode->hookProcess) { hooked_node(HOOK_ON_GEO_PROCESS, curGraphNode, gMatStackIndex + 1); }
+#else
             if (curGraphNode->hookProcess) smlua_call_event_hooks(HOOK_ON_GEO_PROCESS, curGraphNode, gMatStackIndex + 1);
 #endif
         } else {
@@ -2711,6 +2775,7 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
 
         mtxf_identity(gMatStack[gMatStackIndex]);
 #ifdef TARGET_N64
+        sColors.of = NULL; // (the last frame's)
         Mtx *initialMatrix = n64_mtx_fixed_from(gMatStack[gMatStackIndex]); // increment_mat_stack's
 #else
         mtxf_to_mtx(initialMatrix, gMatStack[gMatStackIndex]);

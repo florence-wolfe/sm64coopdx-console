@@ -29,6 +29,7 @@
 #ifdef TARGET_N64
 #include "n64/src/lua_calls.h"
 #include "n64/src/lua_hooks.h"
+#include "n64/src/moves.h"
 #endif
 
 extern void smlua_new_vec3f(Vec3f src);
@@ -45,6 +46,7 @@ struct LuaHookedEvent {
     const void** function; // and what each is a reference to
     struct Mod** mod;
     struct ModFile** modFile;
+    u8* character; // for the players who are this number of Character Select's with their moves on, and 1 (n64/src/moves.c); 0: all
 #else
     int reference[MAX_HOOKED_REFERENCES];
     struct Mod* mod[MAX_HOOKED_REFERENCES];
@@ -132,13 +134,16 @@ int smlua_hook_event(lua_State* L) {
         if (mod) { hook->mod = mod; }
         struct ModFile** modFile = realloc(hook->modFile, size);
         if (modFile) { hook->modFile = modFile; }
-        if (!reference || !functions || !mod || !modFile) {
+        u8* character = realloc(hook->character, hook->count + 4);
+        if (character) { hook->character = character; }
+        if (!reference || !functions || !mod || !modFile || !character) {
             LOG_LUA_LINE("No room for a hook to '%s'", sLuaHookedEventTypeName[hookType]);
             luaL_unref(L, LUA_REGISTRYINDEX, ref);
             return 0;
         }
     }
     hook->function[hook->count] = function;
+    hook->character[hook->count] = 0;
 #endif
     hook->reference[hook->count] = ref;
     hook->mod[hook->count] = gLuaActiveMod;
@@ -146,10 +151,39 @@ int smlua_hook_event(lua_State* L) {
     hook->count++;
 #ifdef TARGET_N64
     gN64LuaHooked[hookType / 32] |= 1u << (hookType % 32);
+    if (hookType == HOOK_BEFORE_GEO_PROCESS || hookType == HOOK_ON_GEO_PROCESS || hookType == HOOK_ON_GEO_PROCESS_CHILDREN) { gN64GeoHooks = true; }
 #endif
 
     return 1;
 }
+
+#ifdef TARGET_N64
+int gN64LuaHooksFrom; // where HOOK_ON_MODS_LOADED's start: only a mod's loaded later (src/pc/lua/smlua.c)
+
+int smlua_hooked_count(int hookType) { return sHookedEvents[hookType].count; }
+
+// Character Select's character_hook_moveset (n64/src/moves.c): a character's number, an event and a function, called for the players
+// who are that character with its moves on, in the place of the one it had
+int smlua_hook_character_event(lua_State* L) {
+    lua_settop(L, 3);
+    u8 character = lua_tointeger(L, 1) + 1;
+    u32 hookType = lua_tointeger(L, 2);
+    if (hookType >= HOOK_MAX || !lua_isfunction(L, 3)) { return 0; }
+    struct LuaHookedEvent* hook = &sHookedEvents[hookType];
+    int count = hook->count;
+    for (int i = 0; i < count; i++) {
+        if (hook->character[i] != character) { continue; }
+        hook->function[i] = lua_iscfunction(L, 3) ? NULL : lua_topointer(L, 3);
+        lua_rawseti(L, LUA_REGISTRYINDEX, hook->reference[i]);
+        return 0;
+    }
+    lua_remove(L, 1);
+    smlua_hook_event(L);
+    if (hook->count != count) { hook->character[count] = character; }
+    return 0;
+}
+#define N64_HOOK_IS_FOR(hook, i, player) (hook->character[i] == 0 || hook->character[i] == gN64Moves[player])
+#endif
 
   ///////////////////
  // hooked events //
@@ -181,6 +215,9 @@ static bool smlua_call_event_hooks_on_hud_render(void (*resetFunc)(void), bool r
             if (hookType == HOOK_ON_HUD_RENDER && hook->mod[i]->renderBehindHud != renderBehind) {
                 continue;
             }
+#ifdef TARGET_N64
+            if (!N64_HOOK_IS_FOR(hook, i, 0)) { continue; }
+#endif
 
             // push the callback onto the stack
 #ifdef TARGET_N64
@@ -754,6 +791,12 @@ u32 smlua_get_action_interaction_type(struct MarioState* m) {
 //////////////////////
 
 struct GrowingArray *gHookedBehaviors = NULL;
+#ifdef TARGET_N64
+u32 gN64NextBehavior; // where a characters' mod's are to be, if it's one that loads (n64/src/moves.c), else one after another
+#define NEXT_BEHAVIOR gN64NextBehavior++
+#else
+#define NEXT_BEHAVIOR gHookedBehaviors->count
+#endif
 
 static struct LuaHookedBehavior *smlua_find_hooked_behavior(enum BehaviorId id) {
     growing_array_for_each_(gHookedBehaviors, struct LuaHookedBehavior, hooked) {
@@ -845,7 +888,7 @@ int smlua_hook_custom_bhv(BehaviorScript *bhvScript, const char *bhvName) {
             return 0;
         }
 
-        enum BehaviorId customId = LUA_BEHAVIOR_START + gHookedBehaviors->count;
+        enum BehaviorId customId = LUA_BEHAVIOR_START + NEXT_BEHAVIOR;
 
         hooked = smlua_create_hooked_behavior();
         hooked->behaviorId = isVanillaId ? id : customId;
@@ -1001,7 +1044,7 @@ int smlua_hook_behavior(lua_State *L) {
             return 0;
         }
 
-        enum BehaviorId customId = LUA_BEHAVIOR_START + gHookedBehaviors->count;
+        enum BehaviorId customId = LUA_BEHAVIOR_START + NEXT_BEHAVIOR;
 
         hooked = smlua_create_hooked_behavior();
         hooked->behaviorId = id != LUA_BEHAVIOR_NEW_ID ? id : customId;
@@ -1992,6 +2035,7 @@ static void smlua_unhook_objects(const struct LuaHookedBehavior *hooked) {
 void smlua_clear_hooks(void) {
 #ifdef TARGET_N64
     memset(gN64LuaHooked, 0, sizeof(gN64LuaHooked));
+    gN64GeoHooks = false;
     memset(gN64LuaBehaviors, 0, sizeof(gN64LuaBehaviors));
 #endif
     for (int i = 0; i < HOOK_MAX; i++) {
@@ -2006,6 +2050,7 @@ void smlua_clear_hooks(void) {
         free(hooked->function);
         free(hooked->mod);
         free(hooked->modFile);
+        free(hooked->character);
         memset(hooked, 0, sizeof(*hooked));
 #endif
     }
@@ -2068,6 +2113,9 @@ void smlua_clear_hooks(void) {
         growing_array_free(&hooked->loopCallbacks);
     }
     gHookedBehaviors = growing_array_init(gHookedBehaviors, 16, malloc, free);
+#ifdef TARGET_N64
+    gN64NextBehavior = 0;
+#endif
 }
 
 void smlua_bind_hooks(void) {

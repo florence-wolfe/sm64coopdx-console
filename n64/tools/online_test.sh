@@ -7,7 +7,8 @@
 # sm64-splitscreen-online's Ares launcher (ARES_RUN, tools/run_ares.sh). APP_OPTIONS adds options to
 # every app (say "--sim-latency-ms 40 --sim-loss 0.02"), HOST_OPTIONS to the host's (say "--pack PATH": the
 # guests take its packs, kept in OUTDIR/joinN/packs); GUEST_PACKS="PATH..." are packs or mods each guest has in that folder
-# itself, as those with levels or mods' code must be the guest's own; JOIN_AFTER=N starts the guests' apps N seconds
+# itself, as those with levels or mods' code must be the guest's own; JOIN_ROM=PATH is the guests' ROM, where another than the
+# host's (with the packs that they have delivered: not characters' moves, say); JOIN_AFTER=N starts the guests' apps N seconds
 # after the host's, to join a game that's going on. ROOM_SERVER=URL uses that room server instead of a local
 # one (the apps' own: https://sm64-online-rooms.simbojimbo.workers.dev). Each window goes in a corner of the
 # main display, in the consoles' order (n64/tools/ares_corner.swift).
@@ -51,7 +52,9 @@ for ((k = 0; k < consoles; k++)); do
     ((k > 0)) && name=join$k
     names+=($name)
     mkdir -p "$out/$name"
-    cp "$rom" "$out/$name/rom.z64"
+    from=$rom
+    ((k > 0)) && from=${JOIN_ROM:-$rom}
+    cp "$from" "$out/$name/rom.z64"
     ARES_SETTINGS="$debug --setting DebugServer/Port=$((9301 + k))" ARES_WINDOW_SLOT=$k \
         "$run" "$out/$name/rom.z64" "$seconds" "$out/$name" "$@" > /dev/null 2>&1 &
     pids+=($!)

@@ -500,6 +500,7 @@ struct ModelUtilsInfo *sCustomModels = NULL;
 // smlua_model_util_id_to_ext_id's last answers, until a model's loaded id changes: every object's spawn and
 // model set asks (for HOOK_OBJECT_SET_MODEL), a scan of every model on the console.
 static struct { u16 id; u16 extId; } sExtIdLookups[16];
+u16 gN64NextModel; // where a characters' mod's are to be, if it's one that loads (n64/src/moves.c), else one after another
 #endif
 
 void smlua_model_util_initialize(void) {
@@ -510,6 +511,7 @@ void smlua_model_util_initialize(void) {
 void smlua_model_util_clear(void) {
 #ifdef TARGET_N64
     bzero(sExtIdLookups, sizeof(sExtIdLookups));
+    gN64NextModel = 0;
 #endif
     sCustomModelsCount = 0;
     sMaxCustomModelsCount = CUSTOM_MODEL_CHUNK_SIZE;
@@ -669,6 +671,24 @@ enum ModelExtendedId smlua_model_util_get_id(const char* name) {
         }
     }
 
+#ifdef TARGET_N64
+    // the next that's free, those before it none's (their asset NULL)
+    while (gN64NextModel < sCustomModelsCount && sCustomModels[gN64NextModel].asset != NULL) { gN64NextModel++; }
+    if (gN64NextModel >= sMaxCustomModelsCount) {
+        u32 most = (gN64NextModel / CUSTOM_MODEL_CHUNK_SIZE + 1) * CUSTOM_MODEL_CHUNK_SIZE;
+        struct ModelUtilsInfo *models = calloc(most, sizeof(struct ModelUtilsInfo));
+        if (models == NULL) {
+            LOG_LUA("Failed to allocate custom model: '%s'", name);
+            return E_MODEL_ERROR_MODEL;
+        }
+        memcpy(models, sCustomModels, sCustomModelsCount * sizeof(struct ModelUtilsInfo));
+        free(sCustomModels);
+        sCustomModels = models;
+        sMaxCustomModelsCount = most;
+    }
+    u16 customIndex = gN64NextModel++;
+    if (customIndex >= sCustomModelsCount) { sCustomModelsCount = customIndex + 1; }
+#else
     // If we've extended past our current custom model limit. Reallocate so we have more space.
     if (sCustomModelsCount >= sMaxCustomModelsCount) {
         if (sMaxCustomModelsCount + CUSTOM_MODEL_CHUNK_SIZE >= 0xFFFF) {
@@ -685,6 +705,7 @@ enum ModelExtendedId smlua_model_util_get_id(const char* name) {
 
     // Allocate custom model
     u16 customIndex = sCustomModelsCount++;
+#endif
     struct ModelUtilsInfo* info = &sCustomModels[customIndex];
     info->asset = asset;
     info->loadedId = UNLOADED_ID;

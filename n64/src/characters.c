@@ -41,6 +41,7 @@
 #include "n64/src/paging.h"
 #include "n64/src/lobby.h"
 #include "n64/src/lua_calls.h"
+#include "n64/src/moves.h"
 #include "n64/src/mod_sounds.h"
 #include "laotmod.h"
 #include "engine/graph_node.h"
@@ -84,13 +85,16 @@ static struct Loaded {
 static struct N64CharacterAsset *sAssets;         /* each character's row, from its pack */
 static const struct N64CharacterAsset **sAssetOf; /* NULL: Mario */
 static struct Loaded **sLoadedOf;
+static u32 *sPackOf;                              /* its pack's checksum */
 /* The most characters the packs add: each one listed takes about 2 KB of the heap, loaded or not (its gCharacters
  * entry, its row and its icon), and the game at its fullest leaves about 260 KB of it with none (the tour's check,
  * n64/src/autoplay.c). */
 #define MAX_PACK_CHARACTERS 64
 static u8 sPackCharacters;                        /* the packs' characters added so far */
-/* The game's functions the packs' blocks use, every pack's names' in turn (a row's firstImport is its pack's first). */
+/* The game's functions the packs' blocks use, every pack's names' in turn (a row's firstImport is its pack's first); and the
+ * names of those the game hasn't: functions that a character's mod has in Lua for its model (lua_geo). */
 static void **sImports;
+static char **sLuaNames;
 static u16 sImportCount;
 static u8 (*sIcons)[512];                         /* the pack characters' life icons */
 static u32 sFrame = 1;
@@ -141,12 +145,23 @@ void n64_rom_read(u8 *dst, u32 rom, u32 size) {
     }
 }
 
-/* A pack's Lua geo function (a name the game hasn't), until the game has it in C: a switch's case 0. */
-static Gfx *lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *context) {
-    if (callContext == GEO_CONTEXT_RENDER && node->type == GRAPH_NODE_TYPE_SWITCH_CASE) {
-        ((struct GraphNodeSwitchCase *) node)->selectedCase = 0;
-    }
+/* A pack's Lua geo function (a name the game hasn't), the node's by the name: its mod's, called while the one it's drawn for
+ * has its moves on (n64/src/moves.c); else a switch's case 0. */
+Gfx *n64_lua_geo(s32 callContext, struct GraphNode *node, UNUSED void *context) {
+    if (callContext != GEO_CONTEXT_RENDER) { return NULL; }
+    if (gN64MovesPacks != 0 && n64_moves_geo(node, (const char *) ((struct FnGraphNode *) node)->luaTokenIndex)) { return NULL; }
+    if (node->type == GRAPH_NODE_TYPE_SWITCH_CASE) { ((struct GraphNodeSwitchCase *) node)->selectedCase = 0; }
     return NULL;
+}
+void *n64_geo_function(void *function, u32 *name) {
+    for (u32 i = 0; i < sImportCount; i++) {
+        if (function != NULL && function == sLuaNames[i]) {
+            *name = (u32) function;
+            return n64_lua_geo;
+        }
+    }
+    *name = 0;
+    return function;
 }
 
 /* A block read and linked: but a relocation or import at no word of its data, or of a name the packs haven't, which the
@@ -160,9 +175,9 @@ void n64_block_load(u8 *at, u32 rom, u32 size, u16 relocs, u16 imports, u16 firs
     u32 *import = reloc + relocs;
     for (u32 i = 0; i < imports; i++) {
         u32 place = import[2 * i], name = firstImport + (import[2 * i + 1] >> 16);
-        void *address = name < sImportCount ? sImports[name] : NULL;
+        void *address = name < sImportCount ? sImports[name] != NULL ? sImports[name] : sLuaNames[name] : NULL;
         if (place < size && size - place >= 4 && !(place & 3)) {
-            *(u32 *) (at + place) = (u32) (address != NULL ? address : lua_geo);
+            *(u32 *) (at + place) = (u32) (address != NULL ? address : n64_lua_geo);
         }
     }
 }
@@ -272,11 +287,13 @@ static bool add_pack(u32 rom, const struct N64PackHeader *h) {
     const struct N64ModAsset *mods = (const struct N64ModAsset *) &levels[h->levels];
     const char *names = (const char *) &mods[h->mods], *name = names;
     u16 firstImport = sImportCount;
+    bool models = h->characters != 0 || (h->mods != 0 && mods[0].paged == 2); /* characters', and the shapes of theirs (n64/src/moves.c) */
     for (u32 i = 0; i < h->imports; i++, name += strlen(name) + 1) {
-        void *address = NULL; /* none the game has: a block's Lua geo function's (lua_geo), not a mod's */
+        void *address = NULL; /* none the game has: a block's Lua geo function's (n64_lua_geo), not a mod's */
         for (u32 k = 0; k < gN64ExportCount; k++) {
             if (strcmp(name, gN64Exports[k].name) == 0) { address = gN64Exports[k].address; }
         }
+        sLuaNames[sImportCount] = address == NULL && models ? strdup(name) : NULL;
         sImports[sImportCount++] = address;
     }
     for (u32 i = 0; i < h->characters; i++) {
@@ -300,6 +317,7 @@ static bool add_pack(u32 rom, const struct N64PackHeader *h) {
         a->rom += rom;
         a->voiceRom += rom;
         sAssetOf[index] = a;
+        sPackOf[index] = h->checksum;
         if (a->character >= CT_N64_PACK) { /* its base's character, but for its name and models */
             struct Character *c = &gCharacters[a->character];
             const struct Character *mario = &gCharacters[CT_MARIO];
@@ -408,8 +426,10 @@ static void make_tables(bool delivered) {
     sAssets = calloc(gCharacterCount, sizeof(*sAssets));
     sAssetOf = calloc(gCharacterCount, sizeof(*sAssetOf));
     sLoadedOf = calloc(gCharacterCount, sizeof(*sLoadedOf));
+    sPackOf = calloc(gCharacterCount, sizeof(*sPackOf));
     sFailed = calloc(gCharacterCount, sizeof(*sFailed));
     sImports = malloc(names * sizeof(*sImports));
+    sLuaNames = malloc(names * sizeof(*sLuaNames));
     read_packs((u32) _n64_charactersSegmentRomStart, TRUE);
     if (delivered) { read_packs(N64_PACKS_DELIVERED, TRUE); }
     gCharacterCount = CT_N64_PACK + sPackCharacters; /* those added (a head the heap had no room for this time) */
@@ -470,7 +490,7 @@ static void let_go(struct Loaded *l) {
 /* Whether the RSP and RDP have drawn every frame sent, waited for (src/game/main.c's scheduler, which empties its
  * display tasks as the RDP finishes each): then nothing reads a block let go, and its memory is free at once. Up
  * to 100 ms; after that, it's free FREE_AFTER frames on. */
-static bool drawn_all_sent(void) {
+bool n64_drawn_all_sent(void) {
     extern struct SPTask *sCurrentDisplaySPTask, *sNextDisplaySPTask;
     for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 10;) {
         if (*(struct SPTask *volatile *) &sCurrentDisplaySPTask == NULL
@@ -522,7 +542,7 @@ static struct Loaded *load(const struct N64CharacterAsset *a) {
         }
         if (oldest == NULL) { return NULL; }
         let_go(oldest);
-        if (!waited && !drawn_all_sent()) { return NULL; }
+        if (!waited && !n64_drawn_all_sent()) { return NULL; }
         waited = TRUE;
         oldest->asset = NULL;
         gap = biggest_gap(&gapSize);
@@ -603,6 +623,17 @@ bool n64_character_memory(const void *p) {
 
 const struct N64CharacterAsset *n64_character_asset(u8 character) {
     return character < CT_MAX ? sAssetOf[character] : NULL; /* one there was before the list got shorter */
+}
+
+u32 n64_character_pack(u8 character) {
+    return character < CT_MAX ? sPackOf[character] : 0;
+}
+
+u8 n64_character_of_pack(u32 checksum) {
+    for (u32 i = CT_N64_PACK; i < CT_MAX; i++) {
+        if (sPackOf[i] == checksum) { return i; }
+    }
+    return CT_MARIO;
 }
 
 u8 n64_character_use(u8 index) {
@@ -688,7 +719,7 @@ bool n64_characters_deliver(bool delivered) {
         models_to_marios(l);
         let_go(l);
     }
-    if (waiting || !drawn_all_sent()) { return FALSE; } /* (the frames sent draw the packs' icons) */
+    if (waiting || !n64_drawn_all_sent()) { return FALSE; } /* (the frames sent draw the packs' icons) */
     if (gDjuiPanelPauseCreated) { djui_panel_shutdown(); } /* (its panels have the characters and mods there were) */
     if (!delivered) {
         n64_lua_mods_delivered_forget();
@@ -718,8 +749,11 @@ bool n64_characters_deliver(bool delivered) {
     free(sAssets);
     free(sAssetOf);
     free(sLoadedOf);
+    free(sPackOf);
     free(sFailed);
     free(sImports);
+    for (u32 i = 0; i < sImportCount; i++) { free(sLuaNames[i]); }
+    free(sLuaNames);
     gCharacterCount = CT_N64_PACK;
     sPackCharacters = sImportCount = sDeliveredPacks = sLevelCount = 0;
     make_tables(delivered);

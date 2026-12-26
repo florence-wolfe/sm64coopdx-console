@@ -19,5 +19,9 @@ u32 n64_paging_add(u32 rom, u32 size, const u16 *fixes);
  * nothing's there any more. */
 u32 n64_paging_drop(u32 rom);
 
+/* `size` bytes, 64 at most, at `from` in the window: a copy of them, in place until the next call, read by themselves from the
+ * cartridge, some 10 microseconds, if their page isn't in a frame, whose copy takes 860. (A mod's addresses in them aren't made right.) */
+const void *n64_paging_peek(const void *from, u32 size);
+
 /* What paging has cost: its copies, and their CPU cycles (osGetCount's, half the CPU's), in all and the most. */
 extern u32 gN64PagingFaults, gN64PagingCycles, gN64PagingMostCycles;

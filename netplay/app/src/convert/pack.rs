@@ -325,7 +325,7 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
         row.extend((m.assets.len().next_multiple_of(16) as u32).to_be_bytes()); // no zeroed bytes: its assets'
         row.extend((m.fixes.len() as u32).to_be_bytes());
         row.extend(m.module.to_be_bytes());
-        row.extend(1u32.to_be_bytes()); // paged
+        row.extend((1 + u32::from(m.moves)).to_be_bytes()); // paged
         debug_assert_eq!(row.len(), MOD_ROW);
         mod_rows.push(row);
     }

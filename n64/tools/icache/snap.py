@@ -135,11 +135,13 @@ def main():
         now = console.word(named["gGlobalTimer"])
         ram = b"".join(bytes.fromhex(console.ask(f"m{a:x},800")) for a in range(0x80000000, 0x80800000, 0x800))
         word = lambda a: struct.unpack_from(">I", ram, a & 0x7FFFFF)[0]
+        task = word(named["sCurrentDisplaySPTask"])  # (its state, after its OSTask: 3, the RSP's done and the RDP isn't)
         extra = [
             console.word(0xA430000C), console.word(0xA4300008),  # MI: what it masks, and has
             word(named["sFrameStart"]) + word(named["gN64FramePeriod"]) & 0xFFFFFFFF,  # Count, about
             console.word(0xA4500004) & 0x3FFFF, named["__osThreadTail_fix"] + 0x10, begin, named.get("sPairs", 0), named.get("sLos", 0),
-            console.word(0xA4040010), console.word(0xA4000FC0), console.word(0xA4500010) or 1520, console.word(0xA4600010),
+            console.word(0xA4040010), console.word(0xA4000FC0), console.word(0xA4500010) or 1520,
+            console.word(0xA4600010) & 1 | (2 if task and word(task + 0x48) == 3 else 0),
         ]
         with open(f"{out}-{frame}.snap", "wb") as f:
             f.write(struct.pack("<71Q", *registers[:71]) + struct.pack("<12Q", *extra) + ram)

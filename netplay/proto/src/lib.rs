@@ -9,8 +9,8 @@
 //!
 //! Every packet starts with the magic, the protocol version and the message type.
 
-/// 3: Hello's release; a pack's mod's source in the list.
-pub const VERSION: u8 = 3;
+/// 3: Hello's release; a pack's mod's source in the list. 4: whether a pack is characters' moves.
+pub const VERSION: u8 = 4;
 pub const MAGIC: [u8; 4] = *b"CDXN";
 /// The longest console datagram a packet carries: the console's longest (its PACKET_LENGTH, 1024 bytes,
 /// and a 4-byte hash) with room, well under a typical path MTU.
@@ -87,6 +87,8 @@ pub struct Offered {
     pub description: String,
     /// The mod it's made of, if the host downloaded it (the guest's app makes its own of the same file).
     pub source: Option<Source>,
+    /// Whether it's characters' moves, scripts: a guest without the mod plays without them, and isn't sent them.
+    pub moves: bool,
 }
 
 /// A mod's file: its download address and SHA-256.
@@ -172,6 +174,7 @@ pub fn encode(session: u64, message: &Peer) -> Vec<u8> {
                     Some(s) => w.u8(1).text(&s.url, MAX_SOURCE).bytes(&s.sha256),
                     None => w.u8(0),
                 };
+                w.u8(e.moves as u8);
             }
         }
         ChunkWant { pack, chunk } => {
@@ -234,7 +237,7 @@ pub fn decode(data: &[u8]) -> Result<(u64, Peer), DecodeError> {
                         1 => Some(Source { url: r.text(MAX_SOURCE)?, sha256: r.take(32)?.try_into().ok()? }),
                         _ => return None,
                     };
-                    entries.push(Offered { size, checksum, description, source });
+                    entries.push(Offered { size, checksum, description, source, moves: r.flag()? });
                 }
                 List { page, pages, entries }
             }
@@ -380,7 +383,7 @@ mod tests {
             Peer::Data { datagram: vec![] },
             Peer::Bye,
             Peer::ListWant { page: 3 },
-            Peer::List { page: 0, pages: 2, entries: vec![Offered { size: 300_000, checksum: 0xC9AE_0870, description: "Toadette".into(), source: None }] },
+            Peer::List { page: 0, pages: 2, entries: vec![Offered { size: 300_000, checksum: 0xC9AE_0870, description: "Toadette".into(), source: None, moves: false }] },
             Peer::List {
                 page: 1,
                 pages: 2,
@@ -389,6 +392,7 @@ mod tests {
                     checksum: 0x1234_5678,
                     description: "Flood Expanded's levels".into(),
                     source: Some(Source { url: "https://mods.sm64coopdx.com/mods/flood-expanded.23/version/2212/download".into(), sha256: [0xD2; 32] }),
+                    moves: true,
                 }],
             },
             Peer::List { page: 0, pages: 1, entries: vec![] },
@@ -421,6 +425,7 @@ mod tests {
             checksum: u32::MAX,
             description: "d".repeat(MAX_DESCRIPTION),
             source: Some(Source { url: "u".repeat(MAX_SOURCE), sha256: [0xFF; 32] }),
+            moves: true,
         };
         let packet = encode(u64::MAX, &Peer::List { page: 0, pages: 1, entries: vec![full; LIST_PAGE] });
         assert!(packet.len() <= MAX_DATAGRAM, "{} bytes", packet.len());

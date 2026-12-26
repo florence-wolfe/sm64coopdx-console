@@ -4,7 +4,7 @@
 
 use super::block::{self, Block};
 use super::dynos;
-use super::model::Converter;
+use super::model::{ColorSites, Converter};
 use super::source::Source;
 use std::collections::HashSet;
 
@@ -16,6 +16,8 @@ pub struct Model {
     pub geo: u32,
     /// The display lists the mod's scripts name, which they may read and change: each one's name, place and commands.
     pub lists: Vec<(String, u32, u32)>,
+    /// A character's shape's (model/shapes.rs): its graph nodes' bytes, which the console makes after its data; else 0.
+    pub nodes: u32,
 }
 
 pub struct Collision {
@@ -52,19 +54,41 @@ fn convert(name: &str, raw: &[u8], cap: Option<usize>, names: &HashSet<String>, 
     let geo = *block.symbols.get(name).ok_or_else(|| format!("no geo layout named {name}"))?;
     let bytes = |n: &str| objects.iter().find(|o| o.name == n).map_or(0, |o| o.bytes.len() as u32);
     let lists = c.kept.iter().filter_map(|n| Some((n.clone(), *block.symbols.get(n)?, bytes(n) / 8))).collect();
-    Ok(Model { name: name.into(), block, geo, lists })
+    Ok(Model { name: name.into(), block, geo, lists, nodes: 0 })
+}
+
+/// A character's shape as a model, named `name`, its colors numbered on from its body's and the other shapes' (`sites`).
+pub fn shape(name: String, m: &dynos::Model, sites: &mut ColorSites) -> Result<Model, String> {
+    let mut last = Err(String::new());
+    for cap in TEXTURE_CAPS {
+        last = Converter::with_moves(vec![("shape.bin".into(), m.clone())], cap, false).and_then(|mut c| {
+            c.color_sites = sites.clone();
+            let mut objects = c.write()?;
+            objects.retain(|o| o.name != "n64_color_sites"); // (its body's has them all)
+            Ok((block::link(&objects)?, c.color_sites))
+        });
+        if last.as_ref().map_or(true, |(block, _)| block.data.len() <= MOST) {
+            break;
+        }
+    }
+    let (block, colors) = last?;
+    *sites = colors;
+    let geo = block.symbols["shape"];
+    let nodes = super::pack::graph_nodes(&block.data, &[geo])?;
+    Ok(Model { name, block, geo, lists: vec![], nodes })
 }
 
 fn stems<'a>(paths: &'a [String], end: &'a str) -> impl Iterator<Item = (&'a str, &'a String)> {
     paths.iter().filter_map(move |p| Some((p.strip_prefix("actors/")?.strip_suffix(end)?, p)))
 }
 
-/// The mod's models and collisions by their names (`names`: the strings its scripts have), and what was left out.
-pub fn models(source: &Source, names: &HashSet<String>) -> (Vec<Model>, Vec<Collision>, Vec<String>) {
+/// The mod's models but those in `others`, and its collisions, by their names (`names`: the strings its scripts have), and what
+/// was left out.
+pub fn models(source: &Source, names: &HashSet<String>, others: &HashSet<String>) -> (Vec<Model>, Vec<Collision>, Vec<String>) {
     let (mut models, mut collisions, mut issues) = (vec![], vec![], vec![]);
     let paths = source.paths();
     let read = |path: &str| source.read(path).unwrap_or_else(|| Err("it's gone".into()));
-    for (name, path) in stems(&paths, ".bin") {
+    for (name, path) in stems(&paths, ".bin").filter(|(name, _)| !others.contains(*name)) {
         let made = read(path).and_then(|raw| {
             let mut last = Err(String::new());
             for cap in TEXTURE_CAPS {
@@ -110,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_mod_s_models_and_collisions_have_their_files_names() {
-        let (models, collisions, issues) = models(&test_mod(), &HashSet::new());
+        let (models, collisions, issues) = models(&test_mod(), &HashSet::new(), &HashSet::new());
         assert_eq!(models.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["test_flag_geo", "test_platform_geo", "test_sign_geo"]);
         assert!(models.iter().all(|m| m.lists.is_empty()));
         // (in its file the collision has another name)
@@ -120,11 +144,27 @@ mod tests {
         assert_eq!(issues, Vec::<String>::new());
     }
 
+    /// The console has a player's colors ready for its character's model alone: an object's lists that called for them would run
+    /// into what's there instead, and hang it. They're Mario's there.
+    #[test]
+    fn an_object_with_a_player_s_colors_has_mario_s() {
+        let actor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/tools/lua_tests/moves2/actors/test_dropper_geo.bin");
+        let mut issues = vec![];
+        let m = convert("test_dropper_geo", &std::fs::read(actor).unwrap(), None, &HashSet::new(), &mut issues).unwrap();
+        let words: Vec<u32> = m.block.data.chunks(4).map(|w| u32::from_be_bytes(w.try_into().unwrap())).collect();
+        assert!(!words.windows(2).any(|w| w[0] == 0xDE00_0000 && w[1] >> 24 == 0x0E), "no list of a player's colors");
+        // (gloves, its badge's; and in its body's list overalls, shirt and gloves)
+        let set: Vec<u32> = words.windows(2).filter(|w| w[0] == 0xFA00_0000).map(|w| w[1]).collect();
+        assert_eq!(set, [0xFFFF_FFFF, 0x0000_FFFF, 0xFF00_00FF, 0xFFFF_FFFF]);
+        let said = |list| format!("actors/test_dropper_geo.bin: a player's colors, which an object hasn't on the console (Mario's): {list}");
+        assert_eq!(issues, [said("dropper_badge"), said("dropper_body")]);
+    }
+
     #[test]
     fn a_model_s_block_is_put_as_the_console_links_it() {
         let block = Block { data: vec![7; 32], relocs: vec![4, 8], imports: vec![(12, "geo_f".into())], symbols: Default::default() };
         let (mut assets, mut imports) = (vec![0; 16], vec![]);
-        assert_eq!(Model { name: "m".into(), block, geo: 0, lists: vec![] }.put(&mut assets, &mut imports), 16);
+        assert_eq!(Model { name: "m".into(), block, geo: 0, lists: vec![], nodes: 0 }.put(&mut assets, &mut imports), 16);
         assert_eq!((word(&assets, 48), word(&assets, 52), word(&assets, 56), assets.len()), (4, 8, 12, 64));
         assert_eq!(imports, [(60, "geo_f".to_string())]); // (where the pack puts its number)
     }
@@ -132,7 +172,7 @@ mod tests {
     #[test]
     fn a_list_its_scripts_name_has_coopdx_s_commands_in_their_places() {
         let names = HashSet::from(["mat_test_sign".to_string()]);
-        let (models, ..) = models(&test_mod(), &names);
+        let (models, ..) = models(&test_mod(), &names, &HashSet::new());
         let (sign, ops) = (&models[2], |at: u32, n: u32| (0..n).map(|i| word(&models[2].block.data, at + 8 * i) >> 24).collect::<Vec<_>>());
         let (name, at, length) = &sign.lists[0];
         assert_eq!((name.as_str(), *length), ("mat_test_sign", 11));

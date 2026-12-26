@@ -33,6 +33,11 @@ void n64_mod_textures_forget(const void *from);
 /* The geo layout of a model Lua found by its name (dynos_geolayout_get gives its row), its block read into the heap if
  * it isn't there; any other asset itself. NULL: no room for it. */
 void *n64_mod_model_geo(void *asset);
+/* and that of a character's, by its row (dynos_geolayout_get's too): its model's id; 0: another asset */
+u32 n64_mod_character_model(const void *asset);
+/* the i-th mod's model by its name, and where that mod's are (n64/src/moves.c reads its characters' shapes itself); NULL: none */
+struct laot_Model;
+const struct laot_Model *n64_mod_model(u32 i, const char *name, const struct N64ModAssets **of);
 /* the level's models are gone (n64/src/models.c), and so their blocks */
 void n64_mod_models_free(void);
 

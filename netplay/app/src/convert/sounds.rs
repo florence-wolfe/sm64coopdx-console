@@ -4,6 +4,7 @@
 
 use super::source::Source;
 use super::voice::{self, Encoded};
+use std::collections::HashSet;
 
 /// The rate the console plays sound at: one at a higher rate has more than it can play.
 const RATE_MOST: f64 = 32000.0;
@@ -20,11 +21,13 @@ pub struct Sound {
     pub encoded: Option<Encoded>,
 }
 
-/// The mod's sounds, their ADPCM put after its other assets, and those that are silent and why.
-pub fn sounds(source: &Source, assets: &mut Vec<u8>) -> (Vec<Sound>, Vec<String>) {
+/// The mod's sounds but those in `others` (files in its sound/), their ADPCM put after its other assets, and those that are silent
+/// and why.
+pub fn sounds(source: &Source, others: &HashSet<String>, assets: &mut Vec<u8>) -> (Vec<Sound>, Vec<String>) {
     let (mut found, mut issues) = (vec![], vec![]);
     let paths = source.paths();
-    for path in paths.iter().filter(|p| p.starts_with("sound/") && [".ogg", ".aiff", ".mp3"].iter().any(|e| p.ends_with(e))) {
+    let sound = |p: &&String| p.strip_prefix("sound/").is_some_and(|f| !others.contains(f)) && [".ogg", ".aiff", ".mp3"].iter().any(|e| p.ends_with(e));
+    for path in paths.iter().filter(sound) {
         let clip = super::clip(source, &path["sound/".len()..], RATE_MOST).unwrap_or_else(|| Err(format!("{path}: it's gone")));
         let clip = clip.and_then(|c| match c.samples.len() as f64 / c.rate {
             s if s > LONGEST => Err(format!("{path}: {s:.0} seconds, more than the {LONGEST:.0} that a sound has here")),
@@ -93,7 +96,7 @@ mod tests {
     #[test]
     fn a_mod_s_sounds_are_what_its_files_have() {
         let mut assets = vec![0; 16];
-        let (found, issues) = sounds(&folder("n64/tools/lua_tests/sounds"), &mut assets);
+        let (found, issues) = sounds(&folder("n64/tools/lua_tests/sounds"), &HashSet::new(), &mut assets);
         let names: Vec<&str> = found.iter().map(|s| s.path.as_str()).collect();
         assert_eq!(names, ["sound/tone-1000.ogg", "sound/tone-1500.ogg", "sound/tone-2000.mp3", "sound/tone-2500.ogg", "sound/tone-3000.aiff", "sound/unread.mp3"]);
         for (s, (hz, rate, loud)) in found.iter().zip([(1000.0, 32000.0, 0.5), (1500.0, 32000.0, 0.2), (2000.0, 32000.0, 0.2), (2500.0, 32000.0, 0.2), (3000.0, 16000.0, 0.2)]) {
@@ -127,7 +130,7 @@ mod tests {
     fn sizes() {
         let source = Source::Folder(std::env::var("SOUNDS_MOD").unwrap().into());
         let mut assets = vec![];
-        let (found, issues) = sounds(&source, &mut assets);
+        let (found, issues) = sounds(&source, &HashSet::new(), &mut assets);
         for s in &found {
             let Some(e) = &s.encoded else { continue };
             let clip = super::super::clip(&source, &s.path["sound/".len()..], RATE_MOST).unwrap().unwrap();

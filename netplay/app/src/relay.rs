@@ -20,7 +20,7 @@ use crate::net::Net;
 use crate::packs::{self, Packs};
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
-use crate::sync::{self, Download};
+use crate::sync::{self, Download, Have};
 use crate::update::VERSION as RELEASE;
 use sm64coopdx_online_proto::{Code, DecodeError, Fetch, Offered, Peer, VERSION, decode, encode};
 use std::collections::VecDeque;
@@ -111,7 +111,7 @@ pub enum Side {
 enum Joining {
     Listing(sync::Guest),
     /// The player asked whether to have them: the list, and which it has.
-    Confirming(Vec<Offered>, Vec<bool>),
+    Confirming(Vec<Offered>, Vec<Have>),
     /// Making its own of those made of mods the host downloaded (sync.rs's make_own), in a thread of its own.
     Making(Vec<Offered>, std::sync::mpsc::Receiver<Result<(), String>>),
     /// Getting those it hasn't; when to tell how far it's got next.
@@ -128,8 +128,8 @@ fn join(console: &mut dyn Link, name: &str, code: Code, host: &str, ui: &mut dyn
 
 /// The guest's own made of the list's packs made of mods the host downloaded, which it hasn't; then the download of
 /// the others it hasn't.
-fn start(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui, folder: &std::path::Path) -> Joining {
-    let make: Vec<&str> = list.iter().zip(have).filter(|(p, h)| !**h && p.source.is_some()).map(|(p, _)| p.description.as_str()).collect();
+fn start(list: Vec<Offered>, have: &[Have], host: &str, ui: &mut dyn Ui, folder: &std::path::Path) -> Joining {
+    let make: Vec<&str> = list.iter().zip(have).filter(|(p, h)| **h == Have::No && p.source.is_some()).map(|(p, _)| p.description.as_str()).collect();
     if make.is_empty() {
         return download(list, have, host, ui);
     }
@@ -143,8 +143,8 @@ fn start(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui, folder:
 }
 
 /// The download of the list's packs the guest hasn't.
-fn download(list: Vec<Offered>, have: &[bool], host: &str, ui: &mut dyn Ui) -> Joining {
-    let get: Vec<usize> = (0..list.len()).filter(|&i| !have[i]).collect();
+fn download(list: Vec<Offered>, have: &[Have], host: &str, ui: &mut dyn Ui) -> Joining {
+    let get: Vec<usize> = (0..list.len()).filter(|&i| have[i] == Have::No).collect();
     let bytes: usize = get.iter().map(|&i| list[i].size as usize).sum();
     if !get.is_empty() {
         let s = if get.len() == 1 { "" } else { "s" };
@@ -456,8 +456,11 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                             bye(net, &connections);
                             return Err(why);
                         }
-                        let have: Vec<bool> = list.iter().map(|p| sync::have(folder, p)).collect();
-                        if have.iter().all(|&h| h) {
+                        let have: Vec<Have> = list.iter().map(|p| sync::have(folder, p)).collect();
+                        for (p, _) in list.iter().zip(&have).filter(|(_, h)| **h == Have::Without) {
+                            log(ui, format!("You play without {}: your folder needs the same version of the mod as {host_name}'s.", p.description));
+                        }
+                        if !have.contains(&Have::No) {
                             let s = if list.len() == 1 { "" } else { "s" };
                             log(ui, format!("You have {host_name}'s {} pack{s} already.", list.len()));
                             start(list, &have, &host_name, ui, folder)
@@ -480,7 +483,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 Joining::Making(list, made) => match made.try_recv() {
                     Err(std::sync::mpsc::TryRecvError::Empty) => Joining::Making(list, made),
                     Ok(Ok(())) => {
-                        let have: Vec<bool> = list.iter().map(|p| sync::have(folder.as_ref().unwrap(), p)).collect();
+                        let have: Vec<Have> = list.iter().map(|p| sync::have(folder.as_ref().unwrap(), p)).collect();
                         download(list, &have, &host_name, ui)
                     }
                     Ok(Err(why)) => {

@@ -1,6 +1,7 @@
 /* The console's C library: what coopdx calls that libultra doesn't have. The heap is the RAM between the
  * buffers and the asset regions (n64/sm64.ld); printf goes to the IS-Viewer, which Ares shows. */
 #include <ultra64.h>
+#include "PR/R4300.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,7 +150,7 @@ void *n64_malloc_top(size_t size) {
 }
 
 void free(void *p) {
-    if (p == NULL) { return; }
+    if ((u32) p < K0BASE) { return; } /* none, or in the cartridge: a list of a mod's (n64/lua/lobject.h) */
     OSIntMask mask = __osDisableInt();
     struct Block *b = (struct Block *) ((u8 *) p - HEADER);
     if (!b->used) { /* its list would go round, and what looks through it for ever */

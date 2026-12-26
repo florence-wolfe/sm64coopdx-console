@@ -22,6 +22,7 @@
 #include "pc/mods/mod.h"
 #include "engine/surface_load.h"
 #include "lua_host.h"
+#include "paging.h"
 
 /* A field, a data cache line's 16 bytes. `mod`: 0, or a mod's own field (define_custom_obj_fields), its index and 1 */
 struct Field {
@@ -209,6 +210,11 @@ int n64_lua_global(lua_State *L) {
     return results;
 }
 
+/* (one that wasn't may be now: _G has another metatable) */
+void n64_lua_fields_unknown(void) {
+    if (sObjects != NULL) { bzero(sKept->unknown, sizeof(sKept->unknown)); }
+}
+
 /* Where Lua has had an object of the game's since the level loaded, a bit for those of some 16 bytes: what the game frees
  * each frame, every platform's surfaces, are mostly not, and to find that among all that it has was 6 us each */
 static u32 sMade[256];
@@ -393,6 +399,15 @@ bool n64_lua_texture_of(const TValue *v, struct TextureInfo *info) {
     if (!ttisfulluserdata(v) || uvalue(v)->metatable != sPointers) { return false; }
     const CPointer *p = (const CPointer *) getudatamem(uvalue(v));
     return p->lvt == LVT_TEXTURE_P && p->pointer != NULL && dynos_texture_get_from_data(p->pointer, info);
+}
+
+/* The list at `index` that its script wrote out, if it's in the cartridge still (n64/lua/lobject.h): where its numbers are */
+const u16 *n64_lua_numbers(lua_State *L, int index, u32 *count) {
+    const TValue *v = L->ci->func + index;
+    const laot_Numbers *list = ttistable(v) ? luaH_numbers(hvalue(v)) : NULL;
+    if (list == NULL) { return NULL; }
+    *count = ((const laot_Numbers *) n64_paging_peek(list, sizeof(*list)))->count;
+    return list->of;
 }
 
 /* coopdx's table_copy of the table at `index`, pushed */

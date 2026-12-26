@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """lua_hook_events.py INL OUT: coopdx's calls of its Lua mods' hooked functions (INL, src/pc/lua/smlua_hook_events_autogen.inl)
 as the console has them: a function pushed as it is and a player's MarioState as Lua has it (n64/src/lua_hooks.c), where
-coopdx looks for each by its number or its name, six lookups in Lua's tables before each of some 50 calls a frame; and an
-event's calls protected from their errors together (n64/lua/ldo.c's luaD_callsbegin), not each by itself."""
+coopdx looks for each by its number or its name, six lookups in Lua's tables before each of some 50 calls a frame; an
+event's calls protected from their errors together (n64/lua/ldo.c's luaD_callsbegin), not each by itself; and a character's
+own (n64/src/moves.c) called for the players who are it only: the event's (for one of two players', either's), else the
+console's own."""
 import re
 import sys
 
@@ -25,7 +27,11 @@ def together(m):
     after = re.sub(r"\breturn (true|false|hookResult);", r"N64_LUA_CALLS_END(\1);", after)
     # (what an error in one comes back to: `i` and what's been found so far are where a call leaves them)
     before = before.replace("bool hookResult = false;", "volatile bool hookResult = false;")
-    start = f"    if (hook->count == 0) {{ return false; }}\n    N64_LUA_CALLS_BEGIN({call[3]})\n    for (; i < hook->count; i++) {{\n"
+    players = re.findall(r"struct MarioState \*(\w+)", head)
+    own = " && ".join(f"!N64_HOOK_IS_FOR(hook, i, {p}->playerIndex)" for p in players) or "!N64_HOOK_IS_FOR(hook, i, 0)"
+    first = "gN64LuaHooksFrom" if "HOOK_ON_MODS_LOADED" in head else "0"
+    start = (f"    if (hook->count == 0) {{ return false; }}\n    N64_LUA_CALLS_BEGIN({first}, {call[3]})\n    for (; i < hook->count; i++) {{\n"
+             f"        if ({own}) {{ continue; }}\n")
     return head + before + start + after + "\n}\n"
 
 

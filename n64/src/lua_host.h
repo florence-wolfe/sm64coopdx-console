@@ -37,3 +37,4 @@ void n64_lua_prelude(lua_State *L);
 /* gActiveMods made of these mods, for coopdx's Lua to load; FALSE: no room */
 struct laot_Mod;
 bool n64_lua_activate(const struct laot_Mod *const *mods, u32 count);
+bool n64_lua_activate_more(u32 i); /* and those of characters' moves after them: the i-th */

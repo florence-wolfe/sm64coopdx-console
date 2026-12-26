@@ -107,7 +107,7 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
     packs.bytes.extend_from_slice(MAGIC);
     packs.bytes.resize(packs.bytes.len() + HEADER - MAGIC.len(), 0);
     let count = |of: fn(&[u8]) -> usize| packs.packs.iter().map(|p| of(&p.file)).sum::<usize>();
-    let (levels, games) = (count(|f| half(f, LEVELS)), count(|f| mods(f).filter(|&(_, lua)| lua).count()));
+    let (levels, games) = (count(|f| half(f, LEVELS)), count(|f| mods(f).filter(|(_, kind)| *kind == Kind::Lua).count()));
     let (most_levels, most_games) = most();
     if games > most_games || levels > most_levels {
         return Err(format!("A console's game takes {most_games} mods' games at once and {most_levels} levels, and these have {games} and {levels}: take some off."));
@@ -120,13 +120,19 @@ impl Packs {
     pub fn offered(&self) -> Vec<Offered> {
         self.packs
             .iter()
-            .map(|p| Offered { size: p.file.len() as u32, checksum: p.checksum, description: description(&p.file), source: p.source.clone() })
+            .map(|p| Offered {
+                size: p.file.len() as u32,
+                checksum: p.checksum,
+                description: description(&p.file),
+                source: p.source.clone(),
+                moves: moves(&p.file),
+            })
             .collect()
     }
 
-    /// The names of the mods they have.
+    /// The names of the mods they have, as the console's Mods lists them.
     pub fn mods(&self) -> Vec<String> {
-        self.packs.iter().flat_map(|p| mods(&p.file)).map(|(name, _)| name).collect()
+        self.packs.iter().flat_map(|p| mods(&p.file)).filter(|(_, kind)| *kind != Kind::Moves).map(|(name, _)| name).collect()
     }
 
     /// A pack's file, by its place.
@@ -166,15 +172,36 @@ fn names(file: &[u8]) -> Vec<String> {
     (0..count(file)).filter_map(|i| name(file, HEADER + ROW * i)).collect()
 }
 
-/// A pack's mods, from their rows: each one's name, and whether it's in Lua.
-fn mods(file: &[u8]) -> impl Iterator<Item = (String, bool)> {
+/// What a pack's mod is: C, a mod's Lua, or a Character Select mod's characters' moves (n64/src/characters.h's N64ModAsset).
+#[derive(PartialEq)]
+enum Kind {
+    C,
+    Lua,
+    Moves,
+}
+
+/// A pack's mods, from their rows: each one's name, and what it is.
+fn mods(file: &[u8]) -> impl Iterator<Item = (String, Kind)> {
     let first = HEADER + ROW * count(file) + LEVEL_ROW * half(file, LEVELS);
-    (0..half(file, MODS)).map(move |i| first + MOD_ROW * i).filter_map(|row| Some((name(file, row)?, file.get(row + MOD_ROW_LUA..row + MOD_ROW)? != [0; 4])))
+    (0..half(file, MODS)).map(move |i| first + MOD_ROW * i).filter_map(|row| {
+        let kind = match file.get(row + MOD_ROW_LUA..row + MOD_ROW)? {
+            [0, 0, 0, 0] => Kind::C,
+            [0, 0, 0, 2] => Kind::Moves,
+            _ => Kind::Lua,
+        };
+        Some((name(file, row)?, kind))
+    })
+}
+
+/// Whether a pack is characters' moves, which a console can do without: they play as coopdx's own then.
+pub fn moves(file: &[u8]) -> bool {
+    mods(file).any(|(_, kind)| kind == Kind::Moves)
 }
 
 /// What's in a pack, for a player: its characters' and mods' names, and how many levels.
 pub fn description(file: &[u8]) -> String {
-    let mut has: Vec<String> = names(file).into_iter().chain(mods(file).map(|(name, _)| name)).collect();
+    let said = |(name, kind)| if kind == Kind::Moves { format!("{name}'s moves") } else { name };
+    let mut has: Vec<String> = names(file).into_iter().chain(mods(file).map(said)).collect();
     match half(file, LEVELS) {
         0 => {}
         1 => has.push("1 level".into()),
@@ -665,7 +692,7 @@ mod tests {
         fn retry_code(&mut self, _: &str) -> Option<Code> {
             None
         }
-        fn confirm_packs(&mut self, _: &str, _: &[Offered], _: &[bool]) {}
+        fn confirm_packs(&mut self, _: &str, _: &[Offered], _: &[crate::sync::Have]) {}
         fn stopped(&self) -> bool {
             false
         }

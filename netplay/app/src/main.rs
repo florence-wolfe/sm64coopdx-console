@@ -60,6 +60,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+use sync::Have;
 
 fn usage(problem: &str) -> ! {
     eprintln!(
@@ -212,10 +213,14 @@ impl Ui for Terminal {
         None
     }
 
-    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]) {
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[Have]) {
         println!("{host}'s game has {} pack{}:", packs.len(), if packs.len() == 1 { "" } else { "s" });
         for (p, have) in packs.iter().zip(have) {
-            let size = if *have { "you have it".to_string() } else { sync::size_text(p.size as usize) };
+            let size = match have {
+                Have::Yes => "you have it".to_string(),
+                Have::Without => "you play without them".to_string(),
+                Have::No => sync::size_text(p.size as usize),
+            };
             println!("  {} ({size})", p.description);
         }
         println!("Download them and join? [y/n]");
@@ -375,6 +380,15 @@ fn convert(mut args: impl Iterator<Item = String>) -> ! {
         match &g.pack {
             Ok(pack) => println!("its game, {} levels: {}", g.levels.len(), Path::new(&out).join(pack).display()),
             Err(why) => println!("its game not made: {why}"),
+        }
+        for issue in &g.issues {
+            println!("  {issue}");
+        }
+    }
+    if let Some(g) = &m.moves {
+        match &g.pack {
+            Ok(pack) => println!("its characters' moves: {}", Path::new(&out).join(pack).display()),
+            Err(why) => println!("its characters' moves not made: {why}"),
         }
         for issue in &g.issues {
             println!("  {issue}");

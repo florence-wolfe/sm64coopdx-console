@@ -16,7 +16,8 @@ struct HostSettings {
     u8 bubbleDeath;
     u8 nametags;
     u8 pauseAnywhere;
-    u8 unused[3];
+    u8 movesOff; /* characters' own moves, no one's (n64/src/moves.c) */
+    u8 unused[2];
 };
 
 bool n64_host_settings_editable(void);

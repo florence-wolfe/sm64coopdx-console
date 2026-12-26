@@ -572,6 +572,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   `n64/lua/lobject.h`), 57 KB of Flood's 494; its collector starts again at 110% of what was left (Lua's own 200%), and
   each new course has it all collected and the empty 4 KB blocks given back (`n64_lua_collect`). Lua's blocks of up to 1 KB
   are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else.
+  A list of whole numbers that a script writes out (an animation's values, thousands of them) stays in the cartridge, 1, 2 or
+  4 bytes a number, as each is 16 in the heap: Extra Characters' scripts have 452,000 of them, 7 MB. The table has its place
+  there (`n64/lua/lobject.h`), and becomes one of the heap's as something's put in it (`ltable.c`).
+  A `for` over `pairs`, `ipairs` or `next` takes a table's next without a call (`lvm.c`'s `luaV_aottforcall`), which was ten
+  times as long. A mod may give `_G` a metatable (Extra Characters does, `{ __index = charSelect }`). The console's `_G` has one
+  already, by which coopdx's names are found, so the mod's is looked in after it (`lua_globals.c`'s `n64_lua_global_metatable`):
+  coopdx's names come first, as on PC, where they're in `_G` itself.
   A hook that fails (coopdx's too: a script's error each frame) left the error on Lua's stack, until it ran past its end
   into the heap: some 100 frames of Flood's HUD. It's popped now, on PC too.
   A mod's own textures (its `textures/*.tex`, a name and a PNG): the app makes each one cells that TMEM takes
@@ -585,7 +592,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the castle. That's as a course's surfaces and their nodes, up to 6,000, are now in blocks of 2 KB of their own
   (`src/game/memory.h`'s `struct GrowingArray`), where each had the heap's 16 bytes too: some 120 KB of the heap in every
   game, without which the castle ran out (99-111 ms).
-  Vanilla's textures that Flood asks for by name are in the game's paged segment (`mod_assets.c`'s `sGame`: three).
+  Vanilla's textures that mods ask for by name (`mod_assets.c`'s `sGame`): three that Flood does, in the game's paged segment,
+  and the health meter's, which are in RAM anyway, by Character Select's names for its own too.
   A mod's own models (its `actors/*.bin`) and collisions (`*.col`), by their files' names as DynOS has them: a model is made
   a block as a character's (`netplay/app/src/convert/models.rs`, `model.rs`), its textures smaller until it's 48 KB at most
   (Flood's 20 are 1-27 KB, one 46), and stays in the cartridge. Its row's address in the mod's paged data is what DynOS's
@@ -595,9 +603,13 @@ near a player would need coopdx's network spawning, so their ids agree between c
   A display list that the mod's scripts name (any string of theirs) may be read and changed by them
   (`n64/src/mod_gfx.c`, paged: coopdx's `gfx_*` and `vtx_*`), so it keeps coopdx's commands in their places: one that's
   several on the console is a call to a list of them, one it hasn't a no-op (`Converter::for_lua`). Its model stays loaded
-  while the mod is on, and its vertices are its own. A texture that Lua puts in one (`gfx_set_command`, which takes the
-  three commands Flood sets) is made 16-bit colors of the size of the tile that reads it, at least 32x32 where the model had
-  a smaller one. A geo function of the mod's Lua is called by its name, which its geo layout has. Lists that Lua made and
+  while the mod is on, and its vertices are its own. A texture that Lua puts in one (`gfx_set_command`, which takes that, a
+  combiner, a primitive or environment color, a call to another list and the end of one) is made 16-bit colors of the size of
+  the tile that reads it, at least 32x32 where the model had
+  a smaller one. A geo function of the mod's Lua is called by its name, which its geo layout has. Nodes that a mod marks
+  (`hookProcess`) have its `HOOK_BEFORE_GEO_PROCESS`, `HOOK_ON_GEO_PROCESS` and `HOOK_ON_GEO_PROCESS_CHILDREN`
+  (`src/game/rendering_graph_node.c`'s `hooked_node`), and where Mario's hands, feet and other parts are drawn
+  (`get_hand_foot_pos_x`, `get_mario_anim_part_pos`) is kept while Lua's on; it was always 0 before. Lists that Lua made and
   models it changed are kept, once it stops, until the level goes, as they're still drawn.
   The UV scroll library many mods have (`lib/uv-scroll.lua`) is the console's own instead
   (`netplay/app/src/convert/uv_scroll.lua`): its tables for a flood's 537 vertices took 270 KB, and some 1,000 steps a frame;
@@ -975,11 +987,15 @@ near a player would need coopdx's network spawning, so their ids agree between c
   coopdx's player color commands, which set the primitive or environment color but its alpha
   (`gsSPCopyPlayerPartToColor`, `gsDPSetEnvRGB`), are calls to the player's colors in segment 0x0E
   (`gsSPN64PlayerColor`), made with its lights from the model's table (`n64_color_sites`) and the player's alpha,
-  so the vanish cap fades every part (`src/game/mario_misc.c`). coopdx's switch functions set a case only on a
+  so the vanish cap fades every part (`src/game/mario_misc.c`). A geo layout has them set for some layers; a part in another
+  (Extra Characters' Daisy's, a decal) read those of the player drawn before, and past their end if that one has fewer: with
+  Sonic beside her the RSP was lost and both consoles hung. They're set now in each layer that a player has a part in
+  (`src/game/rendering_graph_node.c`'s `player_colors_in`); and a mod's object that asks for a player's, for which nothing sets
+  them, has Mario's (`model.rs`). coopdx's switch functions set a case only on a
   switch: a mod calling one from a GEO_ASM (the Triple Baka Pack's, `geo_switch_mario_cap_on_off` for its wings)
   wrote past the smaller node, on the console into the next node's flags, its head not drawn. Their Lua geo
-  functions are a switch's case 0 until the game has them in C (a name it hasn't is `lua_geo`,
-  `n64/src/characters.c`); their movesets aren't in.
+  functions are a switch's case 0 (a name the game hasn't in C is `lua_geo`, `n64/src/characters.c`), unless the character
+  has its moves on, whose scripts have them (below).
   Voices: vanilla's sound player, the console's (its sound data is vanilla's), has no channel for coopdx's
   characters' voice banks, so coopdx's other four had none on the console; they and a pack's characters now have
   theirs, each character's a bank of the sound engine's in its block (`voice.inc.c`: an instrument for each sound
@@ -1001,6 +1017,42 @@ near a player would need coopdx's network spawning, so their ids agree between c
   note plays one of its samples. Each CharacterSound is a sound id, the three the game plays as one of the next few
   (yah-wah-hoo, panting, yahoo-waha-yippee) as many, each a clip of the voice's in turn; those a pack character
   hasn't are its base's.
+- **Characters' own moves** (`n64/src/moves.c`, paged; December 2026): what a Character Select mod's scripts give its
+  characters, their moves, animations, balls and health meters, for each player who has them on. The app compiles the mod's
+  scripts as a game mod's into a pack beside its characters', `_moves.pack` (`netplay/app/src/convert/mod.rs`'s `moves_pack`),
+  with a list of whose they are (`n64/lua/laotmod.h`'s `laot_Character`). Which have any it finds by running the scripts
+  (`sandbox.lua`): a hook, an animation or a health meter given to a character, or, where none is, an action or an object of
+  the mod's that's any of theirs. A character's row in the app's window says "moves", with what was left out, or why they
+  couldn't be made.
+  Character Select itself isn't converted: its functions are Lua of our own (`character_select.lua`, in each such pack and run
+  once), which keeps the characters and their costumes as the scripts give them, and does nothing for what the console has its
+  own way of (the menu, colors, voices). What a mod's health meter leaves out, in most the pie, is the game's. A character's hooks
+  are the console's (`character_hook_moveset`, a hook's number beside each, `src/pc/lua/smlua_hooks.c`), called for its players only.
+  Such a mod isn't in the pause menu's Mods: it's loaded beside those that are on, while the game goes on, once a player in the
+  game is one of its characters with its moves on (Bone Bros' in 0.24 seconds, Extra Characters' in 1.3, in which the game
+  stands still), and stays until Lua starts again. With no room for it, it goes, and its characters play as before.
+  A player's switch for a character is under its name in the Player menu, kept in the save: a mod's own characters have their
+  moves on at first, coopdx's five (to which a mod may give some, as Extra Characters does) not. The last row of the host's Mods
+  has them off for everyone, and a Lua game mode has too (its memory, and its fairness). Each console tells the others whether
+  its player has them on (`packet_player_settings`), and only if it has that mod: a player who hasn't the mod sees one who does
+  as any other Mario, moving as told. `sync.rs`'s `without`: a guest's app makes a mod's moves only of its own copy of it,
+  the same version, and says so if it has none.
+  A mod numbers its actions, objects and models in the order they're made, and the consoles tell each other of them by those
+  numbers, but one who joins later loads the mods in another order: so the host's console numbers each as it loads it and tells
+  the others (`struct Numbers`, with the mods that are on, `n64/src/mods.c`), who load it with those, after the host. An object
+  that comes for a mod that isn't here is left out (`packet_spawn_objects.c`, `packet_area.c`).
+  A body's switches that Lua picks from (Sonic's ball, his mouths, hands) have their first cases in the character's block, and
+  the others in the moves' pack (`netplay/app/src/convert/model/shapes.rs`), each read into the heap as it's first drawn and
+  given back 300 frames after it last was (`n64_moves_shape`): in the block they'd make Sonic too big for the characters' memory.
+  A mod that moves its models' nodes about itself (`sharedChild`, Mega Man X) has them as they were, all in the block, and no far
+  model. Lua has 495 KB of the heap once Extra Characters' moves are loaded and up to 771 as they're used, which leaves 335 KB
+  in BOB. In the simulator the busiest frames of Sonic and all his moves take 33 to 35 ms, those of Extra Characters' others,
+  Bone Bros, Fazbear, Spongebob and the Triple Baka Pack about 33; Mega Man X's scripts are too much for the console, 41 to
+  270 ms a frame, and fill its memory.
+  A mod's `add_option` settings have no menu yet, so each is what the mod says it is at first.
+  `N64_AUTOPLAY_DO=moves` presses a character's buttons (`N64_AUTOPLAY_CHARACTER=5`, with any mod's packs); `movestest` checks
+  the console's side on a mod of our own (`n64/tools/lua_tests/moves`), its menus' switches too, and `moveslink` on linked ones,
+  with two mods, one joining late, or one without them.
 - **Levels from packs** (`n64/src/levels.c`, the app's `netplay/app/src/convert/level.rs`; a first step towards a
   mod's game modes from the app, December 2026): a mod's level (its `levels/NAME.lvl`, DynOS's) made a block in a
   pack, `sm64coopdx-console-online convert-level LEVEL.lvl OUT.pack` (then `characters.py append` or `deliver`).
@@ -1692,6 +1744,8 @@ Open:
   `n64sim boot ROM` runs one from its start, with no window, picture or sound, as fast as it goes or at a console's speed, and
   answers what the tests' tools ask of Ares's debug server: `ARES_RUN=n64/tools/icache/boot.sh` in front of `trace.sh`,
   `link_test.sh` or the others has it in Ares's place, linked consoles too. What looks at pictures or listens needs Ares.
+  Each frame's display list is walked as the RSP does it, and what can't be right in one, which hangs a console, is a `FAULT` in its log
+  (`lists_check`); in Ares it hangs, as the RSP's own program runs there.
   With `RDP=1` each frame's list is drawn by `rdpsim.c`, whose estimate of a console's RDP is how long its task takes, and which gives
   `hidden.c` the depths it asks for: what's hidden is left out as on a console, which it isn't in Ares, whose RDP takes no time.
   With `COSTS=console` too a round's frames are a console's to within a millisecond or two. The places are learned with it.

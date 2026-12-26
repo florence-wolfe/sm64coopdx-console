@@ -204,6 +204,29 @@ static u32 frame_take(u32 any) {
     return i;
 }
 
+/* `length` bytes from the cartridge, interrupts off, by polling */
+static void copy(u32 to, u32 rom, u32 length) {
+    while (IO_READ(PI_STATUS_REG) & (PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY)) {}
+    bool theirs = IO_READ(MI_INTR_REG) & MI_INTR_PI;
+    IO_WRITE(PI_DRAM_ADDR_REG, to);
+    IO_WRITE(PI_CART_ADDR_REG, 0x10000000 + rom);
+    IO_WRITE(PI_WR_LEN_REG, ((length + 1) & ~1) - 1);
+    while (IO_READ(PI_STATUS_REG) & PI_STATUS_DMA_BUSY) {}
+    if (!theirs) { IO_WRITE(PI_STATUS_REG, PI_STATUS_CLR_INTR); }
+}
+
+const void *n64_paging_peek(const void *from, u32 size) {
+    static u8 sBytes[80] ALIGNED16; /* 64, from up to 1 before (a cartridge's addresses are even) */
+    u32 offset = (u32) from - N64_PAGED_BASE, area = 0;
+    while (area < sAreaCount && offset - sAreas[area].at >= sAreas[area].size) { area++; }
+    if (area == sAreaCount || sFrameOf[offset / PAGE] != NONE) { return from; }
+    osInvalDCache(sBytes, sizeof(sBytes));
+    u32 mask = __osDisableInt();
+    copy(K0_TO_PHYS(sBytes), sAreas[area].rom + ((offset - sAreas[area].at) & ~1), size + 2);
+    __osRestoreInt(mask);
+    return sBytes + (offset & 1);
+}
+
 /* n64/asm/paging.s's: the page with `address` copied in, if it isn't in a frame, and mapped, by its pair's entry (one
  * taken if it has none); FALSE if it's past the code paged */
 s32 n64_paging_refill(u32 address) {
@@ -236,14 +259,8 @@ s32 n64_paging_refill(u32 address) {
         return TRUE;
     }
     to = frame_take(any);
-    u32 frame = K0_TO_PHYS(sFrames + to * PAGE), length = MIN(PAGE, sAreas[area].size - in);
-    while (IO_READ(PI_STATUS_REG) & (PI_STATUS_DMA_BUSY | PI_STATUS_IO_BUSY)) {}
-    bool theirs = IO_READ(MI_INTR_REG) & MI_INTR_PI;
-    IO_WRITE(PI_DRAM_ADDR_REG, frame);
-    IO_WRITE(PI_CART_ADDR_REG, 0x10000000 + sAreas[area].rom + in);
-    IO_WRITE(PI_WR_LEN_REG, ((length + 1) & ~1) - 1);
-    while (IO_READ(PI_STATUS_REG) & PI_STATUS_DMA_BUSY) {}
-    if (!theirs) { IO_WRITE(PI_STATUS_REG, PI_STATUS_CLR_INTR); }
+    u32 frame = K0_TO_PHYS(sFrames + to * PAGE);
+    copy(frame, sAreas[area].rom + in, MIN(PAGE, sAreas[area].size - in));
     const u16 *fixes = sAreas[area].fixes;
     if (fixes != NULL) {
         const u16 *places = fixes + (sAreas[area].size + PAGE - 1) / PAGE + 1;

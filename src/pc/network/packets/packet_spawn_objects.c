@@ -217,6 +217,9 @@ void network_receive_spawn_objects(struct Packet* p) {
         }
 
         void* behavior = (void*)get_behavior_from_id(data.behaviorId);
+#ifdef TARGET_N64 // a characters' mod's that this console hasn't (n64/src/moves.c)
+        if (behavior == NULL) { continue; }
+#endif
         struct Object* o = NULL;
         if (ctx) { o = spawn_object(parentObj, data.model, behavior); }
         if (o == NULL) {

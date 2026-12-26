@@ -50,15 +50,14 @@ hook_event(HOOK_UPDATE, function()
         failed = failed - 1000
     elseif frame == 16 then
         kept = {}
-    elseif frame == 20 then
-        check("the frames that asked for more ended there", failed == 11, failed)
     elseif way ~= nil and at == 0 then
         count, right, why = until_none(way[3])
     elseif way ~= nil and at == 4 then -- (the game has had some frames with none left)
         kept = {}
     elseif way ~= nil and at == 7 then
         check("no room for more " .. way[1], count >= way[2] and right, count .. " " .. tostring(why))
-    elseif frame == 60 then
+    elseif frame == 60 then -- (what's let go is looked for every tenth frame at most: not asked for sooner)
+        check("the frames that asked for more ended there", failed == 11, failed)
         check("frames gone on", went >= 50, went)
         update_chat_command_description("a_command", "- Does nothing")
     end

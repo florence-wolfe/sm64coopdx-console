@@ -13,6 +13,7 @@ use crate::net::Simulation;
 use crate::packs;
 use crate::play::{self, Event, NAME_MAX, Player, Setup, Ui};
 use crate::relay::MAX_GUESTS;
+use crate::sync::Have;
 use crate::update::{self, Release};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, TextStyle, Vec2};
 use sm64coopdx_online_proto::{Code, DEFAULT_APP_PORT, Offered};
@@ -315,6 +316,26 @@ fn weight(ui: &mut egui::Ui, w: &packs::Weight, several: bool) {
         .on_hover_text(&hover);
 }
 
+/// That a character has moves of its own, at its row's end: or that they couldn't be made, why on hover.
+fn own_moves(ui: &mut egui::Ui, made: &library::Game) {
+    let text = RichText::new("moves").small();
+    match &made.pack {
+        Ok(_) => {
+            let mut about = "It has moves of its own, from its mod's scripts. They're on at first: the pause menu's Player (pause, then R) \
+                             has a switch for each character, and a host's Mods one for everyone. A guest has them only with the same version of \
+                             the mod in their folder; without it they see this character play as the others do."
+                .to_string();
+            if !made.issues.is_empty() {
+                about = format!("{about}\n\n{}", left_out(&made.issues));
+            }
+            ui.label(text.color(MUTED)).on_hover_text(about);
+        }
+        Err(why) => {
+            ui.label(text.strikethrough().color(WARN)).on_hover_text(format!("Its own moves couldn't be made, so it plays without them: {why}"));
+        }
+    }
+}
+
 /// The window's contents, within its margins, to scroll when it's not as high as they are: their height, margins and all.
 fn contents(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     ui.spacing_mut().scroll.dormant_handle_opacity = 0.6; // a bar that's there without the pointer over it: there's more below
@@ -397,10 +418,15 @@ impl Settings {
     }
 
     /// The files of the packs a game is to have: for a host those ticked, of those found in the folder and
-    /// in their order; for a guest none yet.
-    fn packs(&self, found: &[String], host: bool) -> Vec<PathBuf> {
+    /// in their order, then the ticked characters' moves; for a guest none yet.
+    fn packs(&self, found: &crate::library::Listing, host: bool) -> Vec<PathBuf> {
+        if !host {
+            return vec![];
+        }
         let folder = Path::new(self.packs_folder.trim());
-        found.iter().filter(|name| host && self.packs_ticked.contains(name)).map(|name| folder.join(name)).collect()
+        let ticked: Vec<String> = found.all_packs().into_iter().filter(|name| self.packs_ticked.contains(name)).collect();
+        let moves = found.moves(&ticked);
+        ticked.into_iter().chain(moves).map(|name| folder.join(name)).collect()
     }
 }
 
@@ -410,7 +436,7 @@ enum FromGame {
     Knock(String),
     CodeRejected(String),
     /// Guest: the host's character packs, to say yes or no to (which it has already).
-    Offer(String, Vec<Offered>, Vec<bool>),
+    Offer(String, Vec<Offered>, Vec<Have>),
     Ended(Result<String, String>),
 }
 
@@ -464,7 +490,7 @@ impl Ui for Window {
         self.stop.load(Ordering::Relaxed)
     }
 
-    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[bool]) {
+    fn confirm_packs(&mut self, host: &str, packs: &[Offered], have: &[Have]) {
         self.send(FromGame::Offer(host.into(), packs.to_vec(), have.to_vec()));
     }
 }
@@ -485,7 +511,7 @@ struct Game {
     knock: Option<String>,
     code_rejected: Option<String>,
     /// Guest: the host's packs, waiting for a yes or a no.
-    offer: Option<(String, Vec<Offered>, Vec<bool>)>,
+    offer: Option<(String, Vec<Offered>, Vec<Have>)>,
     /// Guest: the host's name, once connected.
     playing: Option<String>,
     status: Option<String>,
@@ -747,7 +773,7 @@ impl App {
             sc64: true,
             sc64_port: (!self.settings.sc64_port.is_empty()).then(|| self.settings.sc64_port.clone()),
             isv_log: None,
-            packs: self.settings.packs(&self.listing.all_packs(), host),
+            packs: self.settings.packs(&self.listing, host),
             packs_folder: (!host).then(|| PathBuf::from(self.settings.packs_folder.trim())),
         };
         let (to_app, from_game) = mpsc::channel();
@@ -1040,6 +1066,9 @@ impl App {
                                         if let Some(w) = weights.get(path) {
                                             weight(ui, w, false);
                                         }
+                                        if let Some(made) = m.moves.as_ref().filter(|_| c.moves) {
+                                            own_moves(ui, made);
+                                        }
                                     },
                                     |ui| {
                                         let mut on = ticks.contains(path);
@@ -1205,9 +1234,10 @@ impl App {
                     for (p, have) in packs.iter().zip(&have) {
                         // one made of a mod the host downloaded: made here of the same file, from the mod's page
                         let size = match (*have, &p.source) {
-                            (true, _) => "you have it".to_string(),
-                            (false, Some(_)) => "made here of its mod, from mods.sm64coopdx.com".to_string(),
-                            (false, None) => crate::sync::size_text(p.size as usize),
+                            (Have::Yes, _) => "you have it".to_string(),
+                            (Have::Without, _) => "you play without them: your folder needs the same version of the mod".to_string(),
+                            (Have::No, Some(_)) => "made here of its mod, from mods.sm64coopdx.com".to_string(),
+                            (Have::No, None) => crate::sync::size_text(p.size as usize),
                         };
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&p.description).color(TEXT));
@@ -1215,10 +1245,10 @@ impl App {
                         });
                     }
                 });
-                let bytes: usize = packs.iter().zip(&have).filter(|(p, h)| !**h && p.source.is_none()).map(|(p, _)| p.size as usize).sum();
-                let kept = have.iter().filter(|&&h| h).count();
+                let bytes: usize = packs.iter().zip(&have).filter(|(p, h)| **h == Have::No && p.source.is_none()).map(|(p, _)| p.size as usize).sum();
+                let kept = have.iter().filter(|&&h| h == Have::Yes).count();
                 let what = match (bytes, kept) {
-                    (0, _) => "You have them all already.".to_string(),
+                    (0, _) => "Only its mods to download, from mods.sm64coopdx.com.".to_string(), // (with none to get there's no question)
                     (_, 0) => format!("{} to download, into your packs folder.", crate::sync::size_text(bytes)),
                     (_, k) => format!("{} to download, into your packs folder ({k} you have already).", crate::sync::size_text(bytes)),
                 };
@@ -1386,10 +1416,28 @@ mod tests {
             server: String::new(),
             sc64_port: String::new(),
             packs_folder: " /packs ".into(),
-            packs_ticked: vec!["wario.pack".into(), "gone.pack".into(), "luigi.pack".into()],
+            packs_ticked: ["wario.pack", "gone.pack", "luigi.pack", "a/Sonic.pack", "a/Peach.pack", "b/Miku.pack"].map(String::from).into(),
         };
-        let found = ["luigi.pack".to_string(), "toad.pack".into(), "wario.pack".into()];
-        assert_eq!(settings.packs(&found, true), [Path::new("/packs/luigi.pack"), Path::new("/packs/wario.pack")]);
+        // (Miku has no moves of her own; Teto, of the same mod, has, and isn't ticked)
+        let of = |file: &str, characters: &[(&str, bool)]| crate::library::Mod {
+            file: file.into(),
+            name: file.into(),
+            state: crate::library::State::Done,
+            characters: characters
+                .iter()
+                .map(|(name, moves)| crate::library::Character { name: (*name).into(), costume_of: None, pack: Ok(format!("{file}/{name}.pack")), issues: vec![], moves: *moves })
+                .collect(),
+            game: None,
+            moves: Some(crate::library::Game { levels: vec![], pack: Ok(format!("{file}/_moves.pack")), issues: vec![] }),
+            errors: vec![],
+        };
+        let found = crate::library::Listing {
+            packs: ["luigi.pack", "toad.pack", "wario.pack"].map(String::from).into(),
+            mods: vec![of("a", &[("Sonic", true), ("Peach", true), ("Daisy", true)]), of("b", &[("Miku", false), ("Teto", true)])],
+            ..Default::default()
+        };
+        let packs = ["luigi.pack", "wario.pack", "a/Sonic.pack", "a/Peach.pack", "b/Miku.pack", "a/_moves.pack"].map(|p| Path::new("/packs").join(p));
+        assert_eq!(settings.packs(&found, true), packs);
         assert!(settings.packs(&found, false).is_empty());
     }
 

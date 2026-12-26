@@ -112,7 +112,7 @@ void network_receive_collect_star(struct Packet* p) {
         gMarioStates[i].numStars = numStars;
     }
 
-    if (!levelAreaMismatch) {
+    if (!levelAreaMismatch && behavior != NULL) {
         struct Object* star = find_nearest_star(behavior, pos, 500);
         if (star != NULL) {
             star->oInteractStatus = INT_STATUS_INTERACTED;

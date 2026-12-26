@@ -162,16 +162,27 @@ static void tile_quad(f32 aspect, u32 x0, u32 y0, u32 tileW, u32 tileH) {
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
 }
 
-static void image_begin(bool filter, bool font) {
+/* `glyph`: its texels are an alpha; `text`: times the primitive color (djui_hud's tint), which an image isn't: it's what the last
+ * text's was, or what was drawn before the HUD left */
+static void image_begin(bool filter, bool glyph, bool text) {
     gDPPipeSync(gDisplayListHead++);
     gSPClearGeometryMode(gDisplayListHead++, G_LIGHTING | G_CULL_BOTH);
-    gDPSetCycleType(gDisplayListHead++, G_CYC_2CYCLE);
-    if (font) {
-        gDPSetCombineMode(gDisplayListHead++, G_CC_DJUI_GLYPH, G_CC_MODULATERGBA_PRIM2);
+    gDPSetCycleType(gDisplayListHead++, text ? G_CYC_2CYCLE : G_CYC_1CYCLE);
+    if (text) {
+        if (glyph) {
+            gDPSetCombineMode(gDisplayListHead++, G_CC_DJUI_GLYPH, G_CC_MODULATERGBA_PRIM2);
+        } else {
+            gDPSetCombineMode(gDisplayListHead++, G_CC_FADEA, G_CC_MODULATERGBA_PRIM2);
+        }
+        gDPSetRenderMode(gDisplayListHead++, G_RM_PASS, G_RM_XLU_SURF2);
     } else {
-        gDPSetCombineMode(gDisplayListHead++, G_CC_FADEA, G_CC_MODULATERGBA_PRIM2);
+        if (glyph) {
+            gDPSetCombineMode(gDisplayListHead++, G_CC_DJUI_GLYPH, G_CC_DJUI_GLYPH);
+        } else {
+            gDPSetCombineMode(gDisplayListHead++, G_CC_FADEA, G_CC_FADEA);
+        }
+        gDPSetRenderMode(gDisplayListHead++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
     }
-    gDPSetRenderMode(gDisplayListHead++, G_RM_PASS, G_RM_XLU_SURF2);
     gDPSetTextureFilter(gDisplayListHead++, filter ? G_TF_BILERP : G_TF_POINT);
     gSPTexture(gDisplayListHead++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
 }
@@ -204,7 +215,7 @@ static void mod_texture_tile(const struct laot_Texture *t, u32 x, u32 y, u32 w, 
     u32 columns = (t->w + t->cell_w - 1) / t->cell_w;
     bool picture = t->kind == LAOT_PICTURE || t->kind == LAOT_GAME;
     if (left >= right || top >= bottom) { return; }
-    image_begin(filter || t->w < t->width, !picture);
+    image_begin(filter || t->w < t->width, !picture, false);
     if (t->kind == LAOT_PICTURE) {
         const u8 *palette = n64_mod_texture_cell(t, N64_PALETTE);
         if (palette == NULL) { goto end; }
@@ -256,7 +267,7 @@ static void render_part(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz, u3
         return;
     }
     if (texture == NULL || tileW == 0 || tileH == 0 || !fits_tmem(siz, tileW, tileH)) { return; }
-    image_begin(filter, false);
+    image_begin(filter, false, false);
     load_tile(texture, w, h, fmt, siz, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
     tile_quad(aspect, tileX, tileY, tileW, tileH);
     image_end();
@@ -275,7 +286,7 @@ void djui_gfx_render_texture_tile(const Texture *texture, u32 w, u32 h, u8 fmt, 
 
 /* Fonts drawn a whole glyph at a time (the HUD's, its own textures): as their textures are. */
 void djui_gfx_render_texture_font_begin(void) {
-    image_begin(djui_hud_get_filter(), false);
+    image_begin(djui_hud_get_filter(), false, true);
 }
 
 void djui_gfx_render_texture_font(const Texture *texture, u32 w, u32 h, u8 fmt, u8 siz) {
@@ -315,7 +326,7 @@ void n64_djui_pen_end(void) {
 
 /* Fonts drawn a tile of an atlas at a time: the console's 4-bit intensity atlases. */
 void djui_gfx_render_texture_tile_font_begin(void) {
-    image_begin(false, true);
+    image_begin(false, true, true);
 }
 
 void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNUSED u8 fmt, UNUSED u8 siz, u32 tileX,
@@ -417,7 +428,7 @@ void n64_djui_small_text(const char *text, f32 left, f32 top, f32 unit, const st
     gN64TextEnd.asked = left + asked;
     gN64TextEnd.top = top;
 
-    image_begin(false, true);
+    image_begin(false, true, true);
     n64_djui_pen_begin(16.0f);
     if (small != NULL) {
         gDPLoadTextureBlock_4b(gDisplayListHead++, small->atlas, G_IM_FMT_I, SMALL_ACROSS * SMALL_CELL, SMALL_ROWS * SMALL_CELL, 0,

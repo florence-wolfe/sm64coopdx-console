@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include "../network.h"
 #include "pc/debuglog.h"
+#ifdef TARGET_N64
+#include "n64/src/moves.h"
+#endif
 
 void network_send_player_settings(void) {
     char playerName[MAX_CONFIG_STRING] = { 0 };
@@ -15,6 +18,10 @@ void network_send_player_settings(void) {
     u8 playerModel = configPlayerModel;
     packet_write(&p, &playerModel, sizeof(u8));
     packet_write(&p, &configPlayerPalette, sizeof(struct PlayerPalette));
+#ifdef TARGET_N64
+    bool moves = n64_moves_of(0);
+    packet_write(&p, &moves, sizeof(u8));
+#endif
 
     if (gNetworkPlayerLocal != NULL) {
         if (snprintf(gNetworkPlayerLocal->name, MAX_CONFIG_STRING, "%s", playerName) < 0) {
@@ -35,6 +42,10 @@ void network_receive_player_settings(struct Packet* p) {
     packet_read(p, &playerName, MAX_CONFIG_STRING * sizeof(u8));
     packet_read(p, &playerModel, sizeof(u8));
     packet_read(p, &playerPalette, sizeof(struct PlayerPalette));
+#ifdef TARGET_N64
+    bool moves = false;
+    packet_read(p, &moves, sizeof(u8));
+#endif
 
     if (globalId == gNetworkPlayers[0].globalIndex || globalId > MAX_PLAYERS) {
         LOG_ERROR("Received player settings from improper player.");
@@ -61,6 +72,9 @@ void network_receive_player_settings(struct Packet* p) {
 
     np->modelIndex   = playerModel;
     np->palette      = playerPalette;
+#ifdef TARGET_N64
+    np->moves = moves;
+#endif
 
     network_player_update_model(np->localIndex);
 }

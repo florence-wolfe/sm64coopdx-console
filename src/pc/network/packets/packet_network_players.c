@@ -6,6 +6,9 @@
 #include "pc/debuglog.h"
 #include "pc/configfile.h"
 #include "pc/network/moderator_list.h"
+#ifdef TARGET_N64
+#include "n64/src/moves.h"
+#endif
 
 static void network_send_to_network_players(u8 sendToLocalIndex) {
     SOFT_ASSERT(gNetworkType == NT_SERVER);
@@ -36,6 +39,10 @@ static void network_send_to_network_players(u8 sendToLocalIndex) {
         packet_write(&p, &gNetworkPlayers[i].palette,            sizeof(struct PlayerPalette));
         packet_write(&p, &gNetworkPlayers[i].name,               sizeof(u8) * MAX_CONFIG_STRING);
         packet_write(&p, &gNetworkPlayers[i].discordId,          sizeof(u8) * 64);
+#ifdef TARGET_N64
+        bool moves = n64_moves_of(i);
+        packet_write(&p, &moves, sizeof(u8));
+#endif
         LOG_INFO("send network player [%d == %d]", gNetworkPlayers[i].globalIndex, npType);
     }
 
@@ -113,6 +120,10 @@ void network_receive_network_players(struct Packet *p) {
         packet_read(p, &palette,        sizeof(struct PlayerPalette));
         packet_read(p, &playerName,     sizeof(u8) * MAX_CONFIG_STRING);
         packet_read(p, &discordId,      sizeof(u8) * 64);
+#ifdef TARGET_N64
+        bool moves = false;
+        packet_read(p, &moves, sizeof(u8));
+#endif
 
         if (globalIndex >= MAX_PLAYERS) { continue; }
 
@@ -120,6 +131,9 @@ void network_receive_network_players(struct Packet *p) {
         LOG_INFO("received network player [%d == %d] (%d)", globalIndex, npType, localIndex);
         if (localIndex != UNKNOWN_GLOBAL_INDEX) {
             struct NetworkPlayer *np = &gNetworkPlayers[localIndex];
+#ifdef TARGET_N64
+            np->moves = moves;
+#endif
             if (localIndex != 0) {
                 np->currLevelAreaSeqId = levelAreaSeqId;
                 np->currLevelSyncValid = levelSyncValid;

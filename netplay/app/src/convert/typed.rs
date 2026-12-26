@@ -12,6 +12,7 @@
 //! then (`Reg`). Where two ways meet, what both know stays; what they don't goes to Lua's stack, by code put in each way
 //! once the place is come to (`Edge`). A loop's start keeps what the loop doesn't write.
 
+use super::lua_c::{Lists, in_list};
 use super::luac::{Constant, Function, Instruction, Op, Rk, rk};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -510,12 +511,16 @@ struct Gen<'a, 'b> {
     f: &'a Function,
     env: Option<u32>,
     script: &'a mut Script<'b>,
+    name: &'a str,
+    lists: Lists,
     /// before each instruction
     live: Vec<Set>,
     /// a function it makes has them for its own: always in Lua's stack
     captured: Set,
     out: Vec<String>,
     regs: State,
+    /// registers with the same value, one copied from the other, since the last way here: what's found of one is so of both
+    same: Vec<(u32, u32)>,
     vars: BTreeSet<(char, u32)>,
     edges: HashMap<usize, Vec<Edge>>,
     /// a loop's start's state, once it's come to (or its loop's instruction before it is)
@@ -547,10 +552,13 @@ pub fn function(f: &Function, env: Option<u32>, script: &mut Script, name: &str)
         f,
         env,
         script,
+        name,
+        lists: super::lua_c::lists(f),
         live,
         captured,
         out: vec![],
         regs,
+        same: vec![],
         vars: BTreeSet::new(),
         edges: HashMap::new(),
         starts: HashMap::new(),
@@ -731,6 +739,7 @@ impl<'b> Gen<'_, 'b> {
                 *twin = None;
             }
         }
+        self.same.retain(|&(a, b)| a != r && b != r);
         self.regs[r as usize] = Reg { slot, val };
         if self.captured.has(r) {
             self.store(Set::range(r, r + 1));
@@ -900,6 +909,15 @@ impl<'b> Gen<'_, 'b> {
                 self.emit(format!("{p} = luaV_aotobject({at}, {lot});"));
                 self.bail_if(&format!("{p} == 0"));
                 if !self.captured.has(r) {
+                    let others: Vec<u32> = self.same.iter().filter(|(a, b)| *a == r || *b == r).map(|(a, b)| a + b - r).collect();
+                    for other in others {
+                        let reg = &self.regs[other as usize];
+                        if reg.val == Val::There || (reg.slot && matches!(reg.val, Val::Slot | Val::Argument)) {
+                            let own = self.var('p', other);
+                            self.emit(format!("{own} = {p};"));
+                            self.regs[other as usize].val = Val::Object { lot, null: false, twin: None };
+                        }
+                    }
                     let own = self.var('p', r);
                     self.emit(format!("{own} = {p};"));
                     self.regs[r as usize].val = Val::Object { lot, null: false, twin: None };
@@ -1173,8 +1191,14 @@ impl<'b> Gen<'_, 'b> {
         }
         let mut on = true;
         for pc in 0..n {
+            if in_list(&self.lists, pc) {
+                continue;
+            }
             let ways = self.edges.remove(&pc).unwrap_or_default();
             self.pc = pc;
+            if !on || !ways.is_empty() || self.starts.contains_key(&pc) || loops.contains_key(&pc) {
+                self.same.clear();
+            }
             if let Some(state) = self.starts.get(&pc) {
                 // a `for`'s first instruction: only its end goes there
                 if on || !ways.is_empty() {
@@ -1314,7 +1338,10 @@ impl<'b> Gen<'_, 'b> {
             Op::SetTable => self.set_field(a, b, c),
             Op::NewTable => {
                 self.stir();
-                self.emit(format!("Protect(luaV_aotnewtable(L, base+{a}, {}, {}));", super::lua_c::fb2int(b), super::lua_c::fb2int(c)));
+                self.emit(match self.lists.contains_key(&pc) {
+                    true => format!("Protect(luaV_aotnumbers(L, base+{a}, &{}_n{pc}));", self.name),
+                    false => format!("Protect(luaV_aotnewtable(L, base+{a}, {}, {}));", super::lua_c::fb2int(b), super::lua_c::fb2int(c)),
+                });
                 self.set_slot(a);
             }
             Op::SelfOp => {
@@ -1407,6 +1434,7 @@ impl<'b> Gen<'_, 'b> {
                         }
                         self.go(to);
                         self.regs = state;
+                        self.same.clear();
                         self.emit("}");
                         true
                     }
@@ -1468,6 +1496,7 @@ impl<'b> Gen<'_, 'b> {
                 self.copy(a, a + 1);
                 self.go(to);
                 self.regs = state;
+                self.same.clear();
                 self.emit("}");
             }
             Op::SetList => {
@@ -1512,7 +1541,8 @@ impl<'b> Gen<'_, 'b> {
         let kind = match &from.val {
             Val::Slot | Val::Argument => {
                 self.emit(format!("setobjs2s(L, base+{a}, base+{b});"));
-                return self.has(a, true, from.val);
+                self.has(a, true, from.val);
+                return self.alike(a, b);
             }
             Val::Int(_, hi) => Some(if *hi > INT.1 { 'u' } else { 'i' }),
             Val::Float(single) => Some(if *single { 'f' } else { 'd' }),
@@ -1530,6 +1560,12 @@ impl<'b> Gen<'_, 'b> {
             val => val,
         };
         self.set(a, val);
+        self.alike(a, b);
+    }
+    fn alike(&mut self, a: u32, b: u32) {
+        if a != b && !self.captured.has(a) && !self.captured.has(b) {
+            self.same.push((a, b));
+        }
     }
 
     /// Whether R[r] is neither nil nor false.
@@ -2993,6 +3029,29 @@ end"#,
         local function text(i) local s = "abc" return s.len, s:len() + i end
         typed_forms()
         for _, f in ipairs({ read, write, at, put, number, text }) do print(pcall(f, 1)) print(pcall(f, 2)) end"#,
+        // lists of whole numbers, which are in the cartridge till they're looked into: made each turn, read, written and handed on
+        r#"
+        local function sum(i)
+          local list, all = { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3 }, 0
+          for n = 1, #list do all = all * 2 + list[n] * i end
+          list[i], list[#list + 1] = "set", gPlayers[1].index
+          return all, #list, list[i], list[16], list[17], list[18], list.n
+        end
+        local function turns(m, i)
+          local last
+          for n = 1, i do
+            local signed = { -3, 1, -4, 1, -5, 9, -2, 6, -5, 3, -5, 8, -9, 7, -9, m.index }
+            local list = n % 2 == 0 and { -3, 1, -4, 1, -5, 9, -2, 6, -5, 3, -5, 8, -9, 7, -9, 3 } or signed
+            m.timer = #list
+            if n > 2 then last = list end
+            if last then last[n] = m.timer + n * list[n] end
+          end
+          return last and table.concat(last, " "), m.timer, last == nil
+        end
+        local function hand(i) return { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3 }, i * 2, "after" end
+        typed_forms()
+        for i = 1, 6 do print(sum(i)) print(turns(gPlayers[i % 3], i)) local list, twice, after = hand(i) print(#list, list[twice], after) end
+        print(sum(16), sum(17), pcall(sum, 1.5)) counts()"#,
         // globals set to nil that are, and that come and go, each time: where the others are isn't forgotten for it
         r#"
         KEPT, NEW = { 5 }, nil

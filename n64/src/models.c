@@ -43,10 +43,12 @@ u32 gN64LevelsGone; /* the levels whose models have been cleared: whatever a lev
 #define LOOKUPS 16
 static struct { void *asset; struct ModelInfo *info; } sAssetLookups[MODEL_POOL_MAX][LOOKUPS];
 static struct { u32 id; struct GraphNode *graphNode; } sGeoLookups[LOOKUPS];
+static struct { const struct GraphNode *graphNode; u32 id; } sNodeLookups[LOOKUPS]; /* (each looks at every model's id for each, 0.6 ms) */
 
 static void lookups_changed(void) {
     bzero(sAssetLookups, sizeof(sAssetLookups));
     bzero(sGeoLookups, sizeof(sGeoLookups));
+    bzero(sNodeLookups, sizeof(sNodeLookups));
 }
 
 static struct ModelInfo *asset_find(enum ModelPool pool, void *asset) {
@@ -174,6 +176,11 @@ static struct GraphNode *load_and_register(u32 *aId, enum ModelPool aModelPool, 
 
 struct GraphNode *dynos_model_load_geo(u32 *aId, enum ModelPool aModelPool, void *aAsset, bool aDeDuplicate) {
     const void *n64_vanilla_copy(const void *original); /* n64/src/levels.c: another level's object's, in a pack's */
+    u32 character = n64_mod_character_model(aAsset);
+    if (character != 0) {
+        *aId = character;
+        return dynos_model_get_geo(character);
+    }
     aAsset = (void *) n64_vanilla_copy(aAsset);
     return load_and_register(aId, aModelPool, aAsset, 0, NULL, aDeDuplicate, MLT_GEO);
 }
@@ -206,6 +213,8 @@ void dynos_model_overwrite_slot(u32 srcSlot, u32 dstSlot) {
 
 /* The lowest id whose latest model is this graph node, or one with its geo layout. */
 u32 dynos_model_get_id_from_graph_node(struct GraphNode *aNode) {
+    u32 slot = (u32) aNode / 16 % LOOKUPS;
+    if (aNode != NULL && sNodeLookups[slot].graphNode == aNode) { return sNodeLookups[slot].id; }
     u32 lowest = 9999;
     const void *georef = NULL;
     for (u32 i = 0; i < sModelCount; i++) {
@@ -223,7 +232,9 @@ u32 dynos_model_get_id_from_graph_node(struct GraphNode *aNode) {
             }
         }
     }
-    return lowest < 9999 ? lowest : MODEL_ERROR_MODEL;
+    sNodeLookups[slot].graphNode = aNode;
+    sNodeLookups[slot].id = lowest < 9999 ? lowest : MODEL_ERROR_MODEL;
+    return sNodeLookups[slot].id;
 }
 
 u32 dynos_model_get_id_from_asset(void *asset) {

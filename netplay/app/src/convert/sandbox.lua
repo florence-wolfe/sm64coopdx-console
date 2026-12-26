@@ -1,7 +1,7 @@
 -- What coopdx gives a mod's scripts, enough to run them as coopdx loads them (convert/lua.rs), and Character
 -- Select's calls recorded: run with coopdx's function names, before coopdx's constants' script; returns what to run
 -- after it, and what reports the characters found once the mods' scripts have run.
-local names = ...
+local names, snores = ...
 local type, pairs, ipairs, setmetatable, tostring, tonumber, floor = type, pairs, ipairs, setmetatable, tostring, tonumber, math.floor
 
 -- Anything: what each of coopdx's functions gives (but those below), its objects (gMarioStates...), and what a
@@ -60,10 +60,32 @@ function get_texture_info(name)
     return t
 end
 
+-- What its scripts give the characters to do: moves by a character's number, animations by its model; and whether they do
+-- anything else than their voices themselves, which can be any of its characters'. Actions and objects alone are those' that they
+-- give moves, if there are any.
+local moved, animated, does, acts = {}, {}, false, false
+for _, name in ipairs({ "hook_mario_action", "hook_behavior" }) do
+    _G[name] = function() acts = true return dummy end
+end
+
+-- the sounds they play themselves
+local played = {}
+for _, name in ipairs({ "audio_sample_load", "audio_stream_load" }) do
+    _G[name] = function(file)
+        if type(file) == "string" then played[#played + 1] = file end
+        return dummy
+    end
+end
+
 local loaded_hooks = {}
-local MODS_LOADED
+local MODS_LOADED, MARIO_UPDATE, CHARACTER_SOUND
 function hook_event(hook, fn)
-    if hook == MODS_LOADED and type(fn) == "function" then loaded_hooks[#loaded_hooks + 1] = fn end
+    if type(fn) ~= "function" then return end
+    if hook == MODS_LOADED then
+        loaded_hooks[#loaded_hooks + 1] = fn
+    elseif hook ~= CHARACTER_SOUND and not (hook == MARIO_UPDATE and snores(fn)) then
+        does = true
+    end
 end
 
 function table_copy(t)
@@ -121,11 +143,23 @@ end
 function cs.version_get() return "v1.17" end
 function cs.version_get_full() return { api = 1, major = 17, minor = 0, indev = false } end
 function cs.character_get_voice() return nil end
+function cs.character_hook_moveset(n, _, fn)
+    if type(n) == "number" and type(fn) == "function" then moved[n] = true end
+end
+function cs.character_add_animations(model, ...)
+    for _, t in pairs({ ... }) do
+        if model ~= nil and type(t) == "table" then animated[model] = true end
+    end
+end
+function cs.character_add_health_meter(n, meter)
+    if type(n) == "number" and meter ~= nil then moved[n] = true end
+end
+function cs.character_add_costume_health_meter(n, _, meter) cs.character_add_health_meter(n, meter) end
 cs.voice = { sound = give_dummy, snore = give_dummy }
-for _, name in ipairs({ "character_add_health_meter", "character_add_animations", "character_add_celebration_star",
+for _, name in ipairs({ "character_add_celebration_star",
         "character_add_graffiti", "character_set_category", "character_get_current_number",
         "character_get_number_from_string", "character_set_nickname", "character_get_nickname", "character_get_caps",
-        "character_add_costume_health_meter", "character_add_costume_course_texture", "character_add_course_texture",
+        "character_add_costume_course_texture", "character_add_course_texture",
         "character_add_model_replacement", "character_add_texture_replacement", "character_add_sequence_replacement",
         "character_add_sound_replacement", "character_add_peach_custom", "character_add_ending_toad_model",
         "character_get_animations", "character_get_current_table", "character_get_full_table",
@@ -139,7 +173,7 @@ for _, name in ipairs({ "character_add_health_meter", "character_add_animations"
         "restrict_movesets", "are_palettes_restricted", "are_movesets_restricted", "add_option", "get_option",
         "get_options_status", "set_options_status", "dialog_set_replace_name", "update_preset_palette",
         "hook_allow_menu_open", "hook_render_in_menu", "hook_on_character_change", "hook_on_save_data_reset",
-        "config_character_sounds", "character_hook_moveset", "character_get_moveset", "character_add_moveset_tutorial",
+        "config_character_sounds", "character_get_moveset", "character_add_moveset_tutorial",
         "character_is_vanilla", "character_add_menu_instrumental", "character_get_graffiti", "char_meter_render" }) do
     cs[name] = give_dummy
 end
@@ -151,7 +185,7 @@ local sounds, parts = {}, {}
 
 -- After coopdx's constants' script: its objects, and Character Select.
 local function after_constants()
-    MODS_LOADED = HOOK_ON_MODS_LOADED
+    MODS_LOADED, MARIO_UPDATE, CHARACTER_SOUND = HOOK_ON_MODS_LOADED, HOOK_MARIO_UPDATE, HOOK_CHARACTER_SOUND
     for k, v in pairs(_G) do
         if type(k) == "string" and k:sub(1, 11) == "CHAR_SOUND_" and k ~= "CHAR_SOUND_MAX" then sounds[v] = k:sub(12) end
     end
@@ -177,12 +211,16 @@ end
 
 local function model_name(id) return type(id) == "number" and models[id - MODEL_BASE] or nil end
 
--- The characters (each costume one of its own), with what each has, by names.
+-- The characters (each costume one of its own), with what each has, by names; coopdx's own that it gives moves; and those sounds.
 local function report()
-    local out = {}
-    local function one(name, model, base, icon, of)
+    local out, own = {}, {}
+    for n = 0, FIRST - 1 do
+        if moved[n] then own[#own + 1] = n end
+    end
+    local function one(n, name, model, base, icon, of)
         if type(name) ~= "string" then return end
-        local r = { name = name, model = model_name(model), base = tonumber(base) or 0, icon = textures[icon] or nil, costume_of = of }
+        local r = { name = name, model = model_name(model), base = tonumber(base) or 0, icon = textures[icon] or nil, costume_of = of,
+            moves = does or moved[n] or animated[model] or (acts and next(moved) == nil) }
         local c = caps[model]
         if type(c) == "table" then
             r.caps = { model_name(c.normal), model_name(c.metal), model_name(c.wing), model_name(c.metalWing) }
@@ -212,13 +250,13 @@ local function report()
         end
         out[#out + 1] = r
     end
-    for _, c in ipairs(chars) do
-        one(c.name, c.model, c.base, c.icon)
+    for n, c in ipairs(chars) do
+        one(FIRST + n, c.name, c.model, c.base, c.icon)
         for _, k in ipairs(c.costumes) do
-            one(k.name or c.name, k.model or c.model, k.base or c.base, k.icon or c.icon, c.name)
+            one(FIRST + n, k.name or c.name, k.model or c.model, k.base or c.base, k.icon or c.icon, c.name)
         end
     end
-    return out
+    return out, own, played
 end
 
 return after_constants, loaded_hooks, report

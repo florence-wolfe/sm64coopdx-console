@@ -12,10 +12,12 @@
 #include "host_settings.h"
 #include "mods.h"
 #include "lua_calls.h"
+#include "moves.h"
 #include "mods/hide_and_seek.h"
 
 STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
+bool gN64HostMovesOff;
 static struct HostSettings sOwn;
 /* The host's sends are numbered: reliable packets aren't ordered, and one sent again can come after a newer one. The
  * host's last number, or in another's game the last taken, if any's been. */
@@ -34,6 +36,7 @@ static void current(struct HostSettings *s) {
     s->bubbleDeath = gServerSettings.bubbleDeath;
     s->nametags = gServerSettings.nametags;
     s->pauseAnywhere = gServerSettings.pauseAnywhere;
+    s->movesOff = gN64HostMovesOff;
     n64_hide_and_seek_settings_beneath(s); /* not what Hide & Seek sets over them while it's on */
 }
 
@@ -48,6 +51,7 @@ static void apply(const struct HostSettings *s) {
     gServerSettings.bubbleDeath = s->bubbleDeath;
     gServerSettings.nametags = s->nametags;
     gServerSettings.pauseAnywhere = s->pauseAnywhere;
+    gN64HostMovesOff = s->movesOff;
 }
 
 /* only the host's are the game's */

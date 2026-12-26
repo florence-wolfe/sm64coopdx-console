@@ -32,6 +32,10 @@ static u8 eeprom[512] = { 0 };
 
 static u8   sJoinRequestPlayerModel;
 static struct PlayerPalette sJoinRequestPlayerPalette;
+#ifdef TARGET_N64
+#include "n64/src/moves.h"
+static bool sJoinRequestPlayerMoves;
+#endif
 static char sJoinRequestPlayerName[MAX_CONFIG_STRING];
 static char sJoinRequestDiscordId[64];
 bool gCurrentlyJoining = false;
@@ -52,6 +56,10 @@ void network_send_join_request(void) {
     packet_write(&p, &playerModel,         sizeof(u8));
     packet_write(&p, &configPlayerPalette, sizeof(struct PlayerPalette));
     packet_write(&p, &configPlayerName,    sizeof(u8) * MAX_CONFIG_STRING);
+#ifdef TARGET_N64
+    bool moves = n64_moves_of(0);
+    packet_write(&p, &moves, sizeof(u8));
+#endif
 
     network_send_to((gNetworkPlayerServer != NULL) ? gNetworkPlayerServer->localIndex : 0, &p);
     LOG_INFO("sending join request");
@@ -67,6 +75,9 @@ void network_receive_join_request(struct Packet* p) {
         packet_read(p, &sJoinRequestPlayerModel,   sizeof(u8));
         packet_read(p, &sJoinRequestPlayerPalette, sizeof(struct PlayerPalette));
         packet_read(p, &sJoinRequestPlayerName,    sizeof(u8) * MAX_CONFIG_STRING);
+#ifdef TARGET_N64
+        packet_read(p, &sJoinRequestPlayerMoves, sizeof(u8));
+#endif
     } else {
         sJoinRequestPlayerModel = 0;
         sJoinRequestPlayerPalette = DEFAULT_MARIO_PALETTE;
@@ -100,6 +111,9 @@ void network_send_join(struct Packet* joinRequestPacket) {
 
     // do connection event
     network_player_connected(NPT_CLIENT, globalIndex, sJoinRequestPlayerModel, &sJoinRequestPlayerPalette, sJoinRequestPlayerName, sJoinRequestDiscordId);
+#ifdef TARGET_N64
+    gNetworkPlayers[globalIndex].moves = sJoinRequestPlayerMoves;
+#endif
 
 #ifdef TARGET_N64
     // the console's save as its EEPROM has it, which the game keeps in memory; not Hide & Seek's in its place,

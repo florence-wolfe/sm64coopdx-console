@@ -981,6 +981,20 @@ static int aotcoopdxs (const TValue *f, TString *s) {
   return 0;
 }
 
+/* where 's' is looked for when 't' hasn't it: its metatable's '__index', or
+   NULL: nowhere. coopdx's _G finds its own names first, by a function, and
+   then what a mod's metatable for it has */
+static const TValue *aotnext (lua_State *L, const Table *t, TString *s) {
+  const TValue *tm = fasttm(L, t->metatable, TM_INDEX);
+  if (tm == NULL || ttistable(tm) || aotcoopdxs(tm, s) != AOT_NOTCOOPDX)
+    return tm;
+#if defined(TARGET_N64)
+  tm = luaH_getint(t->metatable, AOT_THEIRS);
+  if (ttistable(tm)) return fasttm(L, hvalue(tm), TM_INDEX);
+#endif
+  return NULL;
+}
+
 /*
 ** OP_GETTABUP of a script's _ENV, 't', by a name of its (AotStrings'): it's
 ** where it was found last while neither 't' nor what its metatable has for
@@ -995,12 +1009,11 @@ static const TValue *aotplace (lua_State *L, Table *t, TString *name) {
   int loop;
   for (loop = 0; loop < MAXTAGLOOP; loop++) {
     const TValue *slot = shortstr(t, name), *tm;
-    t->flags |= AOT_KEPT;
+    t->flags |= (loop == 0) ? AOT_KEPT : AOT_KEPT | AOT_BEHIND;
     if (!ttisnil(slot)) return slot;
     if (loop == 0) own = slot;
-    tm = fasttm(L, t->metatable, TM_INDEX);
-    if (tm == NULL ||
-        (!ttistable(tm) && aotcoopdxs(tm, name) == AOT_NOTCOOPDX)) {
+    tm = aotnext(L, t, name);
+    if (tm == NULL) {
       name->extra |= AOT_NIL;
       return own;
     }
@@ -1013,13 +1026,13 @@ static const TValue *aotplace (lua_State *L, Table *t, TString *name) {
 /* whether 't''s metatable has something for 's', by which it isn't nil if
    't' has nothing for it */
 static int aotelsewhere (lua_State *L, const Table *t, TString *s) {
-  const TValue *tm = fasttm(L, t->metatable, TM_INDEX);
+  const TValue *tm = aotnext(L, t, s);
   if (tm == NULL) return 0;
   if (ttistable(tm)) {
     const TValue *slot = aotplace(L, hvalue(tm), s);
     return slot == NULL || !ttisnil(slot);
   }
-  return aotcoopdxs(tm, s) != AOT_NOTCOOPDX;
+  return 1;
 }
 
 /* a name of a script's: its place, or none (NULL) till it's wanted */
@@ -1050,6 +1063,20 @@ void luaV_aotreplace (lua_State *L, const TString *s) {
       aotkeep(name, (Table *)name[1], aotplace(L, (Table *)name[1], *name));
 }
 
+/* whether a script whose own table is 'h' comes to 't' for 's' before the
+   place 'slot', where that was */
+static int aotcomes (lua_State *L, const Table *h, const Table *t, TString *s,
+                     const TValue *slot) {
+  int loop;
+  for (loop = 0; h != t && loop < MAXTAGLOOP; loop++) {
+    const TValue *tm = aotnext(L, h, s);
+    if (tm == NULL || !ttistable(tm) ||
+        (!ttisnil(slot) && shortstr(h, s) == slot)) return 0;
+    h = hvalue(tm);
+  }
+  return h == t;
+}
+
 /* A script's own table's place for a name comes before one its metatable has,
    and that before none: which some script may have kept if it has looked for
    it when there was no other (AOT_NIL; its own table's is kept as it's made,
@@ -1062,18 +1089,16 @@ void luaV_aotgets (lua_State *L, const Table *t, const TValue *key,
   int i, kept;
   if (!ttisshrstring(key)) return;
   s = tsvalue(key);
-  kept = (s->extra & AOT_NIL) &&
-         (fresh || t == hvalue(luaH_getint(hvalue(&G(L)->l_registry),
-                                           LUA_RIDX_GLOBALS)));
-  tm = fasttm(L, t->metatable, TM_INDEX);
+  kept = (s->extra & AOT_NIL) && (fresh || (t->flags & AOT_BEHIND));
+  tm = aotnext(L, t, s);
   if (!kept && tm != NULL && ttistable(tm)) {
     const TValue *other = aotplace(L, hvalue(tm), s);
     kept = (other != NULL && !ttisnil(other));
   }
   if (!kept) return;
   aotnames(L, a, i, name)
-    if (*name == s && (name[1] == (TString *)t ||
-                       ttisnil((const TValue *)name[2])))
+    if (*name == s && aotcomes(L, (const Table *)name[1], t, s,
+                               (const TValue *)name[2]))
       name[2] = (TString *)slot;
 }
 
@@ -1307,6 +1332,15 @@ void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
 }
 
 
+/* OP_NEWTABLE, and all of the OP_SETLISTs after it: a list (ltable.h) */
+void luaV_aotnumbers (lua_State *L, StkId ra, const laot_Numbers *n) {
+  Table *t = luaH_new(L);
+  sethvalue(L, ra, t);
+  luaH_list(L, t, n);
+  aotcheckGC(L, ra + 1);
+}
+
+
 /* OP_CONCAT: its registers */
 void luaV_aotconcat (lua_State *L, int a, int b, int c) {
   StkId ra; StkId rb;
@@ -1348,9 +1382,33 @@ int luaV_aotforloop (lua_State *L, StkId ra) {
 }
 
 
-/* OP_TFORCALL */
+/* OP_TFORCALL: a table's next, or the next of its list, as nearly all
+   loops ask for, with no call, which took ten times as long */
 void luaV_aottforcall (lua_State *L, StkId ra, int c) {
   StkId cb = ra + 3;
+  if (ttislcf(ra) && ttistable(ra + 1) && L->hookmask == 0) {
+    Table *t = hvalue(ra + 1);
+    if (fvalue(ra) == luaB_next) {
+      setobjs2s(L, cb, ra + 2);
+      if (!luaH_next(L, t, cb)) {
+        setnilvalue(cb);
+        setnilvalue(cb + 1);
+      }
+      for (; c > 2; c--) setnilvalue(cb + c - 1);
+      return;
+    }
+    if (fvalue(ra) == luaB_ipairsaux && ttisinteger(ra + 2)) {
+      lua_Integer i = intop(+, ivalue(ra + 2), 1);
+      const TValue *v = luaH_getint(t, i);
+      if (!ttisnil(v) || fasttm(L, t->metatable, TM_INDEX) == NULL) {
+        if (ttisnil(v)) { setnilvalue(cb); }
+        else setivalue(cb, i);
+        setobj2s(L, cb + 1, v);
+        for (; c > 2; c--) setnilvalue(cb + c - 1);
+        return;
+      }
+    }
+  }
   setobjs2s(L, cb + 2, ra + 2);
   setobjs2s(L, cb + 1, ra + 1);
   setobjs2s(L, cb, ra);

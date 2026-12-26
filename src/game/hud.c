@@ -26,6 +26,7 @@
 #include "data/dynos_mgr_builtin_externs.h"
 #ifdef TARGET_N64
 #include "n64/src/characters.h"
+#include "n64/src/moves.h"
 #endif
 
 extern bool gDjuiInMainMenu;
@@ -297,6 +298,12 @@ void render_hud_power_meter(void) {
             break;
     }
 
+#ifdef TARGET_N64 // a character's own, drawn by its mod (n64/src/moves.c), or the game's
+    if (gN64MovesMeter) {
+        gN64MeterY = sPowerMeterHUD.y;
+        gN64MeterFrame = gGlobalTimer;
+    } else
+#endif
     render_dl_power_meter(shownHealthWedges);
 
     sPowerMeterVisibleTimer += 1;

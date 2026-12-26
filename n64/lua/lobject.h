@@ -601,6 +601,19 @@ typedef struct Node {
 #endif
 
 
+#if defined(LUA_AOT)
+/* A list of whole numbers that a script writes out ({ 3, 1, 4 }), as mods'
+   animations are, is in its read-only data, which stays in the cartridge: a
+   table of it has no array part, and in 'array' where the list is, until
+   anything but its length is asked of it, which makes it a table as any
+   (ltable.c's 'numbers') */
+typedef struct laot_Numbers {
+  unsigned int count;
+  int sign;  /* whether they're below zero from 0x8000 on */
+  unsigned short of[];
+} laot_Numbers;
+#endif
+
 typedef struct Table {
   CommonHeader;
   lu_byte flags;  /* 1<<p means tagmethod(p) is not present */

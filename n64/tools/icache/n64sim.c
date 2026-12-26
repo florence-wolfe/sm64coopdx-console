@@ -11,7 +11,7 @@
  * standard output, at a console's speed, a debug server at PORT with what the tests' tools ask of Ares's (n64/tools/relay.py,
  * snap.py). FAST: as fast as it goes. DUMP=TEXT=FILE: until its log has TEXT, its RAM then in FILE
  * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty. boot.sh is a
- * launcher for ARES_RUN.
+ * launcher for ARES_RUN. A display list that would hang the RSP is a FAULT in the log (lists_check).
  *
  * RDP=1: each frame's drawn by rdpsim.c, whose estimate of a console's RDP is how long its task takes (times that), and which gives
  * n64/src/hidden.c the depths it asks for: what's hidden is left out as on a console, which it isn't without. */
@@ -310,12 +310,58 @@ static u32 io_read(u32 a) {
 }
 double rdpsim_frame(u8 *memory, u32 list);
 static u32 taskList;
+/* A frame's display list, walked as the RSP does (F3DEX3's commands, with its segments, calls and branches): what in it can't be
+ * right, by which a console's RSP is lost and the console hangs, is in the log, as a FAULT. Each list's once, and ten in all. */
+static void lists_check(u32 at) {
+    static u32 said[10], count;
+    u32 segments[16] = { 0 }, set = 1, back[18], depth = 0;
+    for (u32 n = 0; count < 10; n++) {
+        u32 w0 = rd32raw(at), w1 = rd32raw(at + 4), op = w0 >> 24, segment = w1 >> 24, to = w1 & 0x1FFFFFFF;
+        const char *wrong = NULL;
+        if (segment < 16) {
+            to = segments[segment] + (w1 & 0xFFFFFF);
+            segment = 1u << segment & ~set;
+        } else {
+            segment = 0;
+        }
+        bool address = op == 0x01 || op == 0xDA || op == 0xDC || op == 0xDE || op >= 0xFD;
+        if (op > 0x0B && op < 0xD3) { wrong = "a command there isn't"; }
+        if (address && segment != 0) { wrong = "an address in a segment that's not set"; }
+        if (address && segment == 0 && to >= RAMSIZE) { wrong = "an address out of memory"; }
+        if (op == 0x01 && ((w0 >> 12 & 0xFF) == 0 || (w0 >> 1 & 127) > 56 || (w0 >> 1 & 127) < (w0 >> 12 & 0xFF))) { wrong = "vertices there's no room for"; }
+        if (op == 0xDE && !(w0 >> 16 & 0xFF) && depth == 18) { wrong = "too many lists in each other"; }
+        if (n == 200000) { wrong = "no end"; }
+        if (wrong != NULL) {
+            u32 from = depth != 0 ? back[depth - 1] - 8 : 0;
+            for (u32 i = 0; i < count; i++) {
+                if (said[i] == from) { return; }
+            }
+            said[count++] = from;
+            printf("FAULT: the frame's display list: %s: %08x %08x at %08x, of the list called at %08x", wrong, w0, w1, 0x80000000 | at, 0x80000000 | from);
+            for (u32 i = depth; i-- > 1;) { printf(", %08x", 0x80000000 | (back[i - 1] - 8)); }
+            printf("\n");
+            return;
+        }
+        at += 8;
+        if ((op == 0xDB || op == 0x0B) && (w0 >> 16 & 0xFF) == 6) {
+            segments[(w0 & 0xFFFF) / 4 & 15] = to;
+            set |= 1u << ((w0 & 0xFFFF) / 4 & 15);
+        } else if (op == 0xDE) {
+            if (!(w0 >> 16 & 0xFF)) { back[depth++] = at; }
+            at = to;
+        } else if (op == 0xDF) {
+            if (depth == 0) { return; }
+            at = back[--depth];
+        }
+    }
+}
 static void sp_start(void) {
     static double rdp = -1;
     if (rdp < 0) { rdp = getenv("RDP") ? atof(getenv("RDP")) : 0; }
     u64 c;
     if (taskType == 1) {
-        if (rdp > 0 && !(lastTaskFlags & 1)) { /* a frame's, begun */
+        if (!(lastTaskFlags & 1)) { lists_check(taskList & 0x7FFFFF); } /* a frame's, begun */
+        if (rdp > 0 && !(lastTaskFlags & 1)) {
             double ms = rdpsim_frame(ram, taskList & 0x7FFFFF) * rdp;
             gfxCost = (u64)((ms < 100 ? ms : 100) * 0.93 * 93750), dpAfter = (u64)((ms < 100 ? ms : 100) * 0.07 * 93750);
         }
@@ -1746,7 +1792,8 @@ int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itr
     spStatus = (u32)g64(i) & 0x7FE3;
     taskType = (u32)g64(i);
     g64(i);
-    if (g64(i) & 1) { evPi = 5000; }
+    u32 busy = (u32)g64(i); /* the PI, and the RDP with the last frame */
+    if (busy & 1) { evPi = 5000; }
     fprintf(stderr, "at %08x: sp %x, task %u, mi %x of %x, ai %u at %u Hz\n", pc, spStatus, taskType, miIntr, miMask,
             ai, aiFreq);
     if (fread(ram, 1, RAMSIZE, i) != RAMSIZE) { return 1; }
@@ -1817,7 +1864,7 @@ int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itr
         spRunning = true;
         spEnd = evSp = cyc + 93750;
     }
-    evDp = 0;
+    evDp = busy & 2 ? cyc + 93750 : 0;
     sched();
     root.fn = name_id("all");
     st = stack_of(rd32raw(runningThread));

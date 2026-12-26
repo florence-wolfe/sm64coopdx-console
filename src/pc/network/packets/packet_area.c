@@ -228,6 +228,9 @@ void network_receive_area(struct Packet* p) {
         }
 
         LOG_INFO("rx respawner");
+#ifdef TARGET_N64 // of a characters' mod's object that this console hasn't (n64/src/moves.c)
+        if (get_behavior_from_id(behaviorToRespawn) == NULL) { continue; }
+#endif
         if (syncId < SYNC_ID_BLOCK_SIZE) {
             struct Object* respawner = spawn_object_abs_with_rot(gMarioStates[0].marioObj, 0, MODEL_NONE, bhvRespawner, posX, posY, posZ, 0, 0, 0);
             if (respawner != NULL) {

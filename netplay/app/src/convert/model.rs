@@ -14,6 +14,7 @@ use indexmap::{IndexMap, IndexSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod far;
+pub mod shapes;
 
 /// F3DEX3's vertex buffer (the release's microcode).
 const VERTEX_BUFFER: i64 = 56;
@@ -35,6 +36,8 @@ fn f3dex3_geometry(bits: u32) -> u32 {
 const SITE_PRIM_PART: i64 = 0;
 const SITE_ENV_PART: i64 = 1;
 const SITE_ENV_RGB: i64 = 2;
+/// Mario's colors, by the player's parts (src/game/player_palette.c's DEFAULT_MARIO_PALETTE).
+const MARIO: [[u8; 3]; 8] = [[0, 0, 0xFF], [0xFF, 0, 0], [0xFF; 3], [0x72, 0x1C, 0x0E], [0x73, 0x06, 0], [0xFE, 0xC1, 0x79], [0xFF, 0, 0], [0xFF, 0, 0]];
 /// How deep display lists may call one another, and geo layouts branch (a file's are a few deep).
 const DEEPEST: usize = 64;
 
@@ -109,14 +112,17 @@ struct Drawn {
 }
 
 type State = BTreeMap<i64, BTreeSet<String>>;
+pub type ColorSites = IndexMap<[i64; 6], usize>;
+/// The most player colors a character sets: what the game makes room for (src/game/mario_misc.c).
+pub const MOST_SITES: usize = 64;
 
 #[derive(Default)]
 pub struct Converter {
     funcs: Vec<&'static str>,
     /// Each Lua function's use: a switch's or a geo function's (GEO_ASM).
     pub lua_usage: IndexMap<String, &'static str>,
-    /// The player colors the lists set: (kind, part, offset, alpha, rgb, level and fraction).
-    color_sites: IndexMap<[i64; 6], usize>,
+    /// The player colors the lists set, numbered: (kind, part, offset, alpha, rgb, level and fraction).
+    pub color_sites: ColorSites,
     pub issues: BTreeMap<&'static str, BTreeSet<String>>,
     lights: IndexMap<String, Lights>,
     lights_t: IndexMap<String, ([u8; 3], [i8; 3])>,
@@ -143,6 +149,10 @@ pub struct Converter {
     keep: HashMap<String, i64>,
     inherited: HashMap<String, BTreeSet<i64>>,
     cap: Option<usize>,
+    /// Its Lua functions are its moves', called while they're on.
+    moves: bool,
+    /// All the cases of the switches that they pick from are kept.
+    cases: bool,
     /// A Lua mod's model (for_lua): its geo layouts call the functions its Lua has by their names.
     lua: bool,
     /// The lists its Lua names, and may change (n64/src/mod_gfx.c): each command in its place, as coopdx has them.
@@ -593,6 +603,12 @@ impl Converter {
         Converter { cap, ..Converter::default() }.made(files)
     }
 
+    /// Those of a character that its mod gives moves, so that the functions its geo layouts have in Lua are called (n64/src/moves.c):
+    /// its body split first (shapes::split), or, `walked`, every case of their switches kept, its scripts going through them.
+    pub fn with_moves(files: Vec<(String, Model)>, cap: Option<usize>, walked: bool) -> Result<Converter, String> {
+        Converter { cap, moves: true, cases: walked, ..Converter::default() }.made(files)
+    }
+
     /// A Lua mod's model, `names` what its scripts have strings of.
     pub fn for_lua(file: String, m: Model, cap: Option<usize>, names: &HashSet<String>) -> Result<Converter, String> {
         let kept = m.dls.keys().filter(|n| names.contains(*n)).cloned().collect();
@@ -604,7 +620,7 @@ impl Converter {
         for (file, m) in files {
             self.add(&file, m);
         }
-        if !self.lua {
+        if !self.lua && !self.cases {
             self.first_cases()?;
         }
         self.drop_unreached();
@@ -1571,8 +1587,9 @@ impl Converter {
             let current = || stack.last().copied().ok_or_else(|| format!("{name}: a node closed that wasn't opened"));
             match op {
                 0x04 => {
-                    let last = *nodes[current()?].children.last().ok_or_else(|| format!("{name}: a node opened with no node before it"))?;
-                    stack.push(last);
+                    // (with no node before it, what's in it is the one's that it's in: src/engine/geo_layout.c's list of them)
+                    let now = current()?;
+                    stack.push(nodes[now].children.last().copied().unwrap_or(now));
                 }
                 0x05 => {
                     stack.pop();
@@ -2052,7 +2069,9 @@ impl Converter {
                 Pointer::To(Target::Import(f.to_string()))
             }
             Some(Ptr::Lua(name)) => {
-                self.issue("Lua functions (need a C function of the name)", name.clone());
+                if !self.moves {
+                    self.issue("Lua functions (need a C function of the name)", name.clone());
+                }
                 Pointer::To(Target::Import(name.clone()))
             }
             Some(Ptr::To(name, off)) => {
@@ -2126,6 +2145,16 @@ impl Converter {
             i += 1;
             out.push(match c.clone() {
                 Cmd::Vtx { ptr, n, v0 } => Cmd::Vtx { ptr: self.resolve(&ptr)?, n, v0 },
+                // (the console has a player's colors ready for its character's lists alone)
+                Cmd::EnvRgb([r, g, b]) if self.lua => Cmd::Color { op: 0xFB, rgba: (r << 24 | g << 16 | b << 8 | 0xFF) as u32 },
+                Cmd::PPart { color, part, offset } if self.lua => {
+                    self.issue("a player's colors, which an object hasn't on the console (Mario's)", name);
+                    let [r, g, b] = MARIO[part.clamp(0, 7) as usize].map(|c| if offset == 0 { c } else { c / 2 });
+                    match color {
+                        0 => Cmd::PrimColor { m: prim.0, l: prim.1, rgba: [r, g, b, prim.2 as u8] },
+                        _ => Cmd::Color { op: 0xFB, rgba: u32::from_be_bytes([r, g, b, 0xFF]) },
+                    }
+                }
                 Cmd::EnvRgb([r, g, b]) => Cmd::PlayerColor(self.site([SITE_ENV_RGB, 0, 0, 0, r << 16 | g << 8 | b, 0])),
                 Cmd::PPart { color, part, offset } => {
                     let (m, l, alpha) = if color == 0 { prim } else { (0, 0, 0) };
@@ -2450,7 +2479,7 @@ impl Converter {
             }
             objects.push(o);
         }
-        if self.color_sites.len() > 64 {
+        if self.color_sites.len() > MOST_SITES {
             return Err(format!("{} player colors, more than the game makes (src/game/mario_misc.c's 64)", self.color_sites.len()));
         }
         if !self.color_sites.is_empty() {

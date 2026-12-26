@@ -103,6 +103,10 @@ void n64_lua_fields_clear (void);
    whether that has it (n64/src/lua_globals.c) */
 int n64_lua_global (lua_State *L);
 LUAI_COLD int n64_lua_global_is (const char *name);
+/* a metatable that a mod gives _G, at 2, as the console has it: that metatable
+   of coopdx's, with the mod's in AOT_THEIRS, whose '__index' comes after */
+#define AOT_THEIRS	1
+void n64_lua_global_metatable (lua_State *L);
 /* coopdx's sync tables (gGlobalSyncTable, gPlayerSyncTable[i], n64/src/
    lua_fields.c): their metatables' functions, whose reads are of the table
    in their field '_table' */
@@ -194,9 +198,15 @@ LUAI_FUNC void luaV_aotunm (lua_State *L, StkId ra, const TValue *rb);
 LUAI_FUNC void luaV_aotbnot (lua_State *L, StkId ra, const TValue *rb);
 LUAI_FUNC void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
                                  unsigned int nhsize);
+LUAI_FUNC void luaV_aotnumbers (lua_State *L, StkId ra, const laot_Numbers *n);
 LUAI_FUNC void luaV_aotconcat (lua_State *L, int a, int b, int c);
 LUAI_FUNC int luaV_aotforloop (lua_State *L, StkId ra);
 LUAI_FUNC void luaV_aottforcall (lua_State *L, StkId ra, int c);
+/* lbaselib.c's 'next', what its 'ipairs' gives, 'pairs' and 'ipairs' */
+LUAI_FUNC int luaB_next (lua_State *L);
+LUAI_FUNC int luaB_ipairsaux (lua_State *L);
+LUAI_FUNC int luaB_pairs (lua_State *L);
+LUAI_FUNC int luaB_ipairs (lua_State *L);
 LUAI_FUNC int luaV_aotload (lua_State *L, const char *protos, size_t size,
                             const lua_AotFunction *functions, int count,
                             const char *texts, const unsigned int *lengths,

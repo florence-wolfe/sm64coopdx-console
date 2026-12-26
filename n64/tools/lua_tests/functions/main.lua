@@ -443,3 +443,53 @@ save_file_set_course_coin_score(slot, COURSE_BOB - 1, 99)
 save_file_erase(slot)
 is("the player's own file left alone", save_file_get_total_star_count(slot, COURSE_MIN - 1, COURSE_MAX - 1), own)
 save_file_do_save(slot, 1)
+
+-- _G with a metatable of a mod's own, as Extra Characters gives it Character Select's functions: coopdx's names, which on the
+-- console are in the cartridge until they're used, are _G's own as on PC, and come first
+do
+    local function behind() return from_behind end -- (kept where it was found last)
+    is("_G has no metatable", getmetatable(_G), nil)
+    is("a name that's nowhere", behind(), nil)
+    local theirs = { from_behind = 5, LEVEL_WMOTR = "no", get_star_collection_dialog = "no" }
+    local own = { __index = theirs }
+    is("one given it", setmetatable(_G, own), _G)
+    is("it's that one", getmetatable(_G), own)
+    is("a name that it has", behind(), 5)
+    is("a script's other", from_behind, 5)
+    is("and _G's", _G.from_behind, 5)
+    is("rawget has none", rawget(_G, "from_behind"), nil)
+    is("a constant of coopdx's comes first", LEVEL_WMOTR ~= "no" and math.type(LEVEL_WMOTR), "integer")
+    is("and a function", type(get_star_collection_dialog), "function")
+    is("and through _G", type(_G.get_star_collection_dialog), "function")
+    theirs.from_behind = 6
+    is("one that's changed", behind(), 6)
+    theirs.new_behind = 7
+    is("a new one", new_behind, 7)
+    _G.from_behind = 8
+    is("one of _G's own over it", behind(), 8)
+    from_behind = 9
+    is("the script's own over that", behind(), 9)
+    from_behind = nil
+    is("_G's again", behind(), 8)
+    _G.from_behind = nil
+    is("and the first", behind(), 6)
+    theirs.from_behind = nil
+    is("and nowhere", behind(), nil)
+    setmetatable(_G, { __index = setmetatable({}, { __index = { from_behind = 10 } }) })
+    is("two behind", behind(), 10)
+    setmetatable(_G, { __index = function(t, name) return t == _G and name .. "?" end })
+    is("a function's", behind(), "from_behind?")
+    is("each name", another_behind, "another_behind?")
+    is("not coopdx's", math.type(COURSE_WMOTR), "integer")
+    local set = nil
+    setmetatable(_G, { __newindex = function(t, name, value) set = name rawset(t, name, value) end })
+    is("nothing behind", behind(), nil)
+    _G.from_behind = 11
+    is("its __newindex", set, "from_behind")
+    is("what that sets", behind(), 11)
+    _G.from_behind = nil
+    setmetatable(_G, nil)
+    is("none again", getmetatable(_G), nil)
+    is("nowhere again", behind(), nil)
+    is("coopdx's still there", math.type(COURSE_TOTWC), "integer")
+end

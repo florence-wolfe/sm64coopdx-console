@@ -55,6 +55,7 @@ pub struct Vertex {
 /// A Lights1: its ambient color, its light's color and direction.
 pub type Lights = ([u8; 3], [u8; 3], [i8; 3]);
 
+#[derive(Clone)]
 pub enum Texture {
     /// Another texture's, by its name.
     Ref(String),
@@ -63,7 +64,7 @@ pub enum Texture {
 }
 
 /// One file's nodes, by kind, each by name in the file's order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Model {
     pub lights: IndexMap<String, Lights>,
     pub lights_t: IndexMap<String, ([u8; 3], [i8; 3])>,

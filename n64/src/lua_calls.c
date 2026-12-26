@@ -34,6 +34,7 @@
 #include "host_settings.h"
 #include "lobby.h"
 #include "mod_assets.h"
+#include "moves.h"
 #include "paging.h"
 #include "lua_host.h"
 #include "lua_calls.h"
@@ -209,12 +210,16 @@ void n64_lua_save_file_erase(s32 fileIndex) { /* (which is both copies) */
 /* ---- the packs' Lua mods ---- */
 
 #define MAX_LUA_MODS 4
-static const struct laot_Mod *sLuaMods[MAX_LUA_MODS];
-static struct N64ModAssets sLuaAssets[MAX_LUA_MODS];
-static struct BuiltinMod sListed[MAX_LUA_MODS];
+/* Those of characters' moves (n64/src/moves.c) are among them, but not the console's mods: which it has loaded is up to who plays */
+#define MAX_ALL (MAX_LUA_MODS + MAX_MOVES)
+static const struct laot_Mod *sLuaMods[MAX_ALL];
+static struct N64ModAssets sLuaAssets[MAX_ALL];
+static struct BuiltinMod sListed[MAX_ALL];
+static u32 sSums[MAX_ALL]; /* their packs' checksums */
 static u32 sLuaModCount;
-static const struct laot_Mod *sLoaded[MAX_LUA_MODS]; /* those on when Lua started */
-static u32 sLoadedCount;
+static const struct laot_Mod *sLoaded[MAX_ALL]; /* those on when Lua started, then the characters' */
+static u32 sLoadedCount, sLoadedOn;
+static bool is_moves(const struct laot_Mod *mod) { return mod->character_count != 0; }
 /* The number of the game of Lua's: the host's, which goes with its mods that are on (n64/src/mods.c), one more each time
  * they start again: its players' start again with it. What the last game's consoles still send isn't this one's (a sync
  * table's fields are numbered from its start: one from before would keep out all those after). */
@@ -223,12 +228,16 @@ static u16 sLoadedGame;
 static bool sLoadedJoined; /* and whether another console was the host */
 
 bool n64_lua_mod_add(const struct laot_Mod *mod, u32 assets, u16 firstImport, u32 checksum) {
-    if (sLuaModCount == MAX_LUA_MODS) { return false; }
+    u32 same = 0;
+    for (u32 i = 0; i < sLuaModCount; i++) { same += is_moves(sLuaMods[i]) == is_moves(mod); }
+    if (same == (is_moves(mod) ? MAX_MOVES : MAX_LUA_MODS)) { return false; }
     struct BuiltinMod *listed = &sListed[sLuaModCount];
     listed->name = mod->name;
     listed->description = mod->description != NULL ? mod->description : "";
     listed->incompatible = mod->incompatible;
-    if (!n64_mod_add(listed, checksum)) { return false; }
+    if (!is_moves(mod) && !n64_mod_add(listed, checksum)) { return false; }
+    gN64MovesPacks += is_moves(mod);
+    sSums[sLuaModCount] = checksum;
     sLuaAssets[sLuaModCount] = (struct N64ModAssets) { mod, assets, firstImport };
     sLuaMods[sLuaModCount++] = mod;
     return true;
@@ -242,10 +251,42 @@ const struct laot_Mod *n64_lua_mod(u32 i) {
 static u32 mods_on(const struct laot_Mod **mods) {
     u32 count = 0;
     for (u32 i = 0; i < sLuaModCount; i++) {
-        if (n64_mod_enabled(&sListed[i])) { mods[count++] = sLuaMods[i]; }
+        if (!is_moves(sLuaMods[i]) && n64_mod_enabled(&sListed[i])) { mods[count++] = sLuaMods[i]; }
     }
     return count;
 }
+
+/* the k-th of characters' moves; NULL: no more */
+const struct laot_Mod *n64_lua_moves(u32 k) {
+    for (u32 i = 0; i < sLuaModCount; i++) {
+        if (is_moves(sLuaMods[i]) && k-- == 0) { return sLuaMods[i]; }
+    }
+    return NULL;
+}
+u32 n64_lua_moves_sum(const struct laot_Mod *mod) {
+    for (u32 i = 0; i < sLuaModCount; i++) {
+        if (sLuaMods[i] == mod) { return sSums[i]; }
+    }
+    return 0;
+}
+/* from src/pc/lua/smlua.c: the i-th mod's scripts are about to be loaded */
+void n64_lua_loading(u32 i) {
+    if (is_moves(sLoaded[i])) { n64_moves_numbers(n64_lua_moves_sum(sLoaded[i])); }
+}
+s32 n64_lua_loaded(const struct laot_Mod *mod) {
+    for (u32 i = 0; sOn && i < sLoadedCount; i++) {
+        if (sLoaded[i] == mod) { return i; }
+    }
+    return -1;
+}
+/* whether a mod that's on is a game mode; and whether any mod is on */
+bool n64_lua_game_mode(void) {
+    for (u32 i = 0; i < sLoadedOn; i++) {
+        if (sLoaded[i]->incompatible != NULL && strstr(sLoaded[i]->incompatible, "gamemode") != NULL) { return true; }
+    }
+    return false;
+}
+bool n64_lua_mods_on(void) { return sLoadedOn != 0; }
 
 static const struct BuiltinMod *listed(const struct laot_Mod *mod) {
     u32 i = 0;
@@ -259,7 +300,9 @@ struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod) {
     return NULL;
 }
 u32 n64_lua_mod_key(u16 index) {
-    return index < sLoadedCount ? n64_mod_id(listed(sLoaded[index])) + sLoadedGame * 0x9E3779B1u : 0;
+    if (index >= sLoadedCount) { return 0; }
+    const struct BuiltinMod *mod = listed(sLoaded[index]);
+    return (is_moves(sLoaded[index]) ? sSums[mod - sListed] : n64_mod_id(mod)) + sLoadedGame * 0x9E3779B1u;
 }
 u16 n64_lua_mod_of_key(u32 key) {
     for (u32 i = 0; i < sLoadedCount; i++) {
@@ -311,22 +354,30 @@ void smlua_shutdown(void) {
     if (!sOn) { return; }
     n64smlua_shutdown();
     sOn = false;
+    if (gN64MovesPacks != 0) { n64_moves_stop(); }
     undo_changes();
-    sLoadedCount = 0;
+    sLoadedCount = sLoadedOn = 0;
     n64_mod_assets_on(NULL, 0);
     n64_lua_activate(sLoaded, 0);
 }
 
-/* as a game starts, the host's or joined, and as the mods on change */
-void smlua_init(void) {
+static void assets_on(void) {
+    struct N64ModAssets assets[MAX_ALL];
+    for (u32 i = 0; i < sLoadedCount; i++) { assets[i] = sLuaAssets[listed(sLoaded[i]) - sListed]; }
+    n64_mod_assets_on(assets, sLoadedCount);
+}
+
+/* Lua, with the mods that are on and the characters' moves wanted: `again`, as a game of its mods' starts (or for the moves alone) */
+static void start(bool again) {
     smlua_shutdown();
-    sLoadedCount = mods_on(sLoaded);
+    sLoadedCount = sLoadedOn = mods_on(sLoaded);
     sLoadedJoined = gNetworkType == NT_CLIENT;
-    if (!sLoadedJoined) {
+    if (again && !sLoadedJoined) {
         gN64LuaGame++;
         n64_host_settings_send(); /* its players', if there are */
     }
     sLoadedGame = gN64LuaGame;
+    if (gN64MovesPacks != 0) { sLoadedCount += n64_moves_wanted(&sLoaded[sLoadedCount]); }
     sUpdated = true; /* (not in a hook that a script sets off as it loads) */
     if (sLoadedCount == 0) { return; }
     djui_lua_error_clear(); /* (said again, if there's one again) */
@@ -335,9 +386,7 @@ void smlua_init(void) {
         printf("lua: no room for its mods' files\n");
         return;
     }
-    struct N64ModAssets assets[MAX_LUA_MODS];
-    for (u32 i = 0; i < sLoadedCount; i++) { assets[i] = sLuaAssets[listed(sLoaded[i]) - sListed]; }
-    n64_mod_assets_on(assets, sLoadedCount);
+    assets_on();
     sOn = true;
     n64smlua_init();
     if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */
@@ -353,13 +402,50 @@ void smlua_init(void) {
            (loaded - start) / 46875, heap, gN64LuaHeap, (osGetCount() - loaded) / 46875);
 }
 
+/* as a game starts, the host's or joined, and as the mods on change */
+void smlua_init(void) {
+    if (gN64MovesPacks != 0) { n64_moves_again(); }
+    start(true);
+}
+
+/* Lua without the characters' moves that had no room, or that no one wants any more: off, with no mods on */
+void n64_lua_without(void) {
+    if (sLoadedOn != 0) { start(false); } else { smlua_shutdown(); }
+}
+
+/* The characters' moves wanted that Lua hasn't loaded (n64/src/moves.c), one of them: beside its mods, which go on, or Lua started for it. FALSE:
+ * its scripts had no room. */
+bool n64_lua_more(const struct laot_Mod *mod) {
+    void smlua_init_more(int index) __attribute__((long_call)); /* src/pc/lua/smlua.c */
+    bool out = gN64LuaOut;
+    gN64LuaOut = false;
+    if (!sOn) {
+        start(false);
+    } else {
+        u32 began = osGetCount(), heap = gN64LuaHeap;
+        sLoaded[sLoadedCount++] = mod;
+        assets_on();
+        if (!n64_lua_activate_more(sLoadedCount - 1)) {
+            sLoadedCount--;
+            assets_on();
+            return false;
+        }
+        smlua_init_more(sLoadedCount - 1);
+        n64_lua_collect();
+        printf("lua: %s's moves loaded in %u ms, %d bytes of the heap\n", mod->name, (osGetCount() - began) / 46875, gN64LuaHeap - heap);
+    }
+    bool room = sOn && !gN64LuaOut;
+    gN64LuaOut |= out;
+    return room;
+}
+
 bool n64_lua_mods_stale(void) {
     if (gNetworkType == NT_CLIENT) { /* the host's, as it has started them again; joining, coopdx's join starts them */
         return gNetworkPlayerServer != NULL && (!sLoadedJoined || gN64LuaGame != sLoadedGame);
     }
     const struct laot_Mod *on[MAX_LUA_MODS];
     u32 count = mods_on(on);
-    if (sLoadedJoined || count != sLoadedCount) { return true; }
+    if (sLoadedJoined || count != sLoadedOn) { return true; }
     for (u32 i = 0; i < count; i++) {
         if (on[i] != sLoaded[i]) { return true; }
     }
@@ -372,9 +458,10 @@ static bool delivered(u32 i) {
 
 bool n64_lua_mods_delivered_off(void) {
     bool on = false;
+    gN64MovesOff = true; /* (till those packs are gone) */
     for (u32 i = 0; i < sLuaModCount; i++) {
         if (!delivered(i)) { continue; }
-        n64_mod_enable(&sListed[i], false);
+        if (!is_moves(sLuaMods[i])) { n64_mod_enable(&sListed[i], false); }
         for (u32 k = 0; k < sLoadedCount; k++) { on |= sLoaded[k] == sLuaMods[i]; }
     }
     if (on) { smlua_init(); }
@@ -384,8 +471,11 @@ bool n64_lua_mods_delivered_off(void) {
 void n64_lua_mods_delivered_forget(void) {
     u32 kept = 0;
     while (kept < sLuaModCount && !delivered(kept)) { kept++; }
-    for (u32 i = kept; i < sLuaModCount; i++) { n64_mod_remove(&sListed[i]); }
+    for (u32 i = kept; i < sLuaModCount; i++) {
+        if (is_moves(sLuaMods[i])) { gN64MovesPacks--; } else { n64_mod_remove(&sListed[i]); }
+    }
     sLuaModCount = kept;
+    gN64MovesOff = false;
     n64_mod_textures_forget((const void *) n64_paging_drop(N64_PACKS_DELIVERED));
     n64_host_settings_keep();
 }
@@ -398,11 +488,13 @@ void n64_lua_mods_update(void) {
     sLevel = gCurrLevelNum;
     if (sOn) { n64_lua_code_update(); }
     if (gN64LuaStorageChanged && gGlobalTimer % 32 == 0) { n64_lua_storage_write(); }
-    if (!n64_lua_mods_stale()) { return; }
-    smlua_init();
-    if (sLoadedJoined && sOn) { /* the host's changed them in the game: as it is for one that joins with them on */
-        network_send_lua_sync_table_request();
-        PAGED(void, smlua_call_event_hooks_HOOK_JOINED_GAME, void);
-        if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
+    if (n64_lua_mods_stale()) {
+        smlua_init();
+        if (sLoadedJoined && sOn) { /* the host's changed them in the game: as it is for one that joins with them on */
+            network_send_lua_sync_table_request();
+            PAGED(void, smlua_call_event_hooks_HOOK_JOINED_GAME, void);
+            if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
+        }
     }
+    if (gN64MovesPacks != 0) { n64_moves_update(); }
 }

@@ -9,7 +9,7 @@ use super::code::Paged;
 use super::draws::{self, Assumed};
 use super::luac::{self, Constant, Function, Op, Rk, rk};
 use super::typed::{self, Granted};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -337,9 +337,34 @@ struct Assets {
     music: Vec<super::sounds::Music>,
 }
 
-fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], assets: &Assets) -> String {
+/// Character Select's functions for the console, in a pack of characters' moves.
+const SELECT: &str = include_str!("character_select.lua");
+
+/// One of a Character Select mod's characters, as the console's list of them has it (n64/lua/laotmod.h's laot_Character).
+pub struct Listed {
+    /// its pack's checksum, or 0: coopdx's own character `own`
+    pub pack: u32,
+    pub name: String,
+    pub own: u8,
+    pub moves: bool,
+    pub geos: [Option<String>; 5],
+}
+
+/// What makes a mod's block that of its characters' moves (mod.rs's moves_pack): its characters, and what's in their own packs,
+/// left out of it: their models, and the sounds that are their voices.
+#[derive(Default)]
+pub struct Select {
+    pub characters: Vec<Listed>,
+    /// their shapes (model/shapes.rs), among its models
+    pub shapes: Vec<super::models::Model>,
+    pub models: HashSet<String>,
+    pub sounds: HashSet<String>,
+}
+
+fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String)], assets: &Assets, characters: &[Listed]) -> String {
     let mut out = String::from("/* made by the app of a mod's scripts (netplay/app/src/convert/lua_c.rs) */\n#include \"laotmod.h\"\n\n");
-    for entry in scripts.iter().map(|(_, entry)| entry.as_str()).chain([prelude]) {
+    let select = if characters.is_empty() { "0" } else { "select" };
+    for entry in scripts.iter().map(|(_, entry)| entry.as_str()).chain([prelude, "select"].into_iter().take(1 + usize::from(!characters.is_empty()))) {
         writeln!(out, "int {entry} (struct lua_State *L);").unwrap();
     }
     let string = |s: &str| c_string(s.as_bytes());
@@ -353,7 +378,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
     writeln!(out, "\nstatic const struct laot_Model models[] = {{").unwrap();
     for (m, at) in &assets.models {
         let (b, geo) = (&m.block, m.geo);
-        writeln!(out, "  {{ {}, {at}, {}, {geo}, {}, {} }},", string(&m.name), b.data.len(), b.relocs.len(), b.imports.len()).unwrap();
+        writeln!(out, "  {{ {}, {at}, {}, {geo}, {}, {}, {} }},", string(&m.name), b.data.len(), b.relocs.len(), b.imports.len(), m.nodes).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
     for (i, c) in assets.collisions.iter().enumerate() {
@@ -386,9 +411,15 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         writeln!(out, "  {{ {}, {}, {} }},", string(&m.path), m.at, m.size).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    writeln!(out, "\nstatic const struct laot_Character characters[] = {{").unwrap();
+    for c in characters {
+        let geos: Vec<String> = c.geos.iter().map(or_null).collect();
+        writeln!(out, "  {{ {:#x}u, {}, {}, {}, {{ {} }} }},", c.pack, string(&c.name), c.own, c.moves as u8, geos.join(", ")).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
     write!(
         out,
-        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, sounds, {},\n  music, {}, {}, {{\n",
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, sounds, {},\n  music, {}, {select}, characters, {}, {}, {{\n",
         string(header.name.as_deref().unwrap_or(folder)),
         or_null(&header.description),
         or_null(&header.category),
@@ -402,6 +433,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         assets.collisions.len(),
         assets.sounds.len(),
         assets.music.len(),
+        characters.len(),
         scripts.len()
     )
     .unwrap();
@@ -481,13 +513,17 @@ impl Drop for Scratch {
 
 /// The scripts of the mod in `source`, its folder named `folder`, compiled by `gcc` (mips-elf-gcc) into one block, in the
 /// order coopdx loads them (their paths'); and what was left out of it: a script Lua can't compile isn't loaded, as
-/// coopdx doesn't.
-pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Vec<String>), String> {
+/// coopdx doesn't. With `select`, that of its characters' moves.
+pub fn mod_block(folder: &str, source: &Source, gcc: &Path, select: Select) -> Result<(Paged, Vec<String>), String> {
     let mut issues = vec![];
     let compile = |file: &str, text: &[u8]| {
         mlua::Lua::new().load(text).set_name(format!("={file}")).into_function().map(|f| f.dump(false)).map_err(|e| format!("{file}: {e}"))
     };
     let mut read = vec![("coopdx".to_string(), "prelude".to_string(), luac::read(&compile("coopdx", prelude().as_bytes())?)?)];
+    if !select.characters.is_empty() {
+        let name = "Character Select";
+        read.push((name.into(), "select".into(), luac::read(&compile(name, SELECT.as_bytes())?)?));
+    }
     let mut scripts = vec![];
     let (mut names, mut globals) = (HashSet::new(), HashSet::new());
     let mut header = Header::default();
@@ -532,22 +568,32 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path) -> Result<(Paged, Ve
     }
     let (textures, mut assets, left_out) = super::textures::textures(source);
     issues.extend(left_out);
-    let (models, collisions, left_out) = super::models::models(source, &names);
+    let (mut models, collisions, left_out) = super::models::models(source, &names, &select.models);
     issues.extend(left_out);
-    let mut asset_imports = vec![];
-    let models = models.into_iter().map(|m| (m.put(&mut assets, &mut asset_imports), m)).map(|(at, m)| (m, at)).collect();
-    let (sounds, silent) = super::sounds::sounds(source, &mut assets);
+    models.extend(select.shapes);
+    models.sort_by(|a, b| a.name.cmp(&b.name));
+    // (shapes the same but for their names once: a body's drawn as it is and as a ghost)
+    let (mut asset_imports, mut put) = (vec![], HashMap::new());
+    let models = models
+        .into_iter()
+        .map(|m| {
+            let at = *put.entry((m.block.data.clone(), m.block.relocs.clone(), m.block.imports.clone())).or_insert_with(|| m.put(&mut assets, &mut asset_imports));
+            (m, at)
+        })
+        .collect();
+    let (sounds, silent) = super::sounds::sounds(source, &select.sounds, &mut assets);
     issues.extend(silent);
     let (music, unread) = super::sounds::music(source, &mut assets);
     issues.extend(unread);
     let has = Assets { textures, models, collisions, sounds, music };
-    sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has)));
+    sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has, &select.characters)));
     let objects = compiled(&sources, gcc)?;
     let mut name = source.name().unwrap_or_else(|| folder.to_string());
     while name.len() > ROW_NAME {
         name.pop();
     }
-    Ok((Paged { name, assets, asset_imports, ..super::code::paged(folder, &objects)? }, issues))
+    let moves = !select.characters.is_empty();
+    Ok((Paged { name, assets, asset_imports, moves, ..super::code::paged(folder, &objects)? }, issues))
 }
 
 /// What the console's game has for its mods' typed functions (n64/tools/lua_known.txt), and coopdx's constants.
@@ -667,27 +713,10 @@ pub(super) fn fb2int(x: u32) -> u32 {
     if x < 8 { x } else { ((x & 7) + 8) << ((x >> 3) - 1) }
 }
 
-/// `f`'s C, as function `*n` of `script` (then the functions it makes, depth first, as luaV_aotload gives them their
-/// code). `env`: which of its upvalues is its script's _ENV. With `forms`, its typed form if it can have one, which goes on
-/// in this one when it has to: this is among the others then.
-fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: &mut usize, out: &mut String, forms: &mut Option<Forms>) {
-    let me = *n;
-    *n += 1;
-    let code = &f.code;
-    // where its typed form goes on in it (a script's own function runs but once)
-    let mut resumed = BTreeSet::new();
-    let mut name = format!("{script}_f{me}");
-    if let Some(forms) = forms.as_mut().filter(|_| me != 0)
-        && let Some((c, at)) = typed::function(f, env, &mut forms.typed, &name)
-    {
-        *out += &c;
-        resumed = at;
-        forms.has.insert(me);
-        name = format!("{script}_g{me}");
-    }
-    // the instructions jumped to: by jumps and loops, and past the jump after a test
-    let mut targets = resumed.clone();
-    for (pc, i) in code.iter().enumerate() {
+/// The instructions of `f` that are jumped to: by jumps and loops, and past the jump after a test.
+fn targets(f: &Function) -> BTreeSet<usize> {
+    let mut targets = BTreeSet::new();
+    for (pc, i) in f.code.iter().enumerate() {
         match i.op() {
             Op::Jmp | Op::ForLoop | Op::ForPrep | Op::TForLoop => {
                 targets.insert((pc as i64 + 1 + i.sbx() as i64) as usize);
@@ -701,6 +730,93 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
             _ => {}
         }
     }
+    targets
+}
+
+/// How many whole numbers a table is written out with for them to stay in the cartridge.
+const LIST: usize = 16;
+
+/// A function's lists (`lists`): by their NEWTABLEs, their numbers, and the instruction after the SETLISTs that put them in.
+pub(super) type Lists = BTreeMap<usize, (Vec<i64>, usize)>;
+
+/// Whether instruction `pc` puts numbers in one of them.
+pub(super) fn in_list(lists: &Lists, pc: usize) -> bool {
+    lists.range(..pc).next_back().is_some_and(|(_, (_, end))| pc < *end)
+}
+
+/// The tables that `f` writes out whose items are all whole numbers, of 16 bits: n64/lua/ltable.h's laot_Numbers.
+pub(super) fn lists(f: &Function) -> Lists {
+    // those that a SETLIST puts in the table in register `a`, from instruction `pc` on, after `before` others
+    let some = |a: u32, mut pc: usize, before: usize| {
+        let mut numbers = vec![];
+        loop {
+            let i = f.code.get(pc)?;
+            let (own, after) = match i.op() {
+                Op::LoadK => (i.bx(), pc + 1),
+                Op::SetList if i.c() != 0 => (i.c(), pc + 1),
+                Op::LoadKx | Op::SetList => (f.code[pc + 1].ax(), pc + 2),
+                _ => return None,
+            };
+            if i.op() == Op::SetList {
+                let whole = i.a() == a && !numbers.is_empty() && i.b() as usize == numbers.len() && (own as usize - 1) * 50 == before;
+                return whole.then_some((numbers, after));
+            }
+            match f.constants[own as usize] {
+                Constant::Integer(x) if i.a() as usize == a as usize + 1 + numbers.len() => numbers.push(x),
+                _ => return None,
+            }
+            pc = after;
+        }
+    };
+    let targets = targets(f);
+    let mut lists = BTreeMap::new();
+    for (pc, i) in f.code.iter().enumerate().filter(|(_, i)| i.op() == Op::NewTable && i.c() == 0) {
+        let (mut all, mut end) = (vec![], pc + 1);
+        while let Some((numbers, after)) = some(i.a(), end, all.len()) {
+            all.extend(numbers);
+            end = after;
+        }
+        // (as many as it's made for, to what a byte says of that: nothing comes after them)
+        let n = all.len();
+        let made = n <= fb2int(i.b()) as usize && i.b().checked_sub(1).is_none_or(|b| n > fb2int(b) as usize);
+        let within = |lo: i64, hi: i64| all.iter().all(|x| (lo..=hi).contains(x));
+        if n >= LIST && made && (within(0, 0xFFFF) || within(-0x8000, 0x7FFF)) && targets.range(pc + 1..end).next().is_none() {
+            lists.insert(pc, (all, end));
+        }
+    }
+    lists
+}
+
+/// `f`'s C, as function `*n` of `script` (then the functions it makes, depth first, as luaV_aotload gives them their
+/// code). `env`: which of its upvalues is its script's _ENV. With `forms`, its typed form if it can have one, which goes on
+/// in this one when it has to: this is among the others then.
+fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: &mut usize, out: &mut String, forms: &mut Option<Forms>) {
+    let me = *n;
+    *n += 1;
+    let code = &f.code;
+    let lists = lists(f);
+    for (pc, (numbers, _)) in &lists {
+        let sign = numbers.iter().any(|x| *x < 0) as u8;
+        write!(out, "\nstatic const laot_Numbers {script}_f{me}_n{pc} = {{ {}, {sign}, {{", numbers.len()).unwrap();
+        for (i, x) in numbers.iter().enumerate() {
+            *out += if i % 24 == 0 { "\n  " } else { " " };
+            write!(out, "{},", x & 0xFFFF).unwrap();
+        }
+        *out += "\n} };\n";
+    }
+    // where its typed form goes on in it (a script's own function runs but once)
+    let mut resumed = BTreeSet::new();
+    let mut name = format!("{script}_f{me}");
+    if let Some(forms) = forms.as_mut().filter(|_| me != 0)
+        && let Some((c, at)) = typed::function(f, env, &mut forms.typed, &name)
+    {
+        *out += &c;
+        resumed = at;
+        forms.has.insert(me);
+        name = format!("{script}_g{me}");
+    }
+    let mut targets = targets(f);
+    targets.extend(&resumed);
     // constant k set into the TValue at `to`
     let set = |to: &str, k: usize| match &f.constants[k] {
         Constant::Nil => format!("setnilvalue({to});"),
@@ -751,6 +867,9 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
     let r = |x: u32| format!("base+{x}");
     let mut c = String::new();
     for (pc, &i) in code.iter().enumerate() {
+        if in_list(&lists, pc) {
+            continue;
+        }
         if targets.contains(&pc) {
             writeln!(c, " L{pc}:;").unwrap();
         }
@@ -779,6 +898,7 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
             Op::SetTabUp => put(&format!("cl->upvals[{a}]->v"), b, cc),
             Op::SetUpval => format!("{{ UpVal *uv = cl->upvals[{b}]; setobj(L, uv->v, {}); luaC_upvalbarrier(L, uv); }}", r(a)),
             Op::SetTable => put(&r(a), b, cc),
+            Op::NewTable if lists.contains_key(&pc) => format!("Protect(luaV_aotnumbers(L, {}, &{script}_f{me}_n{pc}));", r(a)),
             Op::NewTable => format!("Protect(luaV_aotnewtable(L, {}, {}, {}));", r(a), fb2int(b), fb2int(cc)),
             Op::SelfOp => {
                 let (_, (declare, rc)) = rk_bc();
@@ -927,6 +1047,22 @@ pub(super) mod tests {
         for i = 1, 5 do shared() end print(count, shared()) count = nil print(count, shared())
         collectgarbage() say("collected")
         "#,
+        // a global that's come to have a value nearer than where it was found, two tables away, and that another _ENV gets, which isn't this one's
+        r#"
+        local print, setmetatable, rawset = print, setmetatable, rawset
+        local far = { a = "far", b = "far" }
+        local mid = setmetatable({ b = "mid" }, { __index = far })
+        setmetatable(_ENV, { __index = mid })
+        local function get() return a, b, c, d end
+        print(get()) mid.a = "nearer" print(get()) a = "own" print(get()) mid.a = nil print(get()) a = nil print(get()) far.a = nil print(get())
+        mid.a = "again" print(get()) far.a = "behind it" print(get()) mid.a = nil print(get())
+        far.c = 1 print(get()) mid.c = 2 print(get()) c = 3 print(get()) c = nil print(get()) mid.c = nil print(get()) far.c = nil print(get())
+        rawset(mid, "d", 4) print(get()) rawset(far, "d", 5) print(get()) rawset(mid, "d", nil) print(get())
+        local one, other = {}, {}
+        local function get() return e, f end
+        _ENV = one print(get()) _ENV = other print(g, get()) _ENV = one print(get())
+        other.e = "the other's" print(get()) other.f = 1 print(get(), other.e, other.f) one.e = "its own" print(get()) one.e = nil print(get())
+        _ENV = other print(get()) other.e = nil print(get()) _ENV = one print(get())"#,
         // arithmetic
         r#"local i7, i3, f75, f2, n0, f0, big, small = 7, 3, 7.5, 2, 0, 0.0, math.maxinteger, math.mininteger
 print(i7 + i3, i7 - i3, i7 * i3, i7 / i3, i7 // i3, i7 % i3, i7 ^ i3)
@@ -990,6 +1126,60 @@ print(pcall(function() local n = nil return n.x end))
 print(pcall(function() local n = nil n.x = 1 end))
 print(pcall(function() local u = {} u[nil] = 1 end))
 print(pcall(function() local u = {} u[0/0] = 1 end))"#,
+        // lists of whole numbers written out, which stay in the cartridge till they're looked into (n64/lua/ltable.h), each way of it first
+        r##"
+        local function sorted(t)
+            local s = {}
+            for k, v in pairs(t) do s[#s + 1] = tostring(k) .. "=" .. tostring(v) end
+            table.sort(s)
+            return #s .. ": " .. table.concat(s, " ")
+        end
+        local function ways(new)
+            local n = #new()
+            print(n, rawlen(new()), new()[1], new()[n], new()[n + 1], new()[0], new()[-1], new()[2.0], new()[2.5], new()["1"], new().x, new()[true])
+            print(sorted(new()), next(new()), next(new(), 1), next(new(), n), select("#", table.unpack(new())), table.concat(new(), ","))
+            local i = 0
+            for k, v in pairs(new()) do i = i + 1 if k ~= i or v ~= new()[i] then print("not in order", k, v) end end
+            for k, v in ipairs(new()) do i = i - 1 end
+            print(i, rawget(new(), 3), rawequal(new(), new()), setmetatable({}, { __index = new() })[4], #setmetatable({}, { __len = new }) == nil)
+            local first = {
+                function(t) t[1] = "one" end, function(t) t[n] = nil end, function(t) t[n + 1] = "one more" end, function(t) t[n + 10] = "further" end,
+                function(t) t[0] = "none" end, function(t) t.x = "a name" end, function(t) t.x = nil end, function(t) t[2.0] = 2.5 t[2.5] = 2 end,
+                function(t) rawset(t, "y", 1) rawset(t, 2, "two") end, function(t) table.insert(t, "last") end, function(t) table.insert(t, 1, "first") end,
+                function(t) print(table.remove(t), table.remove(t, 1), #t) end, function(t) table.sort(t) end, function(t) table.move(t, 1, 3, 2) end,
+                function(t) print(sorted(table.move(t, 1, 3, 2, {}))) end, function(t) t[#t + 1] = #t end, function(t) collectgarbage() end,
+                function(t)
+                    setmetatable(t, { __index = function(_, k) return "no " .. tostring(k) end, __newindex = function(t, k, v) rawset(t, k, v .. "!") end })
+                    print(t[1], t[n], t[n + 1], t.x, #t)
+                    t[1] = "there" t[n + 1] = "new" t.z = "z"
+                end,
+            }
+            for i, change in ipairs(first) do
+                local t, other = new(), new()
+                change(t)
+                collectgarbage("step")
+                print(i, #t, sorted(t), #other, other[n])
+            end
+        end
+        ways(function() return { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 65535, 0x8000 } end)
+        ways(function() return { -3, 1, -4, 1, -5, 9, -2, 6, -5, 3, -5, 8, -9, 7, -9, 3, -32768, 32767 } end)
+        ways(function() return { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, -3, 65535, 65536, 70000, -70000, 1 << 40, math.mininteger } end)
+        local function three() return 7, 8, 9 end
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, three() } end)
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, x = 5 } end)
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16.0, 17 } end)
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, nil } end)
+        local function fifty(...) return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 40, 1, 2, 3, 4, 5, 6, 7, 8, 9, 50, ... } end
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 40, 1, 2, 3, 4, 5, 6, 7, 8, 9, 50 } end)
+        ways(fifty) ways(function() return fifty("fifty-one") end) ways(function() return fifty(51, 52, 53) end)
+        local function after(t, x, y) return #t, x, y, t[50] end
+        print(after({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9, 40, 1, 2, 3, 4, 5, 6, 7, 8, 9, 50 }, 51, 52))
+        for turn = 1, 2 do
+            local t = turn == 1 and { 9, 8, 7, 6, 5, 4, 3, 2, 1, 9, 8, 7, 6, 5, 4, 3, 2, 1 } or { 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+            local sum = 0
+            for i = 1, #t do sum = sum * 3 + t[i] end
+            print(sum, #{ t, { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, t })
+        end"##,
         // closures and upvalues
         r#"local function counter()
   local n = 0
@@ -1285,10 +1475,12 @@ math.randomseed(42)
 print(within, first == math.random(1000000))"#,
     ];
 
-    /// Those, and a table of more than 511 SETLIST's (an EXTRAARG's), its NEWTABLE's sizes past a byte.
+    /// Those, and a table of more than 511 SETLIST's (an EXTRAARG's), its NEWTABLE's sizes past a byte: of whole numbers, and not.
     fn programs() -> Vec<String> {
         let mut all: Vec<String> = PROGRAMS.iter().map(|s| s.to_string()).collect();
-        all.push(format!("local t = {{{}}}\nprint(#t, t[1], t[26000])", "1,".repeat(26000)));
+        for first in ["1", "1.5"] {
+            all.push(format!("local t = {{{first}, {}}}\nprint(#t, t[1], t[2], t[26001], t[26002])", "1,".repeat(26000)));
+        }
         all
     }
 
@@ -1467,7 +1659,7 @@ end"#,
         let mut sources: Vec<(String, String)> = programs.iter().enumerate().map(|(i, p)| (format!("aot_{i}"), c_of(p, i, CONSOLE))).collect();
         sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
         let scripts: Vec<_> = (0..programs.len()).map(|i| (format!("{i}.lua"), format!("aot_{i}"))).collect();
-        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts, &Assets::default())));
+        sources.push(("list".into(), list(&Header { name: Some("Lua test".into()), ..Default::default() }, "lua_test", "prelude", &scripts, &Assets::default(), &[])));
         let block = super::super::code::paged("lua_test", &super::compiled(&sources, Path::new(&gcc)).unwrap()).unwrap();
         println!("{} bytes, {} addresses", block.data.len(), block.fixes.len() - block.data.len().div_ceil(0x1000) - 1);
         let pack = super::super::pack::pack(&[], &[], &[], &[block]).unwrap();
@@ -1484,10 +1676,10 @@ end"#,
     /// A script whose code is longer than a branch reaches, 128 KB, as a mod's of its animations' numbers is, with jumps over all
     /// of it, forward and back.
     fn longer_than_a_branch_reaches() -> String {
-        let numbers: Vec<String> = (0..9000).map(|i| (i * 7919 % 65536).to_string()).collect();
+        let numbers: Vec<String> = (0..9000).map(|i| (i * 7919 % 65536).to_string() + ".5").collect(); // (whole, they'd be no code)
         format!(
             "local n = 0\nfor turn = 1, 3 do\nif turn == 3 then print('done') return end\nlocal t = {{{}}}\n\
-             for i, v in ipairs(t) do n = (n * 31 + v * i) % 1000003 end\nprint(turn, #t, n)\nend",
+             for i, v in ipairs(t) do n = (n * 31 + v * 2 * i) % 1000003 end\nprint(turn, #t, n)\nend",
             numbers.join(", ")
         )
     }
@@ -1498,7 +1690,7 @@ end"#,
         let Ok(gcc) = super::super::compiler::gcc() else { return }; // (an app built without its compiler)
         let mut sources = vec![("aot_0".to_string(), c_of(&longer_than_a_branch_reaches(), 0, CONSOLE))];
         sources.push(("prelude".into(), c_of("", 0, CONSOLE).replace("aot_0", "prelude")));
-        sources.push(("list".into(), list(&Header::default(), "long", "prelude", &[("0.lua".into(), "aot_0".into())], &Assets::default())));
+        sources.push(("list".into(), list(&Header::default(), "long", "prelude", &[("0.lua".into(), "aot_0".into())], &Assets::default(), &[])));
         let block = super::super::code::paged("long", &super::compiled(&sources, &gcc).unwrap()).unwrap();
         let (first, places) = block.fixes.split_at(block.data.len().div_ceil(0x1000) + 1);
         let mut jumps = 0;
@@ -1636,7 +1828,7 @@ end"#,
         let folder = std::env::var("MOD").expect("MOD: a mod's folder");
         std::fs::create_dir_all(&out).unwrap();
         KEPT.with(|k| *k.borrow_mut() = Some(out));
-        mod_block("mod", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc)).unwrap();
+        mod_block("mod", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default()).unwrap();
     }
 
     /// Flood (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): one block, and how big.
@@ -1645,7 +1837,7 @@ end"#,
     fn flood_compiled() {
         let folder = std::env::var("FLOOD").expect("FLOOD: Flood Expanded's folder");
         let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
-        let (block, issues) = mod_block("flood", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc)).unwrap();
+        let (block, issues) = mod_block("flood", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default()).unwrap();
         println!("{} bytes, {} of addresses, {issues:?}", block.data.len(), block.fixes.len() * 2);
         assert!(issues.is_empty());
     }
@@ -1762,6 +1954,20 @@ end"#,
         assert!(ran.status.success());
         let _ = std::fs::remove_dir_all(&dir);
         println!("{} scripts' prototypes loaded: {}", files.len(), String::from_utf8_lossy(&ran.stdout).trim());
+    }
+
+    /// A list of whole numbers takes no memory till it's looked into, in a script and in its functions, however often it's made.
+    #[test]
+    fn numbers_stay_in_the_cartridge() {
+        let numbers = (0..5000).map(|i| (i * 7919 % 65536).to_string()).collect::<Vec<_>>().join(", ");
+        let program = format!(
+            "local function took(f) collectgarbage() local before = collectgarbage('count') local t = f() local n = #t \
+             return n, collectgarbage('count') - before < 1, t end\n\
+             local n, few, t = took(function() return {{ {numbers} }} end)\nprint(n, few)\n\
+             local sum = 0 for _, v in ipairs(t) do sum = sum + v end print(sum, collectgarbage('count') > 70)\n\
+             local mine = {{ {numbers} }}\nprint((took(function() return mine end)))"
+        );
+        assert_eq!(printed(&[program]), [format!("5000\ttrue\n{}\ttrue\n5000\n", (0..5000u32).map(|i| i * 7919 % 65536).sum::<u32>())]);
     }
 
     #[test]

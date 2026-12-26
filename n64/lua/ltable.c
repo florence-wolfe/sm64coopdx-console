@@ -194,8 +194,38 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
 }
 
 
+#if defined(LUA_AOT)
+/* (the state its memory is asked of: a look-up is given none) */
+static lua_State *lists;
+
+/* 't', a new table, the list 'n' */
+void luaH_list (lua_State *L, Table *t, const laot_Numbers *n) {
+  lists = G(L)->mainthread;
+  t->array = (TValue *)n;
+}
+
+/* a list's table with its numbers */
+static void __attribute__((noinline)) numbers (Table *t) {
+  const laot_Numbers *n = luaH_numbers(t);
+  unsigned int i, count = n->count;
+  TValue *array = luaM_newvector(lists, count, TValue);
+  for (i = 0; i < count; i++) {
+    setivalue(&array[i], n->sign ? (short)n->of[i] : n->of[i]);
+  }
+  t->array = array;
+  t->sizearray = count;
+}
+#define islist(t)	__builtin_expect(luaH_numbers(t) != NULL, 0)
+#define fill(t)	{ if (islist(t)) numbers(t); }
+#else
+#define fill(t)	{ (void)0; }
+#endif
+
+
 int luaH_next (lua_State *L, Table *t, StkId key) {
-  unsigned int i = findindex(L, t, key);  /* find original element */
+  unsigned int i;
+  fill(t);
+  i = findindex(L, t, key);  /* find original element */
   for (; i < t->sizearray; i++) {  /* try first array part */
     if (!ttisnil(&t->array[i])) {  /* a non-nil value? */
       setivalue(key, i + 1);
@@ -362,13 +392,15 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   unsigned int i;
   int j;
   AuxsetnodeT asn;
-  unsigned int oldasize = t->sizearray;
+  unsigned int oldasize;
   int oldhsize = allocsizenode(t);
   Node *nold = t->node;  /* save old hash ... */
 #if defined(LUA_AOT)
   int kept = aotkept(t);
   t->flags &= ~AOT_KEPT;
 #endif
+  fill(t);
+  oldasize = t->sizearray;
   if (nasize > oldasize)  /* array part must grow? */
     setarrayvector(L, t, nasize);
   /* create new hash part with appropriate size */
@@ -423,6 +455,8 @@ void luaH_size (lua_State *L, Table *t, unsigned int nasize,
    was */
 void luaH_copy (lua_State *L, const Table *t, Table *to) {
   luaH_size(L, to, t->sizearray, allocsizenode(t));
+  if (islist(t))
+    to->array = t->array;
   if (t->sizearray > 0)
     memcpy(to->array, t->array, t->sizearray * sizeof(TValue));
   if (!isdummy(t)) {
@@ -471,7 +505,7 @@ Table *luaH_new (lua_State *L) {
   GCObject *o = luaC_newobj(L, LUA_TTABLE, sizeof(Table));
   Table *t = gco2t(o);
   t->metatable = NULL;
-  t->flags = 0x7F;  /* (but AOT_KEPT) */
+  t->flags = 0x3F;  /* (but AOT_KEPT and AOT_BEHIND) */
   t->synced = NULL;
   t->array = NULL;
   t->sizearray = 0;
@@ -486,7 +520,8 @@ void luaH_free (lua_State *L, Table *t) {
 #endif
   if (!isdummy(t))
     luaM_freearray(L, t->node, cast(size_t, sizenode(t)));
-  luaM_freearray(L, t->array, t->sizearray);
+  if (t->sizearray > 0)
+    luaM_freearray(L, t->array, t->sizearray);
   luaM_free(L, t);
 }
 
@@ -519,6 +554,7 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   TValue was;
   t->synced = NULL;  /* (it may have other names than its own now) */
 #endif
+  fill(t);
   if (ttisnil(key)) luaG_runerror(L, "table index is nil");
   else if (ttisfloat(key)) {
     lua_Integer k;
@@ -588,6 +624,12 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
   /* (1 <= key && key <= t->sizearray) */
   if (l_castS2U(key) - 1 < t->sizearray)
     return &t->array[key - 1];
+#if defined(LUA_AOT)
+  else if (islist(t)) {
+    numbers(t);
+    return luaH_getint(t, key);
+  }
+#endif
   else {
     Node *n = hashint(t, key);
     for (;;) {  /* check whether 'key' is somewhere in the chain */
@@ -741,6 +783,10 @@ lua_Unsigned luaH_getn (Table *t) {
     return i;
   }
   /* else must find a boundary in hash part */
+#if defined(LUA_AOT)
+  else if (islist(t))
+    return luaH_numbers(t)->count;
+#endif
   else if (isdummy(t))  /* hash part is empty? */
     return j;  /* that is easy... */
   else return unbound_search(t, j);

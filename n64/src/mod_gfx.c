@@ -2,7 +2,7 @@
  * for the console's commands. A model's list that the mod's scripts name has its commands where coopdx has them
  * (netplay/app/src/convert/model.rs's kept), and stays loaded with its model while the mod is on; one that Lua makes is
  * in the heap. A picture that Lua gives a list is made anew as its tile there wants it, 16-bit colors of the tile's size,
- * and kept while a list has it. gfx_set_command takes the commands in COMMANDS. */
+ * and kept while a list has it. gfx_set_command takes those of the GBI's macros that mods set (its IS below). */
 #include <ultra64.h>
 #include <math.h>
 #include <stdio.h>
@@ -210,6 +210,15 @@ Texture *gfx_get_texture(Gfx *cmd) {
     return gfx_get_op(cmd) == G_SETTIMG ? (Texture *) cmd->words.w1 : NULL;
 }
 
+/* A command for the call it's given to: not one that Lua has of it each time (smlua_push_object), which took longer than
+ * most of those calls do; they're equal all the same */
+static void push_command(lua_State *L, Gfx *cmd) {
+    CObject *o = lua_newuserdata(L, sizeof(CObject));
+    *o = (CObject) { .pointer = cmd, .lot = LOT_GFX };
+    lua_rawgeti(L, LUA_REGISTRYINDEX, gSmLuaCObjectMetatable);
+    lua_setmetatable(L, -2);
+}
+
 static void parse(Gfx *cmd, LuaFunction func) {
     lua_State *L = gLuaState;
     for (;; cmd++) {
@@ -221,7 +230,7 @@ static void parse(Gfx *cmd, LuaFunction func) {
             continue;
         }
         lua_rawgeti(L, LUA_REGISTRYINDEX, func);
-        smlua_push_object(L, LOT_GFX, cmd, NULL);
+        push_command(L, cmd);
         lua_pushinteger(L, op);
         if (smlua_pcall(L, 2, 1, 0) != 0) { LOG_LUA("Failed to call the gfx_parse callback: %u", func); }
         bool stop = lua_type(L, -1) == LUA_TBOOLEAN && smlua_to_boolean(L, -1);
@@ -670,6 +679,35 @@ static const char *set_image(Gfx *cmd, const struct laot_Texture *t) {
     return NULL;
 }
 
+/* One of a combine's 16 inputs by its name: the color's or the alpha's (the second four of each eight); less than 0: it's none */
+static s32 combine_input(const char *name, u32 length, bool alpha) {
+    static const struct { const char *name; s8 color, alpha; } sInputs[] = {
+        { "0", 31, 7 }, { "1", 6, 6 }, { "COMBINED", 0, 0 }, { "TEXEL0", 1, 1 }, { "TEXEL1", 2, 2 }, { "PRIMITIVE", 3, 3 }, { "SHADE", 4, 4 },
+        { "ENVIRONMENT", 5, 5 }, { "CENTER", 6, -1 }, { "SCALE", 6, -1 }, { "COMBINED_ALPHA", 7, -1 }, { "NOISE", 7, -1 }, { "K4", 7, -1 },
+        { "TEXEL0_ALPHA", 8, -1 }, { "TEXEL1_ALPHA", 9, -1 }, { "PRIMITIVE_ALPHA", 10, -1 }, { "SHADE_ALPHA", 11, -1 }, { "ENV_ALPHA", 12, -1 },
+        { "LOD_FRACTION", 13, 0 }, { "PRIM_LOD_FRAC", 14, 6 }, { "K5", 15, -1 },
+    };
+    for (u32 i = 0; i < ARRAY_COUNT(sInputs); i++) {
+        if (strlen(sInputs[i].name) == length && strncmp(sInputs[i].name, name, length) == 0) { return alpha ? sInputs[i].alpha : sInputs[i].color; }
+    }
+    return -1;
+}
+
+/* gsDPSetCombineLERP's, its two cycles' a, b, c and d of the color and of the alpha */
+static const char *set_combine(Gfx *cmd, const char *const *names) {
+    u32 in[16];
+    for (u32 i = 0; i < 16; i++) {
+        u32 length = 0;
+        while (strchr(" ,)", names[i][length]) == NULL) { length++; } /* (or its end, a string's too) */
+        s32 input = combine_input(names[i], length, i & 4);
+        if (input < 0) { return "an input that a combine there hasn't"; }
+        in[i] = input;
+    }
+    cmd->words.w0 = _SHIFTL(G_SETCOMBINE, 24, 8) | _SHIFTL(GCCc0w0(in[0], in[2], in[4], in[6]) | GCCc1w0(in[8], in[10]), 0, 24);
+    cmd->words.w1 = GCCc0w1(in[1], in[3], in[5], in[7]) | GCCc1w1(in[9], in[12], in[14], in[11], in[13], in[15]);
+    return NULL;
+}
+
 /* gfx_set_command(cmd, "gsDPSetFogColor(%i, %i, %i, %i)", ...): a macro of the GBI's by its name, its arguments numbers,
  * or each % the next of Lua's */
 int smlua_func_gfx_set_command(lua_State *L) {
@@ -684,19 +722,24 @@ int smlua_func_gfx_set_command(lua_State *L) {
         LOG_LUA_LINE("gfx_set_command: Failed to convert parameter %u", 2);
         return 0;
     }
-    s32 args[4] = { 0 };
+    s32 args[16] = { 0 };
+    const char *names[16];
     const void *texture = NULL;
+    Gfx *list = NULL;
     u32 count = 0;
     int next = 3;
     const char *open = strchr(command, '('), *at = open;
     while (at != NULL && count < ARRAY_COUNT(args)) {
         at++;
         while (*at == ' ') { at++; }
+        names[count] = at;
         if (at[0] == '%' && at[1] == 't') {
             texture = smlua_to_cpointer(L, next++, LVT_TEXTURE_P);
+        } else if (at[0] == '%' && at[1] == 'g') {
+            list = smlua_to_cobject(L, next++, LOT_GFX);
         } else if (at[0] == '%') {
             args[count] = smlua_to_integer(L, next++);
-        } else { /* (a constant's name 0: only a texture image has any, its format, which is the tile's here) */
+        } else { /* (a constant's name 0: only a texture image has any, its format, which is the tile's here, and a combine) */
             for (const char *c = *at == '-' ? at + 1 : at; *c >= '0' && *c <= '9'; c++) { args[count] = args[count] * 10 + *c - '0'; }
             if (*at == '-') { args[count] = -args[count]; }
         }
@@ -715,6 +758,14 @@ int smlua_func_gfx_set_command(lua_State *L) {
         gSPFogPosition(cmd, args[0], args[1]);
     } else if (IS("gsDPSetFogColor", 4)) {
         gDPSetFogColor(cmd, args[0], args[1], args[2], args[3]);
+    } else if (IS("gsDPSetPrimColor", 6)) {
+        gDPSetPrimColor(cmd, args[0], args[1], args[2], args[3], args[4], args[5]);
+    } else if (IS("gsDPSetEnvColor", 4)) {
+        gDPSetEnvColor(cmd, args[0], args[1], args[2], args[3]);
+    } else if (IS("gsDPSetCombineLERP", 16)) {
+        error = set_combine(cmd, names);
+    } else if (IS("gsSPDisplayList", 1) && list != NULL) {
+        gSPDisplayList(cmd, list);
     } else {
         error = "not a command the console's mods can set";
     }

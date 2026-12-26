@@ -6,6 +6,7 @@
 #include "pc/lua/smlua_hooks.h"
 
 extern u32 gN64LuaHooked[(HOOK_MAX + 31) / 32];
+extern bool gN64GeoHooks; /* and of those for a model's nodes that they mark (src/game/rendering_graph_node.c), any */
 /* and the game's behaviors they've hooked, a bit each */
 extern u32 gN64LuaBehaviors[32];
 static inline void n64_lua_behavior_hooked(u32 id) {

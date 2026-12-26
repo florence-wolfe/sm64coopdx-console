@@ -31,7 +31,9 @@ ticks, of the pack files in the folder Settings names and those the app makes of
 the folder's `converted/`, removed with the mod (`app/src/convert/`, `app/src/library.rs`;
 `sm64coopdx-console-online convert MOD OUTDIR` for one mod): of a Character Select mod a pack a character, each with a
 far model too (its body with fewer triangles (the heaviest's about a third), drawn from 600 units from the camera,
-`app/src/convert/model/far.rs`), and of any other its game, one pack of its scripts, compiled for the console, and its
+`app/src/convert/model/far.rs`), and one more with its characters' own moves, if its scripts give them any (`_moves.pack`,
+those scripts compiled, in the game with any of its characters; a guest has it only of its own copy of the mod, and plays
+without if it has none); of any other its game, one pack of its scripts, compiled for the console, and its
 levels, off until its player switches it on in the pause menu's Mods; mods added by their pages' addresses are among them
 (downloaded into the folder, a mods.sm64coopdx.com page's at its newest version's own address, each one's SHA-256 kept, `app/src/download.rs`), and
 what of a mod the console can't use is struck out, why on hover; on the command line each `--pack PATH`. A guest's are

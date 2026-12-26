@@ -49,6 +49,8 @@ pub struct Mod {
     pub characters: Vec<Character>,
     /// Its own game, if it isn't Character Select's.
     pub game: Option<Game>,
+    /// Its characters' moves, if its scripts give them any: a pack that goes with theirs (Listing::moves).
+    pub moves: Option<Game>,
     /// Its scripts' that failed.
     pub errors: Vec<String>,
 }
@@ -64,8 +66,9 @@ pub struct Game {
     pub issues: Vec<String>,
 }
 
-/// A mod's game's pack's name.
+/// A mod's game's pack's name, and that of a Character Select mod's characters' moves.
 const GAME_PACK: &str = "_game";
+const MOVES_PACK: &str = "_moves";
 
 #[derive(Clone, PartialEq)]
 pub enum State {
@@ -82,9 +85,17 @@ pub struct Character {
     pub pack: Result<String, String>,
     /// What of it the console leaves out.
     pub issues: Vec<String>,
+    /// Whether its mod gives it moves, animations or a health meter of its own.
+    pub moves: bool,
 }
 
 impl Listing {
+    /// The packs of characters' moves that go with `ticked`: each of a mod with such a character among them.
+    pub fn moves(&self, ticked: &[String]) -> Vec<String> {
+        let has = |m: &&Mod| m.characters.iter().any(|c| c.moves && c.pack.as_ref().is_ok_and(|p| ticked.contains(p)));
+        self.mods.iter().filter(has).filter_map(|m| m.moves.as_ref()?.pack.clone().ok()).collect()
+    }
+
     /// Every pack, the folder's own, those made of its mods and those received, by its path in the folder: the
     /// order they're sent in.
     pub fn all_packs(&self) -> Vec<String> {
@@ -129,9 +140,9 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
     let source = Source::open(path)?;
     let found = convert::characters(&source)?;
     let mut listing =
-        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], game: None, errors: found.errors };
+        Mod { name: source.name().unwrap_or_else(|| file.clone()), file, state: State::Done, characters: vec![], game: None, moves: None, errors: found.errors.clone() };
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let (mut written, mut clips) = (vec![], convert::Clips::default());
+    let (mut written, mut clips, mut checksums, mut shapes) = (vec![], convert::Clips::default(), vec![], vec![]);
     for (i, c) in found.characters.iter().enumerate() {
         if !progress(i, found.characters.len()) {
             return Err("stopped".into());
@@ -146,8 +157,11 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
             issues.push(format!("its name cut to {NAME_MAX} bytes, from {}", c.name));
             c.name.truncate(end);
         }
-        let pack = convert::convert(&source, &c, &mut clips).and_then(|(pack, more)| {
+        checksums.push(None);
+        let pack = convert::convert(&source, &c, &mut clips).and_then(|(pack, more, own)| {
             issues.extend(more);
+            shapes.extend(own);
+            checksums[i] = crate::packs::code(&pack).map(|(checksum, _)| checksum);
             let mut name = file_name(&c.name);
             while written.contains(&name) {
                 name += " 2";
@@ -156,7 +170,15 @@ pub fn convert_to(path: &Path, out: &Path, mut progress: impl FnMut(usize, usize
             written.push(name.clone());
             Ok(format!("{name}.pack"))
         });
-        listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues });
+        listing.characters.push(Character { name: c.name.clone(), costume_of: c.costume_of.clone(), pack, issues, moves: c.moves });
+    }
+    if convert::has_moves(&found) {
+        let made = convert::moves_pack(path, &source, &found, &checksums, shapes).and_then(|(bytes, issues)| {
+            std::fs::write(out.join(format!("{MOVES_PACK}.pack")), bytes).map_err(|e| format!("it can't be written ({e})"))?;
+            written.push(MOVES_PACK.to_string());
+            Ok(Game { levels: vec![], pack: Ok(format!("{MOVES_PACK}.pack")), issues })
+        });
+        listing.moves = Some(made.unwrap_or_else(|why| Game { levels: vec![], pack: Err(why), issues: vec![] }));
     }
     // not Character Select's: its game (what kept its scripts from adding characters is no fault of theirs)
     if found.characters.is_empty() && !convert::adds_characters(&source) && source.scripts().is_ok_and(|s| !s.is_empty()) {
@@ -249,18 +271,21 @@ fn indexed(folder: &Path, file: &str, fingerprint: &str) -> Option<Mod> {
                 None => Err(c["problem"].as_str().unwrap_or_default().into()),
             },
             issues: strings(&c["issues"]),
+            moves: c["moves"] == true,
         })
         .collect();
-    let g = &index["game"];
-    let game = g.is_object().then(|| Game {
-        levels: strings(&g["levels"]),
-        pack: match g["pack"].as_str() {
-            Some(pack) => Ok(format!("{CONVERTED}/{file}/{pack}")),
-            None => Err(g["problem"].as_str().unwrap_or_default().into()),
-        },
-        issues: strings(&g["issues"]),
-    });
-    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, game, errors: strings(&index["errors"]) })
+    let game = |g: &serde_json::Value| {
+        g.is_object().then(|| Game {
+            levels: strings(&g["levels"]),
+            pack: match g["pack"].as_str() {
+                Some(pack) => Ok(format!("{CONVERTED}/{file}/{pack}")),
+                None => Err(g["problem"].as_str().unwrap_or_default().into()),
+            },
+            issues: strings(&g["issues"]),
+        })
+    };
+    let (game, moves) = (game(&index["game"]), game(&index["moves"]));
+    Some(Mod { file: file.into(), name: index["name"].as_str()?.into(), state: State::Done, characters, game, moves, errors: strings(&index["errors"]) })
 }
 
 fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
@@ -272,19 +297,19 @@ fn write_index(folder: &Path, m: &Mod, fingerprint: &str) {
                 Ok(path) => (path.rsplit('/').next(), None),
                 Err(why) => (None, Some(why)),
             };
-            serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues })
+            serde_json::json!({ "name": c.name, "costume_of": c.costume_of, "pack": pack, "problem": problem, "issues": c.issues, "moves": c.moves })
         })
         .collect();
-    let game = m.game.as_ref().map(|g| {
+    let game = |g: &Game| {
         let (pack, problem) = match &g.pack {
             Ok(path) => (path.rsplit('/').next(), None),
             Err(why) => (None, Some(why)),
         };
         serde_json::json!({ "levels": g.levels, "pack": pack, "problem": problem, "issues": g.issues })
-    });
+    };
     let index = serde_json::json!({
         "source": fingerprint, "converter": convert::identity(), "name": m.name, "errors": m.errors, "characters": characters,
-        "game": game,
+        "game": m.game.as_ref().map(game), "moves": m.moves.as_ref().map(game),
     });
     let _ = std::fs::write(index_path(folder, &m.file), serde_json::to_vec_pretty(&index).unwrap());
 }
@@ -398,7 +423,7 @@ impl Library {
                             Some(m) => m,
                             None => {
                                 let mut converting =
-                                    Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], game: None, errors: vec![] };
+                                    Mod { file: file.clone(), name: file.clone(), state: State::Converting { done: 0, of: 0 }, characters: vec![], game: None, moves: None, errors: vec![] };
                                 let made = make_with(&folder, file, &print, |done, of| {
                                     converting.state = State::Converting { done, of };
                                     let mut now = listing.clone();

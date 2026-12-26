@@ -22,6 +22,7 @@
 #include "lua_hooks.h"
 #include "laottable.h"
 #include "laotmod.h"
+#include "moves.h"
 #include "pc/mods/mods.h"
 #include "game/main.h"
 
@@ -426,7 +427,36 @@ void n64_lua_heap_log(void) {
 
 static const struct laot_Mod *const *sActive; /* gActiveMods' mods' */
 
-/* `mod`'s strings are its pack's, which nothing writes */
+/* one more of gActiveMods, the i-th of sActive; its strings are its pack's, which nothing writes. FALSE: no room */
+bool n64_lua_activate_more(u32 i) {
+    const struct laot_Mod *from = sActive[i];
+    struct Mod **entries = realloc(gActiveMods.entries, (i + 1) * sizeof(struct Mod *));
+    if (entries != NULL) { gActiveMods.entries = entries; }
+    struct Mod *mod = entries != NULL ? calloc(1, sizeof(struct Mod)) : NULL;
+    struct ModFile *files = mod != NULL ? calloc(from->count, sizeof(struct ModFile)) : NULL;
+    if (files == NULL) {
+        free(mod);
+        return false;
+    }
+    snprintf(mod->name, sizeof(mod->name), "%s", from->name);
+    mod->description = (char *) from->description;
+    mod->category = (char *) from->category;
+    mod->incompatible = (char *) from->incompatible;
+    snprintf(mod->relativePath, sizeof(mod->relativePath), "%s", from->path);
+    mod->files = files;
+    mod->index = i;
+    mod->fileCount = mod->fileCapacity = from->count;
+    mod->isDirectory = mod->enabled = mod->selectable = true;
+    mod->pausable = from->pausable;
+    mod->ignoreScriptWarnings = from->ignore_warnings;
+    for (u32 k = 0; k < from->count; k++) {
+        snprintf(files[k].relativePath, sizeof(files[k].relativePath), "%s", from->scripts[k].file);
+        files[k].cachedPath = files[k].relativePath;
+    }
+    gActiveMods.entries[gActiveMods.entryCount++] = mod;
+    return true;
+}
+
 bool n64_lua_activate(const struct laot_Mod *const *mods, u32 count) {
     for (u32 i = 0; i < gActiveMods.entryCount; i++) {
         free(gActiveMods.entries[i]->files);
@@ -434,34 +464,10 @@ bool n64_lua_activate(const struct laot_Mod *const *mods, u32 count) {
     }
     free(gActiveMods.entries);
     gActiveMods.entryCount = 0;
-    gActiveMods.entries = count != 0 ? calloc(count, sizeof(struct Mod *)) : NULL;
+    gActiveMods.entries = NULL;
     sActive = mods;
-    if (count != 0 && gActiveMods.entries == NULL) { return false; }
     for (u32 i = 0; i < count; i++) {
-        const struct laot_Mod *from = mods[i];
-        struct Mod *mod = calloc(1, sizeof(struct Mod));
-        struct ModFile *files = calloc(from->count, sizeof(struct ModFile));
-        if (mod == NULL || files == NULL) {
-            free(mod);
-            free(files);
-            return false;
-        }
-        snprintf(mod->name, sizeof(mod->name), "%s", from->name);
-        mod->description = (char *) from->description;
-        mod->category = (char *) from->category;
-        mod->incompatible = (char *) from->incompatible;
-        snprintf(mod->relativePath, sizeof(mod->relativePath), "%s", from->path);
-        mod->files = files;
-        mod->index = i;
-        mod->fileCount = mod->fileCapacity = from->count;
-        mod->isDirectory = mod->enabled = mod->selectable = true;
-        mod->pausable = from->pausable;
-        mod->ignoreScriptWarnings = from->ignore_warnings;
-        for (u32 k = 0; k < from->count; k++) {
-            snprintf(files[k].relativePath, sizeof(files[k].relativePath), "%s", from->scripts[k].file);
-            files[k].cachedPath = files[k].relativePath;
-        }
-        gActiveMods.entries[gActiveMods.entryCount++] = mod;
+        if (!n64_lua_activate_more(i)) { return false; }
     }
     return true;
 }
@@ -469,7 +475,9 @@ bool n64_lua_activate(const struct laot_Mod *const *mods, u32 count) {
 int n64_lua_load_file(lua_State *L, struct Mod *mod, struct ModFile *file) {
     extern u32 gN64Scripts; /* n64/src/n64_main.c's watchdog's */
     gN64Scripts++;
-    return sActive[mod->index]->scripts[file - mod->files].load(L);
+    const struct laot_Mod *from = sActive[mod->index];
+    if (from->select != NULL) { n64_moves_select(L, from); } /* Character Select's functions, before the first that calls them */
+    return from->scripts[file - mod->files].load(L);
 }
 
 /* every mod's has the same: the first's */

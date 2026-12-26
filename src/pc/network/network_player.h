@@ -75,6 +75,9 @@ struct NetworkPlayer {
     u8 paletteIndex;
     u8 overridePaletteIndex;
     u8 overridePaletteIndexLp;
+#ifdef TARGET_N64 // (last: compiled mods know where the others are, n64/tools/lua_known.txt)
+    bool moves; // its character's own (n64/src/moves.c), as its player has them
+#endif
 };
 
 extern struct NetworkPlayer gNetworkPlayers[];
