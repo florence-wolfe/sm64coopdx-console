@@ -456,6 +456,38 @@ mod tests {
         (tris, lowest)
     }
 
+    /// On a Mac's processor too, whose C++ isn't let fuse two steps of its math into one (netplay/.cargo/config.toml): some characters' far models
+    /// were others there than on Intel's, and so their packs. Sloping sheets of 24 by 24 points, some of them bumps: where most of a sheet is as flat as
+    /// the rest, it's the last digit that says what goes first.
+    #[test]
+    fn a_far_model_is_the_same_on_every_system() {
+        const N: u32 = 24;
+        let square = |i: u32| [i, i + 1, i + N + 1, i, i + N + 1, i + N];
+        let indices: Vec<u32> = (0..N * (N - 1)).filter(|i| i % N != N - 1).flat_map(square).collect();
+        let mut left = vec![];
+        for sheet in 1..=16 {
+            let slope = sheet as f32 * 0.37;
+            let at = |i: u32| ((i % N) as f32 * 10.0, (i / N) as f32 * 10.0);
+            let point = |i: u32| [at(i).0, at(i).1, at(i).0 * slope + at(i).1 * 0.21 + if i % 37 == 5 { 9.0 } else { 0.0 }];
+            let positions: Vec<[f32; 3]> = (0..N * N).map(point).collect();
+            let attributes: Vec<f32> = (0..N * N).flat_map(|i| [at(i).0 / 32.0, at(i).1 / 32.0, 0.3, 0.7, slope / 6.0]).collect();
+            left.extend(meshopt::simplify_with_attributes_and_locks_decoder(
+                &indices,
+                &positions,
+                &attributes,
+                &WEIGHTS,
+                ATTRIBUTES * 4,
+                &vec![false; positions.len()],
+                indices.len() / 4,
+                ERROR,
+                meshopt::SimplifyOptions::ErrorAbsolute,
+                None,
+            ));
+        }
+        let bytes: Vec<u8> = left.iter().flat_map(|i| i.to_be_bytes()).collect();
+        assert_eq!(format!("{} of {}, {:08x}", left.len(), 16 * indices.len(), crate::packs::crc32(&[&bytes])), "12708 of 50784, 457b179d");
+    }
+
     #[test]
     fn a_far_list_draws_fewer_triangles_and_leaves_what_its_parent_and_child_read() {
         // a flat grid of 6 by 6 squares, its points each twice in the array (a file's copy for each load of it): its

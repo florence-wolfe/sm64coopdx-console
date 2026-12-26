@@ -157,7 +157,7 @@ fn resample(x: &[f32], from: u64, to: u64) -> Vec<f32> {
                 (first..=half)
                     .map(|j| {
                         let d = r as f64 / to as f64 - j as f64;
-                        let sinc = if d == 0.0 { 1.0 } else { (std::f64::consts::PI * cutoff * d).sin() / (std::f64::consts::PI * cutoff * d) };
+                        let sinc = if d == 0.0 { 1.0 } else { super::sines::sin_cos(std::f64::consts::PI * cutoff * d).0 / (std::f64::consts::PI * cutoff * d) };
                         let w = d / half as f64;
                         cutoff * sinc * bessel_i0(9.0 * (1.0 - w * w).max(0.0).sqrt()) / bessel_i0(9.0)
                     })

@@ -15,6 +15,7 @@ mod lua_c;
 mod model;
 mod models;
 mod pack;
+mod sines;
 mod sounds;
 mod source;
 mod textures;

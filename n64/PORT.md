@@ -657,7 +657,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   plays as a sample, but once at a time and in no place, and round (from its end, or by its loop points), on from anywhere, and
   faster or slower, as its mod asks (`n64/src/mod_audio.c`, paged: coopdx's functions). To go on from somewhere the RSP wants the 16
   samples there, and each is worked out of the two before it: so after its ADPCM a sound has the two before every 512th, from which
-  the console works out those there exactly. A stream goes on through a level's load, which ends every note, as on a PC. The
+  the console works out those there exactly. A stream goes on through a level's load, which ends every note, as on a PC. What
+  the app makes of a file is the same on every system, or a guest's own pack of a mod wasn't its host's: the Ogg Vorbis decoder's
+  tables are made with the app's own sines (`netplay/app/src/convert/sines.rs`), not each system's, which differ in their last digit,
+  and the far models' C++ isn't let fuse two steps of its math into one on a Mac's processor (`netplay/.cargo/config.toml`). The
   songs that a mod gives only to Character Select's menu, which the console hasn't, are left out.
   Flood's 23 sounds are 2.2 MB, a song of 88 seconds among them. `n64/tools/lua_tests/sounds` and `songs` play tones,
   and the console's side of the test measures each in the buffers that the sound chip is sent (in Ares; the simulator makes no sound).

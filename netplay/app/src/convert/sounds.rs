@@ -190,6 +190,14 @@ mod tests {
         }
     }
 
+    /// What every system makes of a file is the same, or a guest's pack of a mod isn't the host's (sines.rs): what each does here is what a Mac did.
+    #[test]
+    fn a_song_is_the_same_on_every_system() {
+        let mut assets = vec![];
+        sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::new(), &mut assets);
+        assert_eq!(format!("{} bytes, {:08x}", assets.len(), crate::packs::crc32(&[&assets])), "401536 bytes, 11b8a357");
+    }
+
     #[test]
     fn a_song_that_nothing_plays_takes_no_room() {
         let mut assets = vec![];
@@ -234,7 +242,7 @@ mod tests {
                 std::fs::write(format!("{out}/{}.wav", s.path.rsplit('/').next().unwrap()), [head, data].concat()).unwrap();
             }
         }
-        println!("{} sounds, {} bytes", found.len(), assets.len());
+        println!("{} sounds, {} bytes, checksum {:08x}", found.len(), assets.len(), crate::packs::crc32(&[&assets]));
         issues.iter().for_each(|i| println!("  {i}"));
     }
 }

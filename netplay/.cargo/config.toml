@@ -1,0 +1,5 @@
+# The app makes the same pack of a mod on every system, or a guest's isn't its host's (app/src/convert/sines.rs). Its C++ (meshoptimizer: the
+# characters' far models) would fuse a multiplication and an addition into one step on an ARM processor, a Mac's, rounded once, not twice as on Intel's.
+[env]
+CXXFLAGS_aarch64_apple_darwin = "-ffp-contract=off"
+CXXFLAGS_aarch64_unknown_linux_gnu = "-ffp-contract=off"

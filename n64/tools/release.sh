@@ -50,6 +50,7 @@ notes=$(cat <<'EOF'
 - While the host's console loads a level, the other players keep seeing each other move.
 - Songs play whole. A mod's sounds and music of more than 20 seconds were silent; now they play, with their loops. Those that are in stereo play in mono, and where a mod has more than about 15 minutes of them, the long ones are of a lower quality.
 - Levels and mods load somewhat faster, as the SummerCart64 is read faster. In Flood you no longer hear a moment of the level's own music before Flood's.
+- Fixed: players whose computers have different systems (Windows, Linux, a Mac) could be kept from playing a mod with sounds of its own together, such as Flood ("made, its packs aren't the host's"), or from having a character's own moves: each system made slightly different packs of the same mod. They're the same on all of them now.
 - Fixed: a rare crash that some mods could cause since v0.1.2.
 - The app makes its packs of your mods again by itself, the first time you open it.
 
