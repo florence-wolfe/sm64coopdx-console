@@ -47,7 +47,7 @@ notes=$(cat <<'EOF'
 **New in v0.1.7**
 
 - Levels load faster: changing levels in Flood takes about 0.4 seconds instead of 0.6, in the game's own levels about 0.3 instead of 0.4.
-- Mods' scripts run faster. Mega Man X's own moves were too much for the console until now: X runs at about 29 fps with them, Zero and Axl at 24 to 26.
+- Mods' scripts run faster. Mega Man X's own moves were too much for the console until now. They're playable, but still heavy: X runs at 28 fps on average as he uses them, and drops to 21 at times.
 - Mods can change the light, the colors and the fog of the world.
 - Songs that are in stereo play in stereo.
 - The settings that a character mod has of its own are in a menu: in the pause menu's Mods, press a C button on "Characters' own moves", while someone has theirs on.
@@ -56,7 +56,7 @@ notes=$(cat <<'EOF'
 - Fixed: Mega Man X's face, and Alia's, turned black whenever they blinked.
 - Fixed: in rare cases a mod's script read one of its own variables wrong.
 - The app makes its packs of your mods again by itself, the first time you open it.
-- Not tried on a real console yet: all of this was tested in an emulator, and the numbers are from there too.
+- Tried on a real console this time: Flood alone runs at 29.8 fps there, and at 26.5 to 29.8 for the host of two more players. Songs, sounds, light and fog work there too.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
@@ -68,7 +68,7 @@ Everyone in the game needs the same version of the mod. If the host added it by 
 
 **Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), go in the same folder: tick those your game is to have, and pick one in the player menu, with its palettes, life icon and voices (no Character Select needed). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
 
-**Characters' own moves**, such as Sonic's spin dash and homing attack, or just animations: the app's list says "moves" or "animations" beside a character that has any. Each player switches them on for each character in the Player menu, under its name; some mods give Mario, Luigi, Toad, Waluigi and Wario moves too. A host can keep them off for everyone, in the last row of Mods, and while Flood or another Lua game mode is on, nobody has any. Guests have them only with the same version of the mod in their own folder, or if the host added the mod by its page's address. Without it they can still join, and everyone plays on; they just don't have or see the special moves. [CS] Extra Characters Plus, [CS] Supersponge Spongebob V3 and [CS] Triple Baka Pack run at about 30 fps with them on, in an emulator so far, and Extra Characters Plus's Sonic on a real console too. Of Mega Man X's, X runs at about 29 fps with them, Zero and Axl at 24 to 26, in an emulator too.
+**Characters' own moves**, such as Sonic's spin dash and homing attack, or just animations: the app's list says "moves" or "animations" beside a character that has any. Each player switches them on for each character in the Player menu, under its name; some mods give Mario, Luigi, Toad, Waluigi and Wario moves too. A host can keep them off for everyone, in the last row of Mods, and while Flood or another Lua game mode is on, nobody has any. Guests have them only with the same version of the mod in their own folder, or if the host added the mod by its page's address. Without it they can still join, and everyone plays on; they just don't have or see the special moves. [CS] Extra Characters Plus, [CS] Supersponge Spongebob V3 and [CS] Triple Baka Pack run at about 30 fps with them on, in an emulator so far, and Extra Characters Plus's Sonic on a real console too. Mega Man X's are still heavy: X runs at 21 to 30 fps as he uses them, and Zero and Axl are slower.
 
 An early release: up to eight players, five tried so far, one of them on a real console and the others in an emulator.
 
