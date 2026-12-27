@@ -1865,7 +1865,7 @@ Open:
 - **What each version takes** (27 December 2026): a host of three, in rounds of Flood in BOB, WF, HMC and CO, the same game but for what the
   versions do (`step.sh`, `QUICK=64`, a console's costs), ms of its work a frame:
 
-  | v0.1.1 | v0.1.4 | v0.1.5 | v0.1.6 | v0.1.7 | after it |
+  | v0.1.1 | v0.1.4 | v0.1.5 | v0.1.6 | v0.1.7 | v0.1.8 |
   |---|---|---|---|---|---|
   | 29.5 | 29.4 | 29.7 | 31.2 | 31.5 | 30.1 |
 

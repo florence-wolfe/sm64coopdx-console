@@ -44,19 +44,15 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.1.7**
+**New in v0.1.8**
 
-- Levels load faster: changing levels in Flood takes about 0.4 seconds instead of 0.6, in the game's own levels about 0.3 instead of 0.4.
-- Mods' scripts run faster. Mega Man X's own moves were too much for the console until now. They're playable, but still heavy: X runs at 28 fps on average as he uses them, and drops to 21 at times.
-- Mods can change the light, the colors and the fog of the world.
-- Songs that are in stereo play in stereo.
-- The settings that a character mod has of its own are in a menu: in the pause menu's Mods, press a C button on "Characters' own moves", while someone has theirs on.
-- Mods' models are sharper. The app made the textures of the biggest ones much smaller than it had to, such as the fighters' in Super Smash Bros. Co-op and Super Sonic's in Extra Characters Plus.
-- A message that a mod sends to all players is seen by all of them, not only on the console that sent it.
-- Fixed: Mega Man X's face, and Alia's, turned black whenever they blinked.
-- Fixed: in rare cases a mod's script read one of its own variables wrong.
+- Smoother on the screen, most of all with other players. A finished picture had to wait until the next frame was done too, so games stuttered even at 30 fps; now it doesn't have to. In Flood with three players, 0.8% of a guest's pictures stay on the screen too long or too short, 10.4% before, and 9.3% of the host's, 14.5% before.
+- Hosting is faster again. Each version since v0.1.1 had made it a little slower, and most of that is back.
+- Mods stop the game less as they get going. GeoGuessr's menu runs at about 27 fps instead of 15, and the first stop as a character's own moves begin is shorter: Mega Man X's is about a fifth of what it was.
+- Fixed: a mod's pictures wrote over a little of the game's memory as they were drawn, so parts of a mod's HUD could be missing.
+- Flood's heaviest levels, gm_construct and Hazy Maze Cave, still stutter at times for the host.
 - The app makes its packs of your mods again by itself, the first time you open it.
-- Tried on a real console this time: Flood alone runs at 29.8 fps there, and at 26.5 to 29.8 for the host of two more players. Songs, sounds, light and fog work there too.
+- Not tried on a real console yet: all of this was tested in emulators, and the numbers are from one that runs at a real console's speed.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
