@@ -87,33 +87,54 @@ pub fn read_aiff(bytes: &[u8]) -> Result<Clip, String> {
     Ok(Clip { rate, file_rate: rate, samples: data.chunks(2).map(|s| i16::from_be_bytes([s[0], s[1]])).collect() })
 }
 
-/// An Ogg Vorbis clip as the build has ffmpeg decode it (characters.py's voices): its channels mixed into one, at
-/// its rate up to `most` (resampled above it), 16-bit.
-pub fn read_ogg(bytes: &[u8], most: f64) -> Result<Clip, String> {
+/// An Ogg Vorbis file's rate and its channels, from -1 to 1.
+pub fn ogg(bytes: &[u8]) -> Result<(f64, Vec<Vec<f32>>), String> {
     let mut r = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not an Ogg Vorbis clip ({e})"))?;
-    let rate = f64::from(r.ident_hdr.audio_sample_rate);
-    let mut mixed: Vec<f32> = vec![];
-    while let Some(channels) = r.read_dec_packet_generic::<Vec<Vec<f32>>>().map_err(|e| format!("a damaged Ogg Vorbis clip ({e})"))? {
-        let n = channels.len() as f32;
-        mixed.extend((0..channels.first().map_or(0, |c| c.len())).map(|i| channels.iter().map(|c| c[i]).sum::<f32>() / n));
+    let mut channels = vec![vec![]; usize::from(r.ident_hdr.audio_channels)];
+    while let Some(packet) = r.read_dec_packet_generic::<Vec<Vec<f32>>>().map_err(|e| format!("a damaged Ogg Vorbis clip ({e})"))? {
+        channels.iter_mut().zip(packet).for_each(|(c, p)| c.extend(p));
     }
     // as long as its last page's position says (ffmpeg's demuxer is off from it by up to a few hundred samples)
     if let Some(end) = r.get_last_absgp() {
-        mixed.truncate(usize::try_from(end).unwrap_or(usize::MAX));
+        channels.iter_mut().for_each(|c| c.truncate(usize::try_from(end).unwrap_or(usize::MAX)));
     }
-    Ok(mono(rate, mixed, most))
+    Ok((f64::from(r.ident_hdr.audio_sample_rate), channels))
 }
 
-/// An MP3 clip, as read_ogg's is.
-pub fn read_mp3(bytes: &[u8], most: f64) -> Result<Clip, String> {
+/// An Ogg Vorbis clip as the build has ffmpeg decode it (characters.py's voices): its channels mixed into one, at
+/// its rate up to `most` (resampled above it), 16-bit.
+pub fn read_ogg(bytes: &[u8], most: f64) -> Result<Clip, String> {
+    ogg(bytes).map(|file| mixed(file, most))
+}
+
+/// An MP3 file's, as an Ogg Vorbis one's.
+pub fn mp3(bytes: &[u8]) -> Result<(f64, Vec<Vec<f32>>), String> {
     let decoded = nanomp3::decode_all::<f32>(bytes);
     let channels = match decoded.channels {
         Some(channels) if !decoded.format_changed => channels as usize,
         None if decoded.sample_rate == 0 => return Err("not an MP3 clip".into()),
         _ => return Err("an MP3 clip whose rate or channels change".into()),
     };
-    let mixed = decoded.samples.chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32).collect();
-    Ok(mono(f64::from(decoded.sample_rate), mixed, most))
+    Ok((f64::from(decoded.sample_rate), (0..channels).map(|c| decoded.samples.iter().skip(c).step_by(channels).copied().collect()).collect()))
+}
+
+/// An MP3 clip, as read_ogg's is.
+pub fn read_mp3(bytes: &[u8], most: f64) -> Result<Clip, String> {
+    mp3(bytes).map(|file| mixed(file, most))
+}
+
+fn mixed((rate, channels): (f64, Vec<Vec<f32>>), most: f64) -> Clip {
+    let (n, length) = (channels.len() as f32, channels.iter().map(|c| c.len()).min().unwrap_or(0));
+    mono(rate, (0..length).map(|i| channels.iter().map(|c| c[i]).sum::<f32>() / n).collect(), most)
+}
+
+/// The left and the right side of a stereo file, each a clip; None: it has one channel, or two that are as good as the same (what's
+/// different between them a hundredth of what they have together).
+pub fn sides((rate, channels): (f64, Vec<Vec<f32>>), most: f64) -> Option<[Clip; 2]> {
+    let [left, right]: [Vec<f32>; 2] = channels.try_into().ok()?;
+    let power = |f: fn(f64, f64) -> f64| left.iter().zip(&right).map(|(&l, &r)| f(f64::from(l), f64::from(r))).map(|x| x * x).sum::<f64>();
+    let (together, apart) = (power(|l, r| l + r), power(|l, r| l - r));
+    (apart > together * 1e-4).then(|| [left, right].map(|side| mono(rate, side, most)))
 }
 
 /// Samples from -1 to 1 as a clip, resampled if their rate's above `most`.
@@ -677,6 +698,12 @@ pub fn decode_after(clip: &Encoded, mut last: [i32; 2]) -> Vec<i16> {
 pub fn encode(clip: &Clip) -> Encoded {
     let book = tabledesign(&clip.samples);
     Encoded { rate: clip.rate, data: vadpcm(&clip.samples, &book), book }
+}
+
+/// A song's two sides, with one codebook for both.
+pub fn encode_sides(sides: &[Clip; 2]) -> [Encoded; 2] {
+    let book = tabledesign(&[&sides[0].samples[..], &sides[1].samples[..]].concat());
+    [0, 1].map(|i| Encoded { rate: sides[i].rate, data: vadpcm(&sides[i].samples, &book), book: book.clone() })
 }
 
 /// A character's voices (each CharacterSound's clips, by its name without CHAR_SOUND_, in the order they're

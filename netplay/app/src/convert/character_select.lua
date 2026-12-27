@@ -205,12 +205,30 @@ cs.hud_hide_element = hud(function(flags, flag) return flags & ~flag end)
 cs.hud_show_element = hud(function(flags, flag) return flags | flag end)
 function cs.hud_get_element(flag) return hud_get_value(HUD_DISPLAY_FLAGS) & flag ~= 0 end
 
--- its options, those of its own by their names; a mod's are as they start, with no menu for them
+-- its options, those of its own by their names; a mod's are each a row of that mod's menu (n64/src/mod_menu.c), which goes to the next as
+-- it's pressed: with what it's at, or why it's locked, as `console.options` has them all when the menu opens
 local options = {}
 cs.optionTableRef = setmetatable({}, { __index = function(_, name) return name end })
-function cs.add_option(name, default, most, names, description)
-    options[#options + 1] = { name = name, toggle = tonumber(default) or 0, toggleDefault = tonumber(default) or 0, toggleMax = tonumber(most) or 1,
-        toggleNames = names or { "Off", "On" }, description = description or { "" } }
+local function option_named(o)
+    local locked = o.lock and o.lock() or nil
+    if o.row then update_mod_menu_element_name(o.row, o.name .. ": " .. tostring(locked or o.toggleNames[o.toggle + 1] or o.toggle)) end
+    return locked == nil
+end
+function console.options()
+    for _, o in ipairs(options) do option_named(o) end
+end
+function cs.add_option(name, default, most, names, description, save)
+    local o = { name = type(name) == "string" and name or "Unknown Toggle", toggleDefault = tonumber(default) or 0, toggleMax = tonumber(most) or 1,
+        toggleNames = type(names) == "table" and names or { "Off", "On" }, description = type(description) == "table" and description or { "" } }
+    local saved = save ~= false and "option " .. o.name:gsub("[^%w%-_.]", "_")
+    o.toggle = saved and tonumber(mod_storage_load(saved)) or o.toggleDefault
+    o.row = console.option(o.name, concat(o.description, " "), function()
+        if not option_named(o) then return end
+        o.toggle = (o.toggle + 1) % (o.toggleMax + 1)
+        if saved then mod_storage_save(saved, tostring(o.toggle)) end
+        option_named(o)
+    end)
+    options[#options + 1] = o
     return #options
 end
 function cs.get_option(n) return options[n] end

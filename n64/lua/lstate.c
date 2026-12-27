@@ -253,6 +253,7 @@ static void close_state (lua_State *L) {
   if (g->version)  /* closing a fully built state? */
     luai_userstateclose(L);
 #if defined(LUA_AOT)
+  luaH_forget(L);
   while (g->aotstrings != NULL) {
     AotStrings *a = g->aotstrings;
     g->aotstrings = a->next;

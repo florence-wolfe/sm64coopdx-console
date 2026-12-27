@@ -107,20 +107,20 @@ u32 gN64Laters; /* the objects whose surfaces are left for later (leave_for_late
 static u32 sLaterModelCount;
 static void surfaces_all(void); /* theirs made, all of them */
 
-static void *arena_alloc(size_t size);
+static inline __attribute__((always_inline)) void *arena_alloc(size_t size);
 
 /* The static surfaces' nodes: all of them are in the cells' lists or, done with, in this one, and the pool has only
  * their count (its list of them took a pointer each, 86 KB in a level of Flood's). */
 static struct SurfaceNode *sFreeNodes;
 
-static struct SurfaceNode *static_node_alloc(void) {
+static inline __attribute__((always_inline)) struct SurfaceNode *static_node_alloc(void) {
     struct SurfaceNode *node = sFreeNodes;
     if (node != NULL) {
         sFreeNodes = node->next;
     } else if ((node = arena_alloc(sizeof(struct SurfaceNode))) == NULL) {
         return NULL;
     }
-    bzero(node, sizeof(struct SurfaceNode));
+    *node = (struct SurfaceNode) { NULL };
     sSurfaceStaticNodePool->count++;
     return node;
 }
@@ -287,28 +287,30 @@ void n64_surface_arena(u8 *(*spans)[2], u32 count, u32 surfaces) {
     }
 }
 
-static void *arena_alloc(size_t size) {
-    uintptr_t align = size % 16 == 0 ? 16 : 4; /* a node a data cache line (struct SurfaceNode) */
-    while (TRUE) {
-        u8 *at = (u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1));
-        if (at + size <= sArenaEnd) {
-            sArenaAt = at + size;
-            if (gN64SurfacesFrom == NULL || at < gN64SurfacesFrom) { gN64SurfacesFrom = at; }
-            if (sArenaAt > gN64SurfacesTo) { gN64SurfacesTo = sArenaAt; }
-            return at;
-        }
+static bool __attribute__((noinline)) arena_more(size_t size, uintptr_t align) { /* the next span or chunk with room for that */
+    while ((u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1)) + size > sArenaEnd) {
         if (sArenaSpan < sArena.count) {
             sArenaAt = sArena.spans[sArenaSpan][0];
             sArenaEnd = sArena.spans[sArenaSpan++][1];
             continue;
         }
         struct ArenaChunk *chunk = malloc(ARENA_CHUNK);
-        if (chunk == NULL) { return NULL; }
+        if (chunk == NULL) { return false; }
         chunk->next = sArenaChunks;
         sArenaChunks = chunk;
         sArenaAt = (u8 *) (chunk + 1);
         sArenaEnd = (u8 *) chunk + ARENA_CHUNK;
     }
+    return true;
+}
+static inline __attribute__((always_inline)) void *arena_alloc(size_t size) {
+    uintptr_t align = size % 16 == 0 ? 16 : 4; /* a node a data cache line (struct SurfaceNode) */
+    if ((u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1)) + size > sArenaEnd && !arena_more(size, align)) { return NULL; }
+    u8 *at = (u8 *) (((uintptr_t) sArenaAt + align - 1) & ~(align - 1));
+    sArenaAt = at + size;
+    if (gN64SurfacesFrom == NULL || at < gN64SurfacesFrom) { gN64SurfacesFrom = at; }
+    if (sArenaAt > gN64SurfacesTo) { gN64SurfacesTo = sArenaAt; }
+    return at;
 }
 
 /* While a pack's level (one that says how many it has) loads its static surfaces, each goes at the head of its lists, and the lists

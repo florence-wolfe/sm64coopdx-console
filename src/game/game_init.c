@@ -99,6 +99,10 @@ void my_rdp_init(void) {
     gDPSetTextureConvert(gDisplayListHead++, G_TC_FILT);
 
     gDPSetCombineKey(gDisplayListHead++, G_CK_NONE);
+#ifdef TARGET_N64
+    gDPSetKeyR(gDisplayListHead++, 0, 0, 0); // (no color: n64/port.h's G_CC_DECALRGBA_LIGHT)
+    gDPSetKeyGB(gDisplayListHead++, 0, 0, 0, 0, 0, 0);
+#endif
     gDPSetAlphaCompare(gDisplayListHead++, G_AC_NONE);
     gDPSetRenderMode(gDisplayListHead++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
     gDPSetColorDither(gDisplayListHead++, G_CD_MAGICSQ);

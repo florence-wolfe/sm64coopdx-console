@@ -28,10 +28,11 @@ bool n64_mod_sound_memory(const void *p) {
     return (const u8 *) p >= (const u8 *) gN64ModSounds && (const u8 *) p < (const u8 *) (gN64ModSounds + MOD_SOUNDS);
 }
 
-/* the note that plays it, or is still dying away */
-static struct Note *note_of(const struct N64ModSound *s) {
+/* the note that plays a side of it, or is still dying away */
+static struct Note *note_of(const struct N64ModSound *s, u32 side) {
+    const struct Instrument *of = &s->instrument[side];
     for (s32 i = 0; i < gMaxSimultaneousNotes; i++) {
-        if (gNotes[i].enabled && (const u8 *) gNotes[i].sound >= (const u8 *) s && (const u8 *) gNotes[i].sound < (const u8 *) (s + 1)) {
+        if (gNotes[i].enabled && (const u8 *) gNotes[i].sound >= (const u8 *) of && (const u8 *) gNotes[i].sound < (const u8 *) (of + 1)) {
             return &gNotes[i];
         }
     }
@@ -40,11 +41,11 @@ static struct Note *note_of(const struct N64ModSound *s) {
 
 /* The 16 samples that sample `at` is among, as the RSP decodes them. Each is worked out of the two before it, which the sound
  * has after its bytes for every 32nd 16 (netplay/app/src/convert/sounds.rs's PLACES). */
-static void samples_at(const struct N64ModSound *s, u32 at, s16 state[16]) {
+static void samples_at(const struct N64ModSound *s, u32 side, u32 at, s16 state[16]) {
     enum { EVERY = 32 };
     static u8 sBytes[(EVERY * 9 + 15 + 15) & ~15] ALIGNED16;
-    u32 last = at / 16, first = last / EVERY * EVERY, rom = (u32) s->sample.sampleAddr;
-    u32 place = ((rom + s->sample.sampleSize + 15) & ~15) + first / EVERY * 4;
+    u32 last = at / 16, first = last / EVERY * EVERY, rom = (u32) s->sample[side].sampleAddr;
+    u32 place = ((rom + s->sample[side].sampleSize + 15) & ~15) + first / EVERY * 4;
     n64_rom_read(sBytes, place & ~15, 16); /* (not the sound engine's way, which the game's thread may be using) */
     s32 a = ((s16 *) &sBytes[place & 15])[0], b = ((s16 *) &sBytes[place & 15])[1]; /* the two before */
     rom += first * 9;
@@ -73,26 +74,35 @@ static void samples_at(const struct N64ModSound *s, u32 at, s16 state[16]) {
 static void change(struct N64ModSound *s, u32 c, struct Note *note) {
     if (s->loopChanged) {
         s->loopChanged = false;
-        s->loop.start = s->loopStart;
-        s->loop.end = s->loopEnd != 0 ? s->loopEnd : s->samples;
-        s->loop.count = s->loopEnd != 0 ? -1 : 0;
-        if (s->loop.count != 0) { samples_at(s, s->loop.start, s->loop.state); }
+        for (u32 k = 0; k < s->sides; k++) {
+            struct N64ModLoop *loop = &s->loop[k];
+            loop->start = s->loopStart;
+            loop->end = s->loopEnd != 0 ? s->loopEnd : s->samples;
+            loop->count = s->loopEnd != 0 ? -1 : 0;
+            if (loop->count != 0) { samples_at(s, k, loop->start, loop->state); }
+        }
     }
-    if (note == NULL) { return; }
-    s->sample.loop = (struct AdpcmLoop *) &s->loop;
-    if (s->seek < 0 && (u32) note->samplePosInt >= s->loop.end) { s->seek = s->loop.start; } /* (its loop's end is before it now) */
+    struct Note *right = s->sides == 2 ? note_of(s, 1) : NULL;
+    if (note == NULL || (s->sides == 2 && right == NULL)) { return; }
+    for (u32 k = 0; k < s->sides; k++) { s->sample[k].loop = (struct AdpcmLoop *) &s->loop[k]; }
+    if (s->seek < 0 && (u32) note->samplePosInt >= s->loop[0].end) { s->seek = s->loop[0].start; } /* (its loop's end is before it now) */
     if (s->seek >= 0) {
-        static struct N64ModLoop sSeeks[MOD_SOUND_CHANNELS][2]; /* (the last one's may be still to be read) */
+        static struct N64ModLoop sSeeks[MOD_SOUND_CHANNELS][2][2]; /* (the last one's may be still to be read) */
         static u8 sTurn[MOD_SOUND_CHANNELS];
-        struct N64ModLoop *loop = &sSeeks[c][sTurn[c] ^= 1];
-        u32 to = MIN((u32) s->seek, s->loop.end - 1);
-        loop->start = s->loop.start;
-        loop->end = s->loop.end;
-        loop->count = s->loop.count;
-        samples_at(s, to, loop->state);
-        s->sample.loop = (struct AdpcmLoop *) loop;
-        note->samplePosInt = to;
-        note->restart = TRUE;
+        u32 to = MIN((u32) s->seek, s->loop[0].end - 1);
+        sTurn[c] ^= 1;
+        for (u32 k = 0; k < s->sides; k++) {
+            struct N64ModLoop *loop = &sSeeks[c][sTurn[c]][k];
+            loop->start = s->loop[k].start;
+            loop->end = s->loop[k].end;
+            loop->count = s->loop[k].count;
+            samples_at(s, k, to, loop->state);
+            s->sample[k].loop = (struct AdpcmLoop *) loop;
+            struct Note *of = k == 0 ? note : right;
+            of->samplePosInt = to;
+            of->samplePosFrac = 0; /* (both sides as far) */
+            of->restart = TRUE;
+        }
         s->seek = -1;
     }
     s->position = note->samplePosInt;
@@ -119,16 +129,18 @@ static void start(struct N64ModSound *s) {
         s->state = MOD_SOUND_FREE;
         return;
     }
-    /* its bank, of this instrument alone, in the bank table's place for the channel, past the voices' (src/audio/load.c) */
+    /* its bank, of this instrument alone, or its two sides', in the bank table's place for the channel, past the voices' (src/audio/load.c) */
     u32 bank = gAlCtlHeader->seqCount + 1 + c;
-    gCtlEntries[bank].numInstruments = 1;
+    gCtlEntries[bank].numInstruments = s->sides;
     gCtlEntries[bank].numDrums = 0;
-    gCtlEntries[bank].instruments = &s->instruments;
+    gCtlEntries[bank].instruments = s->instruments;
     gBankLoadStatus[bank] = SOUND_LOAD_STATUS_COMPLETE;
     channel->bankId = bank;
     channel->muteBehavior = 0; /* (coopdx plays them past the game's sound: no pause makes them softer) */
     channel->reverb = 0;
     channel->pan = s->pan;
+    channel->panChannelWeight = s->apart ? 0.0f : 1.0f; /* (the layers' own: the script's) */
+    channel->soundScriptIO[2] = s->sides == 2 ? 1 : -1;
     channel->soundScriptIO[6] = HELD >> 8;
     channel->soundScriptIO[7] = (s8) (HELD & 0xFF);
     channel->soundScriptIO[1] = 127;
@@ -146,7 +158,7 @@ void n64_mod_sounds_update(void) {
         struct SequenceChannel *channel = sfx->channels[MOD_SOUND_CHANNEL + c];
         if (s == NULL) { continue; }
         bool on = IS_SEQUENCE_CHANNEL_VALID(channel);
-        struct Note *note = on ? note_of(s) : NULL;
+        struct Note *note = on ? note_of(s, 0) : NULL;
         if (!on && !s->stop && s->stream) { /* (a level's load, which starts the sound engine anew) */
             if (s->seek < 0) { s->seek = s->position; }
             s->state = MOD_SOUND_READY;
@@ -164,14 +176,16 @@ void n64_mod_sounds_update(void) {
             continue;
         }
         change(s, c, note);
-        if (s->state == MOD_SOUND_PLAYING && channel->layers[0] != NULL) { channel->layers[0]->delay = HELD; }
+        for (u32 k = 0; k < s->sides; k++) {
+            if (s->state == MOD_SOUND_PLAYING && channel->layers[k] != NULL) { channel->layers[k]->delay = HELD; }
+        }
     }
     bool any = false;
     for (u32 i = 0; i < MOD_SOUNDS; i++) {
         struct N64ModSound *s = &gN64ModSounds[i];
         if (s->state == MOD_SOUND_READY && s->stop) { s->state = MOD_SOUND_FREE; }
         if (s->state == MOD_SOUND_READY) { start(s); }
-        if (s->state == MOD_SOUND_ENDING && note_of(s) == NULL) { s->state = MOD_SOUND_FREE; }
+        if (s->state == MOD_SOUND_ENDING && note_of(s, 0) == NULL && (s->sides == 1 || note_of(s, 1) == NULL)) { s->state = MOD_SOUND_FREE; }
         any |= s->state != MOD_SOUND_FREE;
     }
     for (u32 c = 0; c < MOD_SOUND_CHANNELS; c++) {

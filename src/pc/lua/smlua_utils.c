@@ -11,6 +11,12 @@
 #define smlua_to_integer n64smlua_to_integer
 #define smlua_to_number n64smlua_to_number
 #define smlua_to_cobject n64smlua_to_cobject
+#define smlua_to_cpointer n64smlua_to_cpointer
+// and for a number in a table, by its name
+#define smlua_get_integer_field n64smlua_get_integer_field
+#define smlua_get_number_field n64smlua_get_number_field
+#define smlua_push_integer_field n64smlua_push_integer_field
+#define smlua_push_number_field n64smlua_push_number_field
 #endif
 
 u8 gSmLuaConvertSuccess = false;

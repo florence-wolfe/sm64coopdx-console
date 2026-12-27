@@ -14,6 +14,9 @@ const ROOM: usize = 16 << 20;
 /// Where they'd take more, its songs (those longer than this, in seconds) are at the highest of these rates that has them fit.
 const SONG: f64 = 20.0;
 const LOWER: [f64; 3] = [22050.0, 16000.0, 11025.0];
+/// A stereo one that's longer than this has both its sides, in twice the room, where there is that at its rate; else, and all
+/// others, they're mixed.
+const STEREO: f64 = 5.0;
 /// After its ADPCM a sound has the two samples before every so many 9 bytes of it (n64/src/mod_sounds.c's EVERY), by which the
 /// console can go on from anywhere in it: each is worked out of the two before.
 const PLACES: usize = 32;
@@ -28,6 +31,9 @@ pub struct Sound {
     pub file_rate: f64,
     /// None: it's silent on the console
     pub encoded: Option<Encoded>,
+    /// a stereo one's right side (`encoded` its left), and how far after that it is; None and 0: it has one channel
+    pub right: Option<Encoded>,
+    pub right_at: usize,
 }
 
 impl Sound {
@@ -39,7 +45,23 @@ impl Sound {
 fn sound(source: &Source, path: &str, most: f64) -> Result<Sound, String> {
     let clip = super::clip(source, &path["sound/".len()..], most).unwrap_or_else(|| Err(format!("{path}: it's gone")))?;
     let clip = voice::at_most(clip, most); // (an AIFF file's is as it is)
-    Ok(Sound { path: path.into(), at: 0, samples: clip.samples.len(), file_rate: clip.file_rate, encoded: Some(voice::encode(&clip)) })
+    Ok(Sound { path: path.into(), at: 0, samples: clip.samples.len(), file_rate: clip.file_rate, encoded: Some(voice::encode(&clip)), right: None, right_at: 0 })
+}
+
+/// Those of the mod's sounds that are stereo and long, in stereo, as long as there's room.
+fn in_stereo(source: &Source, found: &mut [Sound], room: usize) {
+    let mut left = room.saturating_sub(found.iter().map(|s| s.samples * 9 / 16).sum());
+    for s in found.iter_mut().filter(|s| s.seconds() > STEREO) {
+        let rate = s.encoded.as_ref().unwrap().rate;
+        if s.samples * 9 / 16 > left {
+            continue;
+        }
+        if let Some(sides) = super::clip_sides(source, &s.path["sound/".len()..], rate) {
+            let [l, r] = voice::encode_sides(&sides);
+            (s.encoded, s.right) = (Some(l), Some(r));
+            left -= s.samples * 9 / 16;
+        }
+    }
 }
 
 /// The rate at which a mod's songs fit in `room` with its other sounds; None: at none.
@@ -58,7 +80,7 @@ pub fn sounds(source: &Source, others: &HashSet<String>, unheard: &HashSet<Strin
     let paths = source.paths();
     let wanted = |p: &&String| p.strip_prefix("sound/").is_some_and(|f| !others.contains(f)) && [".ogg", ".aiff", ".mp3"].iter().any(|e| p.ends_with(e));
     let mut issues = vec![];
-    let silent = |path: &str| Sound { path: path.into(), at: 0, samples: 0, file_rate: 0.0, encoded: None };
+    let silent = |path: &str| Sound { path: path.into(), at: 0, samples: 0, file_rate: 0.0, encoded: None, right: None, right_at: 0 };
     let mut found: Vec<Sound> = paths
         .iter()
         .filter(wanted)
@@ -85,8 +107,14 @@ pub fn sounds(source: &Source, others: &HashSet<String>, unheard: &HashSet<Strin
         if s.seconds() > SONG && s.encoded.as_ref().is_some_and(|e| e.rate > most) {
             *s = sound(source, &s.path, most).unwrap(); // (it was read before)
         }
+    }
+    in_stereo(source, &mut found, ROOM);
+    for s in &mut found {
         s.at = assets.len();
-        if let Some(e) = &s.encoded {
+        for (i, e) in s.encoded.iter().chain(&s.right).enumerate() {
+            if i != 0 {
+                s.right_at = assets.len() - s.at;
+            }
             assets.extend(&e.data);
             assets.resize(assets.len().next_multiple_of(16), 0);
             let played = voice::decode(e);
@@ -178,16 +206,42 @@ mod tests {
     fn a_sound_goes_on_from_anywhere() {
         let mut assets = vec![];
         let (found, issues) = sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::new(), &mut assets);
-        let (s, e) = (&found[0], found[0].encoded.as_ref().unwrap());
-        assert_eq!((e.rate, s.file_rate, issues.len(), s.samples / 32000), (32000.0, 44100.0, 0, 22));
-        let all = voice::decode(e);
-        for at in (0..e.data.len() / 9).step_by(13) {
-            let first = at / PLACES * PLACES;
-            let place = &assets[(s.at + e.data.len()).next_multiple_of(16) + first / PLACES * 4..][..4];
-            let last = [0, 2].map(|i| i32::from(i16::from_be_bytes([place[i], place[i + 1]])));
-            let part = Encoded { data: e.data[first * 9..(at + 1) * 9].to_vec(), ..e.clone() };
-            assert_eq!(voice::decode_after(&part, last)[(at - first) * 16..], all[at * 16..(at + 1) * 16], "{at}");
+        assert_eq!((found.iter().map(|s| (s.file_rate, s.samples / 32000)).collect::<Vec<_>>(), issues.len()), (vec![(44100.0, 6), (44100.0, 22)], 0));
+        for (s, e, start) in found.iter().flat_map(|s| s.encoded.iter().map(move |e| (s, e, s.at)).chain(s.right.iter().map(move |e| (s, e, s.at + s.right_at)))) {
+            let all = voice::decode(e);
+            assert_eq!((e.rate, &assets[start..start + e.data.len()] == &e.data[..]), (32000.0, true), "{}", s.path);
+            for at in (0..e.data.len() / 9).step_by(13) {
+                let first = at / PLACES * PLACES;
+                let place = &assets[(start + e.data.len()).next_multiple_of(16) + first / PLACES * 4..][..4];
+                let last = [0, 2].map(|i| i32::from(i16::from_be_bytes([place[i], place[i + 1]])));
+                let part = Encoded { data: e.data[first * 9..(at + 1) * 9].to_vec(), ..e.clone() };
+                assert_eq!(voice::decode_after(&part, last)[(at - first) * 16..], all[at * 16..(at + 1) * 16], "{} {at}", s.path);
+            }
         }
+    }
+
+    /// A stereo song has its two sides, as loud as in its file, by one codebook; one whose sides are the same, or for which there's no
+    /// room, is mixed.
+    #[test]
+    fn a_stereo_song_has_both_its_sides() {
+        let source = folder("n64/tools/lua_tests/songs");
+        let (mut found, _) = sounds(&source, &HashSet::new(), &HashSet::new(), &mut vec![]);
+        assert_eq!(found.iter().map(|s| (s.path.as_str(), s.right.is_some())).collect::<Vec<_>>(), [("sound/sides.mp3", true), ("sound/song.ogg", false)]);
+        let (left, right) = (found[0].encoded.clone().unwrap(), found[0].right.clone().unwrap());
+        assert_eq!((left.data.len(), &left.book), (right.data.len(), &right.book));
+        for (side, hz, other) in [(&left, 2500.0, 3000.0), (&right, 3000.0, 2500.0)] {
+            let heard = voice::decode(side);
+            let middle = &heard[1024..heard.len() - 1024];
+            assert!((tone(middle, 32000.0, hz) - 0.2).abs() < 0.004 && tone(middle, 32000.0, other) < 0.002, "{hz}: {}, {}", tone(middle, 32000.0, hz), tone(middle, 32000.0, other));
+        }
+        let all: usize = found.iter().map(|s| s.samples * 9 / 16).sum();
+        let mut mixed = |room: usize| {
+            found[0] = sound(&source, "sound/sides.mp3", RATE_MOST).unwrap();
+            in_stereo(&source, &mut found, room);
+            found[0].right.is_none()
+        };
+        let one = 6 * 32000 * 9 / 16;
+        assert_eq!([mixed(all + one - 1000), mixed(all + one + 1000)], [true, false]);
     }
 
     /// What every system makes of a file is the same, or a guest's pack of a mod isn't the host's (sines.rs): what each does here is what a Mac did.
@@ -195,20 +249,20 @@ mod tests {
     fn a_song_is_the_same_on_every_system() {
         let mut assets = vec![];
         sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::new(), &mut assets);
-        assert_eq!(format!("{} bytes, {:08x}", assets.len(), crate::packs::crc32(&[&assets])), "401536 bytes, 11b8a357");
+        assert_eq!(format!("{} bytes, {:08x}", assets.len(), crate::packs::crc32(&[&assets])), "620544 bytes, fd9b5324");
     }
 
     #[test]
     fn a_song_that_nothing_plays_takes_no_room() {
         let mut assets = vec![];
-        let (found, issues) = sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &HashSet::from(["song.ogg".into()]), &mut assets);
-        assert_eq!((found[0].path.as_str(), found[0].samples, found[0].encoded.is_none(), issues.len(), assets.len()), ("sound/song.ogg", 0, true, 0, 0));
+        let (found, issues) = sounds(&folder("n64/tools/lua_tests/songs"), &HashSet::new(), &["song.ogg", "sides.mp3"].map(String::from).into(), &mut assets);
+        assert_eq!((found[1].path.as_str(), found[1].samples, found[1].encoded.is_none(), issues.len(), assets.len()), ("sound/song.ogg", 0, true, 0, 0));
     }
 
     /// A song for each of `seconds`, at 32000 Hz.
     fn songs(seconds: &[usize]) -> Vec<Sound> {
         let encoded = || Some(Encoded { rate: RATE_MOST, book: vec![], data: vec![] });
-        seconds.iter().map(|s| Sound { path: String::new(), at: 0, samples: s * 32000, file_rate: 44100.0, encoded: encoded() }).collect()
+        seconds.iter().map(|s| Sound { path: String::new(), at: 0, samples: s * 32000, file_rate: 44100.0, encoded: encoded(), right: None, right_at: 0 }).collect()
     }
 
     #[test]
@@ -234,7 +288,8 @@ mod tests {
             let heard = voice::decode(e);
             let signal: f64 = clip.samples.iter().map(|&x| f64::from(x).powi(2)).sum();
             let noise: f64 = clip.samples.iter().zip(&heard).map(|(&x, &y)| (f64::from(x) - f64::from(y)).powi(2)).sum();
-            println!("{:32} {:6} Hz {:5.2} s {:6} bytes, {:4.1} dB over its noise", s.path, e.rate, s.samples as f64 / e.rate, e.data.len(), 10.0 * (signal / noise).log10());
+            let sides = if s.right.is_some() { "stereo" } else { "mono" };
+            println!("{:32} {sides:6} {:6} Hz {:5.2} s {:6} bytes, {:4.1} dB over its noise", s.path, e.rate, s.samples as f64 / e.rate, e.data.len(), 10.0 * (signal / noise).log10());
             if let Ok(out) = std::env::var("SOUNDS_OUT") {
                 let data: Vec<u8> = heard.iter().flat_map(|x| x.to_le_bytes()).collect();
                 let (rate, n) = (e.rate as u32, data.len() as u32);

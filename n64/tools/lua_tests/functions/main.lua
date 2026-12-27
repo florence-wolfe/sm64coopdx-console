@@ -44,9 +44,72 @@ vec_near("vec3f_rotate_zxy, a quarter turn", v, 100, 0, 0)
 is("calculate_yaw", calculate_yaw(vec(0, 0, 0), vec(100, 0, 0)), 0x4000)
 is("calculate_pitch", calculate_pitch(vec(0, 0, 0), vec(0, 100, 100)), 0x2000)
 
+-- matrices, sixteen numbers which coopdx's functions write under two names each: into each kind of table that a script may give them for it,
+-- again and again, and into the game's own; against the same done here
+do
+    local names, letters = {}, "abcdefghijklmnop"
+    for i = 0, 15 do names[i] = "m" .. i // 4 .. i % 4 end
+    local function product(a, b)
+        local out = {}
+        for i = 0, 15 do
+            local row, column = i // 4 * 4, i % 4
+            out[i] = a[names[row]] * b[names[column]] + a[names[row + 1]] * b[names[4 + column]] + a[names[row + 2]] * b[names[8 + column]]
+            if row == 12 then out[i] = out[i] + b[names[12 + column]] end
+            if column == 3 then out[i] = row == 12 and 1 or 0 end
+        end
+        return out
+    end
+    local function apart(m, wanted)
+        local most = 0
+        for i = 0, 15 do
+            local one, other = m[names[i]], m[letters:sub(i + 1, i + 1)]
+            if type(one) ~= "number" or one ~= other then return 1000 + i end
+            most = math.max(most, math.abs(one - wanted[i]))
+        end
+        return most
+    end
+    local function turned(i)
+        local c, s = coss(i * 0x900), sins(i * 0x900)
+        return { m00 = c, m01 = 0, m02 = -s, m03 = 0, m10 = 0, m11 = 1, m12 = 0, m13 = 0, m20 = s, m21 = 0, m22 = c, m23 = 0, m30 = i, m31 = 2, m32 = -0.5, m33 = 1 }
+    end
+    local function whole() return { m00 = 1, m01 = 0, m02 = 0, m03 = 0, m10 = 0, m11 = 1, m12 = 0, m13 = 0, m20 = 0, m21 = 0, m22 = 1, m23 = 0, m30 = 0, m31 = 0, m32 = 0, m33 = 1 } end
+    local function listed() local t = {} for i = 0, 15 do t[names[i]] = i end return t end
+    local kept, more, written = whole(), whole(), 0
+    more.name, more[1] = "more", "one"
+    local kinds = {
+        { "a table of constants", whole }, { "one made name by name", listed }, { "one written before", function() return kept end },
+        { "one with more in it", function() return more end }, { "one worked out", function() return turned(3) end },
+        { "one with a metatable", function() return setmetatable(whole(), { __newindex = function(t, k, v) written = written + 1 rawset(t, k, v) end }) end },
+        { "the game's own", function() return gMatStack[1] end },
+    }
+    local was = whole()
+    mtxf_copy(was, gMatStack[1])
+    for _, kind in ipairs(kinds) do
+        local most, count = 0, 0
+        for i = 1, 5 do
+            local out, a, b = kind[2](), turned(i), turned(i * 7)
+            if i == 4 then mtxf_copy(gMatStack[2], a) a = gMatStack[2] end
+            mtxf_mul(out, a, b)
+            most = math.max(most, apart(out, product(a, b)))
+            if type(out) == "table" then for _ in pairs(out) do count = count + 1 end end
+        end
+        check("mtxf_mul into " .. kind[1], most < 0.001, most * 1000)
+        is("its names", count, type(kind[2]()) ~= "table" and 0 or kind[1]:find("more") and 170 or 160)
+    end
+    is("a metatable's __newindex, for the names it hadn't", written, 80)
+    is("one with more in it has that still", more.name .. more[1], "moreone")
+    mtxf_copy(gMatStack[1], was)
+    local out, again = whole(), whole()
+    mtxf_inverse(out, turned(5))
+    mtxf_mul(again, turned(5), out)
+    local unit = {} for i = 0, 15 do unit[i] = i % 5 == 0 and 1 or 0 end
+    check("mtxf_inverse", apart(again, unit) < 0.001, apart(again, unit) * 1000)
+end
+
 -- tables and text
 local deep = { a = { 1 } }
 is("table_copy, its tables the same", table_copy(deep).a, deep.a)
+is("a copy as a metatable", setmetatable({}, table_copy({ __index = { a = 5 } })).a, 5)
 v = vec(3, 0, 4)
 vec3f_normalize(v)
 vec_near("vec3f_normalize", v, 0.6, 0, 0.8)

@@ -1813,6 +1813,11 @@ s32 init_level(void) {
 #ifdef TARGET_N64
     extern bool gN64SoundToWait; // src/audio/heap.c
     gN64SoundToWait = true;
+    s32 loads = sWarpDest.type != WARP_TYPE_NOT_WARPING ? sWarpDest.areaIdx : gPlayerSpawnInfos[0].areaIndex;
+    if (gCurrDemoInput == NULL && gCurrCreditsEntry == NULL && loads >= 0 && loads < MAX_AREAS) {
+        void n64_music_ends(u16 seqArgs); // src/game/sound_init.c
+        n64_music_ends(gAreaData[loads].musicParam2);
+    }
 #endif
     sync_objects_clear();
     geo_clear_interp_data();

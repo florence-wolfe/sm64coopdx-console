@@ -57,9 +57,9 @@ bool gN64MovesMeter;
 s16 gN64MeterY;
 u32 gN64MeterFrame;
 
-/* Lua's functions for this, in its registry: that a player is another character, or has its moves on or off; and its health
- * meter's. Both there: Character Select's functions are. */
-static int sChanged = LUA_NOREF, sDrawMeter = LUA_NOREF;
+/* Lua's functions for this, in its registry: that a player is another character, or has its moves on or off; its health
+ * meter's; and that its mods' options are about to be seen. All there: Character Select's functions are. */
+static int sChanged = LUA_NOREF, sDrawMeter = LUA_NOREF, sOptions = LUA_NOREF;
 static bool sHooked;
 /* what each player's character has: its animations, eyes and hands, each a table by the animation it's instead of; and its body's
  * geo layout's name */
@@ -568,12 +568,28 @@ static int restricted(lua_State *L) {
     return 1;
 }
 static int restrict_moves(UNUSED lua_State *L) { return 0; } /* (a game mode has them off already) */
+/* (a mod's option, what it does, a function for its presses): its row in the mod's menu, which has what it does by its place in the registry */
+static int option(lua_State *L) {
+    lua_settop(L, 3);
+    lua_rotate(L, 2, 1);
+    int does = luaL_ref(L, LUA_REGISTRYINDEX);
+    struct LuaHookedModMenuElement *row = &gHookedModMenuElements[gHookedModMenuElementsCount];
+    if (smlua_hook_mod_menu_button(L) == 0) { return 0; }
+    row->uintValue = does;
+    return 1;
+}
+void n64_moves_options(void) {
+    if (sOptions == LUA_NOREF) { return; }
+    struct Mod *any = gActiveMods.entries[gActiveMods.entryCount - 1];
+    lua_rawgeti(gLuaState, LUA_REGISTRYINDEX, sOptions);
+    smlua_call_hook(gLuaState, 0, 0, 0, any, any->files);
+}
 
 /* Character Select's functions, before the first scripts that call them (n64/src/lua_host.c): the same in every such mod's pack */
 void n64_moves_select(lua_State *L, const struct laot_Mod *mod) {
     static const luaL_Reg sFunctions[] = {
         { "hook", smlua_hook_character_event }, { "animations", set_animations }, { "model", set_model }, { "meter", set_meter },
-        { "restricted", restricted }, { "restrict", restrict_moves }, { NULL, NULL },
+        { "restricted", restricted }, { "restrict", restrict_moves }, { "option", option }, { NULL, NULL },
     };
     if (sChanged != LUA_NOREF) { return; }
     for (u32 i = 0; i < MAX_PLAYERS; i++) {
@@ -588,6 +604,8 @@ void n64_moves_select(lua_State *L, const struct laot_Mod *mod) {
             sChanged = luaL_ref(L, LUA_REGISTRYINDEX);
             lua_getfield(L, top + 1, "draw_meter");
             sDrawMeter = luaL_ref(L, LUA_REGISTRYINDEX);
+            lua_getfield(L, top + 1, "options");
+            sOptions = luaL_ref(L, LUA_REGISTRYINDEX);
         }
     }
     lua_settop(L, top);
@@ -615,7 +633,7 @@ void n64_moves_stop(void) {
     sWarms = sMissing = false;
     sMore = NULL;
     if (n64_drawn_all_sent()) { shapes_gone(0); }
-    sChanged = sDrawMeter = LUA_NOREF;
+    sChanged = sDrawMeter = sOptions = LUA_NOREF;
     sHooked = false;
     bzero(gN64Moves, sizeof(gN64Moves));
     bzero(sNext, sizeof(sNext));

@@ -510,7 +510,7 @@ mod tests {
         let dir = folder("game");
         let m = dir.join("game-mod");
         std::fs::create_dir_all(m.join("levels")).unwrap();
-        std::fs::write(m.join("main.lua"), b"-- name: \\\\#ff0000\\\\Game Mod\nhook_event(HOOK_UPDATE, function() set_lighting_dir(0, 1) end)\n").unwrap();
+        std::fs::write(m.join("main.lua"), b"-- name: \\\\#ff0000\\\\Game Mod\nhook_event(HOOK_UPDATE, function() le_set_mode(1) end)\n").unwrap();
         std::fs::write(m.join("levels/level_a_entry.lvl"), b"not a level").unwrap();
         let out = dir.join(CONVERTED).join("game-mod");
         let listing = convert_to(&m, &out, |_, _| true).unwrap();
@@ -523,7 +523,7 @@ mod tests {
         match &game.pack {
             Ok(pack) => {
                 assert_eq!(again.pack.unwrap(), format!("{CONVERTED}/game-mod/{pack}"));
-                assert!(game.issues.iter().any(|i| i.contains("set_lighting_dir")), "{:?}", game.issues);
+                assert!(game.issues.iter().any(|i| i.contains("le_set_mode")), "{:?}", game.issues);
                 let offered = crate::packs::load(&[out.join(pack)]).unwrap().offered();
                 assert_eq!(offered[0].description, "Game Mod");
                 // the same mod in a zip of another name, as one downloaded is

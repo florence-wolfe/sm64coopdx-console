@@ -1685,6 +1685,8 @@ set_exclamation_box_contents
 set_find_wall_direction
 set_first_person_enabled
 set_fixed_cam_axis_sa_lobby
+set_fog_color
+set_fog_intensity
 set_fov_function
 set_fov_shake
 set_fov_shake_from_point_preset
@@ -1695,6 +1697,9 @@ set_jumping_action
 set_last_completed_course_num
 set_last_completed_star_num
 set_last_star_or_key
+set_lighting_color
+set_lighting_color_ambient
+set_lighting_dir
 set_mario_action
 set_mario_anim_with_accel
 set_mario_animation
@@ -1728,6 +1733,7 @@ set_time_stop_flags_if_alone
 set_triple_jump_action
 set_ttc_speed_setting
 set_vel_from_pitch_and_yaw
+set_vertex_color
 set_volume_env
 set_volume_level
 set_volume_master

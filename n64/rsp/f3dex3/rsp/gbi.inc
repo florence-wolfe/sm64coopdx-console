@@ -106,7 +106,7 @@ G_MV_LIGHT    equ 0x0A
 
 ZMODE_DEC equ 0x0C00  // from othermode low; the value is the mask
 
-G_MAX_LIGHTS equ 9 // 9 directional / point lights, plus ambient light (and lookat)
+G_MAX_LIGHTS equ 8 // 8 directional / point lights, plus ambient light (and lookat); 9 before the console port's tint
 lightSize equ 0x10
 
 G_MAX_VERTS equ 56

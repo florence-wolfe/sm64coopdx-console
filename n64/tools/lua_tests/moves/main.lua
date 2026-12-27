@@ -49,6 +49,7 @@ end
 
 local function hopper_update(m)
     hopperUpdates = hopperUpdates + 1
+    hopperOptions = hopper_options()
     if cs.character_get_current_number(m.playerIndex) ~= CT_HOPPER then hopperOthers = hopperOthers + 1 end
     if m.playerIndex ~= 0 then hopperRemote = hopperRemote + 1 end
     hopperShape = ({ 0, 1, 2, 5 })[hopperUpdates // 20 % 4 + 1] -- (past the last: the third again)
@@ -89,6 +90,13 @@ cs.character_add_health_meter(CT_HOPPER, function(localIndex, health, _, _, _, _
     djui_hud_print_text(tostring(health >> 8), x + width / 4, y + height / 4, 1)
 end)
 cs.hook_on_character_change(function() hopperChanges = hopperChanges + 1 end)
+
+-- its settings, in its mod's menu: one of three, kept; and one that can't be changed
+local OPTION_HOPS = cs.add_option("Hops", 0, 2, { "Low", "High", "Highest" }, { "How high", "it hops." })
+local OPTION_LOCKED = cs.add_option("Hosts", 1, nil, nil, { "Only a host's." }, false)
+cs.get_option(OPTION_LOCKED).lock = function() return "Host Only" end
+function hopper_options() return cs.get_options_status(OPTION_HOPS) * 10 + cs.get_options_status(OPTION_LOCKED) end
+hopperOptions = hopper_options()
 
 function test_hopper_shape(node)
     hopperShapes = hopperShapes + 1

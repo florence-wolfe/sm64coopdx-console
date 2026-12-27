@@ -17,7 +17,7 @@
         *n64/src/mod_audio.o(.text.audio_sanity_check);
         *n64/src/mod_audio.o(.text.mod_sound_stop);
         *n64/lua/lauxlib.o(.text.luaL_checktype);
-        *src/pc/lua/smlua_utils.o(.text.smlua_get_integer_field);
+        *src/pc/lua/smlua_utils.o(.text.n64smlua_get_integer_field);
         *src/pc/lua/smlua_utils.o(.text.n64smlua_to_integer);
         *src/pc/network/packets/packet_lua_sync_table.o(.text.n64network_send_lua_sync_table_fields);
         *src/pc/lua/smlua_utils.o(.text.n64smlua_get_any_integer_mod_variable);
@@ -38,7 +38,7 @@
         *src/pc/lua/smlua_hooks.o(.text.smlua_call_event_hooks_on_hud_render);
         *src/pc/lua/smlua_hooks.o(.text.n64smlua_call_event_hooks_HOOK_ON_HUD_RENDER);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_get_vec3f);
-        *src/pc/lua/smlua_utils.o(.text.smlua_get_number_field);
+        *src/pc/lua/smlua_utils.o(.text.n64smlua_get_number_field);
         *src/pc/lua/smlua_utils.o(.text.n64smlua_to_number);
         *src/pc/lua/smlua_hooks.o(.text.n64smlua_call_event_hooks_HOOK_BEFORE_PHYS_STEP);
         *src/pc/lua/smlua_cobject.o(.text.smlua__eq);
@@ -96,7 +96,7 @@
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_mario_drop_held_object);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_vec3f_copy);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_push_vec3f);
-        *src/pc/lua/smlua_utils.o(.text.smlua_push_number_field);
+        *src/pc/lua/smlua_utils.o(.text.n64smlua_push_number_field);
         *src/pc/lua/utils/smlua_anim_utils.o(.text.smlua_anim_util_set_animation);
         *src/pc/lua/utils/smlua_anim_utils.o(.text.get_custom_animation_node);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_sm64_to_radians);
@@ -264,7 +264,7 @@
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_apply_slope_accel);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_sins);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_get_vec3s);
-        *src/pc/lua/smlua_utils.o(.text.smlua_push_integer_field);
+        *src/pc/lua/smlua_utils.o(.text.n64smlua_push_integer_field);
         *n64/src/moves.o(.text.shape_gone);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_push_vec3s);
         *n64/lua/lmathlib.o(.text.math_atan);
@@ -311,7 +311,7 @@
         *src/pc/lua/smlua_hooks.o(.text.n64smlua_call_event_hooks_HOOK_BEFORE_GEO_PROCESS);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_obj_get_model_id_extended);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_network_player_set_override_palette_color);
-        *src/pc/lua/smlua_utils.o(.text.smlua_to_cpointer);
+        *src/pc/lua/smlua_utils.o(.text.n64smlua_to_cpointer);
         *n64/lua/lauxlib.o(.text.luaL_testudata);
         *src/pc/lua/smlua_functions.o(.text.smlua_func_network_send);
         *src/pc/lua/smlua_functions_autogen.o(.text.smlua_func_cur_obj_unhide);

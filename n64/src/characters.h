@@ -137,7 +137,7 @@ extern const u8 gN64VoiceIds[];   /* each CharacterSound's sound id on the voice
 extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in the sound player sequence; 0: none */
 /* The persistent sequence memory the voices' channel adds to the sound player's (src/audio/heap.c): its script's
  * bytes, aligned (n64/tools/characters.py checks they fit). */
-#define N64_VOICE_SCRIPT_ROOM 0x40
+#define N64_VOICE_SCRIPT_ROOM 0x60
 
 /* A pack character's model ids: its body's and its caps', where no other model's are (n64/src/models.c gives
  * the level's from 256 up and the session's from 9999 down). */

@@ -38,6 +38,10 @@
 #include "lstring.h"
 #include "ltable.h"
 #include "lvm.h"
+#if defined(LUA_AOT) && defined(TARGET_N64)
+#include <stddef.h>
+const void *n64_paging_peek(const void *from, unsigned int size);
+#endif
 
 
 /*
@@ -199,15 +203,225 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
 static lua_State *lists;
 
 /* 't', a new table, the list 'n' */
-void luaH_list (lua_State *L, Table *t, const laot_Numbers *n) {
+void luaH_list (lua_State *L, Table *t, const unsigned short *n,
+                TString **strs) {
   lists = G(L)->mainthread;
   t->array = (TValue *)n;
+  t->strs = strs;
+  invalidateTMcache(t);  /* (it may have a metatable's fields) */
+}
+
+/* The next of a literal's 16-bit words, read from the cartridge 64 bytes at a
+   time where its page isn't in memory (n64/src/paging.c) */
+typedef struct Words { const unsigned short *next, *has; int left; } Words;
+static unsigned int word (Words *w) {
+  if (w->left == 0) {
+#if defined(TARGET_N64)
+    w->has = (const unsigned short *)n64_paging_peek(w->next, 64);
+    w->left = 32;
+#else
+    w->has = w->next;
+    w->left = 1;
+#endif
+    w->next += w->left;
+  }
+  w->left--;
+  return *w->has++;
+}
+static int long_word (Words *w) {
+  unsigned int high = word(w);
+  return (int)(high << 16 | word(w));
+}
+
+/* what a key or a value of it is (the app's literals.rs) */
+enum { LIT_FALSE, LIT_TRUE, LIT_SHORT, LIT_INT, LIT_FLOAT, LIT_STRING,
+       LIT_TABLE, LIT_NUMBERS, LIT_EMPTY };
+static void constant (Words *w, int kind, const unsigned short *in,
+                      TString **strs, TValue *to) {
+  switch (kind) {
+    case LIT_FALSE: case LIT_TRUE: setbvalue(to, kind); break;
+    case LIT_SHORT: setivalue(to, (short)word(w)); break;
+    case LIT_INT: setivalue(to, long_word(w)); break;
+    case LIT_FLOAT: {
+      union { unsigned long long bits; double is; } n;
+      n.bits = (unsigned int)long_word(w);
+      n.bits = n.bits << 32 | (unsigned int)long_word(w);
+      setfltvalue(to, n.is);
+      break;
+    }
+    case LIT_STRING: {
+      TString *s = strs[word(w)];
+      setsvalue(lists, to, s);
+      break;
+    }
+    default: {  /* another table, as this one was: how far on it is */
+      Table *t = luaH_new(lists);
+      if (kind != LIT_EMPTY)
+        luaH_list(lists, t, in + long_word(w), kind == LIT_TABLE ? strs : NULL);
+      sethvalue(lists, to, t);
+      break;
+    }
+  }
+}
+
+static void setnodevector (lua_State *L, Table *t, unsigned int size);
+struct Kept;
+typedef struct Literal {
+  Table *t;
+  const unsigned short *from;
+  TString **strs;
+  struct Kept *kept;
+} Literal;
+static void write_literal (lua_State *L, void *ud) {
+  const Literal *of = (const Literal *)ud;
+  Words w = { of->from, NULL, 0 };
+  unsigned int narray = word(&w), nhash = word(&w), hashed = word(&w);
+  unsigned int listed = word(&w), i;
+  luaH_size(L, of->t, narray, nhash);
+  for (i = 0; i < hashed; i++) {
+    unsigned int kinds = word(&w);
+    TValue key, value, *to;
+    constant(&w, kinds & 15, of->from, of->strs, &key);
+    constant(&w, kinds >> 4, of->from, of->strs, &value);
+    to = luaH_newkey(L, of->t, &key);
+    setobj2t(L, to, &value);
+  }
+  for (i = 0; i < listed; i++) {
+    TValue value;
+    constant(&w, word(&w), of->from, of->strs, &value);
+    setobj2t(L, &of->t->array[i], &value);
+  }
+}
+
+/* One made each time its function is run is looked into as often: from the
+   second time on, its array and nodes as they are when they're made, copied for
+   the next, a tenth of what making them takes; of tables in it, where they are
+   (a light userdata, or a light C function: a list of numbers) */
+#define KEPT		16
+#define KEPT_MOST	512  /* bytes of each */
+static struct Kept {
+  char *parts;  /* NULL: it's been looked into once */
+  unsigned int sizearray;
+  int nodes, lastfree, tables, again;
+} kept[KEPT];
+static const unsigned short *keptfrom[KEPT];
+#define keptsize(k) \
+  ((k)->sizearray * sizeof(TValue) + (k)->nodes * sizeof(Node))
+
+static void forget_literal (global_State *g, int i) {
+  struct Kept *k = &kept[i];
+  if (k->parts != NULL) (*g->frealloc)(g->ud, k->parts, keptsize(k), 0);
+  k->parts = NULL;
+  keptfrom[i] = NULL;
+}
+void luaH_forget (lua_State *L) {
+  int i;
+  for (i = 0; i < KEPT; i++) forget_literal(G(L), i);
+}
+
+/* the place of the one at 'from'; else one for it, of one that hasn't been
+   looked into again since the last time it could have been its */
+static struct Kept *keptof (const unsigned short *from) {
+  static int next = 0;
+  int i;
+  for (i = 0; i < KEPT; i++) {
+    if (keptfrom[i] == from) {
+      kept[i].again = 1;
+      return &kept[i];
+    }
+  }
+  while (kept[next].again) {
+    kept[next].again = 0;
+    next = (next + 1) % KEPT;
+  }
+  i = next;
+  next = (next + 1) % KEPT;
+  forget_literal(G(lists), i);
+  keptfrom[i] = from;
+  return &kept[i];
+}
+
+static void keep_literal (struct Kept *k, const Table *t) {
+  global_State *g = G(lists);
+  unsigned int i;
+  k->sizearray = t->sizearray;
+  k->nodes = allocsizenode(t);
+  k->lastfree = isdummy(t) ? 0 : cast_int(t->lastfree - t->node);
+  k->tables = 0;
+  if (keptsize(k) == 0 || keptsize(k) > KEPT_MOST) return;
+  k->parts = (char *)(*g->frealloc)(g->ud, NULL, 0, keptsize(k));
+  if (k->parts == NULL) return;  /* (it's done without) */
+  memcpy(k->parts, t->array, k->sizearray * sizeof(TValue));
+  memcpy((TValue *)k->parts + k->sizearray, t->node, k->nodes * sizeof(Node));
+  for (i = 0; i < k->sizearray + k->nodes; i++) {
+    TValue *v = (i < k->sizearray) ? (TValue *)k->parts + i
+      : gval((Node *)((TValue *)k->parts + k->sizearray) + (i - k->sizearray));
+    if (ttistable(v)) {
+      const Table *in = hvalue(v);
+      k->tables++;
+      if (in->array != NULL && in->strs == NULL) {
+        setfvalue(v, cast(lua_CFunction, in->array));
+      }
+      else setpvalue(v, in->array);
+    }
+  }
+}
+
+static void copy_literal (lua_State *L, void *ud) {
+  const Literal *of = (const Literal *)ud;
+  const struct Kept *k = of->kept;
+  Table *t = of->t;
+  unsigned int i;
+  if (k->sizearray > 0) {
+    t->array = luaM_newvector(L, k->sizearray, TValue);
+    t->sizearray = k->sizearray;
+    memcpy(t->array, k->parts, k->sizearray * sizeof(TValue));
+  }
+  if (k->nodes > 0) {
+    t->node = luaM_newvector(L, k->nodes, Node);
+    t->lsizenode = cast_byte(luaO_ceillog2(k->nodes));
+    t->lastfree = gnode(t, k->lastfree);
+    memcpy(t->node, (TValue *)k->parts + k->sizearray, k->nodes * sizeof(Node));
+  }
+  for (i = 0; k->tables > 0 && i < k->sizearray + k->nodes; i++) {
+    TValue *v = (i < k->sizearray) ? &t->array[i]
+                                   : gval(gnode(t, i - k->sizearray));
+    if (ttislightuserdata(v) || ttislcf(v)) {
+      Table *in = luaH_new(L);
+      if (ttislcf(v)) luaH_list(L, in, (const unsigned short *)fvalue(v), NULL);
+      else if (pvalue(v) != NULL)
+        luaH_list(L, in, (const unsigned short *)pvalue(v), of->strs);
+      sethvalue(L, v, in);
+    }
+  }
+}
+
+/* a table of constants with what its script writes in it, put there as it
+   would; without the memory for it, as it was */
+static void __attribute__((noinline)) literal (Table *t) {
+  const unsigned short *from = (const unsigned short *)t->array;
+  Literal of = { t, from, t->strs, keptof(from) };
+  t->array = NULL;
+  t->strs = NULL;
+  if (isblack(obj2gco(t))) luaC_barrierback_(lists, t);
+  if (luaD_rawrunprotected(lists, of.kept->parts != NULL ? copy_literal
+                                  : write_literal, &of) != LUA_OK) {
+    if (!isdummy(t)) luaM_freearray(lists, t->node, sizenode(t));
+    luaM_freearray(lists, t->array, t->sizearray);
+    setnodevector(lists, t, 0);
+    t->sizearray = 0;
+    t->array = (TValue *)from;
+    t->strs = of.strs;
+    luaD_throw(lists, LUA_ERRMEM);
+  }
+  if (of.kept->parts == NULL && of.kept->again) keep_literal(of.kept, t);
 }
 
 /* a list's table with its numbers */
 static void __attribute__((noinline)) numbers (Table *t) {
   const laot_Numbers *n = luaH_numbers(t);
-  unsigned int i, count = n->count;
+  if (t->strs != NULL) { literal(t); return; }
+  unsigned int i, count = laot_count(n);
   TValue *array = luaM_newvector(lists, count, TValue);
   for (i = 0; i < count; i++) {
     setivalue(&array[i], n->sign ? (short)n->of[i] : n->of[i]);
@@ -393,13 +607,15 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   int j;
   AuxsetnodeT asn;
   unsigned int oldasize;
-  int oldhsize = allocsizenode(t);
-  Node *nold = t->node;  /* save old hash ... */
+  int oldhsize;
+  Node *nold;
 #if defined(LUA_AOT)
   int kept = aotkept(t);
   t->flags &= ~AOT_KEPT;
 #endif
   fill(t);
+  oldhsize = allocsizenode(t);
+  nold = t->node;  /* save old hash ... */
   oldasize = t->sizearray;
   if (nasize > oldasize)  /* array part must grow? */
     setarrayvector(L, t, nasize);
@@ -429,6 +645,13 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
       /* doesn't need barrier/invalidate cache, as entry was
          already present in the table */
       TValue aux;
+#if defined(LUA_AOT)
+      if (ttisshrstring(nodekey(old, &aux))) {  /* (none has two places) */
+        TValue *to = luaH_newkey(L, t, &aux);
+        setobjt2t(L, to, gval(old));
+        continue;
+      }
+#endif
       setobjt2t(L, luaH_set(L, t, nodekey(old, &aux)), gval(old));
     }
   }
@@ -451,10 +674,21 @@ void luaH_size (lua_State *L, Table *t, unsigned int nasize,
 }
 
 
+/* a table made with the nodes its script fills one by one, each where it's
+   going to be (the app's literals.rs), and how far down they're taken */
+void luaH_record (lua_State *L, Table *t, int lsize, int lastfree) {
+  setnodevector(L, t, twoto(lsize));
+  t->lastfree = gnode(t, lastfree);
+  invalidateTMcache(t);
+}
+
+
 /* what 't' has, in the new table 'to' as it is there: as big, each where it
    was */
 void luaH_copy (lua_State *L, const Table *t, Table *to) {
+  if (t->strs != NULL) literal(cast(Table *, t));  /* (its tables are both's) */
   luaH_size(L, to, t->sizearray, allocsizenode(t));
+  invalidateTMcache(to);
   if (islist(t))
     to->array = t->array;
   if (t->sizearray > 0)
@@ -507,6 +741,7 @@ Table *luaH_new (lua_State *L) {
   t->metatable = NULL;
   t->flags = 0x3F;  /* (but AOT_KEPT and AOT_BEHIND) */
   t->synced = NULL;
+  t->strs = NULL;
   t->array = NULL;
   t->sizearray = 0;
   setnodevector(L, t, 0);
@@ -657,8 +892,15 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
       return gval(n);  /* that's it */
     else {
       int nx = gnext(n);
-      if (nx == 0)
+      if (nx == 0) {
+#if defined(LUA_AOT)
+        if (t->strs != NULL) {
+          literal(t);
+          return luaH_getshortstr(t, key);
+        }
+#endif
         return luaO_nilobject;  /* not found */
+      }
       n += nx;
     }
   }
@@ -671,7 +913,11 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
 */
 static const TValue *getgeneric (Table *t, const TValue *key) {
   TValue aux;
-  Node *n = mainposition(t, key);
+  Node *n;
+#if defined(LUA_AOT)
+  if (t->strs != NULL) literal(t);
+#endif
+  n = mainposition(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     if (luaV_rawequalobj(nodekey(n, &aux), key))
       return gval(n);  /* that's it */
@@ -784,8 +1030,11 @@ lua_Unsigned luaH_getn (Table *t) {
   }
   /* else must find a boundary in hash part */
 #if defined(LUA_AOT)
-  else if (islist(t))
-    return luaH_numbers(t)->count;
+  else if (islist(t)) {
+    if (t->strs == NULL) return laot_count(luaH_numbers(t));
+    literal(t);
+    return luaH_getn(t);
+  }
 #endif
   else if (isdummy(t))  /* hash part is empty? */
     return j;  /* that is easy... */

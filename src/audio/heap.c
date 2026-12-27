@@ -293,7 +293,12 @@ void *soundAlloc(struct SoundAllocPool *pool, u32 size) {
 
     u8* start = pool->cur;
     if ((start + alignedSize <= pool->size + pool->start)) {
+#ifdef TARGET_N64
+        void n64_zero_new(void *dst, size_t n); // n64/src/libc.c
+        n64_zero_new(start, alignedSize);
+#else
         bzero(start, alignedSize);
+#endif
         pool->cur += alignedSize;
     } else {
         LOG_ERROR("Tried to alloc %u bytes at %p (%i free) and failed!", (unsigned int)ALIGN16(size), (void*)pool, (int)(pool->start + pool->size - pool->cur));
@@ -303,7 +308,7 @@ void *soundAlloc(struct SoundAllocPool *pool, u32 size) {
 #endif
 }
 
-#ifdef VERSION_SH
+#if defined(VERSION_SH) || defined(TARGET_N64)
 void *sound_alloc_uninitialized(struct SoundAllocPool *pool, u32 size) {
     u8 *start;
     u32 alignedSize = ALIGN16(size);
@@ -315,7 +320,9 @@ void *sound_alloc_uninitialized(struct SoundAllocPool *pool, u32 size) {
         return NULL;
     }
 
+#ifdef VERSION_SH
     pool->numAllocatedEntries++;
+#endif
     return start;
 }
 #endif
@@ -377,7 +384,7 @@ void sound_init_main_pools(s32 sizeForAudioInitPool) {
     MUTEX_UNLOCK(gAudioThread);
 }
 
-#ifdef VERSION_SH
+#if defined(VERSION_SH) || defined(TARGET_N64) // (what's taken of these pools is cleared then)
 #define SOUND_ALLOC_FUNC sound_alloc_uninitialized
 #else
 #define SOUND_ALLOC_FUNC soundAlloc
@@ -1171,6 +1178,61 @@ void wait_for_audio_frames(UNUSED s32 frames) {
 bool gN64SoundToWait;
 volatile bool gN64SoundWaits;
 #define SOUND_WAITS gN64SoundWaits
+
+// A session waits for the last one's notes to end, their echo, and what's made and played of them: seven of the sound's frames, 117 ms
+// of a level's load. If the level that loads is to have other music they're begun as its area is (src/game/sound_init.c's
+// n64_music_ends): the sound's thread takes it from there, to the load lock, and the session waits for what's left of them then.
+bool gN64SoundQuiet;                       // begun
+static volatile s32 sQuietFrames, sLocked; // since; and those by which the lock was taken (0: it isn't yet)
+static s32 sEchoes;                        // by which the notes had ended
+
+static void end_notes(void) {
+    decrease_reverb_gain();
+    for (s32 i = 0; i < gMaxSimultaneousNotes; i++) {
+        if (gNotes[i].enabled && gNotes[i].adsr.state != ADSR_STATE_DISABLED) {
+            gNotes[i].adsr.fadeOutVel = 0x8000 / gAudioUpdatesPerFrame;
+            gNotes[i].adsr.action |= ADSR_ACTION_RELEASE;
+        }
+    }
+}
+static bool any_note(void) {
+    for (s32 i = 0; i < gMaxSimultaneousNotes; i++) {
+        if (gNotes[i].enabled) { return true; }
+    }
+    return false;
+}
+void n64_sound_quiet(void) { // the sequences stopped (src/audio/external.c)
+#ifndef N64_AUDIO
+    return; // (no sound's thread)
+#endif
+    if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING || SOUND_WAITS) { return; }
+    sQuietFrames = sLocked = sEchoes = 0;
+    end_notes();
+    gN64SoundQuiet = true;
+}
+void n64_sound_quiet_frame(void) { // as the sound's thread is to make another
+    if (!gN64SoundQuiet) { return; }
+    sQuietFrames++;
+    if (sLocked != 0) { return; }
+    if (sEchoes == 0) {
+        if (sQuietFrames == 1 || any_note()) { return; }
+        decrease_reverb_gain();
+        sEchoes = sQuietFrames;
+    } else if (sQuietFrames - sEchoes >= 3) {
+        gAudioLoadLock = AUDIO_LOCK_LOADING;
+        sLocked = sQuietFrames;
+    }
+}
+static void wait_for_quiet(void) {
+    void n64_net_meanwhile(void); // (as wait_for_audio_frames)
+    void n64_lua_meanwhile(void);
+    if (sLocked == 0) { end_notes(); } // (one begun since)
+    while (sLocked == 0 || sQuietFrames - sLocked < 3) {
+        n64_net_meanwhile();
+        n64_lua_meanwhile();
+    }
+    gN64SoundQuiet = false;
+}
 #else
 #define SOUND_WAITS FALSE
 #endif
@@ -1204,6 +1266,12 @@ void audio_reset_session(void) {
 
 #if defined(VERSION_JP) || defined(VERSION_US)
     if (gAudioLoadLock != AUDIO_LOCK_UNINITIALIZED && !SOUND_WAITS) {
+#ifdef TARGET_N64
+        if (gN64SoundQuiet) {
+            wait_for_quiet();
+            goto quiet;
+        }
+#endif
         decrease_reverb_gain();
         for (i = 0; i < gMaxSimultaneousNotes; i++) {
             if (gNotes[i].enabled && gNotes[i].adsr.state != ADSR_STATE_DISABLED) {
@@ -1249,6 +1317,9 @@ void audio_reset_session(void) {
         // repurpose memory. Make that 3 frames, just in case.
         gAudioLoadLock = AUDIO_LOCK_LOADING;
         wait_for_audio_frames(3);
+#ifdef TARGET_N64
+    quiet:
+#endif
 
         remainingDmas = gCurrAudioFrameDmaCount;
         while (remainingDmas > 0) {

@@ -349,6 +349,11 @@ mod tests {
             gMarioStates = { [0] = { controller = {}, character = { hudHeadTexture = { name = "icon", width = 16, height = 16 } } } }
             local console = { restricted = function() return false end, animations = function(i, a, e, h) say("animations", i, a and a.run, e and e.run, h and h.run) end,
                 meter = function(on) say("meter", on) end, hook = function(n, hook, f) say("hook", n, hook, f()) end, model = function(i, id) say("model", i, id) end }
+            local rows, press, stored = {}, {}, { ["option Kept_one"] = "2" }
+            console.option = function(name, text, f) rows[#rows + 1], press[#press + 1] = name .. " (" .. text .. ")", f return #rows end
+            update_mod_menu_element_name = function(row, name) rows[row] = name end
+            mod_storage_load = function(name) return stored[name] end
+            mod_storage_save = function(name, value) stored[name] = value end
             select_with(console)
             local function check(what, ...) say(what, ...) end
 
@@ -387,6 +392,14 @@ mod tests {
             check("option", charSelect.get_options_status(option), charSelect.get_option(option).name, charSelect.get_options_status(charSelect.optionTableRef.localMoveset))
             charSelect.set_options_status(option, 2)
             check("set", charSelect.get_options_status(option), charSelect.character_get_voice(1) == nil, charSelect.voice.sound(1, 2) == nil, charSelect.version_get_full().major)
+            -- each a row of the mod's menu, which goes round what it can be, says what it's at or why it's locked, and is saved but if it's not to be
+            local why
+            local kept = charSelect.add_option("Kept one", 0, 2, { "None", "Some", "All" }, { "What it's", "for" }, true)
+            local locked = charSelect.add_option("Not kept", 1, 1, nil, nil, false)
+            charSelect.get_option(locked).lock = function() return why end
+            check("rows", table.concat(rows, ", ")) console.options() check("open", table.concat(rows, ", "))
+            press[kept]() press[locked]() check("pressed", rows[kept], rows[locked], charSelect.get_options_status(kept), stored["option Kept_one"], stored["option Not_kept"])
+            why = "Locked" press[locked]() press[option]() check("locked", rows[locked], charSelect.get_options_status(locked), rows[option], stored["option An_option"])
             return table.concat(log, "\n")
             "#,
         );
@@ -399,7 +412,9 @@ mod tests {
             left 0 0 32 64, right 31 0 32 64, char_select_custom_meter_pie2 15 16 32 32\n\
             animations 0 nil nil nil\nmeter true\nits own 0 2176 1 2 3 4 1 2 3 4\nmodel 0 1005\nanimations 0 nil nil nil\nmeter true\nedited 1005\n\
             model 0 nil\nanimations 0 nil nil nil\nmeter true\nand back 1002 A name that is longer than the console's 31\n\
-            animations 0 nil nil nil\nmeter true\nfound still 6\noption 1 An option 1\nset 2 true true 17";
+            animations 0 nil nil nil\nmeter true\nfound still 6\noption 1 An option 1\nset 2 true true 17\n\
+            rows An option (), Kept one (What it's for), Not kept ()\nopen An option: 2, Kept one: All, Not kept: On\n\
+            pressed Kept one: None Not kept: Off 0 0 nil\nlocked Not kept: Locked 0 An option: 3 3";
         assert_eq!(said.lines().collect::<Vec<_>>(), expected.lines().collect::<Vec<_>>());
     }
 

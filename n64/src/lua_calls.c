@@ -41,6 +41,7 @@
 #include "lua_calls.h"
 #include "lua_hooks.h"
 #include "apart.h"
+#include "tint.h"
 #include "lapi.h"
 #include "ldebug.h"
 #include "lfunc.h"
@@ -392,6 +393,7 @@ static void undo_changes(void) {
     n64_dialog_texts_free();
     djui_reset_popup_disabled_override();
     gSkyboxColor[0] = gSkyboxColor[1] = gSkyboxColor[2] = 0xFF;
+    n64_tint_forget();
     gLuaVolumeMaster = gLuaVolumeLevel = gLuaVolumeSfx = gLuaVolumeEnv = 127;
     audio_custom_update_volume();
 }

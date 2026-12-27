@@ -19,12 +19,14 @@ struct N64ModLoop { u32 start, end, count, pad; s16 state[16]; } ALIGNED8;
  * does what the game's asks of it meanwhile (its loop, where it goes on from) before the next sound it makes. */
 enum { MOD_SOUND_FREE, MOD_SOUND_READY, MOD_SOUND_STARTED, MOD_SOUND_PLAYING, MOD_SOUND_ENDING };
 struct N64ModSound {
-    struct N64ModLoop loop;
+    struct N64ModLoop loop[2]; /* its left side's, or all it has, and a stereo one's right side's, as each of these */
     struct { s32 order, npredictors; s16 book[32]; } ALIGNED8 book;
-    struct AudioBankSample sample;
-    struct Instrument instrument, *instruments;
+    struct AudioBankSample sample[2];
+    struct Instrument instrument[2], *instruments[2];
     const void *of; /* what plays it (its struct ModAudio) */
     f32 volume, pan, pitch;
+    u8 sides;    /* 2: it's stereo, a layer of its channel's for each side */
+    bool apart;  /* its left side's left and its right side's right, not both at its pan */
     bool stream; /* it keeps its channel before any sample */
     u32 samples, loopStart, loopEnd; /* how many it has, and where it goes round (loopEnd 0: it doesn't) */
     volatile bool loopChanged;

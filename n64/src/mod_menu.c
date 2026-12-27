@@ -17,6 +17,7 @@
 #include "game/level_update.h"
 #include "lobby.h"
 #include "mod_menu.h"
+#include "moves.h"
 
 #define ROWS 5         /* a page's, with room under them for what a command does */
 #define COMMAND_MAX 96 /* the longest, with its words */
@@ -327,6 +328,16 @@ static void element_pressed(struct DjuiBase *caller) {
     djui_text_set_text(text, element->name); /* it may have another now */
 }
 
+/* what a button of a mod's does, if it's said: a character's mod's option (n64/src/moves.c) */
+static const char *element_does(struct DjuiBase *row) {
+    struct LuaHookedModMenuElement *element = element_of(row);
+    if (element == NULL || element->element != MOD_MENU_ELEMENT_BUTTON || element->uintValue == 0) { return NULL; }
+    lua_rawgeti(gLuaState, LUA_REGISTRYINDEX, element->uintValue);
+    const char *does = lua_tostring(gLuaState, -1);
+    lua_pop(gLuaState, 1);
+    return does;
+}
+
 static void element_create(struct DjuiBase *rows, s32 i) {
     struct LuaHookedModMenuElement *e = &gHookedModMenuElements[i];
     char label[MOD_MENU_STRING_LENGTH + 80];
@@ -357,7 +368,7 @@ static void command_pressed(struct DjuiBase *caller) {
     }
 }
 
-/* what the command the cursor is on does, as its mod says it, but for the words that its list has; or how to type */
+/* what the row the cursor is on does, as its mod says it, a command's but for the words that its list has; or how to type */
 static void mod_text(struct DjuiBase *base, UNUSED bool *skip) {
     char text[sizeof(sUsage)];
     const char *said = typing() ? HOW_TO_TYPE : "";
@@ -367,11 +378,14 @@ static void mod_text(struct DjuiBase *base, UNUSED bool *skip) {
         djui_text_get_uncolored_string(text, sizeof(text), said);
         const char *end = choice_end(text);
         if (end != NULL) { said = *after_choice(end) != '\0' ? after_choice(end) : "A: what goes with it"; }
+    } else if (gLuaState != NULL && on != NULL && on->interactable->on_click == element_pressed && element_does(on) != NULL) {
+        said = element_does(on);
     }
     djui_text_set_text((struct DjuiText *) base, said);
 }
 
 void n64_mod_menu_create(struct DjuiBase *caller, struct Mod *mod) {
+    if (gN64MovesPacks != 0) { n64_moves_options(); }
     struct DjuiBase *rows = panel_begin();
     for (u32 m = 0; m < gActiveMods.entryCount; m++) {
         struct Mod *one = gActiveMods.entries[m], *of;

@@ -46,6 +46,14 @@
     gsSPSetOtherMode(G_SETOTHERMODE_L, 22, 2, G_BL_CLR_IN << 22), \
     gsSPSetOtherMode(G_SETOTHERMODE_L, 18, 2, G_BL_1 << 18)
 
+/* The texture as it is, as G_CC_DECALRGBA and G_CC_DECALRGB have it, but for the color that a mod gives the world's light, or its
+ * vertices (n64/src/tint.c): the texel times 1 less a constant that nothing else has a use for, the chroma key's scale or center, 0 with
+ * none. For vanilla's display lists that coopdx's light and vertex colors reach (n64/tools/vanilla_dls.py). */
+#define G_CC_DECALRGBA_LIGHT  0, TEXEL0, SCALE, TEXEL0, 0, 0, 0, TEXEL0
+#define G_CC_DECALRGB_LIGHT   0, TEXEL0, SCALE, TEXEL0, 0, 0, 0, SHADE
+#define G_CC_DECALRGBA_VERTEX 0, CENTER, TEXEL0, TEXEL0, 0, 0, 0, TEXEL0
+#define G_CC_DECALRGB_VERTEX  0, CENTER, TEXEL0, TEXEL0, 0, 0, 0, SHADE
+
 /* The layer's render mode again, in one cycle: a display list that segment N64_LAYER_MODE_SEGMENT points to while a
  * layer's lists are drawn (src/game/rendering_graph_node.c's master list), which a converted model calls after
  * triangles it drew in two-cycle mode (n64/tools/dynos_to_c.py), so its next materials blend as the layer does. */

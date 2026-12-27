@@ -462,9 +462,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   headers have otherwise (`MAX_PLAYERS`, `OBJECT_POOL_CAPACITY`, `PACKET_LENGTH`, `MAX_RX_SEQ_IDS`: the console's). What
   of coopdx's names is Lua, not C (`math.clamp`, the tweens, read-only tables), the app compiles into every mod's block
   (`lua_c.rs`'s `prelude`). The functions the console has are `n64/tools/lua_functions.txt`'s,
-  1,964 of 2,001, each coopdx's own by its generated binding, paged: most are the game's, which is here anyway, and with
+  1,970 of 2,001, each coopdx's own by its generated binding, paged: most are the game's, which is here anyway, and with
   all of them the heap has 32 KB less than with the 218 that Flood uses. The others are stand-ins, which say so in the log once
-  and give nothing: what sets the PC renderer's shaders, fog and light (what reads them gives what it is with none set), its
+  and give nothing: what sets the PC renderer's shaders (what reads them gives what it is with none set), its
   lighting engine's lights, another level's skybox, a texture in place of the game's, a list or vertices made longer, and the
   menus' own objects. The app names those a mod uses. What the console has otherwise:
   - `n64/src/warps.c`: the warps to a node, into a level again, out of one and to where a game starts, and what reads a
@@ -512,6 +512,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   a function's or global's name 7 more unless it's a local, a string field or a pointer (`o.behavior`) 20,
   `gGlobalSyncTable.x` 5-6 (32 by its metatable's function), set to something else 210 (coopdx's way whole, its hook and
   packet). Most of each is the caches' misses (the code's and variables' places in them: Speed of Flood's rounds, below).
+  The numbers that coopdx's functions take from a script's tables and put into them, a vector's or a color's, are found by where the
+  name was in the last such table (`smlua_get_number_field` and the like), and a matrix is read and written in one pass over its
+  nodes: coopdx gives one under thirty-two names, two for each number, and the table they go into is a copy of the last one's nodes
+  if it was the same before. `mtxf_mul` of three tables took 88,000 cycles, and 25,000 so.
   `n64/tools/lua_tests/objects` checks what a mod sees of them: the same object each time, a table's key too, its own
   fields (`define_custom_obj_fields`), and C functions' odd arguments and results.
   `level_register` finds the packs' level of that name (`dynos_get_level_script`), its number as registered.
@@ -580,10 +584,22 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Lua's own data: a table's node is 24 bytes (32 in Lua's, its key's tag and next in what pads its value,
   `n64/lua/lobject.h`), 57 KB of Flood's 494; its collector starts again at 110% of what was left (Lua's own 200%), and
   each new course has it all collected and the empty 4 KB blocks given back (`n64_lua_collect`). Lua's blocks of up to 1 KB
-  are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else.
+  are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else. Those of up to 96 are
+  from others than bigger ones: cut from what the matrices of a mod's moves had left as garbage, 768 bytes each, they had the next
+  matrices take 4 KB more, and more, each kept by two or three small ones for minutes. Lua's 860 KB were 1,030 so, which left no room for the
+  copies of its functions (above): Mega Man X's Axl copied 106 pages a frame from the cartridge, 90 ms.
   A list of whole numbers that a script writes out (an animation's values, thousands of them) stays in the cartridge, 1, 2 or
   4 bytes a number, as each is 16 in the heap: Extra Characters' scripts have 452,000 of them, 7 MB. The table has its place
   there (`n64/lua/lobject.h`), and becomes one of the heap's as something's put in it (`ltable.c`).
+  So does any table written out whole of constants, those in it too (`{ [0] = { r = 1, g = 2 } }`), of eight or with a table in
+  it (the app's `convert/literals.rs`): a function that makes one makes it each time it's called, and looks into one entry of
+  it (Mega Man X's moves made 81 a frame, 6.5 ms of it with their collection). It's made as Lua would as soon as something's looked
+  for in it, a table in it as soon as that's looked into; and what one that's looked into again was is kept, 8 KB of them at
+  most, and copied, a tenth of the time. A table whose names are known and not its values (`{ x = a, y = b }`) is made with all its
+  nodes, and each value put straight into its name's (`luaV_aotrecord`, `luaV_aotput`): Lua looks for the name, finds it isn't
+  there and makes a place for it, 500 cycles each. The names are where Lua would have them after all, so that `pairs` gives them in the
+  same order (one that's given nil keeps its place, which Lua may give to a later name). `lua_c.rs`'s and `typed.rs`'s tests have such
+  tables looked into in each way, and with the memory out at any point of it.
   A `for` over `pairs`, `ipairs` or `next` takes a table's next without a call (`lvm.c`'s `luaV_aottforcall`), which was ten
   times as long. A mod may give `_G` a metatable (Extra Characters does, `{ __index = charSelect }`). The console's `_G` has one
   already, by which coopdx's names are found, so the mod's is looked in after it (`lua_globals.c`'s `n64_lua_global_metatable`):
@@ -648,7 +664,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the game's that it only hooked is the game's again (`smlua_unhook_objects`, `src/pc/lua/smlua_hooks.c`). A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
   A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF), whole songs too: the app makes each ADPCM as a character's
-  voices are, at up to 32 kHz, one channel (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. A song takes a
+  voices are, at up to 32 kHz (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. A stereo one of more than 5 seconds
+  whose two sides differ has both, by one codebook, in twice the room, while the mod's sounds have that; any other is one
+  channel, its sides mixed. As a stream it plays as two layers of its voice, the left side on the left and the right on the right,
+  each a note, started and moved together (a voice's script has them, `n64/tools/characters.py`); as a sample, both at its place. A song takes a
   megabyte a minute, and all of a mod's sounds 16 at most: where they'd take more, those of more than 20 seconds are at 22, 16 or
   11 kHz, and if they still would the longest are silent, and the app says so. They play as the voices do, by the same script, on
   three of the sound player's channels that vanilla's leaves unused (`n64/src/mod_sounds.c`): three at once, another
@@ -1087,10 +1106,24 @@ near a player would need coopdx's network spawning, so their ids agree between c
   model. Lua has 495 KB of the heap once Extra Characters' moves are loaded and up to 771 as they're used, which leaves 335 KB
   in BOB. In the simulator the busiest frames of Sonic and all his moves take 33 to 35 ms, those of Extra Characters' others
   and the Triple Baka Pack about 33; Mega Man X's scripts are too much for the console, 41 to 270 ms a frame, and fill its memory.
-  A mod's `add_option` settings have no menu yet, so each is what the mod says it is at first.
+  A mod's `add_option` settings are each a row of its mod's menu (`n64/src/mod_menu.c`, from the pause menu's Mod Menu, or a C button
+  on "Characters' own moves" in Mods): pressed, it goes to its next value, kept as the mod's data is unless it says not to; a locked one
+  says why (Sonic's "Slow Down Boots" on a guest's console: "Host Only"). What it does is under the rows.
   `N64_AUTOPLAY_DO=moves` presses a character's buttons (`N64_AUTOPLAY_CHARACTER=5`, with any mod's packs); `movestest` checks
   the console's side on a mod of our own (`n64/tools/lua_tests/moves`), its menus' switches too, and `moveslink` on linked ones,
   with two mods, one joining late, or one without them.
+- **The world's light, colors and fog as mods set them** (`n64/src/tint.c`): `set_lighting_color`, `set_lighting_color_ambient`,
+  `set_lighting_dir`, `set_vertex_color`, `set_fog_color` and `set_fog_intensity`, as coopdx's PC renderer has them
+  (`gfx_pc.c`), from the start of the world's drawing to its end, not the HUD's: Flood's levels have a light of their own, and it's
+  dark at night with Day Night Cycle DX. F3DEX3 does it (`n64/rsp/f3dex3/f3dex3.s`), in the place of its occlusion plane, ambient occlusion
+  and ninth light, which nothing here uses: a vertex with a color of its own is drawn as if lit by the tint alone; the lights' colors are
+  multiplied once as they're loaded, both copies (the second is the light of every other vertex, not a spare one); each fog
+  color as its command comes. With nothing set the vertices go the way they did. What's drawn flat here, its texture as it is,
+  where coopdx has it lit (`vanilla_dls.py`'s 135 lists: trees, bob-ombs, signs), the RDP multiplies: texel times 1 less a chroma key
+  constant, 0 with nothing set, and so the same to the bit (`n64/port.h`'s `G_CC_DECALRGBA_LIGHT` and `_VERTEX`); for a lit one that's how bright a
+  surface facing the camera would be. Left out: `set_shading_fullbright_enabled`, and coopdx's lighting engine (`le_*`), whose
+  lights it works out for each vertex. `N64_AUTOPLAY_DO=tint` (Ares: it reads the picture) sets each, and all of them red, when nothing
+  in the world may keep any green or blue.
 - **Levels from packs** (`n64/src/levels.c`, the app's `netplay/app/src/convert/level.rs`; a first step towards a
   mod's game modes from the app, December 2026): a mod's level (its `levels/NAME.lvl`, DynOS's) made a block in a
   pack, `sm64coopdx-console-online convert-level LEVEL.lvl OUT.pack` (then `characters.py append` or `deliver`).
@@ -1236,7 +1269,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   which its renderer lights and fogs itself): on the RSP a fogged one's shade alpha is the fog, 0 up close,
   so BOB's Chain Chomp gate drew nothing, and lit ones come out shaded. The build uses vanilla's display
   lists there (`n64/vanilla_dls.txt`, made from the decomp's sources by `n64/tools/vanilla_dls.py
-  generate`), all but Mario's. Everything else in
+  generate`), all but Mario's, their decals still colored by what a mod sets for the light or the vertices (below). Everything else in
   `gfx_pc.c` that departs from the RDP is a coopdx extension the console's code doesn't use.
   `n64/tools/check_display_lists.py` finds those in display lists, for coopdx's next changes:
   `fd -e c . actors levels bin src -E src/pc | xargs python3 n64/tools/check_display_lists.py` finds
@@ -1254,10 +1287,14 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the cartridge, more each frame than the bus carries, so notes were mixed from buffers not yet filled
   (in BitDW and PSS, 38 DMAs behind on average): the crackling.
 - **Loading.** A level's MIO0 segments are decompressed straight from the ROM, read ahead a buffer at a
-  time while the last is decompressed (`n64/src/segments.c`). Another level's music has the sound engine start anew (`src/audio/heap.c`), which
-  waits some 120 ms for the notes, the reverb and what's being played. A mod that puts its own music in place of a level's as it's told of
+  time while the last is decompressed (`n64/src/segments.c`), 32 of their steps at a time and a copy by four bytes: of a
+  level's 550 KB it was 130 ms, and is 70. A segment that the last level had too, the common objects' 163 KB always, stays if nothing has
+  written over it, as its sums say. Another level's music has the sound engine start anew (`src/audio/heap.c`), which
+  waits for the notes to end, the reverb and what's being played, seven of its frames, 117 ms at least. They begin as the level's area
+  starts to load now, if its music is another's (`src/game/sound_init.c`'s `n64_music_ends`), and are over by then; but not while something's
+  being said ("Let's-a go!") or a jingle played, which would be cut short. A mod that puts its own music in place of a level's as it's told of
   it (`HOOK_ON_WARP`: Flood) had that twice, and the level's own heard in between: the sound waits for it now, as on PC, where it's all
-  between two of the sound's frames, and the second time takes none (Flood's levels: 0.5 to 0.8 s, 0.6 to 0.9 before). While it waits what the last level left of
+  between two of the sound's frames, and the second time takes none (Flood's levels: 0.6 to 0.9 s before all this, 0.35 to 0.5 since). While it waits what the last level left of
   Lua's is collected (`n64_lua_meanwhile`, `n64/src/lua_calls.c`), 40 to 150 ms that were in the next level's first frame. (In
   what time its frames had left it was no good: a slow level's have none, and with the collector's own steps stopped meanwhile
   90 KB more of the heap were taken.) The frame a level's end draws (the screen in

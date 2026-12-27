@@ -1192,6 +1192,8 @@ struct LevelCommand *level_script_execute(struct LevelCommand *cmd) {
     extern bool gN64SoundToWait; // src/audio/heap.c: a level that's begun in this frame has
     extern volatile bool gN64SoundWaits;
     gN64SoundToWait = gN64SoundWaits = false;
+    void n64_music_there(void); // src/game/sound_init.c
+    n64_music_there();
 #endif
 
     profiler_log_thread5_time(LEVEL_SCRIPT_EXECUTE);

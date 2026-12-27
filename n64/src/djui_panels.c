@@ -58,7 +58,7 @@ struct DjuiText *djui_panel_text_create(struct DjuiBase *body, const char *messa
 static unsigned int sInteraction, sKnockback, sPvp, sStarExit, sBounds;
 static bool sSkipIntro, sPauseAnywhere, sBubbleDeath, sNametags;
 static bool sModOn[32], sMoves;
-static struct DjuiCheckbox *sModBoxes[32];
+static struct DjuiCheckbox *sModBoxes[33]; /* the mods', and the characters' own moves' */
 
 /* on a player's console, the host's to see, not to change */
 static void djui_panel_host_only(struct DjuiBase *base) {
@@ -118,16 +118,27 @@ static void djui_panel_game_settings_create(struct DjuiBase *caller) {
     if (p) { p->on_panel_destroy = djui_panel_host_destroy; }
 }
 
-/* a row's mod, if it's on and has a menu of its own (n64/src/mod_menu.c) */
+/* a row's mod, if it's on and has a menu of its own (n64/src/mod_menu.c); the last row's: the first of the characters' mods that has */
 static struct Mod *djui_panel_mods_with_menu(u8 i) {
-    struct Mod *mod = n64_lua_mod_running(gBuiltinMods[i]);
-    return mod != NULL && n64_mod_menu_has(mod) ? mod : NULL;
+    const struct laot_Mod *of;
+    if (i < gBuiltinModCount) {
+        struct Mod *mod = n64_lua_mod_running(gBuiltinMods[i]);
+        return mod != NULL && n64_mod_menu_has(mod) ? mod : NULL;
+    }
+    for (u32 k = 0; (of = n64_lua_moves(k)) != NULL; k++) {
+        s32 at = n64_lua_loaded(of);
+        if (at >= 0 && n64_mod_menu_has(gActiveMods.entries[at])) { return gActiveMods.entries[at]; }
+    }
+    return NULL;
+}
+static u8 djui_panel_mods_rows(void) {
+    return gBuiltinModCount + (gN64MovesPacks != 0);
 }
 
 /* the host's to change, but for those that can't be on beside one that is, greyed as coopdx's; a player's to open their menus */
 static void djui_panel_mods_enable(void) {
-    for (u8 i = 0; i < gBuiltinModCount; i++) {
-        djui_base_set_enabled(&sModBoxes[i]->base, n64_host_settings_editable() ? !n64_mod_clashes(i) : djui_panel_mods_with_menu(i) != NULL);
+    for (u8 i = 0; i < djui_panel_mods_rows(); i++) {
+        djui_base_set_enabled(&sModBoxes[i]->base, n64_host_settings_editable() ? i == gBuiltinModCount || !n64_mod_clashes(i) : djui_panel_mods_with_menu(i) != NULL);
     }
 }
 
@@ -151,7 +162,7 @@ static void djui_panel_mods_menu_open(struct DjuiBase *body, UNUSED bool *skip) 
     u16 pressed = gInteractablePad.button & ~sHeld & C_BUTTONS;
     sHeld = gInteractablePad.button;
     if (pressed == 0 || !body->parent->enabled) { return; }
-    for (u8 i = 0; i < gBuiltinModCount; i++) {
+    for (u8 i = 0; i < djui_panel_mods_rows(); i++) {
         struct Mod *mod = djui_cursor_inside_base(&sModBoxes[i]->base) ? djui_panel_mods_with_menu(i) : NULL;
         if (mod != NULL) {
             n64_mod_menu_create(&sModBoxes[i]->base, mod);
@@ -162,6 +173,10 @@ static void djui_panel_mods_menu_open(struct DjuiBase *body, UNUSED bool *skip) 
 
 /* the characters' own moves (n64/src/moves.c), for everyone in the game */
 static void djui_panel_mods_moves_changed(UNUSED struct DjuiBase *caller) {
+    if (!n64_host_settings_editable()) {
+        sMoves = !gN64HostMovesOff;
+        return;
+    }
     gN64HostMovesOff = !sMoves;
     n64_host_settings_keep();
 }
@@ -171,9 +186,11 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
     struct DjuiBase *body = djui_three_panel_get_body(panel);
     djui_flow_layout_set_margin((struct DjuiFlowLayout *) body, 4); /* room for eight rows and Back */
     body->on_render_pre = djui_panel_mods_menu_open;
-    for (u8 i = 0; i < gBuiltinModCount; i++) {
-        sModOn[i] = (gBuiltinModsEnabled >> i) & 1;
-        sModBoxes[i] = djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed);
+    sMoves = !gN64HostMovesOff;
+    for (u8 i = 0; i < djui_panel_mods_rows(); i++) {
+        if (i < gBuiltinModCount) { sModOn[i] = (gBuiltinModsEnabled >> i) & 1; }
+        sModBoxes[i] = i < gBuiltinModCount ? djui_checkbox_create(body, gBuiltinMods[i]->name, &sModOn[i], djui_panel_mods_changed)
+                                            : djui_checkbox_create(body, "Characters' own moves", &sMoves, djui_panel_mods_moves_changed);
         struct DjuiText *said = djui_panel_text_create(&sModBoxes[i]->base, "C: menu");
         djui_base_set_location(&said->base, -44, 0); /* before the box */
         djui_base_set_color(&said->base, 64, 176, 255, 255);
@@ -182,10 +199,6 @@ static void djui_panel_mods_create(struct DjuiBase *caller) {
         said->base.on_render_pre = djui_panel_mods_menu_said;
     }
     djui_panel_mods_enable();
-    if (gN64MovesPacks != 0) {
-        sMoves = !gN64HostMovesOff;
-        djui_panel_host_only(&djui_checkbox_create(body, "Characters' own moves", &sMoves, djui_panel_mods_moves_changed)->base);
-    }
     djui_button_create(body, DLANG(MENU, BACK), DJUI_BUTTON_STYLE_BACK, djui_panel_menu_back);
 
     struct DjuiPanel *p = djui_panel_add(caller, panel, NULL);

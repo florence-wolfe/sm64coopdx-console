@@ -90,6 +90,13 @@
 #define GET_INSTRUMENT(seqChannel, instId, _instOut, _adsr, dst, l) \
     dst = get_instrument(seqChannel, instId, _instOut, _adsr);
 #else
+#ifdef TARGET_N64 // or a pack character's voice, or a Lua mod's sound or music, as in seqplayer.c's
+bool n64_character_memory(const void *p);
+bool n64_mod_sound_memory(const void *p);
+#define N64_OTHER_MEMORY(inst) || n64_character_memory(inst) || n64_mod_sound_memory(inst)
+#else
+#define N64_OTHER_MEMORY(inst)
+#endif
 #define GET_INSTRUMENT(seqChannel, instId, _instOut, _adsr, dst, l) \
 { \
 struct AdsrSettings *adsr = _adsr; \
@@ -122,7 +129,8 @@ struct Instrument **instOut = _instOut;\
                                           + gBankLoadedPool.persistent.pool.size)) \
         || ((uintptr_t) gBankLoadedPool.temporary.pool.start <= (uintptr_t) inst \
             && (uintptr_t) inst <= (uintptr_t)(gBankLoadedPool.temporary.pool.start \
-                                             + gBankLoadedPool.temporary.pool.size))) { \
+                                             + gBankLoadedPool.temporary.pool.size)) \
+        N64_OTHER_MEMORY(inst)) { \
         (*adsr).envelope = (*inst).envelope; \
         (*adsr).releaseRate = (*inst).releaseRate; \
         *instOut = inst; \

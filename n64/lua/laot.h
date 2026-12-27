@@ -99,7 +99,10 @@ static inline lua_Number luaV_aotfloat (unsigned long long bits) {
   X(luaV_aotvecback) \
   X(luaV_aotlength) \
   X(luaV_aotinsert) \
-  X(luaV_aotnumbers)
+  X(luaV_aotnumbers) \
+  X(luaV_aotliteral) \
+  X(luaV_aotrecord) \
+  X(luaV_aotput)
 
 #if defined(LAOT_PACK)  /* compiled for a pack */
 #include "laottable.h"
@@ -165,6 +168,9 @@ enum { LAOT_FUNCTIONS(LAOT_INDEX) laot_count };
 #define luaV_aotlength	laot_f(luaV_aotlength)
 #define luaV_aotinsert	laot_f(luaV_aotinsert)
 #define luaV_aotnumbers	laot_f(luaV_aotnumbers)
+#define luaV_aotliteral	laot_f(luaV_aotliteral)
+#define luaV_aotrecord	laot_f(luaV_aotrecord)
+#define luaV_aotput	laot_f(luaV_aotput)
 #endif
 
 /*

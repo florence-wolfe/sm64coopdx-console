@@ -27,6 +27,7 @@
 #include "n64/src/stages.h"
 #include "n64/src/characters.h"
 #include "n64/src/moves.h"
+#include "n64/src/tint.h"
 #include "n64/src/hidden.h"
 #include "n64/src/lua_calls.h"
 #include "pc/lua/utils/smlua_level_utils.h"
@@ -2801,9 +2802,15 @@ void geo_process_root(struct GraphNodeRoot *node, Vp *b, Vp *c, s32 clearColor) 
 #endif
 
         gCurGraphNodeRoot = node;
+#ifdef TARGET_N64
+        bool tinted = n64_tint_begin();
+#endif
         if (node->node.children != NULL) {
             geo_process_node_and_siblings(node->node.children);
         }
+#ifdef TARGET_N64
+        if (tinted) { n64_tint_end(); }
+#endif
 
         gCurGraphNodeRoot = NULL;
     }

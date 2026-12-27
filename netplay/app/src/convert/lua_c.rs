@@ -7,10 +7,11 @@
 use super::Source;
 use super::code::Paged;
 use super::draws::{self, Assumed};
+use super::literals::{self, Tables};
 use super::lua::Own;
 use super::luac::{self, Constant, Function, Op, Rk, rk};
 use super::typed::{self, Granted};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -406,7 +407,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         let (size, rate, book) = s.encoded.as_ref().map_or((0, 0.0, "0".into()), |e| {
             (e.data.len(), e.rate, e.book.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "))
         });
-        writeln!(out, "  {{ {}, {}, {size}, {}, {rate}, {}, {{ {book} }} }},", string(&s.path), s.at, s.samples, s.file_rate).unwrap();
+        writeln!(out, "  {{ {}, {}, {size}, {}, {rate}, {}, {}, {{ {book} }} }},", string(&s.path), s.at, s.samples, s.file_rate, s.right_at).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
     writeln!(out, "\nstatic const struct laot_Music music[] = {{").unwrap();
@@ -717,7 +718,7 @@ pub(super) fn fb2int(x: u32) -> u32 {
 }
 
 /// The instructions of `f` that are jumped to: by jumps and loops, and past the jump after a test.
-fn targets(f: &Function) -> BTreeSet<usize> {
+pub(super) fn targets(f: &Function) -> BTreeSet<usize> {
     let mut targets = BTreeSet::new();
     for (pc, i) in f.code.iter().enumerate() {
         match i.op() {
@@ -736,58 +737,14 @@ fn targets(f: &Function) -> BTreeSet<usize> {
     targets
 }
 
-/// How many whole numbers a table is written out with for them to stay in the cartridge.
-const LIST: usize = 16;
-
-/// A function's lists (`lists`): by their NEWTABLEs, their numbers, and the instruction after the SETLISTs that put them in.
-pub(super) type Lists = BTreeMap<usize, (Vec<i64>, usize)>;
-
-/// Whether instruction `pc` puts numbers in one of them.
-pub(super) fn in_list(lists: &Lists, pc: usize) -> bool {
-    lists.range(..pc).next_back().is_some_and(|(_, (_, end))| pc < *end)
-}
-
-/// The tables that `f` writes out whose items are all whole numbers, of 16 bits: n64/lua/ltable.h's laot_Numbers.
-pub(super) fn lists(f: &Function) -> Lists {
-    // those that a SETLIST puts in the table in register `a`, from instruction `pc` on, after `before` others
-    let some = |a: u32, mut pc: usize, before: usize| {
-        let mut numbers = vec![];
-        loop {
-            let i = f.code.get(pc)?;
-            let (own, after) = match i.op() {
-                Op::LoadK => (i.bx(), pc + 1),
-                Op::SetList if i.c() != 0 => (i.c(), pc + 1),
-                Op::LoadKx | Op::SetList => (f.code[pc + 1].ax(), pc + 2),
-                _ => return None,
-            };
-            if i.op() == Op::SetList {
-                let whole = i.a() == a && !numbers.is_empty() && i.b() as usize == numbers.len() && (own as usize - 1) * 50 == before;
-                return whole.then_some((numbers, after));
-            }
-            match f.constants[own as usize] {
-                Constant::Integer(x) if i.a() as usize == a as usize + 1 + numbers.len() => numbers.push(x),
-                _ => return None,
-            }
-            pc = after;
-        }
-    };
-    let targets = targets(f);
-    let mut lists = BTreeMap::new();
-    for (pc, i) in f.code.iter().enumerate().filter(|(_, i)| i.op() == Op::NewTable && i.c() == 0) {
-        let (mut all, mut end) = (vec![], pc + 1);
-        while let Some((numbers, after)) = some(i.a(), end, all.len()) {
-            all.extend(numbers);
-            end = after;
-        }
-        // (as many as it's made for, to what a byte says of that: nothing comes after them)
-        let n = all.len();
-        let made = n <= fb2int(i.b()) as usize && i.b().checked_sub(1).is_none_or(|b| n > fb2int(b) as usize);
-        let within = |lo: i64, hi: i64| all.iter().all(|x| (lo..=hi).contains(x));
-        if n >= LIST && made && (within(0, 0xFFFF) || within(-0x8000, 0x7FFF)) && targets.range(pc + 1..end).next().is_none() {
-            lists.insert(pc, (all, end));
-        }
+/// The NEWTABLE at `pc` of one of `tables` into `to`, in the function `name`.
+pub(super) fn new_table(tables: &Tables, pc: usize, to: &str, name: &str) -> String {
+    match (tables.written.get(&pc), tables.records.get(&pc)) {
+        (Some((w, _)), _) if w.numbers => format!("Protect(luaV_aotnumbers(L, {to}, {name}_n{pc}));"),
+        (Some(_), _) => format!("Protect(luaV_aotliteral(L, {to}, strs, {name}_n{pc}));"),
+        (None, Some(r)) => format!("Protect(luaV_aotrecord(L, {to}, {}, {}));", r.size, r.free),
+        (None, None) => unreachable!(),
     }
-    lists
 }
 
 /// `f`'s C, as function `*n` of `script` (then the functions it makes, depth first, as luaV_aotload gives them their
@@ -797,21 +754,20 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
     let me = *n;
     *n += 1;
     let code = &f.code;
-    let lists = lists(f);
-    for (pc, (numbers, _)) in &lists {
-        let sign = numbers.iter().any(|x| *x < 0) as u8;
-        write!(out, "\nstatic const laot_Numbers {script}_f{me}_n{pc} = {{ {}, {sign}, {{", numbers.len()).unwrap();
-        for (i, x) in numbers.iter().enumerate() {
+    let tables = literals::tables(f, &|s| strings.at(s));
+    for (pc, (written, _)) in &tables.written {
+        write!(out, "\nstatic const unsigned short {script}_f{me}_n{pc}[] = {{").unwrap();
+        for (i, x) in written.words.iter().enumerate() {
             *out += if i % 24 == 0 { "\n  " } else { " " };
-            write!(out, "{},", x & 0xFFFF).unwrap();
+            write!(out, "{x},").unwrap();
         }
-        *out += "\n} };\n";
+        *out += "\n};\n";
     }
     // where its typed form goes on in it (a script's own function runs but once)
     let mut resumed = BTreeSet::new();
     let mut name = format!("{script}_f{me}");
     if let Some(forms) = forms.as_mut().filter(|_| me != 0)
-        && let Some((c, at)) = typed::function(f, env, &mut forms.typed, &name)
+        && let Some((c, at)) = typed::function(f, env, &tables, &mut forms.typed, &name)
     {
         *out += &c;
         resumed = at;
@@ -870,7 +826,7 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
     let r = |x: u32| format!("base+{x}");
     let mut c = String::new();
     for (pc, &i) in code.iter().enumerate() {
-        if in_list(&lists, pc) {
+        if tables.has(pc) {
             continue;
         }
         if targets.contains(&pc) {
@@ -900,8 +856,14 @@ fn function(f: &Function, env: Option<u32>, strings: &Strings, script: &str, n: 
             Op::GetTable => get(&r(b), cc, &r(a)),
             Op::SetTabUp => put(&format!("cl->upvals[{a}]->v"), b, cc),
             Op::SetUpval => format!("{{ UpVal *uv = cl->upvals[{b}]; setobj(L, uv->v, {}); luaC_upvalbarrier(L, uv); }}", r(a)),
-            Op::SetTable => put(&r(a), b, cc),
-            Op::NewTable if lists.contains_key(&pc) => format!("Protect(luaV_aotnumbers(L, {}, &{script}_f{me}_n{pc}));", r(a)),
+            Op::SetTable => match (tables.puts.get(&pc), key(b)) {
+                (Some(at), Key::Short(s)) => {
+                    let (declare, v) = operand(cc, "kv");
+                    format!("{{ {declare}luaV_aotput(L, {}, {at}, strs[{s}], {v}); }}", r(a))
+                }
+                _ => put(&r(a), b, cc),
+            },
+            Op::NewTable if tables.written.contains_key(&pc) || tables.records.contains_key(&pc) => new_table(&tables, pc, &r(a), &format!("{script}_f{me}")),
             Op::NewTable => format!("Protect(luaV_aotnewtable(L, {}, {}, {}));", r(a), fb2int(b), fb2int(cc)),
             Op::SelfOp => {
                 let (_, (declare, rc)) = rk_bc();
@@ -1183,6 +1145,65 @@ print(pcall(function() local u = {} u[0/0] = 1 end))"#,
             for i = 1, #t do sum = sum * 3 + t[i] end
             print(sum, #{ t, { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, t })
         end"##,
+        // tables whose names are known, made with their places (literals.rs): each as Lua makes it, in the order that the same is in made one name
+        // after another (a jump in its first value has it made so), then and with names after those
+        r##"
+        local yes = true
+        local function all(t)
+            local s = {}
+            for k, v in pairs(t) do s[#s + 1] = tostring(k) .. "=" .. (math.type(v) or type(v)) .. " " .. (type(v) == "table" and #v or type(v) == "function" and "f" or tostring(v)) end
+            table.sort(s)
+            return table.concat(s, ", ")
+        end
+        local function order(t)
+            local s = {}
+            for k in pairs(t) do s[#s + 1] = tostring(k) end
+            return table.concat(s, " ")
+        end
+        local function same(a, b)
+            local s = { order(a) == order(b), all(a) == all(b) }
+            for i = 1, 40 do a["n" .. i] = i b["n" .. i] = i s[1] = s[1] and order(a) == order(b) end
+            print(s[1], s[2])
+        end
+        local function vec(x, y, z) return { x = x, y = y, z = z } end
+        print(all(vec(1, 2, 3)), all(vec(1.5, "a", {})), all(vec(1, nil, 3)), all(vec(nil, nil, nil)), next(vec()))
+        same(vec(1, 2, 3), { x = yes and 1, y = 2, z = 3 })
+        local function matrix(c, s)
+            return { m00 = c, m01 = 0, m02 = -s, m03 = 0, m10 = 0, m11 = 1, m12 = 0, m13 = 0, m20 = s, m21 = 0, m22 = c, m23 = 0, m30 = 0, m31 = 0, m32 = 0, m33 = 1 }
+        end
+        print(all(matrix(0.5, 0.25)))
+        same(matrix(1, 2), { m00 = yes and 1, m01 = 0, m02 = -2, m03 = 0, m10 = 0, m11 = 1, m12 = 0, m13 = 0, m20 = 2, m21 = 0, m22 = 1, m23 = 0, m30 = 0, m31 = 0, m32 = 0, m33 = 1 })
+        local m = matrix(1, 2)
+        m.m00, m.more, m.m33 = 7, 8, nil
+        for i = 1, 20 do m["k" .. i] = i end
+        print(all(m), m.m22, m.m12, m.more)
+        local function some(a, b, c)
+            return { one = a, two = b and c or a, three = not a, four = #tostring(c), five = a == b, six = vec(a, b, c), seven = function() return a end, eight = c }
+        end
+        local s = some(1, 2, 3) print(s.one, s.two, s.three, s.four, s.five, all(s.six), s.seven(), s.eight, all(s))
+        s = some(false, false, nil) print(s.one, s.two, s.three, s.four, s.five, s.six.x, s.seven(), s.eight)
+        same(some(1, 2, 3), { one = yes and 1, two = 3, three = false, four = 1, five = false, six = {}, seven = print, eight = 3 })
+        local function own(n) local t = { a = n, b = n } t.c = t t.d = { t = t, n = n } return t.c.d.t.b, t.d.n end
+        print(own(5))
+        local function late(n) local t = { a = n } t.b = n + 1 t.c = n + 2 t.a = n + 3 t.d = t.a t.e = "e" t.f = "f" t.g = "g" t.h = "h" t.i = "i" return t end
+        print(all(late(1)))
+        local kept = {}
+        for i = 1, 300 do
+            local t = { id = i, name = "n" .. i, pos = vec(i, i * 2, i / 3), sub = { i = i, text = tostring(i) .. "!" } }
+            kept[i % 7] = t
+            if i % 50 == 0 then collectgarbage("step", 10) print(t.name, t.pos.z, t.sub.text, kept[(i + 3) % 7] and kept[(i + 3) % 7].sub.text) end
+        end
+        print(pcall(function() local t = { a = 1, b = nil + 1, c = 3 } return t end))
+        local function names(a) return { ab = a, ba = a, Ab = a, bA = a, a1 = a, a2 = a, a3 = a, b1 = a, b2 = a, b3 = a, c1 = a, c2 = a, c3 = a, longer_name_than_most = a, x = a, y = a, z = a, w = a } end
+        print(all(names(3)))
+        same(names(3), { ab = yes and 3, ba = 3, Ab = 3, bA = 3, a1 = 3, a2 = 3, a3 = 3, b1 = 3, b2 = 3, b3 = 3, c1 = 3, c2 = 3, c3 = 3, longer_name_than_most = 3, x = 3, y = 3, z = 3, w = 3 })
+        local function objects(a, ...) local t = { n = select("#", ...), first = (...), a = a, ... } return #t, t.n, t.first, t.a end
+        print(objects(1, 2, 3))
+        local meta = { __index = function(_, k) return "meta " .. k end, __add = function(a, b) return a.n + b.n end, __eq = function() return true end }
+        local a, b = setmetatable({ n = 1 }, meta), setmetatable({ n = 2 }, meta) print(a + b, a == b, a.other, rawget(a, "other"))
+        local function vector(x) return setmetatable({ n = x }, { __add = function(a, b) return vector_of(a.n + b.n) end, __tostring = function(v) return "v" .. v.n end }) end
+        function vector_of(x) return vector(x) end
+        print(tostring(vector(1) + vector(2) + vector(3)))"##,
         // closures and upvalues
         r#"local function counter()
   local n = 0
@@ -1481,11 +1502,121 @@ print(within, first == math.random(1000000))"#,
     /// Those, and a table of more than 511 SETLIST's (an EXTRAARG's), its NEWTABLE's sizes past a byte: of whole numbers, and not.
     fn programs() -> Vec<String> {
         let mut all: Vec<String> = PROGRAMS.iter().map(|s| s.to_string()).collect();
+        all.extend(CONSTANTS.map(|tables| format!("{WAYS}{tables}")));
         for first in ["1", "1.5"] {
             all.push(format!("local t = {{{first}, {}}}\nprint(#t, t[1], t[2], t[26001], t[26002])", "1,".repeat(26000)));
         }
         all
     }
+
+    /// Tables of constants, which stay in the cartridge till they're looked into, those in them too (literals.rs), and some that don't: what's in
+    /// each, each way of it first, and the order it's in, which is the one of the same table made one name after another (`plain`: a jump in its
+    /// first value has it made so), then and with names after those. (Several programs: a console's frame may take 3 seconds.)
+    const WAYS: &str = r##"
+        local yes = true
+        local function show(v)
+            if type(v) ~= "table" then return (math.type(v) or type(v)) .. " " .. tostring(v) end
+            local s = {}
+            for k, x in pairs(v) do s[#s + 1] = (math.type(k) or type(k)) .. " " .. tostring(k) .. "=" .. show_in(x) end
+            table.sort(s)
+            return "{" .. table.concat(s, ", ") .. "}"
+        end
+        function show_in(v) return show(v) end
+        local function order(t)
+            local s = {}
+            for k in pairs(t) do s[#s + 1] = tostring(k) end
+            return table.concat(s, " ")
+        end
+        local function same(new, plain)
+            local a, b = new(), plain()
+            local s = { order(a) == order(b), show(a) == show(b), #a == #b }
+            for i = 1, 40 do a["n" .. i] = i b["n" .. i] = i s[1] = s[1] and order(a) == order(b) end
+            for k in pairs(plain()) do
+                a, b = new(), plain() a[k] = nil b[k] = nil a.new = 1 b.new = 1 a[k] = 2 b[k] = 2
+                s[#s + 1] = order(a) == order(b)
+            end
+            for i, x in ipairs(s) do if not x then print("not the same", i) end end
+            print("the same", #s)
+        end
+        local function ways(new, plain)
+            local keys = {}
+            for k in pairs(new()) do keys[#keys + 1] = k end
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+            print(show(new()), #new(), rawlen(new()), next(new()) ~= nil, rawequal(new(), new()))
+            for _, k in ipairs(keys) do
+                local t = new()
+                local had, whole, own = show(t[k]), #show(t), show(rawget(new(), k))
+                t = new() t[k] = "other" local set, is = #show(t), t[k]
+                t = new() t[k] = nil local without, gone = #show(t), t[k]
+                t = new() rawset(t, k, 5)
+                local n = 0 for _ in next, new(), nil do n = n + 1 end
+                print(k, had, whole, own == had, #new(), set, is, without, gone, #show(t), n, (pcall(next, new(), k)))
+            end
+            print(show(new().absent), show(new()[0]), show(new()[1]), show(new()[2.0]), show(new()[2.5]), show(new()[true]), show(new()[print]), show(new()["a name that is longer than forty bytes, which are kept otherwise"]), rawget(new(), "absent"))
+            local first = {
+                function(t) t.new = 1 end, function(t) t[1] = "one" end, function(t) t[#t + 1] = "last" end, function(t) t[100] = "far" end, function(t) t[true] = 1 end,
+                function(t) t.new = nil end, function(t) table.insert(t, "in") end, function(t) print(show(table.remove(t))) end, function(t) collectgarbage() end,
+                function(t) for i = 1, 40 do t["n" .. i] = i end end, function(t) for i = 1, 40 do t[i] = i end end, function(t) print(select("#", table.unpack(t))) end,
+                function(t) setmetatable(t, { __index = function(_, k) return "no " .. tostring(k) end }) print(t.absent, show(t[77])) end,
+                function(t) setmetatable(t, { __newindex = function(t, k, v) rawset(t, k, v .. "!") end }) t.absent = "a" end,
+                function(t) local o = setmetatable({}, { __index = t }) local s = "" for _, k in ipairs(keys) do s = s .. show(o[k]) end print(#s) end,
+            }
+            for i, change in ipairs(first) do
+                local t, other = new(), new()
+                change(t)
+                collectgarbage("step")
+                print(i, #t, #show(t), #show(other))
+            end
+            if plain then same(new, plain) end
+        end
+"##;
+    const CONSTANTS: [&str; 5] = [
+        r##"
+        ways(function() return { [0] = { r = 114, g = 215, b = 238 }, [1] = { r = 0, g = 123, b = 210 }, [2] = { r = 255, g = 255, b = 255 }, [7] = { r = 255, g = 39, b = 31 } } end,
+             function() return { [0] = yes and { r = 114, g = 215, b = 238 } or 0, [1] = { r = 0, g = 123, b = 210 }, [2] = { r = 255, g = 255, b = 255 }, [7] = { r = 255, g = 39, b = 31 } } end)
+        ways(function() return { { x = 1, y = -2, z = 3.5 }, { x = 0, y = 0, z = 0 }, { 1, 2, 3 }, {}, { {}, { a = {} } } } end)
+        ways(function() return { a = 1, b = -1, c = 32767, d = 32768, e = -32768, f = -32769, g = 2147483647, h = -2147483648, i = 0.5, j = -0.0, k = 1e300, l = 1/3 } end,
+             function() return { a = yes and 1 or 0, b = -1, c = 32767, d = 32768, e = -32768, f = -32769, g = 2147483647, h = -2147483648, i = 0.5, j = -0.0, k = 1e300, l = 1/3 } end)
+"##,
+        r##"
+        ways(function() return { on = true, off = false, name = "text", other = "", nested = { on = true, list = { "a", "b", "c" }, deep = { deeper = { deepest = "yes" } } }, [-5] = "minus", [70000] = "large" } end,
+             function() return { on = yes and true, off = false, name = "text", other = "", nested = { on = true, list = { "a", "b", "c" }, deep = { deeper = { deepest = "yes" } } }, [-5] = "minus", [70000] = "large" } end)
+        ways(function() return { big = 1 << 40, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 } end, function() return { big = yes and 1 << 40, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 } end)
+        ways(function() return { a = 1, b = 2, c = 3, d = "a text that is longer than forty bytes, which are kept otherwise", e = 5, f = 6, g = 7, h = 8, i = 9 } end)
+"##,
+        r##"
+        ways(function() return { a = 1, b = 2, c = 3, d = nil, e = 5, f = 6, g = 7, h = 8, i = 9 } end) -- (a nil's place Lua gives to another)
+        ways(function() return { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 } end)
+        ways(function() return { list = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, -16, 17 }, large = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 60000, 17 }, few = { 1, 2 }, far = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 70000 } } end)
+"##,
+        r##"
+        ways(function() return { "a", "b", "c", x = "d", y = "e", "f", "g", "h", "i", "j", [20] = "k", "l" } end, function() return { yes and "a", "b", "c", x = "d", y = "e", "f", "g", "h", "i", "j", [20] = "k", "l" } end)
+        ways(function() return { [1] = "one", [2] = "two", "first", a = 1, b = 2, c = 3, d = 4, e = 5 } end)
+        ways(function() return { a = 1, b = 2, a = 3, c = 4, d = 5, e = 6, f = 7, g = 8, h = 9 } end, function() return { a = yes and 1, b = 2, a = 3, c = 4, d = 5, e = 6, f = 7, g = 8, h = 9 } end)
+"##,
+        r##"
+        ways(function() local t = { a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 } t.i = 9 t.j = { 10 } t.a = 11 return t end,
+             function() local t = { a = yes and 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 } t.i = 9 t.j = { 10 } t.a = 11 return t end)
+        ways(function() local t, u = { a = { 1 }, b = { 2 } }, { c = { 3 }, d = { 4 } } t.a[2] = u u.c.e = t.b return u end)
+        ways(function() return { ["not a name"] = { 1 }, [""] = { 2 }, ["\0"] = { 3 }, ["ü"] = { 4 }, end_ = { 5 } } end)
+        local sum = 0
+        for turn = 1, 3 do
+            local colors = { [0] = { r = 1, g = 2, b = 3 }, { r = 4, g = 5, b = 6 }, { r = 7, g = 8, b = 9 }, { r = 10, g = 11, b = 12 } }
+            for i = 0, 3 do sum = sum * 2 + colors[i].r - colors[i].g * colors[i].b colors[i].r = sum end
+            local which = turn == 2 and { a = { 1 }, b = { 2 } } or { a = { 3 }, b = { 4 } }
+            sum = sum + which.a[1] * which.b[1]
+        end
+        print(sum)
+        local names = { "x", "y", "z" }
+        local v = { x = { 1 }, y = { 2 }, z = { 3 } }
+        for i, n in ipairs(names) do v[n][2] = i end
+        print(show(v))
+        local class = { __index = { a = { 1 }, b = "in the class" }, __name = "Class" }
+        local o = setmetatable({ c = 1 }, class) print(o.b, o.c, o.a[1], o.d, getmetatable(o) == class)
+        local called = { __call = false, __len = false, x = { 1 } }
+        print(pcall(function() return setmetatable({}, called)() end))
+"##,
+    ];
 
     /// What Lua (the app's, mlua's 5.3) prints running `source`, and its error if it ends in one.
     pub fn lua(source: &str) -> String {
@@ -1679,7 +1810,7 @@ end"#,
     /// A script whose code is longer than a branch reaches, 128 KB, as a mod's of its animations' numbers is, with jumps over all
     /// of it, forward and back.
     fn longer_than_a_branch_reaches() -> String {
-        let numbers: Vec<String> = (0..9000).map(|i| (i * 7919 % 65536).to_string() + ".5").collect(); // (whole, they'd be no code)
+        let numbers: Vec<String> = (0..9000).map(|i| format!("n+{}.5", i * 7919 % 65536)).collect(); // (constants, they'd be no code)
         format!(
             "local n = 0\nfor turn = 1, 3 do\nif turn == 3 then print('done') return end\nlocal t = {{{}}}\n\
              for i, v in ipairs(t) do n = (n * 31 + v * 2 * i) % 1000003 end\nprint(turn, #t, n)\nend",
@@ -1971,6 +2102,49 @@ end"#,
              local mine = {{ {numbers} }}\nprint((took(function() return mine end)))"
         );
         assert_eq!(printed(&[program]), [format!("5000\ttrue\n{}\ttrue\n5000\n", (0..5000u32).map(|i| i * 7919 % 65536).sum::<u32>())]);
+    }
+
+    /// A table of constants takes a table's memory till it's looked into, and is whole however little there was then: after an error for
+    /// want of memory at any point of it, it's there to be looked into again.
+    #[test]
+    fn tables_of_constants_without_memory() {
+        let game = NO_GAME.replace("static void game (lua_State *L) { }", "")
+            + r#"
+#include <stdlib.h>
+#include "lauxlib.h"
+static int sLeft = -1;
+static void *some (void *ud, void *p, size_t had, size_t n) {
+  (void)ud;
+  if (n == 0) { free(p); return NULL; }
+  if (sLeft == 0 && (p == NULL || n > had)) return NULL;
+  if (sLeft > 0 && (p == NULL || n > had)) sLeft--;
+  return realloc(p, n);
+}
+static int left (lua_State *L) { sLeft = (int)lua_tointeger(L, 1); return 0; }
+static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); }
+"#;
+        let script = r#"
+            local function new() return { [0] = { r = 1, g = 2 }, { 3, "four" }, name = "a name", list = { 1, 2, 3 }, deep = { a = { b = { c = 5 } } }, x = 0.5, on = true } end
+            local function whole(t) return t.name == "a name" and t[0].g == 2 and t[1][2] == "four" and #t.list == 3 and t.deep.a.b.c == 5 and t.x == 0.5 and t.on and #t == 1 end
+            local few = collectgarbage("count")
+            local t = new()
+            local took = collectgarbage("count") - few
+            print(took < 0.2 or took, whole(t))
+            local looks = { function(t) return t.name end, function(t) return t[0] end, function(t) return #t end, function(t) return next(t) end, function(t) t.new = 1 end, whole }
+            for i, look in ipairs(looks) do
+                local failed, wrong = 0, 0
+                for n = 0, 40 do
+                    t = new()
+                    left(n)
+                    local ok, e = pcall(look, t)
+                    left(-1)
+                    if not ok then failed = failed + 1 if e ~= "not enough memory" then print(e) end end
+                    if not whole(t) then wrong = wrong + 1 end
+                end
+                print(i, failed > 4, wrong)
+            end"#;
+        let out = run(&game, &[c_of(script, 0, HERE)], &["-O1"]);
+        assert_eq!(out[0], "true\ttrue\n".to_string() + &(1..=6).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
     }
 
     #[test]

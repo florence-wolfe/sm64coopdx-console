@@ -14,10 +14,13 @@
 #include "lua.h"
 #include "ldo.h"
 #include "lgc.h"
+#include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
+#include "lstring.h"
 #include "ltable.h"
 #include "lvm.h"
+#define N64_LUA_FIELDS
 #include "pc/lua/smlua.h"
 #include "pc/mods/mod.h"
 #include "engine/surface_load.h"
@@ -323,6 +326,7 @@ PAGED(bool, smlua_to_boolean, lua_State *L, int index);
 PAGED(lua_Integer, smlua_to_integer, lua_State *L, int index);
 PAGED(lua_Number, smlua_to_number, lua_State *L, int index);
 PAGED(void *, smlua_to_cobject, lua_State *L, int index, u16 lot);
+PAGED(void *, smlua_to_cpointer, lua_State *L, int index, u16 lvt);
 
 static inline const TValue *argument(lua_State *L, int index) {
     const TValue *v = index > 0 ? L->ci->func + index : L->top + index;
@@ -360,8 +364,223 @@ void *smlua_to_cobject(lua_State *L, int index, u16 lot) {
     return o->pointer;
 }
 
+static const Table *sPointers; /* coopdx's pointers' metatable (smlua_cobject.c) */
+static const Table *pointers(lua_State *L) {
+    if (sPointers == NULL) { /* (made after its libraries) */
+        luaL_getmetatable(L, "CPointer");
+        if (ttistable(L->top - 1)) { sPointers = hvalue(L->top - 1); }
+        lua_pop(L, 1);
+    }
+    return sPointers;
+}
+void *smlua_to_cpointer(lua_State *L, int index, u16 lvt) {
+    const Table *is = pointers(L);
+    const TValue *v = argument(L, index);
+    if (is == NULL || !ttisfulluserdata(v) || uvalue(v)->metatable != is) { return n64smlua_to_cpointer(L, index, lvt); }
+    const CPointer *p = (const CPointer *) getudatamem(uvalue(v));
+    if (p->lvt != lvt || p->pointer == NULL) { return n64smlua_to_cpointer(L, index, lvt); }
+    gSmLuaConvertSuccess = true;
+    return p->pointer;
+}
+
+/* The numbers they take and give in tables by C's own names for them, a vector's "x" or a matrix's "m00" to "m33" (sixteen for each matrix
+ * a function has, thirty-two for each it gives): the name as Lua has it is kept by where C has it, and is that one while it says the same
+ * (one in the cartridge always does); and with it, which of a table's nodes it was in last, in one with twice as many as another's apart:
+ * tables made alike have it in the same. */
+PAGED(lua_Integer, smlua_get_integer_field, int index, const char *name);
+PAGED(lua_Number, smlua_get_number_field, int index, const char *name);
+PAGED(void, smlua_push_integer_field, int index, const char *name, lua_Integer val);
+PAGED(void, smlua_push_number_field, int index, const char *name, lua_Number val);
+static struct Named { const char *name; const TString *is; u16 at[2]; } sNamed[64];
+
+static struct Named *named(const char *name) {
+    struct Named *n = &sNamed[(uintptr_t) name / 4 % ARRAY_COUNT(sNamed)];
+    if (n->name != name || n->is == NULL || ((u32) name - N64_PAGED_BASE >= N64_PAGED_SIZE && strcmp(getstr(n->is), name) != 0)) {
+        const TString *s = luaS_new(gLuaState, name);
+        if (s->tt != LUA_TSHRSTR) { return NULL; }
+        *n = (struct Named) { name, s, { 0, 0 } };
+    }
+    return n;
+}
+static const TValue *number_field(int index, const char *name, struct Named **is) {
+    const TValue *v = argument(gLuaState, index);
+    if (!ttistable(v) || (*is = named(name)) == NULL) { return luaO_nilobject; }
+    const Table *t = hvalue(v);
+    u16 *at = &(*is)->at[t->lsizenode & 1];
+    const Node *n = gnode(t, *at & (sizenode(t) - 1));
+    if (keyisshrstr(n, (*is)->is)) { return gval(n); }
+    v = luaH_getshortstr((Table *) t, (TString *) (*is)->is); /* (there, it's what's asked for whatever the table's metatable) */
+    if (v != luaO_nilobject) { *at = (const Node *) v - t->node; }
+    return v;
+}
+lua_Integer smlua_get_integer_field(int index, const char *name) {
+    struct Named *is;
+    const TValue *v = number_field(index, name, &is);
+    if (!ttisinteger(v)) { return n64smlua_get_integer_field(index, name); }
+    gSmLuaConvertSuccess = true;
+    return ivalue(v);
+}
+lua_Number smlua_get_number_field(int index, const char *name) {
+    struct Named *is;
+    const TValue *v = number_field(index, name, &is);
+    if (!ttisfloat(v) && (!ttisinteger(v) || ivalue(v) != (s32) ivalue(v))) { return n64smlua_get_number_field(index, name); }
+    gSmLuaConvertSuccess = true;
+    return ttisfloat(v) ? fltvalue(v) : (s32) ivalue(v);
+}
+static TValue *new_place(lua_State *L, Table *t, const TString *name) {
+    TValue key;
+    setsvalue(L, &key, (TString *) name);
+    setobj2s(L, L->top, &key); /* (out of the collector's way) */
+    L->top++;
+    TValue *v = luaH_newkey(L, t, &key);
+    L->top--;
+    invalidateTMcache(t);
+    return v;
+}
+/* where such a number goes: in one's place, or a new one, in a table that nothing else has to hear of it (n64/lua/lvm.c's luaV_aotwrites);
+ * NULL: coopdx's own */
+static TValue *number_place(int index, const char *name) {
+    lua_State *L = gLuaState;
+    struct Named *is = NULL;
+    const TValue *v = number_field(index, name, &is);
+    if (is == NULL || (is->is->extra & (AOT_TABLE | AOT_GRANTED))) { return NULL; }
+    Table *t = hvalue(argument(L, index));
+    if (aotkept(t) || (!ttisnumber(v) && t->metatable != NULL)) { return NULL; }
+    return v != luaO_nilobject ? (TValue *) v : new_place(L, t, is->is);
+}
+void smlua_push_integer_field(int index, const char *name, lua_Integer val) {
+    TValue *to = number_place(index, name);
+    if (to != NULL) { setivalue(to, val); } else { n64smlua_push_integer_field(index, name, val); }
+}
+void smlua_push_number_field(int index, const char *name, lua_Number val) {
+    TValue *to = number_place(index, name);
+    if (to != NULL) { setfltvalue(to, val); } else { n64smlua_push_number_field(index, name, val); }
+}
+
+/* A matrix, the sixteen numbers of a table or of an object of the game's, in one pass over them; one that's given has them under their other
+ * names too, "a" to "p". (coopdx's own two, a field at a time, aren't linked: src/pc/lua/smlua.h) */
+static const char sMatrixNames[32][4] = {
+    "m00", "m01", "m02", "m03", "m10", "m11", "m12", "m13", "m20", "m21", "m22", "m23", "m30", "m31", "m32", "m33",
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+};
+static struct Matrix {
+    const TString *names[32];
+    u8 at[2][32]; /* which nodes they were in last, as Named's */
+    /* the nodes of a table that had the sixteen alone, in `from`, and has been given all: as long as a script makes them alike, the next's too */
+    Node *given;
+    u8 from[16], to[32];
+    u16 lastfree;
+} *sMatrix;
+
+/* NULL: there's no room for it */
+static struct Matrix *matrix(void) {
+    if (sMatrix == NULL && (sMatrix = calloc(1, sizeof(*sMatrix))) == NULL) { return NULL; }
+    if (sMatrix->names[0] != NULL) { return sMatrix; }
+    lua_State *L = gLuaState;
+    lua_createtable(L, 32, 0); /* (out of the collector's way) */
+    const Table *names = hvalue(L->top - 1);
+    for (u32 i = 0; i < 32; i++) {
+        lua_pushstring(L, sMatrixNames[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    luaL_ref(L, LUA_REGISTRYINDEX);
+    for (u32 i = 0; i < 32; i++) { sMatrix->names[i] = tsvalue(&names->array[i]); }
+    return sMatrix;
+}
+static inline const TValue *matrix_field(const Table *t, struct Matrix *m, u32 i) {
+    u8 *at = &m->at[t->lsizenode & 1][i];
+    const Node *n = gnode(t, *at & (sizenode(t) - 1));
+    if (keyisshrstr(n, m->names[i])) { return gval(n); }
+    const TValue *v = luaH_getshortstr((Table *) t, (TString *) m->names[i]);
+    if (v != luaO_nilobject) { *at = (const Node *) v - t->node; }
+    return v;
+}
+void smlua_get_mat4(Mat4 dest, int index) {
+    struct Matrix *m = matrix();
+    const TValue *v = argument(gLuaState, index);
+    const f32 *object = luaV_aotobject(v, LOT_MAT4);
+    if (object != NULL) {
+        memcpy(dest, object, sizeof(Mat4));
+        gSmLuaConvertSuccess = true;
+        return;
+    }
+    const Table *t = m != NULL && ttistable(v) ? hvalue(v) : NULL;
+    for (u32 i = 0; i < 16; i++) {
+        const TValue *n = t != NULL ? matrix_field(t, m, i) : luaO_nilobject;
+        f32 *to = &dest[i / 4][i % 4];
+        if (ttisfloat(n)) {
+            *to = fltvalue(n);
+        } else if (ttisinteger(n) && ivalue(n) == (s32) ivalue(n)) {
+            *to = (s32) ivalue(n);
+        } else {
+            *to = smlua_get_number_field(index, sMatrixNames[i]);
+            continue;
+        }
+        gSmLuaConvertSuccess = true; /* (the last one's says whether it's one) */
+    }
+}
+/* whether `t`, in which the sixteen are, has nothing else and its nodes where the table's were that `given` was made of */
+static bool matrix_alike(const Table *t, const struct Matrix *m) {
+    return sizenode(t) == 16 && t->metatable == NULL && memcmp(m->from, m->at[0], sizeof(m->from)) == 0;
+}
+static void matrix_given(lua_State *L, Table *t, const struct Matrix *m, Mat4 src) {
+    Node *nodes = luaM_newvector(L, 32, Node);
+    memcpy(nodes, m->given, 32 * sizeof(Node));
+    for (u32 i = 0; i < 32; i++) { setfltvalue(gval(&nodes[m->to[i]]), src[i / 4 % 4][i % 4]); }
+    luaM_freearray(L, t->node, 16);
+    t->node = nodes;
+    t->lsizenode = 5;
+    t->lastfree = nodes + m->lastfree;
+    invalidateTMcache(t);
+    if (isblack(obj2gco(t))) { luaC_barrierback_(L, t); }
+}
+static void matrix_keep(const Table *t, struct Matrix *m, const u8 *from) {
+    if (sizenode(t) != 32 || (m->given == NULL && (m->given = malloc(32 * sizeof(Node))) == NULL)) { return; }
+    memcpy(m->given, t->node, 32 * sizeof(Node));
+    memcpy(m->from, from, sizeof(m->from));
+    for (u32 i = 0; i < 32; i++) { m->to[i] = (const Node *) matrix_field(t, m, i) - t->node; }
+    m->lastfree = t->lastfree - t->node;
+}
+void smlua_push_mat4(Mat4 src, int index) {
+    lua_State *L = gLuaState;
+    struct Matrix *m = matrix();
+    const TValue *v = argument(L, index);
+    f32 *object = luaV_aotobject(v, LOT_MAT4);
+    if (object != NULL) {
+        memcpy(object, src, sizeof(Mat4));
+        return;
+    }
+    Table *t = m != NULL && ttistable(v) && !aotkept(hvalue(v)) ? hvalue(v) : NULL;
+    u8 from[16];
+    bool alone = t != NULL && sizenode(t) <= 16;
+    for (u32 i = 0; i < 16 && alone; i++) { alone = matrix_field(t, m, i) != luaO_nilobject; }
+    if (alone && m->given != NULL && matrix_alike(t, m)) {
+        matrix_given(L, t, m, src);
+        return;
+    }
+    if (alone) { memcpy(from, m->at[0], sizeof(from)); }
+    for (u32 i = 0; i < 32; i++) {
+        f32 n = src[i / 4 % 4][i % 4];
+        TValue *to = t != NULL ? (TValue *) matrix_field(t, m, i) : NULL;
+        if (to == NULL || (ttisnil(to) && t->metatable != NULL)) {
+            smlua_push_number_field(index, sMatrixNames[i], n);
+            continue;
+        }
+        if (to == luaO_nilobject) {
+            if (sizenode(t) < 32) { luaH_resize(L, t, t->sizearray, 32); } /* (once, not each time it's twice as big) */
+            to = new_place(L, t, m->names[i]);
+            m->at[t->lsizenode & 1][i] = (const Node *) to - t->node;
+        }
+        setfltvalue(to, n);
+    }
+    if (alone) { matrix_keep(t, m, from); }
+}
+
 /* Before the collector frees what it hasn't marked (lgc.c's atomic, as Lua's own cache of strings): what's kept of it */
 void n64_lua_fields_clear(void) {
+    for (u32 i = 0; i < ARRAY_COUNT(sNamed); i++) {
+        if (sNamed[i].is != NULL && iswhite(sNamed[i].is)) { sNamed[i].is = NULL; }
+    }
     if (sObjects == NULL) { return; }
     for (u32 i = 0; i < FIELDS; i++) {
         struct Field *f = &sKept->fields[i];
@@ -377,21 +596,12 @@ void n64_lua_fields_clear(void) {
 
 struct n64_LuaSyncTables gN64LuaSyncTables;
 
-/* coopdx's own Lua has run (src/pc/lua/smlua_constants_autogen.c, which makes the metatables): the functions the runtime
- * does itself, kept from the collector */
-static const Table *sPointers; /* coopdx's pointers' metatable (smlua_cobject.c) */
-
 /* coopdx's smlua_to_texture_info of a table get_texture_info gave (or one with its `texture`); FALSE: it's something else,
  * for coopdx's own to look at */
 bool n64_lua_texture(lua_State *L, int index, struct TextureInfo *info) {
+    pointers(L);
     const TValue *v = L->ci->func + index;
-    if (index <= 0 || v >= L->top) { return false; }
-    if (sPointers == NULL) { /* (made after its libraries) */
-        luaL_getmetatable(L, "CPointer");
-        if (ttistable(L->top - 1)) { sPointers = hvalue(L->top - 1); }
-        lua_pop(L, 1);
-    }
-    return n64_lua_texture_of(v, info);
+    return index > 0 && v < L->top && n64_lua_texture_of(v, info);
 }
 bool n64_lua_texture_of(const TValue *v, struct TextureInfo *info) {
     if (!ttistable(v) || sTexture == NULL || sPointers == NULL) { return false; }
@@ -404,9 +614,10 @@ bool n64_lua_texture_of(const TValue *v, struct TextureInfo *info) {
 /* The list at `index` that its script wrote out, if it's in the cartridge still (n64/lua/lobject.h): where its numbers are */
 const u16 *n64_lua_numbers(lua_State *L, int index, u32 *count) {
     const TValue *v = L->ci->func + index;
-    const laot_Numbers *list = ttistable(v) ? luaH_numbers(hvalue(v)) : NULL;
+    const laot_Numbers *list = ttistable(v) && hvalue(v)->strs == NULL ? luaH_numbers(hvalue(v)) : NULL;
     if (list == NULL) { return NULL; }
-    *count = ((const laot_Numbers *) n64_paging_peek(list, sizeof(*list)))->count;
+    const laot_Numbers *start = n64_paging_peek(list, sizeof(*list));
+    *count = laot_count(start);
     return list->of;
 }
 
@@ -418,6 +629,8 @@ void n64_lua_table_copy(lua_State *L, int index) {
     if (isblack(obj2gco(t))) { luaC_barrierback_(L, t); }
 }
 
+/* coopdx's own Lua has run (src/pc/lua/smlua_constants_autogen.c, which makes the metatables): the functions the runtime
+ * does itself, kept from the collector */
 void n64_lua_sync_tables_start(lua_State *L) {
     lua_pushstring(L, "texture");
     sTexture = tsvalue(L->top - 1);
@@ -451,6 +664,10 @@ void n64_lua_fields_start(lua_State *L) {
     if (L == NULL) { /* (they start before this: n64_lua_prelude) */
         bzero(&gN64LuaSyncTables, sizeof(gN64LuaSyncTables));
         sTexture = sAxes[0] = NULL;
+        bzero(sNamed, sizeof(sNamed));
+        if (sMatrix != NULL) { free(sMatrix->given); }
+        free(sMatrix);
+        sMatrix = NULL;
     }
     free(sBlock);
     sBlock = NULL;

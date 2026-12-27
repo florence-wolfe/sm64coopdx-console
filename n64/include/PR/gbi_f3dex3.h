@@ -136,7 +136,7 @@ of warnings if you use -Wpedantic. */
 #define G_MAX_VERTS 56
 
 /* Maximum number of directional / point lights, not counting ambient */
-#define G_MAX_LIGHTS 9
+#define G_MAX_LIGHTS 8 /* 9 in F3DEX3: the world's tint has the last one's place (n64/rsp/f3dex3/f3dex3.s) */
 
 /* Maximum number of display list commands loaded at once into RSP DMEM */
 #define G_INPUT_BUFFER_CMDS 21

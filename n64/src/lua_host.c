@@ -41,8 +41,11 @@ static struct Free *sFree[CLASS(SMALL) + 1];
 struct Chunk { struct Chunk *next; u32 pad[3]; };
 static struct Chunk *sChunks;
 /* The newest chunks', not yet taken: one for blocks of whole lines of the data cache, 16 bytes, which so start on one (a
- * table's entry is two lines, and most lay on three), the other for the rest */
-static u8 *sRest[2], *sRestEnd[2];
+ * table's entry is two lines, and most lay on three), the other for the rest; and another two for bigger ones than LITTLE:
+ * small ones, a closure or a table, cut from those that a mod's matrices had left, by the time they're garbage, had the next
+ * matrices take more chunks and more, each kept by one or two of the small (300 KB of the heap in a minute of Mega Man X's) */
+#define LITTLE CLASS(96)
+static u8 *sRest[2][2], *sRestEnd[2][2];
 u32 gN64LuaHeap;
 u32 gN64LuaMade; /* the bytes it has ever asked for, for the tests */
 
@@ -124,35 +127,43 @@ static void *heap_alloc(size_t size, bool must) {
     return p == NULL && must ? n64_malloc_top(size) : p;
 }
 
+/* a part of the biggest free one, of `most` or less, before another chunk's taken (of whole lines, for one that is) */
+static void *small_part(u32 class, u32 most) {
+    for (u32 c = most; c > class; c--) {
+        struct Free *p = sFree[c];
+        if (p == NULL || (class % 2 == 0 && c & 1)) { continue; }
+        sFree[c] = p->next;
+        rest_free((u8 *) p + class * 8, c - class);
+        return p;
+    }
+    return NULL;
+}
+
 static void *small_alloc(u32 class, bool must) {
     struct Free *p = sFree[class];
     if (p != NULL) {
         sFree[class] = p->next;
         return p;
     }
-    u32 odd = class & 1;
-    if (sRestEnd[odd] - sRest[odd] < (s32) class * 8) {
-        /* a part of the biggest free one before another chunk's taken (of whole lines, for one that is) */
-        for (u32 c = ARRAY_COUNT(sFree) - 1; c > class; c--) {
-            if ((p = sFree[c]) == NULL || (!odd && c & 1)) { continue; }
-            sFree[c] = p->next;
-            rest_free((u8 *) p + class * 8, c - class);
-            return p;
-        }
+    u32 odd = class & 1, big = class > LITTLE;
+    u8 **rest = &sRest[big][odd], **end = &sRestEnd[big][odd];
+    if (*end - *rest < (s32) class * 8) {
+        if ((p = small_part(class, big ? ARRAY_COUNT(sFree) - 1 : LITTLE)) != NULL) { return p; }
         struct Chunk *chunk = heap_alloc(CHUNK, must);
+        if (chunk == NULL && !big && (p = small_part(class, ARRAY_COUNT(sFree) - 1)) != NULL) { return p; }
         if (chunk == NULL) {
             if (n64_lua_calling()) { sMost = in_use() - (a_lot(CHUNK) ? 0 : WORK); }
             return NULL;
         }
         gN64LuaHeap += CHUNK;
-        rest_free(sRest[odd], (sRestEnd[odd] - sRest[odd]) / 8);
+        rest_free(*rest, (*end - *rest) / 8);
         chunk->next = sChunks;
         sChunks = chunk;
-        sRest[odd] = (u8 *) (chunk + 1);
-        sRestEnd[odd] = (u8 *) chunk + CHUNK;
+        *rest = (u8 *) (chunk + 1);
+        *end = (u8 *) chunk + CHUNK;
     }
-    void *block = sRest[odd];
-    sRest[odd] += class * 8;
+    void *block = *rest;
+    *rest += class * 8;
     return block;
 }
 

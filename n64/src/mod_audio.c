@@ -108,6 +108,12 @@ static f32 note_volume(f32 volume, f32 pan) {
     return MIN(MAX(volume, 0.0f), 1.0f) / side;
 }
 
+/* And a stereo one's, each side of it a note: a stream's has a side of the sound to itself; else, and in mono, they're both heard
+ * together, half as loud each. */
+static f32 sound_volume(const struct laot_Sound *row, bool isStream, f32 volume, f32 pan) {
+    return row->right == 0 ? note_volume(volume, pan) : isStream && gSoundMode != SOUND_MODE_MONO ? note_volume(volume, 0.0f) : note_volume(volume, pan) / 2;
+}
+
 static void mod_sound_play(struct ModAudio *audio, f32 volume, f32 pan) {
     const struct Sound *sound = (const struct Sound *) audio;
     const struct laot_Sound *row = sound->row;
@@ -117,18 +123,22 @@ static void mod_sound_play(struct ModAudio *audio, f32 volume, f32 pan) {
     }
     if (s == NULL || row->size == 0) { return; } /* (as many as there are dying away; or silent) */
     static struct AdsrEnvelope sEnvelope[] = { { 1, 32700 }, { ADSR_HANG, 0 } };
-    s->loop = (struct N64ModLoop) { .end = row->samples };
     s->book.order = 2;
     s->book.npredictors = 2;
     memcpy(s->book.book, row->book, sizeof(s->book.book));
-    s->sample = (struct AudioBankSample) { .loaded = 1, .sampleAddr = (u8 *) sound->rom,
-                                           .loop = (struct AdpcmLoop *) &s->loop, .book = (struct AdpcmBook *) &s->book, .sampleSize = row->size };
-    s->instrument = (struct Instrument) { .loaded = 1, .normalRangeHi = 127, .releaseRate = 208, .envelope = sEnvelope,
-                                          .normalNotesSound = { &s->sample, row->rate / 32000.0f } };
-    s->instruments = &s->instrument;
+    s->sides = row->right != 0 ? 2 : 1;
+    s->apart = s->sides == 2 && audio->isStream;
+    for (u32 k = 0; k < s->sides; k++) {
+        s->loop[k] = (struct N64ModLoop) { .end = row->samples };
+        s->sample[k] = (struct AudioBankSample) { .loaded = 1, .sampleAddr = (u8 *) sound->rom + k * row->right, .loop = (struct AdpcmLoop *) &s->loop[k],
+                                                  .book = (struct AdpcmBook *) &s->book, .sampleSize = row->size };
+        s->instrument[k] = (struct Instrument) { .loaded = 1, .normalRangeHi = 127, .releaseRate = 208, .envelope = sEnvelope,
+                                                 .normalNotesSound = { &s->sample[k], row->rate / 32000.0f } };
+        s->instruments[k] = &s->instrument[k];
+    }
     osWritebackDCache(s, sizeof(*s)); /* for the RSP, which reads the codebook */
     s->of = audio;
-    s->volume = note_volume(volume, pan);
+    s->volume = sound_volume(row, audio->isStream, volume, pan);
     s->pan = pan;
     s->pitch = sound->pitch;
     s->stream = audio->isStream;
@@ -195,7 +205,7 @@ static f32 stream_volume(struct ModAudio *audio) {
 
 static void stream_volume_changed(struct ModAudio *audio) {
     for (u32 i = 0; i < MOD_SOUNDS; i++) {
-        if (gN64ModSounds[i].of == audio) { gN64ModSounds[i].volume = note_volume(stream_volume(audio), 0.5f); }
+        if (gN64ModSounds[i].of == audio) { gN64ModSounds[i].volume = sound_volume(((struct Sound *) audio)->row, true, stream_volume(audio), 0.5f); }
     }
 }
 

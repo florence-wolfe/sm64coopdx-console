@@ -343,6 +343,20 @@ lightBufferAmbient:
 ltBufOfs equ (lightBufferMain - altBase)
 
 occlusionPlaneEdgeCoeffs:
+.if CFG_NO_OCCLUSION_PLANE
+// The console port's: the world's tint (n64/src/tint.c), loaded as the occlusion plane would be; none at first. Each
+// twice, for the two vertices, or lights, that are done at once.
+tintVertex:
+    .dw 0, 0    // what's multiplied with the colors of vertices: r g b FF; 0: they aren't
+tintDir:
+    .dw 0, 0    // added to the directions of lights: s8 x y z 0
+tintAmbient:
+    .dw 0, 0    // multiplied with the ambient light's color: r g b FF
+tintLight:
+    .dw 0, 0    // and with the others'; 0: none's
+tintFog:
+    .dh 0x7FFF, 0x7FFF, 0x7FFF, 0x7FFF // and with the fog's: s.15
+.else
 /*
 See cpu/occlusionplane.c for more information.
 Vertex is in occlusion region if all five equations below are true:
@@ -368,6 +382,7 @@ occlusionPlaneMidCoeffs:
     .dh 0x0000 // ky
     .dh 0x0000 // kz
     .dh 0x7FFF // kc
+.endif
 
 // Alternate base address because vector load offsets can't reach all of DMEM.
 // altBaseReg permanently points here.
@@ -499,8 +514,8 @@ mvpValid:
     .db 0   // Nonzero if the MVP matrix is valid, 0 if it needs to be recomputed.
 dirLightsXfrmValid:
     .db 0   // Nonzero if transformed directional lights are valid.
-unused2:
-    .db 0
+lightsTinted:
+    .db 0   // The console port's: nonzero once the lights loaded last have the world's tint
 pointLightFlag:
     .db 0   // Sign bit set if there are point lights.
 numLightsxSize:
@@ -551,7 +566,7 @@ miniTableEntry load_cmds_handler // G_LOADTILE
 miniTableEntry G_RDP_handler // G_SETTILE
 miniTableEntry G_RDP_handler // G_FILLRECT
 miniTableEntry G_RDP_handler // G_SETFILLCOLOR
-miniTableEntry G_RDP_handler // G_SETFOGCOLOR
+miniTableEntry G_SETFOGCOLOR_handler
 miniTableEntry G_RDP_handler // G_SETBLENDCOLOR
 miniTableEntry G_RDP_handler // G_SETPRIMCOLOR
 miniTableEntry G_RDP_handler // G_SETENVCOLOR
@@ -618,6 +633,13 @@ INPUT_BUFFER_SIZE_BYTES equ (INPUT_BUFFER_CMDS * 8)
 OSTASK_ORIG_SIZE equ 0x40 // First CLIP_POLY_SIZE_BYTES (0x10) of this is clipPoly.
 
 END_VARIABLE_LEN_DMEM equ (0x1000 - OSTASK_ORIG_SIZE - INPUT_BUFFER_SIZE_BYTES - (2 * RDP_CMD_BUFSIZE_TOTAL) - CLIP_TEMP_VERTS_SIZE_BYTES - VERTEX_BUFFER_SIZE_BYTES)
+
+.align 8
+tintFogFactor:  // The console port's: what the fog's multiplier is multiplied with (n64/src/tint.c): the whole part, the fraction
+    .dh 1, 0, 0, 0
+.if (tintFogFactor - fxParams) != 0x88
+    .error "Update TINT_FOG_FACTOR in n64/src/tint.c"
+.endif
 
 startFreeDmem:
 .org END_VARIABLE_LEN_DMEM
@@ -1171,6 +1193,16 @@ G_RDPHALF_2_handler: // 8; should be after the handlers with alignment needs
 .endif
     j       send_w0_w1_to_rdp               // w1 is from the current command
      sdv    $v29[0], -8(rdpCmdBufPtr)
+
+G_SETFOGCOLOR_handler: // The console port's: 8
+    luv     $v8[0], (inputBufferEndSgn - 8)(inputBufferPos) // Whole command, its color in elems 4-7
+    ldv     $v9[8], (tintFog - altBase)(altBaseReg)
+    vmudh   $v29, vOne, vOne                // + 1, so that times 0x7FFF is the same
+    vmacf   $v8, $v8, $v9
+    suv     $v8[0], (tempVpRGBA)(rdpCmdBufEndP1)
+    j       send_w0_w1_to_rdp
+     lw     cmd_w1_dram, (tempVpRGBA + 4)(rdpCmdBufEndP1)
+    nop
 
 G_SETxIMG_handler: // 12
     lb      $3, materialCullMode            // Get current mode
@@ -2179,6 +2211,7 @@ vtx_constants_for_clip:
     // Results fill vPerm1:4. Uses misc temps.
 .if CFG_NO_OCCLUSION_PLANE
     llv     sFOG[0], (fogFactor)($zero)           // Load fog multiplier 0 and offset 1
+    ldv     sRTF[0], (tintFogFactor - altBase)(altBaseReg) // The console port's: times its 0 and its fraction 1
     ldv     sVPO[0], (viewport + 8)($zero)        // Load vtrans duplicated in 0-3 and 4-7
     veq     $v29, $v31, $v31[3h]                  // VCC = 00010001
     ldv     sVPO[8], (viewport + 8)($zero)
@@ -2189,10 +2222,12 @@ vtx_constants_for_clip:
     ldv     sVPS[8], (viewport)($zero)
     lb      $11, geometryModeLabel + 3            // G_ATTROFFSET_ST_ENABLE in sign bit
     vmrg    sVPO, sVPO, sFOG[1]                   // Put fog offset in elements 3,7 of vtrans
+    vmudm   $v29, sFOG, sRTF[1]
+    vmadh   sRTF, sFOG, sRTF[0]
     llv     $v30[0], (attrOffsetST - altBase)(altBaseReg)  // Texture ST offset in 0, 1
     vmov    sSTS[4], sSTS[0]
     llv     $v30[8], (attrOffsetST - altBase)(altBaseReg)  // Texture ST offset in 4, 5
-    vmrg    sVPS, sVPS, sFOG[0]                   // Put fog multiplier in elements 3,7 of vscale
+    vmrg    sVPS, sVPS, sRTF[0]                   // Put fog multiplier in elements 3,7 of vscale
     bltz    $11, @@keepoffset
      lbu    $7, mvpValid
     vclr    $v30
@@ -2234,6 +2269,9 @@ vtx_after_setup_constants:
     bnez    $11, vtx_select_lighting
      sb     $zero, materialCullMode  // Vtx ends material. Must be before lighting for clever packedNormalsMaskConstant reuse
 vtx_setup_no_lighting:
+    lw      $11, tintVertex
+    bnez    $11, ovl234_ltbasic_entrypoint  // The console port's: with a tint, as if lit by that alone
+     li     viLtFlag, 1                     // (no lights to make ready)
     li      vLoopRet, vtx_loop_no_lighting
 vtx_after_lt_setup:
     li      $11, mvpMatrix
@@ -3091,6 +3129,20 @@ ltbasic_continue_setup:
      addi   ambLight, ambLight, altBase    // Point to ambient light; stored through vtx proc
     bnez    viLtFlag, ltbasic_setup_after_xfrm  // Skip if lights were valid
      addi   lbFakeAmb, ambLight, ltBufOfs  // Ptr to load amb light from; normally actual ambient light
+    lw      $11, tintLight                 // The console port's: each light's color times the tint, both its copies,
+    beqz    $11, xfrm_dir_lights
+     lb     $10, lightsTinted              // once: the light count, set as they're loaded, sets this to 0 too
+    bnez    $10, xfrm_dir_lights
+     move   curLight, ambLight
+    luv     $v9[0], (tintAmbient - altBase)(altBaseReg)
+tint_lights:
+    luv     $v8[0], (ltBufOfs + 0)(curLight)
+    sb      $11, lightsTinted              // (FF)
+    vmulf   $v8, $v8, $v9
+    luv     $v9[0], (tintLight - altBase)(altBaseReg)
+    suv     $v8[0], (ltBufOfs + 0)(curLight)
+    bne     curLight, altBaseReg, tint_lights
+     addi   curLight, curLight, -lightSize
 xfrm_dir_lights:
 lpWrld  equ $v11  // light pair world direction
 lpMdl   equ $v12  // light pair model space direction (not yet normalized)
@@ -3141,6 +3193,7 @@ lpRsqF  equ $v23  // Light pair reciprocal square root frac part
     lsv     $v18[14], (mMatrix + 0x2C)($zero) // U - O R U - O(R)
     vmrg    $v10, $v10, $v14[0q]              // I - C F I - C F
     lpv     lpWrld[0], (lightBufferLookat - altBase)(altBaseReg) // Lookat 0 and 1
+    lpv     $v0[0], (tintDir - altBase)(altBaseReg) // The console port's: added to the lights' directions
     vmudh   $v17, vOne, $v17[1q]              // N - T - N - T -
     li      curLight, altBase - 4 * lightSize // + ltBufOfs = light -4; write pointer
     vmrg    $v9, $v9, $v13                    // B E H - B E H -
@@ -3190,6 +3243,7 @@ xfrm_light_loop_2:
     lw      $20, (tempXfrmLt)(rdpCmdBufEndP1) // Load 3 (4) bytes to scalar unit
     vmadh   lpSumI, lpSqrI,  vOne
     lw      $24, (tempXfrmLt + 4)(rdpCmdBufEndP1) // Load 3 (4) bytes to scalar unit
+    vadd    lpWrld, lpWrld, $v0
     vcopy   lpMdl2, lpMdl
     blez    $10, xfrm_light_store_lookat // curLight = -2 or 0
      vmudh  $v29, $v8,  lpWrld[0h]
@@ -3205,9 +3259,11 @@ ltbasic_setup_after_xfrm:
     //       e0     e1     e2     e3     e4     e5     e6     e7
     // vLTC  0xF800 Lt1 Z  AOAmb  AODir  Lt1 X  Lt1 Y  AOAmb  AODir
     // $v30  SOffs  TOffs  0/AOa  Persp  SOffs  TOffs  0x0020 0x0800
-    lpv     vLTC[0], (ltBufOfs + 8 - lightSize)(ambLight) // First lt xfrmed dir in elems 4-6
+    andi    $11, vGeomMid, G_LIGHTING >> 8
+    beqz    $11, ltbasic_setup_tint
+     lpv    vLTC[0], (ltBufOfs + 8 - lightSize)(ambLight) // First lt xfrmed dir in elems 4-6
     li      vLoopRet, ltbasic_start_standard
-    andi    $11, vGeomMid, (G_AMBOCCLUSION | G_PACKED_NORMALS | G_LIGHTTOALPHA | G_TEXTURE_GEN) >> 8
+    andi    $11, vGeomMid, (G_PACKED_NORMALS | G_LIGHTTOALPHA | G_TEXTURE_GEN) >> 8
     vmov    $v30[2], $v31[2] // 0 as AO alpha offset
     vmov    vLTC[1], vLTC[6] // Move first lt Z to elem 1; watch stall on vLTC load
     beqz    $11, vtx_after_lt_setup  // None of the above features enabled
@@ -3229,21 +3285,19 @@ ltbasic_setup_after_xfrm:
     llv     $v30[13], (packedNormalsConstants - altBase)(altBaseReg) // 00[20 0800 OB]; out of bounds truncates
 @@skip_packed:
     andi    $11, vGeomMid, G_LIGHTTOALPHA >> 8
-    beqz    $11, @@skip_l2a
-     andi   $10, vGeomMid, G_AMBOCCLUSION >> 8
-    li      lbAfter, ltbasic_l2a
-@@skip_l2a:
-    beqz    $10, vtx_after_lt_setup
-     // AO setup
-     move   lbPostAo, lbAfter // Harmless to be done even if not AO
-    addi    lbFakeAmb, rdpCmdBufEndP1, tempAmbient  // Temp mem as ambient light
-    vmov    $v30[2], $v31[7] // 7FFF as AO alpha offset
-    spv     vOne[0], (0)(lbFakeAmb) // Store all zeros here (upper bytes of vOne are 0)
-    llv     vLTC[4], (aoAmbientFactor - altBase)(altBaseReg) // Ambient and dir to elems 2, 3
-    llv     vLTC[12], (aoAmbientFactor - altBase)(altBaseReg) // Ambient and dir to elems 6, 7
+    beqz    $11, vtx_after_lt_setup // (No ambient occlusion here: the console port's models can't ask for it, and
+     nop                            // the tint has its place)
     j       vtx_after_lt_setup
-     li     lbAfter, ltbasic_ao
-    
+     li     lbAfter, ltbasic_l2a
+
+ltbasic_setup_tint: // Vertices with colors of their own: no lights, the tint as the ambient one
+    vmov    $v30[2], $v31[2] // 0 as alpha offset
+    li      ambLight, altBase
+    li      lbFakeAmb, tintVertex
+    li      vLoopRet, ltbasic_start_standard
+    j       vtx_after_lt_setup
+     li     lbAfter, ltbasic_tint
+
 .align 8
 xfrm_light_store_lookat:
     vmadh   $v29, $v9,  lpWrld[1h]
@@ -3383,21 +3437,16 @@ ltbasic_post:
 
 .endif // CFG_DEBUG_NORMALS
 
-// lbAfter       = ltbasic_ao if AO else
-// lbPostAo      = ltbasic_l2a if L2A else
+// lbAfter       = ltbasic_tint if the vertices' own colors, tinted, else
+//                 ltbasic_l2a if L2A else
 //                 ltbasic_packed if packed else
 // lbTexgenOrRet = ltbasic_texgen if texgen else
 //                 vtx_return_from_lighting
      
-ltbasic_ao:
-    vmudn   $v29, vLTC, lVCI[3h]      // (aoAmb 2 6, aoDir 3 7) * (alpha - 1)
-    luv     vpRGBA, (ltBufOfs + 0)(ambLight)  // Ambient light level
-    vmadh   lDTC, vOne, $v31[7]       // + 0x7FFF (1 in s.15)
-    vadd    lVCI, lVCI, $v31[7]       // 0x7FFF; undo offset alpha
-    vmulf   $v29, vpLtTot, lDTC[3h]   // Sum of dir lights *= dir factor
-    vmacf   vpLtTot, vpRGBA, lDTC[2h] // + ambient * amb factor
-    jr      lbPostAo                  // Return, texgen, l2a, or packed
-     vmacf  vpRGBA, $v31, $v31[2]     // 0; need it in vpRGBA if returning, else in vpLtTot
+ltbasic_tint: // The console port's: a vertex's own color times the tint, and its alpha
+    vmulf   vpRGBA, vpLtTot, lVCI
+    j       vtx_return_from_lighting
+     vmrg   vpRGBA, vpRGBA, lVCI
      
 ltbasic_l2a:
     // Light-to-alpha (cel shading): alpha = max of light components, RGB = vertex color

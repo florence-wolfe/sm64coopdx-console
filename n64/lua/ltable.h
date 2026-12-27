@@ -94,7 +94,11 @@ LUAI_FUNC void luaV_aotwrites (lua_State *L, Table *t, TString *s,
 /* the list in the cartridge that a table is still (lobject.h), or NULL */
 #define luaH_numbers(t) \
   ((t)->sizearray == 0 ? (const laot_Numbers *)(t)->array : NULL)
-LUAI_FUNC void luaH_list (lua_State *L, Table *t, const laot_Numbers *n);
+LUAI_FUNC void luaH_list (lua_State *L, Table *t, const unsigned short *n,
+                                               TString **strs);
+/* what's kept of those of constants, as their state closes */
+LUAI_FUNC void luaH_forget (lua_State *L);
+LUAI_FUNC void luaH_record (lua_State *L, Table *t, int lsize, int lastfree);
 #endif
 
 

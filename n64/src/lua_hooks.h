@@ -13,6 +13,7 @@ void n64_lua_code_warm_too(const void *function); /* n64/src/lua_code.c */
 extern s32 gN64LuaApartFrom; /* the mods from there on are being loaded (n64/src/lua_calls.c): what they've hooked isn't called yet */
 int smlua_hook_event(lua_State *L);
 int smlua_hook_character_event(lua_State *L);
+int smlua_hook_mod_menu_button(lua_State *L);
 
 /* An event's calls (n64/tools/lua_hook_events.py): what protects them from an error is set once, before the first; one in
  * a call comes back to `log` it and goes on with the next. */

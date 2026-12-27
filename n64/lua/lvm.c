@@ -927,7 +927,9 @@ static inline const TValue *shortstr (const Table *h, const TString *key) {
   const Node *n = gnode(h, lmod(key->hash, sizenode(h)));
   while (!keyisshrstr(n, key)) {
     int nx = gnext(n);
-    if (nx == 0) return luaO_nilobject;
+    if (nx == 0)  /* (one of constants, not looked at yet, has none) */
+      return h->strs == NULL ? luaO_nilobject
+             : luaH_getshortstr(cast(Table *, h), cast(TString *, key));
     n += nx;
   }
   return gval(n);
@@ -1179,7 +1181,9 @@ void luaV_aotwrites (lua_State *L, Table *t, TString *s,
                      const TValue *v) {
   if (s->extra & AOT_TABLE) t->synced = NULL;
   if (ttisnil(v) && aotkept(t)) {
-    if (aotelsewhere(L, t, s)) {  /* (looked for again as it's wanted) */
+    /* (looked for again as it's wanted: a script's own table may have a place
+       for it, which it'd be in once it has a value) */
+    if ((t->flags & AOT_BEHIND) || aotelsewhere(L, t, s)) {
       AotStrings *a;
       TString **name;
       int i;
@@ -1338,11 +1342,43 @@ void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
 
 
 /* OP_NEWTABLE, and all of the OP_SETLISTs after it: a list (ltable.h) */
-void luaV_aotnumbers (lua_State *L, StkId ra, const laot_Numbers *n) {
+void luaV_aotnumbers (lua_State *L, StkId ra, const unsigned short *n) {
   Table *t = luaH_new(L);
   sethvalue(L, ra, t);
-  luaH_list(L, t, n);
+  luaH_list(L, t, n, NULL);
   aotcheckGC(L, ra + 1);
+}
+
+/* and all that's put in it: a table of constants (lobject.h) */
+void luaV_aotliteral (lua_State *L, StkId ra, TString **strs,
+                      const unsigned short *n) {
+  Table *t = luaH_new(L);
+  sethvalue(L, ra, t);
+  luaH_list(L, t, n, strs);
+  aotcheckGC(L, ra + 1);
+}
+
+/* OP_NEWTABLE of one whose names are known, as { x = a, y = b } is: with its
+   nodes, 2^'lsize' of them, for the OP_SETTABLEs after it to fill, each
+   where Lua would have it in the end (the app's literals.rs) */
+void luaV_aotrecord (lua_State *L, StkId ra, int lsize, int lastfree) {
+  Table *t = luaH_new(L);
+  sethvalue(L, ra, t);
+  luaH_record(L, t, lsize, lastfree);
+  aotcheckGC(L, ra + 1);
+}
+
+/* one of those: 'at' is its node, and in its upper half what's 'next' of it */
+void luaV_aotput (lua_State *L, const TValue *t, int at, TString *s,
+                  const TValue *val) {
+  Table *h = hvalue(t);
+  Node *n = gnode(h, at & 0xFFFF);
+  TValue key;
+  setsvalue(L, &key, s);
+  setobj2t(L, gval(n), val);
+  setnodekey(L, n, &key);
+  gnext(n) = at >> 16;
+  if (isblack(obj2gco(h))) luaC_barrierback_(L, h);
 }
 
 

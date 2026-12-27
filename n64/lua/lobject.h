@@ -606,12 +606,18 @@ typedef struct Node {
    animations are, is in its read-only data, which stays in the cartridge: a
    table of it has no array part, and in 'array' where the list is, until
    anything but its length is asked of it, which makes it a table as any
-   (ltable.c's 'numbers') */
+   (ltable.c's 'numbers').
+   And so is any table that's all constants, those in it too ({ [0] = { r = 1,
+   g = 2 } }): 'strs', its script's names, is set in one until then, and what
+   'array' is says what's put in it, in the order the script does (ltable.c's
+   'literal', the app's literals.rs) */
 typedef struct laot_Numbers {
-  unsigned int count;
-  int sign;  /* whether they're below zero from 0x8000 on */
+  unsigned short high, low;  /* how many, its halves: such a list in a table of
+     constants is among its words, the same for any processor */
+  unsigned short sign;  /* whether they're below zero from 0x8000 on */
   unsigned short of[];
 } laot_Numbers;
+#define laot_count(n)	((unsigned int)(n)->high << 16 | (n)->low)
 #endif
 
 typedef struct Table {
@@ -635,6 +641,7 @@ typedef struct Table {
   struct Table *synced;  /* one of coopdx's sync tables: its own table, in its
      field '_table', which a field not in it itself is read of (lvm.c's
      'synctable'), once that's been found; else NULL */
+  TString **strs;  /* of a table of constants not looked at yet (above) */
 #endif
   GCObject *gclist;
 } Table;

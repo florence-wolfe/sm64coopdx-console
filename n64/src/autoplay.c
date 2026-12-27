@@ -290,6 +290,8 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES (240 + LUAPACKS_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_modspanel)
 #define COURSE_FRAMES 1200 /* its steps */
+#elif defined(N64_AUTOPLAY_DO_tint)
+#define COURSE_FRAMES (240 + TINT_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_modmenu)
 #define COURSE_FRAMES 2100 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
@@ -303,7 +305,7 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #elif defined(N64_AUTOPLAY_DO_moves)
 #define COURSE_FRAMES (240 + 1120) /* its buttons, twice */
 #elif defined(N64_AUTOPLAY_DO_movestest)
-#define COURSE_FRAMES (240 + 2090) /* its steps */
+#define COURSE_FRAMES (240 + 3100) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_movesapart)
 #define COURSE_FRAMES (240 + 2900) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_moveslink)
@@ -890,6 +892,7 @@ static void luarun_steps(OSContPad *pad, u32 t) {
     extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c */
     static u32 sCopies;
     static void **sFill; /* each the one before */
+    if (t == 20 || t == 338) { void n64_frag(void); n64_frag(); }
     if (t == 340) {
         sCopies = gN64LuaCodeHeap;
         for (void **p; _heapEnd - _heapStart - gHeapUsed > 0x6000 && gN64LuaCodeHeap == sCopies && (p = malloc(0x300)) != NULL; sFill = p) {
@@ -1048,7 +1051,7 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             n64_moves_switch(HOPPER, true);
             sLast = osGetCount();
             break;
-        case 700:
+        case 740: /* (some 700 places, one a frame) */
             LOADED("a character's moves, Lua started for them", 60);
             check(moves_count("hopperUpdates") > 10, "its hooks called since", moves_count("hopperUpdates"));
             check(moves_count("hopperDraws") == 6, "what it set for its drawing its own meanwhile", moves_count("hopperDraws"));
@@ -1057,23 +1060,23 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             n64_moves_switch(HOPPER, false);
             play_as(PLAIN);
             break;
-        case 1020:
+        case 1060:
             check(gLuaState == NULL, "Lua off again", 0);
             sHeap = gHeapUsed;
             break;
-        case 1021 ... 1180: /* begun each 8 frames, and stopped 1 to 7 after it began */
-            if ((t - 1021) % 8 == 0) {
+        case 1061 ... 1220: /* begun each 8 frames, and stopped 1 to 7 after it began */
+            if ((t - 1061) % 8 == 0) {
                 n64_moves_switch(HOPPER, true);
                 play_as(HOPPER);
                 sLoads += loads;
-            } else if ((t - 1021) % 8 == 1 + (t - 1021) / 8 % 7) {
+            } else if ((t - 1061) % 8 == 1 + (t - 1061) / 8 % 7) {
                 sLoads += n64_lua_more_goes();
                 n64_moves_switch(HOPPER, false);
                 play_as(PLAIN);
                 smlua_shutdown();
             }
             break;
-        case 1200:
+        case 1240:
             check(sLoads >= 10, "stopped as it was loading", sLoads);
             check(gLuaState == NULL && !gN64Apart && gHeapUsed <= sHeap + 64, "and nothing kept of it", gHeapUsed - sHeap);
             check(gN64LuaErrors == sErrors, "with no error", gN64LuaErrors - sErrors);
@@ -1082,7 +1085,7 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             gN64ApartTurn = 0; /* (as it is in a game) */
             n64_mod_enable(mod, true);
             break;
-        case 1260:
+        case 1300:
             check(updates > 40, "a mod on", updates);
             gN64ApartTurn = 47 * 600;
             n64_moves_switch(HOPPER, true);
@@ -1125,6 +1128,9 @@ static void movestest_steps(OSContPad *pad, u32 t) {
         { 270, START_BUTTON }, { 300, R_TRIG }, { 330, A_BUTTON }, { 346, R_JPAD }, { 366, L_JPAD }, { 386, D_JPAD }, { 402, A_BUTTON }, { 430, A_BUTTON }, { 460, START_BUTTON }, /* Player */
         { 490, START_BUTTON }, { 520, R_TRIG }, { 540, D_JPAD }, { 556, D_JPAD }, { 572, A_BUTTON }, /* Mods, the row after the mods' */
         { 650, A_BUTTON }, { 690, A_BUTTON }, { 740, START_BUTTON },
+        { 2090, START_BUTTON }, { 2120, R_TRIG }, { 2140, D_JPAD }, { 2156, D_JPAD }, { 2172, D_JPAD }, { 2188, A_BUTTON }, /* the Mod Menu */
+        { 2220, A_BUTTON }, { 2240, A_BUTTON }, { 2256, D_JPAD }, { 2272, A_BUTTON }, { 2300, B_BUTTON },
+        { 2320, U_JPAD }, { 2340, A_BUTTON }, { 2640, L_CBUTTONS }, { 2670, A_BUTTON }, { 2700, A_BUTTON }, { 2720, A_BUTTON }, { 2740, START_BUTTON }, /* Mods, that row */
     };
     extern u32 gHeapUsed; /* n64/src/libc.c */
     struct MarioState *m = &gMarioStates[0];
@@ -1132,6 +1138,7 @@ static void movestest_steps(OSContPad *pad, u32 t) {
     static s32 sHops;
     static bool sPlain;
     static bool sAgain; /* a second run with the first's save (n64/tools/icache/n64sim.c's SAVE) */
+    const struct LuaHookedModMenuElement *row = gHookedModMenuElements;
     u32 size = 0, on = 0;
     u8 *saved;
     pad->button = 0;
@@ -1140,7 +1147,8 @@ static void movestest_steps(OSContPad *pad, u32 t) {
     for (u32 i = 0; i < ARRAY_COUNT(sPresses); i++) {
         if (t >= sPresses[i].at && t < sPresses[i].at + 3u) { pad->button = sPresses[i].button; }
     }
-    if (t >= 590 && t < 590 + 8u * gBuiltinModCount && (t - 590) % 8 < 3) { pad->button = D_JPAD; }
+    u32 down = t >= 2360 ? t - 2360 : t - 590; /* to the row after the mods' */
+    if (t >= 590 && down < 8u * gBuiltinModCount && down % 8 < 3) { pad->button = D_JPAD; }
     if (t == 347 || t == 367) { /* a frame that takes long in the middle of a press, as one that loads something does */
         for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 10 * 4;) {}
     }
@@ -1238,6 +1246,18 @@ static void movestest_steps(OSContPad *pad, u32 t) {
             for (u8 i = 0; i < CT_MAX; i++) { n64_moves_switch(i, true); }
             for (u8 i = 0; i < CT_MAX; i++) { on += n64_moves_on(i); }
             check(on == CT_MAX, "every character's switch remembered", on);
+            play_as(HOPPER);
+            break;
+        case 2080: check(moves_count("hopperOptions") == (sAgain ? 21 : 1), sAgain ? "its mod's settings as saved" : "its mod's settings as they start", moves_count("hopperOptions")); break;
+        case 2210:
+            check(gHookedModMenuElementsCount == 2 && strcmp(row[0].name, sAgain ? "Hops: Highest" : "Hops: Low") == 0, "each a row of its mod's menu, with what it's at", gHookedModMenuElementsCount);
+            check(strcmp(row[1].name, "Hosts: Host Only") == 0, "or why it's locked", 0);
+            break;
+        case 2236: check(strcmp(row[0].name, sAgain ? "Hops: Low" : "Hops: High") == 0, "pressed, the next", 0); break;
+        case 2290: check(strcmp(row[1].name, "Hosts: Host Only") == 0, "a locked one left as it is", 0); break;
+        case 2690: check(strcmp(row[0].name, sAgain ? "Hops: Highest" : "Hops: Low") == 0, "the same from the moves' row in Mods, the first after the last", 0); break;
+        case 2800:
+            check(moves_count("hopperOptions") == (sAgain ? 11 : 21), "and its mod's to read", moves_count("hopperOptions"));
             printf("autoplay: checks done\n");
             break;
     }
@@ -1450,6 +1470,23 @@ static void song_steps(u32 t) {
         check(!gN64ModSoundsOn, "no song left", 0);
     }
     if (t == LUAMOD_AGAIN + 100) { check(!gN64ModSoundsOn, "none once it's ended", 0); }
+    if (t == 90 || t == LUAMOD_AGAIN + 60) { /* the stereo one, beside it */
+        u32 loud[ARRAY_COUNT(sPeriods)][2];
+        const struct Note *notes[2] = { NULL, NULL };
+        s32 playing = 0;
+        listen(loud);
+        printf("autoplay: songs: left %u, %u; right %u, %u\n", loud[3][0], loud[4][0], loud[3][1], loud[4][1]);
+        check(loud[3][0] > 6553 * 9 / 10 && loud[3][0] < 6553 * 11 / 10 && loud[4][0] < 200, "a stereo song's left side on the left alone", loud[3][0]);
+        check(loud[4][1] > 6553 * 9 / 10 && loud[4][1] < 6553 * 11 / 10 && loud[3][1] < 200, "and its right one on the right", loud[4][1]);
+        for (s32 k = 0; k < gMaxSimultaneousNotes; k++) {
+            const struct Note *note = &gNotes[k];
+            if (!note->enabled || !n64_mod_sound_memory(note->sound)) { continue; }
+            const struct N64ModSound *of = &gN64ModSounds[((u32) note->sound - (u32) gN64ModSounds) / sizeof(struct N64ModSound)];
+            if (of->sides == 2 && playing < 2) { notes[playing++] = note; }
+        }
+        check(playing == 2 && notes[0]->samplePosInt == notes[1]->samplePosInt && notes[0]->samplePosInt > (t == 90 ? 0 : 3 * 32000), "each a note, both as far",
+              playing == 2 ? notes[0]->samplePosInt - notes[1]->samplePosInt : playing);
+    }
     for (u32 i = 0; i < ARRAY_COUNT(sHeard); i++) {
         if (t != sHeard[i].at) { continue; }
         u32 loud[ARRAY_COUNT(sPeriods)][2], playing = 0;
@@ -2317,6 +2354,86 @@ static void host_before_joins(const struct BuiltinMod *on, bool nametags) {
            gBuiltinModsEnabled, gServerSettings.nametags, network_player_connected_count(), gGlobalTimer);
     sDone = TRUE;
 }
+
+/* N64_AUTOPLAY_DO=tint (one console, in an emulator that draws; BOB, and JRB, which has fog and water: N64_AUTOPLAY_LEVELS=9,12): the world's colors
+ * as mods set them (n64/src/tint.c), one after another, each for some frames; what's drawn with each, by the picture's own pixels: the
+ * ground before Mario, all of it lit, and what's far, JRB's water (vertices with colors of their own) and its walls in the fog. */
+#ifdef N64_AUTOPLAY_DO_tint
+#include "tint.h"
+#define TINT_EACH 40
+#define TINT_FRAMES (12 * TINT_EACH)
+extern Vec3f gLightingDir;
+extern Color gLightingColor[2], gVertexColor, gFogColor;
+extern f32 gFogIntensity;
+/* the mean of the picture shown between two of its lines, each color 0 to 310 */
+static void tint_mean(s32 mean[3], s32 from, s32 to) {
+    const u16 *fb = (const u16 *) (gPhysicalFrameBuffers[(frameBufferIndex + 2) % 3] | 0xA0000000);
+    u32 sum[3] = { 0 }, count = 0;
+    for (s32 i = from * SCREEN_WIDTH; i < to * SCREEN_WIDTH; i++, count++) {
+        sum[0] += fb[i] >> 11, sum[1] += fb[i] >> 6 & 0x1F, sum[2] += fb[i] >> 1 & 0x1F;
+    }
+    for (u32 i = 0; i < 3; i++) { mean[i] = sum[i] * 10 / count; }
+}
+/* how many of the pixels between two lines are other than red */
+static u32 tint_not_red(s32 from, s32 to) {
+    const u16 *fb = (const u16 *) (gPhysicalFrameBuffers[(frameBufferIndex + 2) % 3] | 0xA0000000);
+    u32 count = 0;
+    for (s32 i = from * SCREEN_WIDTH; i < to * SCREEN_WIDTH; i++) { count += (fb[i] >> 6 & 0x1F) > 2 || (fb[i] >> 1 & 0x1F) > 2; }
+    return count;
+}
+static void tint_steps(OSContPad *pad, u32 t) {
+    enum { NONE, HALF, RED, DARK, AMBIENT, TURNED, WHITE, VERTICES, FOG, FOG_DENSE, AGAIN, ALL };
+    static s32 sNear, sFar[3], sGreen, sBlue;
+    static u32 sEye;
+    u32 phase = t / TINT_EACH, at = t % TINT_EACH;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (at == 0) {
+        n64_tint_forget();
+        switch (phase) {
+            case HALF: memset(gLightingColor, 128, sizeof(gLightingColor)); break;
+            case RED: gLightingColor[0][1] = gLightingColor[0][2] = gLightingColor[1][1] = gLightingColor[1][2] = 0; break;
+            case DARK: memset(gLightingColor[1], 0, 3); break; /* no ambient light */
+            case AMBIENT: memset(gLightingColor[0], 0, 3); break; /* that alone */
+            case TURNED: vec3f_set(gLightingDir, 0, -1, 0); break; /* light from below */
+            case WHITE: memset(gVertexColor, 254, 3); memset(gLightingColor, 254, sizeof(gLightingColor)); break;
+            case VERTICES: gVertexColor[1] = gVertexColor[2] = 0; break;
+            case FOG: memset(gFogColor, 0, 3); break;
+            case FOG_DENSE: gFogIntensity = 1.05f; break;
+            case ALL: /* red, as a mod sets them: each thing in the world, whatever colors it */
+                gLightingColor[0][1] = gLightingColor[0][2] = gLightingColor[1][1] = gLightingColor[1][2] = 0;
+                gVertexColor[1] = gVertexColor[2] = gFogColor[1] = gFogColor[2] = 0;
+                break;
+        }
+    }
+    if (at == 12) { printf("autoplay: eye %u\n", ++sEye); }
+    if (at != 30) { return; }
+    s32 near[3], far[3];
+    bool jrb = gCurrLevelNum == LEVEL_JRB;
+    tint_mean(near, 150, 200);
+    tint_mean(far, 40, 110);
+    s32 lit = near[0] + near[1] + near[2], away = far[0] + far[1] + far[2], awayNone = sFar[0] + sFar[1] + sFar[2];
+    printf("autoplay: tint: level %d, %d: near %d %d %d, far %d %d %d\n", gCurrLevelNum, phase, near[0], near[1], near[2], far[0], far[1], far[2]);
+    switch (phase) {
+        case NONE: sNear = lit; sGreen = near[1]; sBlue = near[2]; memcpy(sFar, far, sizeof(far)); break;
+        /* (what's as bright as it gets with its lights whole isn't at half of that with them at half) */
+        case HALF: check(lit * 100 > sNear * 45 && lit * 100 < sNear * 80, "lights at half", lit * 100 / sNear); break;
+        case RED: check(near[1] <= sGreen / 10 + 4 && near[2] <= sBlue / 10 + 6, "red ones, all of the ground", near[1]); break;
+        case DARK: check(lit < sNear * 95 / 100 && lit > sNear / 5, "without the ambient light", lit * 100 / sNear); break;
+        case AMBIENT: check(lit * 100 < sNear * 60 && lit > sNear / 5, "with it alone", lit * 100 / sNear); break;
+        case TURNED: check(lit < sNear * 90 / 100, "light from below", lit * 100 / sNear); break;
+        case WHITE: check(absi(lit - sNear) <= sNear / 25 + 4, "nearly white, as with none", lit - sNear); break;
+        case VERTICES:
+            check(absi(lit - sNear) <= sNear / 25 + 4, "vertices' colors, none of what's lit", lit - sNear);
+            if (jrb) { check(far[1] < sFar[1] * 95 / 100, "but the water", far[1] * 100 / sFar[1]); }
+            break;
+        case FOG: if (jrb) { check(away < awayNone * 80 / 100, "black fog", away * 100 / awayNone); } break;
+        case FOG_DENSE: if (jrb) { check(memcmp(far, sFar, sizeof(far)) != 0, "a thicker one", away * 100 / awayNone); } break;
+        case ALL: check(tint_not_red(60, 200) < 140 * SCREEN_WIDTH / 200, "all red, nothing left out", tint_not_red(60, 200)); break; /* (BOB's sky is above) */
+        case AGAIN: check(absi(lit - sNear) <= sNear / 50 + 2 && absi(away - awayNone) <= awayNone / 25 + 4, "none again", lit - sNear); break;
+    }
+}
+#endif
 
 /* N64_AUTOPLAY_DO=modspanel (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/textures, a gamemode):
  * the pause menu's Mods panel, by its presses, where a mod that can't be on beside one that is is greyed, as coopdx's. */
@@ -4757,6 +4874,9 @@ static void tour_courses(OSContPad *pad) {
 #endif
 #ifdef N64_AUTOPLAY_DO_modspanel
     if (t >= 240) { modspanel_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_tint
+    if (t >= 240 && t < 240 + TINT_FRAMES) { tint_steps(pad, t - 240); return; }
 #endif
 #ifdef N64_AUTOPLAY_DO_modmenu
     if (t >= 240) { modmenu_steps(pad, t - 240); return; }

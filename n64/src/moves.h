@@ -47,6 +47,8 @@ MOVES_CALL void n64_moves_save(void); /* the switches, if they changed: as the p
 MOVES_CALL bool n64_moves_of(u8 localIndex); /* a player's in the game */
 MOVES_CALL bool n64_moves_tell(void);        /* the one's who plays here, for the others: about to be sent */
 
+MOVES_CALL void n64_moves_options(void); /* those mods' options, rows of their menus, are about to be seen: as they are now */
+
 /* Its health meter: whether the one who plays here has one of its own, and where the game would have drawn its (src/game/hud.c) */
 extern bool gN64MovesMeter;
 extern s16 gN64MeterY;

@@ -72,7 +72,7 @@ PACK_MAGIC = b"N64CPACK"
 PACK_HEADER = ">8sIIIHHIHH"                # magic, size, abi, head, characters, imports, checksum, levels, mods
 PACK_CHECKSUM = struct.calcsize(">8sIIIHH")  # the checksum's place in the header
 PACK_ROW = ">32sBBHIIHH5I2IIBxH8IIIIQ"     # struct N64CharacterAsset
-PACK_FORMAT = 6  # raised when the game would read a pack made before wrongly (pack_abi)
+PACK_FORMAT = 7  # raised when the game would read a pack made before wrongly (pack_abi)
 PACKS_DELIVERED = 0x02000000  # where the computer puts packs (n64/src/characters.h's N64_PACKS_DELIVERED)
 # The game's functions a block may use (its geo layouts' nodes', a level's script's), which the game finds by name
 # (gN64Exports). A pack's Lua functions aren't the game's: it stands in for those (n64/src/characters.c's lua_geo) until
@@ -354,10 +354,11 @@ def cmd_voice(path, cid, aifcs, outdir):
 def voice_sequence(seqs, seqs_out, work):
     """Vanilla's sequences with the sound player's (sequence 0) voices' channel added after its end, where none of
     its offsets moves, and the sound player's entry pointing at the copy, at the file's end. One script for every
-    voice, 51 bytes (its persistent memory, which vanilla's sound player and its three jingles fill but for 16 bytes,
+    voice, 81 bytes (its persistent memory, which vanilla's sound player and its three jingles fill but for 16 bytes,
     N64_VOICE_SCRIPT_ROOM bigger, src/audio/heap.c): as a voice starts the game gives the channel its sound id, which
     is its instrument in the character's bank, its length and its velocity (src/audio/external.c), which the script
-    writes into its own commands (chan_writeseq) before it plays them. The script is vanilla's sound player's length into it (gN64VoiceScript)."""
+    writes into its own commands (chan_writeseq) before it plays them. A mod's stereo song (n64/src/mod_sounds.c, which says so
+    in io 2) is two layers, its left side's and its right's, by the bank's first instrument and its second. The script is vanilla's sound player's length into it (gN64VoiceScript)."""
     raw = open(seqs, "rb").read()
     _, n = struct.unpack(">HH", raw[:4])
     entries = [struct.unpack_from(">II", raw, 4 + 8 * i) for i in range(n)]
@@ -369,14 +370,19 @@ def voice_sequence(seqs, seqs_out, work):
          "chan_largenoteson", "chan_setnotepriority 14", "chan_setval 0", "chan_iowriteval 5",
          ".voice_wait:",  # io 0: 1 a voice starts (io 4 its id, 6 and 7 its length's high and low byte, 1 its velocity), 0 stop
          "chan_delay1", "chan_ioreadval 0", "chan_bltz .voice_wait", "chan_beqz .voice_stop",
-         "chan_freelayer 0",
+         "chan_freelayer 0", "chan_freelayer 1",
          "chan_ioreadval 4", "chan_writeseq 0, .voice_instrument, 1",
          "chan_ioreadval 6", "chan_writeseq 0x80, .voice_note, 1",
          "chan_ioreadval 7", "chan_writeseq 0, .voice_note, 2",
          "chan_ioreadval 1", "chan_writeseq 0, .voice_note, 3",
-         ".voice_instrument:", "chan_setinstr 0", "chan_setlayer 0, .voice_note", "chan_jump .voice_wait",
-         ".voice_stop:", "chan_freelayer 0", "chan_jump .voice_wait",
-         ".voice_note:", "layer_note1 39, 0x100, 127", "layer_end"]  # its length two bytes, written as it starts
+         ".voice_instrument:", "chan_setinstr 0",
+         "chan_ioreadval 2", "chan_bltz .voice_one",
+         "chan_setlayer 0, .voice_left", "chan_setlayer 1, .voice_right", "chan_jump .voice_wait",
+         ".voice_one:", "chan_setlayer 0, .voice_note", "chan_jump .voice_wait",
+         ".voice_stop:", "chan_freelayer 0", "chan_freelayer 1", "chan_jump .voice_wait",
+         ".voice_note:", "layer_note1 39, 0x100, 127", "layer_end",  # its length two bytes, written as it starts
+         ".voice_left:", "layer_setpan 0", "layer_note1 39, 0x7FFF, 127", "layer_end",
+         ".voice_right:", "layer_setinstr 1", "layer_setpan 127", "layer_note1 39, 0x7FFF, 127", "layer_end"]
     open(os.path.join(work, "voices.s"), "w").write("\n".join(s) + "\n")
     pre = subprocess.run(["mips-linux-gnu-cpp", "-P", "-undef", "-DVERSION_US", "-I",
                           os.path.join(HERE, "..", "include"), os.path.join(work, "voices.s")],

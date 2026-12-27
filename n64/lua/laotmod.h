@@ -60,6 +60,8 @@ struct laot_Collision {
 struct laot_Sound {
   const char *name;
   unsigned int at, size, samples, rate, file_rate;
+  unsigned int right;  /* a stereo song's right side, as long, this far after its
+    left; 0: it has one channel */
   short book[32];
 };
 

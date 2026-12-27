@@ -1,7 +1,7 @@
 -- name: Song Test
 -- description: whole songs on the console (N64_AUTOPLAY_DO=luamod): a stream of 22 seconds, played from its middle, round to its
 -- start, round where its loop points say, faster; and on again, through a level's load, paused, and to its end; and where it
--- says it is meanwhile. The console's side (n64/src/autoplay.c's song_steps) listens to which of its tones the sound chip is
+-- says it is meanwhile. Beside it for a while, a stereo one, from its start and from its middle. The console's side (n64/src/autoplay.c's song_steps) listens to which of its tones the sound chip is
 -- sent, and looks at the sound engine's note.
 
 local function check(what, ok, got)
@@ -15,6 +15,10 @@ audio_stream_set_volume_channel(song, 2) -- (coopdx's MOD_AUDIO_CHANNEL_SFX)
 audio_stream_set_loop_points(song, 0, 0)
 check("it doesn't go round of itself", not audio_stream_get_looping(song), true)
 check("and plays as fast as its file", audio_stream_get_frequency(song) == 1, audio_stream_get_frequency(song))
+
+local sides = audio_stream_load("sides.mp3") -- its left side 2500 Hz, its right 3000
+check("a stereo one of 6 seconds", sides ~= nil and sides.isStream, sides)
+audio_stream_set_volume_channel(sides, 2)
 
 local frames, asked, at = 0, 0, 0
 local function goes_on(from) asked, at = from, frames end
@@ -94,5 +98,15 @@ if second then mod_storage_remove("again") else mod_storage_save("again", "1") e
 hook_event(HOOK_UPDATE, function()
     if gMarioStates[0].marioObj == nil or song == nil then return end
     frames = frames + 1
+    local starts = second and 50 or 80
+    if frames == starts then
+        audio_stream_play(sides, true, 1)
+        if second then audio_stream_set_position(sides, 3) end
+    end
+    if frames == starts + 10 then
+        local is, from = audio_stream_get_position(sides), second and 3 or 0
+        check("where a stereo one is", is > from + 0.2 and is < from + 0.4, is)
+    end
+    if frames == starts + 12 then audio_stream_stop(sides) end
     if second then again() else first() end
 end)

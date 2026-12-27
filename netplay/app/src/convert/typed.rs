@@ -12,7 +12,7 @@
 //! then (`Reg`). Where two ways meet, what both know stays; what they don't goes to Lua's stack, by code put in each way
 //! once the place is come to (`Edge`). A loop's start keeps what the loop doesn't write.
 
-use super::lua_c::{Lists, in_list};
+use super::literals::Tables;
 use super::luac::{Constant, Function, Instruction, Op, Rk, rk};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
@@ -339,7 +339,7 @@ pub fn objects(f: &Function, env: Option<u32>, own: &[Option<u32>], g: &Function
 
 /// Registers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Set([u64; 4]);
+pub(super) struct Set([u64; 4]);
 
 impl Set {
     fn add(&mut self, r: u32) {
@@ -348,7 +348,7 @@ impl Set {
     fn remove(&mut self, r: u32) {
         self.0[r as usize / 64] &= !(1 << (r % 64));
     }
-    fn has(&self, r: u32) -> bool {
+    pub(super) fn has(&self, r: u32) -> bool {
         self.0[r as usize / 64] >> (r % 64) & 1 != 0
     }
     fn range(from: u32, to: u32) -> Set {
@@ -367,7 +367,7 @@ impl Set {
 }
 
 /// The registers an instruction reads, and those that are another's (or no one's) after it.
-fn uses(f: &Function, i: Instruction) -> (Set, Set) {
+pub(super) fn uses(f: &Function, i: Instruction) -> (Set, Set) {
     let (a, b, c, stack) = (i.a(), i.b(), i.c(), u32::from(f.stack));
     let mut read = Set::default();
     let mut rks = |xs: &[u32]| {
@@ -512,7 +512,7 @@ struct Gen<'a, 'b> {
     env: Option<u32>,
     script: &'a mut Script<'b>,
     name: &'a str,
-    lists: Lists,
+    tables: &'a Tables,
     /// before each instruction
     live: Vec<Set>,
     /// a function it makes has them for its own: always in Lua's stack
@@ -534,7 +534,7 @@ struct Gen<'a, 'b> {
 }
 
 /// `f` in C as `name`, and the instructions it can go on in its other form at; None: it's one this can't do.
-pub fn function(f: &Function, env: Option<u32>, script: &mut Script, name: &str) -> Option<(String, BTreeSet<usize>)> {
+pub fn function(f: &Function, env: Option<u32>, tables: &Tables, script: &mut Script, name: &str) -> Option<(String, BTreeSet<usize>)> {
     if f.vararg || f.code.iter().any(|i| i.op() == Op::VarArg) {
         return None;
     }
@@ -553,7 +553,7 @@ pub fn function(f: &Function, env: Option<u32>, script: &mut Script, name: &str)
         env,
         script,
         name,
-        lists: super::lua_c::lists(f),
+        tables,
         live,
         captured,
         out: vec![],
@@ -1191,7 +1191,7 @@ impl<'b> Gen<'_, 'b> {
         }
         let mut on = true;
         for pc in 0..n {
-            if in_list(&self.lists, pc) {
+            if self.tables.has(pc) {
                 continue;
             }
             let ways = self.edges.remove(&pc).unwrap_or_default();
@@ -1338,8 +1338,8 @@ impl<'b> Gen<'_, 'b> {
             Op::SetTable => self.set_field(a, b, c),
             Op::NewTable => {
                 self.stir();
-                self.emit(match self.lists.contains_key(&pc) {
-                    true => format!("Protect(luaV_aotnumbers(L, base+{a}, &{}_n{pc}));", self.name),
+                self.emit(match self.tables.written.contains_key(&pc) || self.tables.records.contains_key(&pc) {
+                    true => super::lua_c::new_table(self.tables, pc, &format!("base+{a}"), self.name),
                     false => format!("Protect(luaV_aotnewtable(L, base+{a}, {}, {}));", super::lua_c::fb2int(b), super::lua_c::fb2int(c)),
                 });
                 self.set_slot(a);
@@ -1951,6 +1951,7 @@ impl<'b> Gen<'_, 'b> {
 
     /// t[RK(key)] = RK(value) as any table's: `t` a register, or where an upvalue is
     fn put(&mut self, t: Result<u32, String>, key: u32, value: u32) {
+        let node = self.tables.puts.get(&self.pc).copied();
         let short = match self.operand(key) {
             Val::Constant(Constant::String(s)) if s.len() <= super::lua_c::MAX_SHORT => Some((self.script.strings)(&s)),
             _ => None,
@@ -1976,6 +1977,7 @@ impl<'b> Gen<'_, 'b> {
         let t = t.map_or_else(|at| at, |r| self.value(r, "").1);
         let (dv, v) = self.value(value, "kv");
         let (dk, call) = match (short, int) {
+            (Some(s), _) if node.is_some() => (String::new(), format!("luaV_aotput(L, {t}, {}, strs[{s}], {v})", node.unwrap())),
             (Some(s), _) => (String::new(), format!("luaV_aotsetstr(L, {t}, strs[{s}], {v})")),
             (_, Some(e)) => (String::new(), format!("luaV_aotsetint(L, {t}, {e}, {v})")),
             _ => {
@@ -2997,8 +2999,10 @@ print = function(...)
   for i = 1, select('#', ...) do t[i] = tostring((select(i, ...))) end
   out[#out + 1] = table.concat(t, "\t") .. "\n"
 end
-return function(f)
-  local ok, e = pcall(f)
+return function(f, long)
+  local try = pcall
+  function pcall(...) if long() then error("too long", 0) end return try(...) end -- (a loop that catches it goes on otherwise)
+  local ok, e = try(f)
   if not ok then out[#out + 1] = "error: " .. tostring(e) .. "\n" end
   return table.concat(out)
 end"#,
@@ -3013,7 +3017,9 @@ end"#,
             if count.get() > 20 { Err(mlua::Error::runtime("too long")) } else { Ok(mlua::VmState::Continue) }
         })
         .unwrap();
-        let out = run.call(host::own(&lua, source)).unwrap();
+        let count = steps.clone();
+        let long = lua.create_function(move |_, ()| Ok(count.get() > 20)).unwrap();
+        let out = run.call((host::own(&lua, source), long)).unwrap();
         (steps.get() <= 20).then_some(out)
     }
 
@@ -3052,6 +3058,47 @@ end"#,
         typed_forms()
         for i = 1, 6 do print(sum(i)) print(turns(gPlayers[i % 3], i)) local list, twice, after = hand(i) print(#list, list[twice], after) end
         print(sum(16), sum(17), pcall(sum, 1.5)) counts()"#,
+        // tables of constants, which are there too, and ones whose names are known, made with their places (literals.rs): each turn, with
+        // numbers that are in registers of C's, and with what has a function go on in its other form between two of their names
+        r#"
+        local function all(t)
+          local s = {}
+          for k, v in pairs(t) do s[#s + 1] = tostring(k) .. "=" .. (k == "m30" and "player" .. v.index or type(v) == "table" and "{" .. #v .. "}" or tostring(v)) end
+          table.sort(s)
+          return table.concat(s, " ")
+        end
+        local function color(i)
+          local colors = { [0] = { r = 114, g = 215, b = 238 }, [1] = { r = 0, g = 123, b = 210 }, [2] = { r = 255, g = 255, b = 255 }, name = "colors", few = { 1, 2, 3 } }
+          local c = colors[i % 3]
+          c.r = c.r + i
+          colors.name = colors.name .. i
+          return c.r * c.g - c.b, colors.name, colors.few[i], #colors, all(c)
+        end
+        local function turned(m, x, s)
+          local c = math.cos(x) * 0 + 1
+          return { m00 = c, m01 = 0, m02 = -s, m10 = m.pos.x * s + c, m11 = m.index, m12 = m.speed, m20 = s, m21 = m.alive, m22 = c, m30 = m, m31 = nil, m32 = { x = x, y = s * 2, z = 0 } }
+        end
+        local function times(a, b)
+          return { x = a.x * b, y = a.y * b, z = a.z * b, w = a.w }
+        end
+        local function many(m, i)
+          local sum = 0
+          for n = 1, i do
+            local v = times({ x = n, y = n * 0.5, z = m.index }, i)
+            sum = sum + v.x + v.y * v.z
+            v.x, v.more = "set", n
+            if n == i then print(all(v)) end
+          end
+          return sum
+        end
+        local function between(m, i) return { a = i, b = m.index + 1, c = add(i, LATE or 1), d = late_one, e = i * 2, f = m.speed, g = narrow(i, 4), h = LATE_TOO, i = -i } end
+        typed_forms()
+        for i = 0, 5 do
+          print(color(i)) print(all(turned(gPlayers[i % 4], i, i * 0.5))) print(many(gPlayers[i % 4], i)) print(all(between(gPlayers[i % 4], i)))
+          if i == 2 then LATE = 5 elseif i == 3 then LATE_TOO, late_one = "too", { 1, 2 } end
+        end
+        print(pcall(color, 1.5)) print(pcall(turned, nil, 1, 1)) print(pcall(times, { x = "a", y = 1, z = 2 }, 1)) print(all(times({ x = "2", y = 1, z = 2 }, 1.5)))
+        counts()"#,
         // globals set to nil that are, and that come and go, each time: where the others are isn't forgotten for it
         r#"
         KEPT, NEW = { 5 }, nil
@@ -3066,6 +3113,15 @@ end"#,
         for i = 3, 60 do local a, b, c, d = look(i) if i > 57 then print(a, b, c, d) end end
         print(late() - before <= 1)
         QUARTER = 3 print(look(4)) QUARTER = nil print(look(5))
+        counts()"#,
+        // a name that's a script's own and everyone's (_G's), each with a value, then without, then with one again
+        r#"
+        local function own() if BOTH then BOTH = nil else BOTH = 4 end end
+        local function theirs(x) _G.BOTH = x return BOTH, NEITHER end
+        typed_forms()
+        for _, x in ipairs({ 1, 2, false, 3, false, 4, 5, false }) do
+          print(theirs(x or nil)) own() print(theirs(x or nil)) print(theirs(2.5)) print(theirs(nil)) own() print(BOTH, theirs(3)) print(theirs(nil)) print(BOTH, rawget(_G, "BOTH"))
+        end
         counts()"#,
         r#"
         ONE, HALF, YES, LATER = 1, 0.5, true
@@ -3212,6 +3268,8 @@ end"#,
             let mut r = Random { state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, out: String::new(), depth: 0, names: vec![], made: 0, looping: false, functions: vec![] };
             r.out += "K_ONE, K_BIG, K_HALF, K_ON = 1, 4294967295, 0.5, true\nV_INT, V_ANY = 3, nil\nlocal up_i, up_f, up_p = 5, 1.5, nil\nlocal up_q, up_w = gPlayers[1], gWorld\n";
             r.out += "local T = { a = 1, b = 2.5, c = \"s\", on = true, texture = 3, 10, 20.5, 30 }\nhalved = quiet\nlocal L = {}\nlocal S = setmetatable({}, { __index = function(t, k) return #tostring(k) end })\n";
+            r.out += "local function whole(t) local s = {} for k, v in pairs(t) do s[#s + 1] = tostring(k) .. \"=\" .. (type(v) == \"table\" and getmetatable(v) == nil and whole_of(v) or tostring(v)) end \
+                      table.sort(s) return \"{\" .. table.concat(s, \" \") .. \"}\" end\nfunction whole_of(t) return whole(t) end\n";
             r.out += "local function show() for i = 0, 3 do local p = gPlayers[i] print(p.action, p.flags, p.health, p.timer, p.lives, p.bits, p.alive, p.speed, p.angle, p.place, p.pos.x, p.pos.y, \
                       p.pos.z, p.target and p.target.index, p.floor and p.floor.type) end print(gWorld.time, gWorld.gravity, V_INT, up_i, up_f, up_p and up_p.index, up_q.index, T.a, T.b, T.c, T.on, T[1], T[2], T[3], T.new, #L, L[1], L[#L]) end\n";
             let mut names = vec![("T".to_string(), What::Table), ("up_i".to_string(), What::Int), ("up_f".to_string(), What::Float), ("up_q".to_string(), What::Player), ("up_q".to_string(), What::Player)];
@@ -3301,9 +3359,32 @@ end"#,
             self.names.push((name, what));
         }
 
+        /// A table written out, `deep` in others: of constants, those in it too, or of what's worked out as well.
+        fn table(&mut self, constants: bool, deep: usize) -> String {
+            let mut s = String::new();
+            for _ in 0..self.below(if deep == 0 { 14 } else { 5 }) {
+                let v = match self.below(if constants { 9 } else { 14 }) {
+                    0 | 1 | 2 => self.one(&["0", "1", "-1", "300", "-32768", "32768", "2147483648", "7"]),
+                    3 => self.one(&["0.5", "-0.0", "1e10", "3.0"]),
+                    4 => self.one(&["\"x\"", "\"\"", "\"a text of more than forty bytes, kept otherwise\""]),
+                    5 => self.one(&["true", "false"]),
+                    6 | 7 if deep < 2 => self.table(constants, deep + 1),
+                    6 | 7 | 8 => self.one(&["{}", "{ 1, 2, 3 }", "{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, -17 }", "{ x = 1 }"]),
+                    9 => self.any(),
+                    10 => self.boolean(1),
+                    11 => self.float(1),
+                    12 => self.player(1),
+                    _ => self.int(1),
+                };
+                let key = self.one(&["", "", "a = ", "b = ", "c = ", "x = ", "y = ", "z = ", "on = ", "name = ", "index = ", "r = ", "g = ", "[0] = ", "[2] = ", "[-3] = ", "[70000] = ", "[\"not a name\"] = "]);
+                s += &format!("{key}{v}, ");
+            }
+            format!("{{ {s}}}")
+        }
+
         fn statement(&mut self, deep: usize) {
             let inner = deep + 1;
-            match self.below(if deep < 3 { 30 } else { 21 }) {
+            match self.below(if deep < 3 { 31 } else { 22 }) {
                 0 | 1 => {
                     let v = self.int(3);
                     self.local(What::Int, &v);
@@ -3405,7 +3486,13 @@ end"#,
                     let (a, b) = (self.shown(), self.shown());
                     self.line(&format!("print({a}, {b})"));
                 }
-                21 | 22 | 23 => {
+                21 => {
+                    let constants = self.below(2) == 0;
+                    let (table, key) = (self.table(constants, 0), self.one(&["a", "x", "on", "name", "new", "none"]));
+                    let (v, more) = (self.any(), self.one(&["", " t.more = {} t.a = nil t.b = 5", " for i = 1, 20 do t[\"n\" .. i] = i end", " t[#t + 1] = 1", " local x = t.x t.x = t.y t.y = x"]));
+                    self.line(&format!("do local t = {table} local had = type(t.{key}) t.{key} = {v}{more} print(had, whole(t)) end"));
+                }
+                22 | 23 => {
                     let c = self.boolean(2);
                     self.line(&format!("if {c} then"));
                     self.block(4, inner);
@@ -3420,7 +3507,7 @@ end"#,
                     }
                     self.line("end");
                 }
-                24 | 25 => {
+                24 | 25 | 30 => {
                     let (from, to, step) = (self.one(&["0", "1", "3", "-2", "1.0", "4", "up_i"]), self.one(&["2", "3", "COUNT - 1", "0", "2.5", "K_ONE", "#T"]), self.one(&["", "", ", 1", ", -1", ", 2", ", 0.5"]));
                     self.made += 1;
                     let name = format!("i{}", self.made);

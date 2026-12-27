@@ -9,6 +9,7 @@ mod dynos;
 mod gbi;
 mod code;
 mod level;
+mod literals;
 mod lua;
 mod luac;
 mod lua_c;
@@ -65,7 +66,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app, for another game (pack.rs's abi) or with another compiler are made again.
-const REVISION: u32 = 13;
+const REVISION: u32 = 14;
 
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {
@@ -104,6 +105,14 @@ fn clip(source: &Source, file: &str, most: f64) -> Option<Result<voice::Clip, St
         Err("a kind of sound file this doesn't read (it reads Ogg Vorbis, MP3 and AIFF)".into())
     };
     Some(clip.map_err(|e| format!("sound/{file}: {e}")))
+}
+
+/// The two sides of a mod's stereo sound, at a rate of `most` at most (voice.rs's sides).
+fn clip_sides(source: &Source, file: &str, most: f64) -> Option<[voice::Clip; 2]> {
+    let data = source.read(&format!("sound/{file}"))?.ok()?;
+    let lower = file.to_lowercase();
+    let channels = if lower.ends_with(".ogg") { voice::ogg(&data) } else if lower.ends_with(".mp3") { voice::mp3(&data) } else { return None };
+    voice::sides(channels.ok()?, most)
 }
 
 /// A life icon: its mod's textures/NAME.png, or DynOS's NAME.tex (a PNG in it), as the game's (16x16 RGBA16).

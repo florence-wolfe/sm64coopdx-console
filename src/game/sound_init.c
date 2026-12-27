@@ -261,6 +261,28 @@ void set_background_music(u16 a, u16 seqArgs, s16 fadeTimer) {
     }
 }
 
+#ifdef TARGET_N64
+/* A level whose music is `seqArgs` begins to load: what's heard ends now if set_background_music is sure to start the sound anew for it
+ * (src/audio/heap.c's n64_sound_quiet); and as the level's there, if that didn't come after all, its music goes on, from its start. */
+void n64_music_ends(u16 seqArgs) {
+    bool n64_sound_end(void); /* src/audio/external.c */
+    if (gResetTimer != 0 || seqArgs == sCurrentMusic) { return; }
+    bool ended = n64_sound_end();
+#ifdef N64_AUTOPLAY
+    printf("music: level %d's, the last one's end %s\n", gCurrLevelNum, ended ? "as it loads" : "later: something's said");
+#else
+    (void) ended;
+#endif
+}
+void n64_music_there(void) {
+    extern bool gN64SoundQuiet; /* src/audio/heap.c */
+    void n64_sound_again(void);
+    if (!gN64SoundQuiet) { return; }
+    n64_sound_again();
+    if (sCurrentMusic != MUSIC_NONE) { play_music(SEQ_PLAYER_LEVEL, sCurrentMusic, 0); }
+}
+#endif
+
 /**
  * Called from threads: thread3_main, thread5_game_loop
  */

@@ -11,7 +11,9 @@ coopdx changed their state: n64/vanilla_dls.txt has them, made with `generate` f
 (coopdx's player characters, Mario and his cap, stay coopdx's, colored for each player: rdp_models.py
 draws them for the RDP, their metal included). A texture such a display list uses that coopdx's file doesn't
 have is loaded from the ROM's copy, as coopdx loads its others (ROM_ASSET_LOAD_TEXTURE, "// define:" lines).
-`rewrite` writes IN, coopdx's file at PATH, to OUT with those display lists' bodies vanilla's."""
+`rewrite` writes IN, coopdx's file at PATH, to OUT with those display lists' bodies vanilla's. Where a decal is a
+modulating combine of coopdx's, the light or the vertices' color that a mod sets for the world (n64/src/tint.c) reaches it
+there: such a decal is n64/port.h's, which is a decal too, but for that."""
 import os
 import re
 import sys
@@ -103,13 +105,24 @@ def table():
     return out, defines
 
 
+def tinted(vanilla, coop):
+    """vanilla, a display list's body, its decals those that the world's light or vertex color tints, if coop, coopdx's, has them modulated"""
+    if "G_CC_MODULATE" not in coop:
+        return vanilla
+    before = re.split(r"gsSP(?:Vertex|DisplayList)\(", coop)[0]
+    own = re.search(r"gsSPClearGeometryMode\([^)]*G_LIGHTING", before)
+    return re.sub(r"\bG_CC_DECAL(RGBA?)\b", r"G_CC_DECAL\1_" + ("VERTEX" if own else "LIGHT"), vanilla)
+
+
 def rewrite(path, text):
     """text, coopdx's file at path, with the display lists in the table vanilla's, and the textures they use
     that it doesn't have before its first display list."""
     lists_, defines = table()
     ours = lists_.get(path, {})
     def body(m):
-        return m.group(1) + "\n" + ours[m.group(2)].rstrip("\n") + m.group(4) if m.group(2) in ours else m.group(0)
+        if m.group(2) not in ours:
+            return m.group(0)
+        return m.group(1) + "\n" + tinted(ours[m.group(2)].rstrip("\n"), m.group(3)) + m.group(4)
     text = LIST.sub(body, text)
     first = LIST.search(text)
     if defines.get(path) and first:

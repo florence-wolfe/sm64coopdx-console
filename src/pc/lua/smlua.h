@@ -35,6 +35,11 @@
     if (!gSmLuaSuppressErrors && n64_lua_log("Warning: ", __VA_ARGS__)) { smlua_mod_warning(false); smlua_logline(); } \
 }
 #define LOG_LUA_WARNING_ONCE(...) LOG_LUA_WARNING(__VA_ARGS__)
+// and these are its own (n64/src/lua_fields.c), not smlua_functions_autogen.c's
+#ifndef N64_LUA_FIELDS
+#pragma weak smlua_get_mat4
+#pragma weak smlua_push_mat4
+#endif
 #else
 #define LOG_LUA(...) { \
     if (!gSmLuaSuppressErrors) { \

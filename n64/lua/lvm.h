@@ -198,7 +198,12 @@ LUAI_FUNC void luaV_aotunm (lua_State *L, StkId ra, const TValue *rb);
 LUAI_FUNC void luaV_aotbnot (lua_State *L, StkId ra, const TValue *rb);
 LUAI_FUNC void luaV_aotnewtable (lua_State *L, StkId ra, unsigned int nasize,
                                  unsigned int nhsize);
-LUAI_FUNC void luaV_aotnumbers (lua_State *L, StkId ra, const laot_Numbers *n);
+LUAI_FUNC void luaV_aotnumbers (lua_State *L, StkId ra, const unsigned short *n);
+LUAI_FUNC void luaV_aotliteral (lua_State *L, StkId ra, TString **strs,
+                                const unsigned short *n);
+LUAI_FUNC void luaV_aotrecord (lua_State *L, StkId ra, int lsize, int lastfree);
+LUAI_FUNC void luaV_aotput (lua_State *L, const TValue *t, int at, TString *s,
+                            const TValue *val);
 LUAI_FUNC void luaV_aotconcat (lua_State *L, int a, int b, int c);
 LUAI_FUNC int luaV_aotforloop (lua_State *L, StkId ra);
 LUAI_FUNC void luaV_aottforcall (lua_State *L, StkId ra, int c);

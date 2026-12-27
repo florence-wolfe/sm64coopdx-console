@@ -845,6 +845,8 @@ struct SPTask *create_next_audio_frame_task(void) {
 
     gAudioFrameCount++;
     extern volatile bool gN64SoundWaits; // src/audio/heap.c
+    void n64_sound_quiet_frame(void);
+    n64_sound_quiet_frame();
     if (gAudioLoadLock != AUDIO_LOCK_NOT_LOADING || gN64SoundWaits) {
         sAudioCountsStale = TRUE;
         return NULL;
@@ -3036,6 +3038,31 @@ void play_toads_jingle(void) {
 #endif
     begin_background_music_fade(50);
 }
+
+#ifdef TARGET_N64
+// The level's music, and all else that's heard, ended for other music to come (src/audio/heap.c); FALSE: something is being said, or
+// a menu's sound heard ("Let's-a go!" as an act's chosen), or a jingle, which the new music would have cut short later
+bool n64_sound_end(void) {
+    static const u8 sSaid[] = { SOUND_BANK_MARIO_VOICE, SOUND_BANK_LUIGI_VOICE, SOUND_BANK_WARIO_VOICE, SOUND_BANK_TOAD_VOICE, SOUND_BANK_MENU };
+    void n64_sound_quiet(void);
+    if (gSequencePlayers[SEQ_PLAYER_ENV].enabled) { return false; }
+    for (u32 i = 0; i < ARRAY_COUNT(sSaid); i++) {
+        for (u32 channel = 0; channel < sMaxChannelsForSoundBank[sSaid[i]]; channel++) {
+            u8 sound = sCurrentSound[sSaid[i]][channel];
+            if (sound != 0xff && sSoundBanks[sSaid[i]][sound].soundStatus == SOUND_STATUS_PLAYING) { return false; }
+        }
+    }
+    sGameLoopTicked = 0;
+    disable_all_sequence_players();
+    sound_init();
+    n64_sound_quiet();
+    return true;
+}
+// and with none come, its own session again
+void n64_sound_again(void) {
+    sound_reset(D_80332108 & 0xf);
+}
+#endif
 
 /**
  * Called from threads: thread5_game_loop
