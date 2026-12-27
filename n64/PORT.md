@@ -587,7 +587,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   are from those: with 256 bytes, the tables' outgrown nodes left the heap 80 holes too small for anything else. Those of up to 96 are
   from others than bigger ones: cut from what the matrices of a mod's moves had left as garbage, 768 bytes each, they had the next
   matrices take 4 KB more, and more, each kept by two or three small ones for minutes. Lua's 860 KB were 1,030 so, which left no room for the
-  copies of its functions (above): Mega Man X's Axl copied 106 pages a frame from the cartridge, 90 ms.
+  copies of its functions (above): Mega Man X's Axl copied 106 pages a frame from the cartridge, 90 ms. While the scripts load
+  they are from any: what growing tables have outgrown by then would be nobody's else, 40 KB of Flood's 539, and the host of three then
+  had less room for those copies in a game's later levels, 27 fps where it had 28.
   A list of whole numbers that a script writes out (an animation's values, thousands of them) stays in the cartridge, 1, 2 or
   4 bytes a number, as each is 16 in the heap: Extra Characters' scripts have 452,000 of them, 7 MB. The table has its place
   there (`n64/lua/lobject.h`), and becomes one of the heap's as something's put in it (`ltable.c`).

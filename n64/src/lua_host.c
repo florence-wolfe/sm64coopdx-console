@@ -45,6 +45,7 @@ static struct Chunk *sChunks;
  * small ones, a closure or a table, cut from those that a mod's matrices had left, by the time they're garbage, had the next
  * matrices take more chunks and more, each kept by one or two of the small (300 KB of the heap in a minute of Mega Man X's) */
 #define LITTLE CLASS(96)
+static bool sPlaying; /* the scripts have loaded: till then what growing tables have outgrown is for small ones too (18 KB in Flood) */
 static u8 *sRest[2][2], *sRestEnd[2][2];
 u32 gN64LuaHeap;
 u32 gN64LuaMade; /* the bytes it has ever asked for, for the tests */
@@ -148,7 +149,7 @@ static void *small_alloc(u32 class, bool must) {
     u32 odd = class & 1, big = class > LITTLE;
     u8 **rest = &sRest[big][odd], **end = &sRestEnd[big][odd];
     if (*end - *rest < (s32) class * 8) {
-        if ((p = small_part(class, big ? ARRAY_COUNT(sFree) - 1 : LITTLE)) != NULL) { return p; }
+        if ((p = small_part(class, big || !sPlaying ? ARRAY_COUNT(sFree) - 1 : LITTLE)) != NULL) { return p; }
         struct Chunk *chunk = heap_alloc(CHUNK, must);
         if (chunk == NULL && !big && (p = small_part(class, ARRAY_COUNT(sFree) - 1)) != NULL) { return p; }
         if (chunk == NULL) {
@@ -277,7 +278,6 @@ static int lua_panic(lua_State *L) {
 #define SPEED 800
 #define MOST_GARBAGE 0x30000 /* bytes */
 #define REST 0x30000
-static bool sPlaying; /* scripts loaded */
 
 /* The garbage its collector lets be before it starts again, if it's more than PAUSE's: half of what Lua's chunks have free,
  * and half of what the heap has beyond what's kept for the rest: what the level still loads, and the copies of Lua's
