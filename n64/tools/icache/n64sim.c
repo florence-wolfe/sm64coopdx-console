@@ -13,9 +13,19 @@
  * (DUMPS=N AFTER=TEXT: dump_at). Its first controller is there, untouched, and its save's memory, empty, or SAVE=FILE's, kept there.
  * boot.sh is a launcher for ARES_RUN. A display list that would hang the RSP is a FAULT in the log (lists_check).
  *
+ * STEP=FILE:K:N: one of N of these, linked consoles in step with each other (step_all).
+ * QUICK=64: all but the screen's and the speakers' time that many times as fast: no frame's ever late, nor is anything done in the time that one has left,
+ * so a game's the same with any build that does the same in each frame, and what they take can be compared, exactly (PROFILE; its log's times are that many
+ * times as long). POLLS: a function that a level's load calls until something has come (n64_net_meanwhile): to what comes next each time, not some
+ * hundred million instructions of it.
+ * PROFILE=TEXT=NAME: each time its log has TEXT, where the time goes of the FRAMES (240) after it, a tree for rep.py as a snapshot's (profile_begin);
+ * TRACE=N[:M]: and one in N of them, of their data's one in M, for the placing tools.
+ *
  * RDP=1: each frame's drawn by rdpsim.c, whose estimate of a console's RDP is how long its task takes (times that), and which gives
  * n64/src/hidden.c the depths it asks for: what's hidden is left out as on a console, which it isn't without. */
 #include <math.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -191,10 +201,13 @@ static void went(u32 from, u32 to, bool link, u32 ra) { /* a jump taken */
 }
 
 /* ---- the RCP ---- */
-static u32 miIntr, miMask, spStatus = 3, piDram, piCart, siDram, aiFreq = 32000;
+static u32 miIntr, miMask, spStatus = 3, piDram, piCart, siDram, aiFreq = 32000, viOrigin;
+static bool sp_held(void);
 static u64 evPi, evSi, evVi, evSp, evDp, evAi[2], evTimer;
 static int nAi; /* cycle numbers, 0: none */
 static u64 viPeriod = 93750000 / 60;
+static u32 quick = 1; /* QUICK */
+static u32 polls; /* POLLS */
 static u32 taskType;
 static u64 gfxLeft, gfxCost = 93750 * 8, audCost = 93750 * 2, dpAfter = 93750 * 3;
 static bool spRunning;
@@ -207,10 +220,12 @@ static bool quiet;
 enum { SPI = 1, SII = 2, AII = 4, VII = 8, PII = 16, DPI = 32 };
 static u32 lastTaskFlags;
 int gFrameNo;
+static u64 evStep; /* step_all's next */
+static void step_all(void);
 static void sched(void) {
     u64 n = ~0ull;
-    u64 e[] = {evPi, evSi, evVi, evSp, evDp, nAi ? evAi[0] : 0, evTimer};
-    for (int i = 0; i < 7; i++) {
+    u64 e[] = {evPi, evSi, evVi, evSp, evDp, nAi ? evAi[0] : 0, evTimer, evStep};
+    for (int i = 0; i < 8; i++) {
         if (e[i] && e[i] < n) { n = e[i]; }
     }
     now_next = n;
@@ -228,7 +243,7 @@ static void events(void) {
         evVi += viPeriod;
         miIntr |= VII;
     }
-    if (evSp && cyc >= evSp) {
+    if (evSp && cyc >= evSp && !(taskType == 1 && !(spStatus & 0x80) && sp_held())) {
         evSp = 0;
         spStatus |= 3;
         miIntr |= SPI;
@@ -253,12 +268,13 @@ static void events(void) {
         evTimer = 0;
         cp0[13] |= 0x8000;
     }
+    if (evStep && cyc >= evStep) { step_all(); }
     sched();
 }
 static void timer_set(void) {
-    u32 c = countBase + (u32)(cyc / 2);
+    u32 c = countBase + (u32)(cyc / 2 / quick);
     u32 d = cp0[11] - c;
-    evTimer = cyc + 2 * (u64)d;
+    evTimer = cyc + 2 * (u64)d * quick;
     sched();
 }
 static u8 noSave[0x8000], *sram = noSave;
@@ -301,8 +317,9 @@ static u32 io_read(u32 a) {
         case 0x0410000C: return 0;
         case 0x04300008: return miIntr;
         case 0x0430000C: return miMask;
+        case 0x04400004: return viOrigin;
         case 0x04400010: return (u32)((cyc % viPeriod) * 525 / viPeriod) & ~1u;
-        case 0x04500004: return nAi ? (u32)((evAi[0] - cyc) * aiFreq / 93750000) * 4 & ~7u : 0;
+        case 0x04500004: return nAi ? (u32)((evAi[0] - cyc) * aiFreq / 93750000 / quick) * 4 & ~7u : 0;
         case 0x0450000C: return (nAi == 2 ? 0x80000001u : 0) | (nAi ? 0x40000000u : 0);
         case 0x04600010: return (evPi ? 1 : 0) | (miIntr & PII ? 8 : 0);
         case 0x04800018: return (evSi ? 1 : 0) | (miIntr & SII ? 0x1000 : 0);
@@ -310,7 +327,9 @@ static u32 io_read(u32 a) {
     return 0;
 }
 double rdpsim_frame(u8 *memory, u32 list);
+double rdpsim_rest(void);
 static u32 taskList;
+static u32 heldAt; /* where the frame's list has the RSP wait: a branch to itself, until the CPU has the rest there */
 /* A frame's display list, walked as the RSP does (F3DEX3's commands, with its segments, calls and branches): what in it can't be
  * right, by which a console's RSP is lost and the console hangs, is in the log, as a FAULT. Each list's once, and ten in all. */
 static void lists_check(u32 at) {
@@ -347,6 +366,9 @@ static void lists_check(u32 at) {
         if ((op == 0xDB || op == 0x0B) && (w0 >> 16 & 0xFF) == 6) {
             segments[(w0 & 0xFFFF) / 4 & 15] = to;
             set |= 1u << ((w0 & 0xFFFF) / 4 & 15);
+        } else if (op == 0xDE && to == at - 8) {
+            heldAt = to;
+            return;
         } else if (op == 0xDE) {
             if (!(w0 >> 16 & 0xFF)) { back[depth++] = at; }
             at = to;
@@ -361,7 +383,10 @@ static void sp_start(void) {
     if (rdp < 0) { rdp = getenv("RDP") ? atof(getenv("RDP")) : 0; }
     u64 c;
     if (taskType == 1) {
-        if (!(lastTaskFlags & 1)) { lists_check(taskList & 0x7FFFFF); } /* a frame's, begun */
+        if (!(lastTaskFlags & 1)) { /* a frame's, begun */
+            heldAt = 0;
+            lists_check(taskList & 0x7FFFFF);
+        }
         if (rdp > 0 && !(lastTaskFlags & 1)) {
             double ms = rdpsim_frame(ram, taskList & 0x7FFFFF) * rdp;
             gfxCost = (u64)((ms < 100 ? ms : 100) * 0.93 * 93750), dpAfter = (u64)((ms < 100 ? ms : 100) * 0.07 * 93750);
@@ -376,6 +401,20 @@ static void sp_start(void) {
     evSp = cyc + c;
     spRunning = true;
     sched();
+}
+/* The RSP is where the list has it wait: true if it still does */
+static bool sp_held(void) {
+    if (heldAt == 0) { return false; }
+    if (rd32raw(heldAt) >> 24 != 0xDE) { /* (all of it's there) */
+        double rdp = getenv("RDP") ? atof(getenv("RDP")) : 0, ms = rdp > 0 ? rdpsim_rest() * rdp : 0;
+        heldAt = 0;
+        lists_check(taskList & 0x7FFFFF);
+        evSp = cyc + (u64)(ms * 0.93 * 93750) + 1, dpAfter = (u64)(ms * 0.07 * 93750) + 1000;
+        spEnd = evSp;
+    } else {
+        evSp = cyc + 500;
+    }
+    return true;
 }
 static u32 itag[512], dtag[512];
 static u8 ddirty[512], dold[512]; /* old: RAM has something newer, by a DMA or a write past the cache */
@@ -413,6 +452,24 @@ static void dump_at(u32 n) {
     tail[0] = 0;
     if (!many || taken == atoi(many)) { exit(0); }
 }
+/* PROFILE: its log has the text, and its names are wanted (profile_begin) at the next frame's start */
+static const char *profileAt;
+static bool profileAsked;
+static void profile_at(u32 n) {
+    static char tail[1024];
+    size_t had = strlen(tail);
+    char text[256];
+    snprintf(text, sizeof(text), "%.*s", (int)(strrchr(profileAt, '=') - profileAt), profileAt);
+    if (had + n >= sizeof(tail)) {
+        memmove(tail, tail + had - 256, 257);
+        had = 256;
+    }
+    snprintf(tail + had, sizeof(tail) - had, "%.*s", (int)n, (const char *)isv);
+    if (strstr(tail, text)) {
+        profileAsked = true;
+        tail[0] = 0;
+    }
+}
 static void io_write(u32 a, u32 v) {
     cost(C_UNC, 10);
     if (a >= 0x08000000 && a < 0x08000000 + sizeof(noSave)) {
@@ -427,6 +484,7 @@ static void io_write(u32 a, u32 v) {
         if (!quiet) { fwrite(isv, 1, v < sizeof(isv) ? v : sizeof(isv), logf_); }
         if (booted) { fflush(logf_); }
         if (dumpAt) { dump_at(v < sizeof(isv) ? v : sizeof(isv)); }
+        if (profileAt) { profile_at(v < sizeof(isv) ? v : sizeof(isv)); }
         return;
     }
     if (a >= 0x10000000) { return; }
@@ -477,10 +535,11 @@ static void io_write(u32 a, u32 v) {
                 if (v & (2u << 2 * i)) { miMask |= 1u << i; }
             }
             return;
+        case 0x04400004: viOrigin = v; return; /* (which picture is on the screen: a test's to look at) */
         case 0x04400010: miIntr &= ~VII; return;
         case 0x04500004:
             if (v && nAi < 2) {
-                u64 d = (u64)(v & ~7u) / 4 * 93750000 / aiFreq;
+                u64 d = (u64)(v & ~7u) / 4 * 93750000 * quick / aiFreq;
                 evAi[nAi] = (nAi ? evAi[nAi - 1] : cyc) + d;
                 nAi++;
                 sched();
@@ -549,6 +608,8 @@ static void old(const char *what, u32 a) { /* the console would have had somethi
 static bool delay;
 static bool excepted, jumped;
 static FILE *itrace;
+static bool tracing = true, tracingData = true; /* (a profile's: every few of its frames) */
+static int traceEvery, traceEveryData;
 static u32 *dpc; /* misses of the data cache by instruction (RAM), and the window's */
 static u32 *dpcw, *ipcm;
 static struct {
@@ -566,12 +627,16 @@ static void exception(int code, u32 vec) {
     if (booted) { return; }
     if (vec == 0x80000000u || (code == 2 && (cp0[8] >> 24) == 0x7F)) {
         inTlb = true;
-        push(0, name_id("(TLB miss)"));
+        static int miss;
+        if (miss == 0) { miss = name_id("(TLB miss)"); }
+        push(0, miss);
     } else {
         before = st;
         exc.n = 0;
         st = &exc;
-        cur = kid(&root, name_id("(exceptions)"));
+        static int others;
+        if (others == 0) { others = name_id("(exceptions)"); }
+        cur = kid(&root, others);
         if (measuring) { cur->calls++; }
         st->s[st->n++] = (Frame){0, cur};
     }
@@ -643,7 +708,7 @@ static bool translate(u32 a, u32 *p, bool *cached, bool store) {
 }
 static FILE *dtrace;
 static void dtouch(u32 a, u32 p, bool store) {
-    if (dtrace && measuring) {
+    if (dtrace && measuring && tracingData) {
         u32 x[2] = {(a & 0x7FFFFFFFu) >> 2 | (store ? 0x80000000u : 0), excPc};
         fwrite(x, 4, 2, dtrace);
     }
@@ -784,6 +849,139 @@ static void link_frame(void) {
     packetsAt += 4 + n;
     if (packetsAt >= packetsSize) { packetsAt = 0; }
 }
+
+/* ---- linked consoles in step ----
+ * STEP=FILE:K:N: console K of N (0 hosts, the others join it, each LATE seconds of theirs, 5, after the one before), each a process of its own, their
+ * links' datagrams passed as relay.py passes them, through FILE, which all of them map. Every 2 ms of theirs each waits for the others, and what one
+ * sends has come DELAY of those later (4). So a game with several players is the same each time, however busy the computer is, and as quick as it can
+ * run it. MAILBOX: the ROM's gN64LinkMailbox. (step.sh runs them.) */
+enum { STEP_MOST = 8, STEP_RING = 1 << 20, STEP_CYCLES = 187500 };
+struct Step {
+    _Atomic u32 reached[STEP_MOST];
+    struct StepRing { /* what one has sent another: when it's to come (4 bytes), its length (2), peer (1), 0, and its bytes */
+        _Atomic u32 head;
+        u8 bytes[STEP_RING];
+    } sent[STEP_MOST][STEP_MOST];
+};
+static struct Step *stepped;
+static int stepMe, stepCount;
+static u32 stepNow, stepDelay = 4, stepTails[STEP_MOST], stepOut, stepIn;
+static u64 stepJoins;
+static bool stepReady;
+static u8 stepWaits[1 << 20]; /* what's to go into this one's ring, as it's there */
+static size_t stepWaiting;
+static void step_wait(u8 peer, const u8 *d, u32 n) {
+    if (stepWaiting + 3 + n > sizeof(stepWaits)) { return; }
+    u8 *to = stepWaits + stepWaiting;
+    to[0] = n >> 8, to[1] = n, to[2] = peer;
+    memcpy(to + 3, d, n);
+    stepWaiting += 3 + n;
+}
+static u32 stepTypes[256], stepBytes; /* what it has sent this second, by coopdx's packets' types (src/pc/network/packets/packet.h) */
+static void step_send(int to, u8 peer, const u8 *d, u32 n) {
+    stepTypes[n != 0 ? d[0] : 255]++;
+    stepBytes += n;
+    struct StepRing *ring = &stepped->sent[stepMe][to];
+    u32 head = atomic_load(&ring->head), due = stepNow + stepDelay;
+    u8 before[8] = {due >> 24, due >> 16, due >> 8, due, n >> 8, n, peer};
+    for (u32 i = 0; i < 8 + n; i++) { ring->bytes[(head + i) % STEP_RING] = i < 8 ? before[i] : d[i - 8]; }
+    atomic_store(&ring->head, head + 8 + n);
+}
+static void step_exchange(void) { /* relay.py's Console.exchange, and its routing */
+    u32 *m = (u32 *)(ram + mailbox);
+    if (B32(m[0]) != 0x434C4E4B) {
+        stepReady = false;
+        return;
+    }
+    if (!stepReady) {
+        if (cyc < stepJoins) { return; }
+        stepReady = true;
+        stepOut = B32(m[2]), stepIn = B32(m[3]);
+        stepWaiting = 0;
+        char role[16];
+        int n = snprintf(role, sizeof(role), stepMe == 0 ? "\2host" : "\3join%d", stepMe);
+        step_wait(0xFE, (u8 *)role, n);
+        step_wait(0xFE, (u8 *)"\6K7QX-2M4P", 10);
+    }
+    const u8 *out = ram + mailbox + 32;
+    u8 *in = ram + mailbox + 32 + 0x4000;
+    for (u32 head = B32(m[1]); stepOut != head;) {
+        u8 d[0x4000];
+        u32 n = out[stepOut % 0x4000] << 8 | out[(stepOut + 1) % 0x4000];
+        u8 peer = out[(stepOut + 2) % 0x4000];
+        for (u32 i = 0; i < n && i < sizeof(d); i++) { d[i] = out[(stepOut + 3 + i) % 0x4000]; }
+        stepOut += 3 + n;
+        if (peer == 0xFE) { continue; } /* the computer's */
+        if (stepMe != 0) {
+            step_send(0, stepMe, d, n);
+        } else if (peer == 0xFD) { /* for several: how many, which, and it */
+            for (u32 i = 0; i < d[0]; i++) {
+                if (d[1 + i] < stepCount) { step_send(d[1 + i], 0, d + 1 + d[0], n - 1 - d[0]); }
+            }
+        } else if (peer < stepCount) {
+            step_send(peer, 0, d, n);
+        }
+    }
+    m[2] = B32(stepOut);
+    size_t at = 0;
+    for (u32 n; at < stepWaiting && 0x4000 - (stepIn - B32(m[4])) >= (n = 3 + (stepWaits[at] << 8 | stepWaits[at + 1])); at += n, stepIn += n) {
+        for (u32 i = 0; i < n; i++) { in[(stepIn + i) % 0x4000] = stepWaits[at + i]; }
+    }
+    m[3] = B32(stepIn);
+    memmove(stepWaits, stepWaits + at, stepWaiting -= at);
+}
+static void step_all(void) {
+    evStep += (u64)STEP_CYCLES * quick;
+    stepNow++;
+    for (int from = 0; from < stepCount; from++) { /* what has come by now, sent before the others waited here last */
+        struct StepRing *ring = &stepped->sent[from][stepMe];
+        for (u32 head = atomic_load(&ring->head); stepTails[from] != head;) {
+            u8 before[8], d[0x4000];
+            for (u32 i = 0; i < 8; i++) { before[i] = ring->bytes[(stepTails[from] + i) % STEP_RING]; }
+            u32 due = before[0] << 24 | before[1] << 16 | before[2] << 8 | before[3], n = before[4] << 8 | before[5];
+            if (due > stepNow) { break; }
+            for (u32 i = 0; i < n; i++) { d[i] = ring->bytes[(stepTails[from] + 8 + i) % STEP_RING]; }
+            stepTails[from] += 8 + n;
+            if (stepReady) { step_wait(before[6], d, n); }
+        }
+    }
+    step_exchange();
+    if (stepNow % 16 == 0) { fflush(logf_); }
+    if (stepNow % 500 == 0) {
+        fprintf(logf_, "step: second %u, sent %u bytes:", stepNow / 500, stepBytes);
+        for (int k = 0; k < 256; k++) {
+            if (stepTypes[k] != 0) { fprintf(logf_, " %d:%u", k, stepTypes[k]); }
+        }
+        fprintf(logf_, "\n");
+        memset(stepTypes, 0, sizeof(stepTypes));
+        stepBytes = 0;
+    }
+    atomic_store(&stepped->reached[stepMe], stepNow);
+    for (int k = 0; k < stepCount; k++) {
+        for (u32 i = 0; atomic_load(&stepped->reached[k]) < stepNow; i++) { /* (a sleep is some ms, however short it's asked to be) */
+            if (i > 200000) {
+                usleep(50);
+            } else if (i > 2000) {
+                sched_yield();
+            }
+        }
+    }
+}
+static void step_begin(void) {
+    char file[1024];
+    if (getenv("STEP") == NULL || sscanf(getenv("STEP"), "%1023[^:]:%d:%d", file, &stepMe, &stepCount) != 3 || stepCount > STEP_MOST) { return; }
+    int f = open(file, O_RDWR | O_CREAT, 0644);
+    if (f < 0 || ftruncate(f, sizeof(struct Step)) != 0) {
+        perror(file);
+        exit(1);
+    }
+    stepped = mmap(NULL, sizeof(struct Step), PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+    mailbox = strtoul(getenv("MAILBOX"), NULL, 16) & 0x7FFFFF;
+    if (getenv("DELAY")) { stepDelay = atoi(getenv("DELAY")); }
+    stepJoins = (u64)((getenv("LATE") ? atof(getenv("LATE")) : 5) * stepMe * 93750000) * quick;
+    evStep = cyc + (u64)STEP_CYCLES * quick;
+}
+
 static int frames, warm;
 static u64 frameStart[256];
 static int nbegun;
@@ -942,11 +1140,44 @@ static void look(void) {
     }
 }
 
+static void names_load(const char *path);
+static int profiles;
+/* The names of its functions, those of the mods' scripts too, as they are now: names.py makes them of its RAM, in DIR/NAME-K.syms, and says where a
+ * frame begins and which thread runs */
+static void profile_begin(void) {
+    const char *name = strrchr(profileAt, '=') + 1;
+    char path[600], what[1400];
+    profileAsked = false;
+    profiles++;
+    snprintf(path, sizeof(path), "%s-%d.ram", name, profiles);
+    FILE *o = fopen(path, "wb");
+    fwrite(ram, 1, RAMSIZE, o);
+    fclose(o);
+    snprintf(what, sizeof(what), "%s %s-%d", getenv("PROFILE_SYMS"), name, profiles);
+    FILE *i = popen(what, "r");
+    if (i == NULL || fscanf(i, "%x %x", &ZframeBegin, &runningThread) != 2) { fprintf(stderr, "no names: %s\n", what), exit(1); }
+    pclose(i);
+    snprintf(path, sizeof(path), "%s-%d.syms", name, profiles);
+    names_load(path);
+    if (getenv("TRACE")) { /* one in so many of its frames for the placing tools, as trace.sh's */
+        traceEvery = traceEveryData = atoi(getenv("TRACE"));
+        if (strchr(getenv("TRACE"), ':')) { traceEveryData = atoi(strchr(getenv("TRACE"), ':') + 1); }
+        tracing = tracingData = false;
+        snprintf(path, sizeof(path), "%s-%d.itrace", name, profiles);
+        itrace = fopen(path, "wb");
+        snprintf(path, sizeof(path), "%s-%d.dtrace", name, profiles);
+        dtrace = fopen(path, "wb");
+    }
+}
 static void run(void) {
     bool take = false, pendingLink = false, pendingJump = false;
     u32 target = 0, pendingRa = 0; /* a branch's, its delay slot running */
     for (;;) {
-        if (cyc >= now_next) { events(); }
+        if (cyc >= now_next) {
+            events();
+            if (profileAsked && booted) { profile_begin(); }
+        }
+        if (pc == polls && !take && now_next > cyc) { cyc = now_next; }
         if (listener >= 0 && !take) {
             bool stop = step;
             step = false;
@@ -983,13 +1214,28 @@ static void run(void) {
             }
         }
         if (!take && pc == ZframeBegin && st != &exc) {
+            if (booted) { /* a profile's first */
+                booted = false;
+                memset(&root, 0, sizeof(root));
+                root.fn = name_id("all");
+                nstacks = nbegun = 0;
+                st = stack_of(rd32raw(runningThread));
+                cur = kid(&root, name_id("thread 5: the game's"));
+                st->s[st->n++] = (Frame){0, cur};
+                frames = getenv("FRAMES") ? atoi(getenv("FRAMES")) : 240;
+                warm = 1;
+            }
             if (nbegun < 256) { frameStart[nbegun] = cyc; }
             nbegun++;
             gFrameNo = nbegun;
             link_frame();
-            if (itrace && measuring) {
+            if (itrace && measuring && tracing) {
                 u32 z[2] = {0, 0};
                 fwrite(z, 4, 2, itrace);
+            }
+            if (traceEvery != 0) {
+                tracing = nbegun > warm && (nbegun - warm - 1) % traceEvery == 0;
+                tracingData = nbegun > warm && (nbegun - warm - 1) % traceEveryData == 0;
             }
             if (nbegun == warm + 1) {
                 measuring = true;
@@ -1013,7 +1259,7 @@ static void run(void) {
             cost(C_IMISS, ICOST);
             if (measuring && pc >= 0x80000000u) { ipcm[(pc & 0x7FFFFF) >> 2]++; }
         }
-        if (itrace && measuring) {
+        if (itrace && measuring && tracing) {
             static u32 run[2];
             if (run[1] != pc) {
                 if (run[0]) { fwrite(run, 4, 2, itrace); }
@@ -1024,7 +1270,8 @@ static void run(void) {
         u32 w = B32(*(u32 *)(ram + p));
         if (w == 0x1000FFFF && !take && *(u32 *)(ram + p + 4) == 0 && now_next > cyc + 2) { /* the idle thread's `for (;;)`: to what's next */
             u64 wait = now_next - cyc;
-            cost(C_INS, (wait < 20000 ? wait : 20000) & ~1u);
+            u32 most = listener >= 0 ? 20000 : 100000000; /* (who asks waits for no longer) */
+            cost(C_INS, (wait < most ? wait : most) & ~1u);
             continue;
         }
         cost(C_INS, 1);
@@ -1231,7 +1478,7 @@ static void run(void) {
                     case 0:
                     case 1:
                         if (rd == 9) {
-                            r[rt] = SX(countBase + (u32)(cyc / 2));
+                            r[rt] = SX(countBase + (u32)(cyc / 2 / quick));
                         } else {
                             u32 v = cp0[rd];
                             if (rd == 13 && (miIntr & miMask)) { v |= 0x400; }
@@ -1241,7 +1488,7 @@ static void run(void) {
                     case 4:
                     case 5:
                         cp0[rd] = (u32)r[rt];
-                        if (rd == 9) { countBase = (u32)r[rt] - (u32)(cyc / 2); }
+                        if (rd == 9) { countBase = (u32)r[rt] - (u32)(cyc / 2 / quick); }
                         if (rd == 11) {
                             cp0[13] &= ~0x8000u;
                             timer_set();
@@ -1726,6 +1973,37 @@ static void costs_set(void) {
         DCOST = 40, WCOST = 36;
     }
 }
+static void names_load(const char *path) {
+    char line[512];
+    FILE *i = fopen(path, "r");
+    if (entry_ram == NULL) {
+        entry_ram = calloc(RAMSIZE / 4, 1);
+        entry_win = calloc(WINSIZE / 4, 1);
+    } else { /* (the last profile's: a mod's function may be elsewhere) */
+        memset(fn_ram, 0, sizeof(fn_ram));
+        memset(fn_win, 0, WINSIZE);
+        memset(entry_ram, 0, RAMSIZE / 4);
+        memset(entry_win, 0, WINSIZE / 4);
+    }
+    while (fgets(line, sizeof(line), i)) {
+        u32 a, z;
+        char n[400];
+        if (sscanf(line, "%x %x %399[^\n]", &a, &z, n) != 3) { continue; } /* each name once: its ids by hand */
+        names = realloc(names, sizeof(char *) * (nnames + 1));
+        names[nnames] = strdup(n);
+        int id = nnames++;
+        for (u32 x = a; x < z; x += 4) {
+            if (x >= 0x80000000u && x < 0x80000000u + RAMSIZE) {
+                fn_ram[(x & 0x7FFFFF) >> 2] = id;
+                if (x == a) { entry_ram[(x & 0x7FFFFF) >> 2] = 1; }
+            } else if (x >= WIN && x < WIN + WINSIZE) {
+                fn_win[(x - WIN) >> 2] = id;
+                if (x == a) { entry_win[(x - WIN) >> 2] = 1; }
+            }
+        }
+    }
+    fclose(i);
+}
 static int boot(const char *path, int port) { /* as the boot code leaves it: the ROM's first megabyte at its entry point */
     FILE *i = fopen(path, "rb");
     if (i == NULL) { return 1; }
@@ -1757,13 +2035,30 @@ static int boot(const char *path, int port) { /* as the boot code leaves it: the
     for (int k = 0; k < 512; k++) { itag[k] = dtag[k] = ~0u; }
     for (int k = 0; k < 32; k++) { tlb[k].hi = 0x80000000u + k * 0x2000; }
     cyc = 2;
+    polls = getenv("POLLS") ? strtoul(getenv("POLLS"), NULL, 16) : 1; /* (none's there) */
+    if (getenv("QUICK")) { viPeriod *= quick = atoi(getenv("QUICK")); }
     evVi = cyc + viPeriod + (getenv("SKEW") ? atoi(getenv("SKEW")) : 0);
     dumpAt = getenv("DUMP");
+    step_begin();
     sched();
     if (port) { serve_at(port); }
     began = clock_ns();
-    run();
-    return 0;
+    profileAt = getenv("PROFILE");
+    for (;;) { /* (until a profile's end) */
+        run();
+        char name[600];
+        snprintf(name, sizeof(name), "%s-%d.tree", strrchr(profileAt, '=') + 1, profiles);
+        FILE *o = fopen(name, "w");
+        fprintf(o, "frames %d\n", frames);
+        dump(&root, o, 0);
+        fclose(o);
+        if (itrace) { fclose(itrace), itrace = NULL; }
+        if (dtrace) { fclose(dtrace), dtrace = NULL; }
+        booted = true;
+        measuring = false;
+        ZframeBegin = 0;
+        st = NULL;
+    }
 }
 int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itrace] [gfx ms] [dp ms] */
     if (argc > 2 && !strcmp(argv[1], "boot")) { return boot(argv[2], argc > 3 ? atoi(argv[3]) : 0); }
@@ -1810,32 +2105,12 @@ int main(int argc, char **argv) { /* SNAP ROM SYMS OUT.tree [frames] [warm] [itr
     fclose(i);
     fn_win = calloc(WINSIZE / 4, 4);
     costs_set();
-    entry_ram = calloc(RAMSIZE / 4, 1);
-    entry_win = calloc(WINSIZE / 4, 1);
     dpc = calloc(RAMSIZE / 4, 4);
     dpcw = calloc(WINSIZE / 4, 4);
     ipcm = calloc(RAMSIZE / 4, 4);
     name_id("?");
     char line[512];
-    i = fopen(argv[3], "r");
-    while (fgets(line, sizeof(line), i)) {
-        u32 a, z;
-        char n[400];
-        if (sscanf(line, "%x %x %399[^\n]", &a, &z, n) != 3) { continue; } /* each name once: its ids by hand */
-        names = realloc(names, sizeof(char *) * (nnames + 1));
-        names[nnames] = strdup(n);
-        int id = nnames++;
-        for (u32 x = a; x < z; x += 4) {
-            if (x >= 0x80000000u && x < 0x80000000u + RAMSIZE) {
-                fn_ram[(x & 0x7FFFFF) >> 2] = id;
-                if (x == a) { entry_ram[(x & 0x7FFFFF) >> 2] = 1; }
-            } else if (x >= WIN && x < WIN + WINSIZE) {
-                fn_win[(x - WIN) >> 2] = id;
-                if (x == a) { entry_win[(x - WIN) >> 2] = 1; }
-            }
-        }
-    }
-    fclose(i);
+    names_load(argv[3]);
     frames = argc > 5 ? atoi(argv[5]) : 1;
     warm = argc > 6 ? atoi(argv[6]) : 1;
     if (argc > 7 && argv[7][0] != '-') { itrace = fopen(argv[7], "wb"); }

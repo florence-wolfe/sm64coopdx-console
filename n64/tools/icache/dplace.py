@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """dplace.py OUT TRACE[*WEIGHT]...: where in the data cache each of the game's variables is best, for the frames traced
 (trace.sh), written to OUT (n64/data_places.txt). The small ones used together share a line; then each variable, or line of
-them, is moved to where it, and what it's in the way of, miss least. The stacks, the heap, the objects and the frame's lists
-stay where they were."""
+them, is moved to where it, and what it's in the way of, miss least. The stacks and the frame's lists stay where they were, and
+so do the biggest (the objects), whose places are written too, for the next build to have them there. What has no place, a variable
+that's hardly used, the heap's and the levels' data, is elsewhere in the next build and in another game: so for each stretch of a
+trace it's somewhere else by chance. (Taken as it was, the frames traced missed 5% less, and another build's 2% more.)"""
 import collections
+import random
 import re
 import sys
 
 from traces import SETS, Data, Places, arguments
 
 MISS = 40 / 93750  # ms
-NOT = re.compile(r"src/buffers/|gObjectPool|gGfxPools|gAudioHeap|[.](str|cst)\d")
+NOT = re.compile(r"src/buffers/|[.](str|cst)\d")
+MOST = 0x8000  # bytes, of one that's moved
+STRETCH = 50000  # accesses
 SMALL = [".sdata", ".sbss"]  # $gp's, which reaches 64 KB
 
 
@@ -65,33 +70,43 @@ if __name__ == "__main__":
             start.setdefault(key, at >> 4)
             size[key] = bytes_
 
-    def accesses():
-        for t, (_, weight) in zip(traces, args):
-            for key, at in t.accesses:
-                if key in line_of:
-                    yield (line_of[key][0], 0, weight)
-                elif key:
-                    yield (key, at >> 2, weight)
-                else:
-                    yield ((t.name, at), 0, weight)
-
-    places = Places(accesses(), lambda thing: start[thing] if isinstance(thing, str) else thing[1])
+    of = lambda key: line_of[key][0] if key in line_of else key
+    uses, weights = collections.Counter(), sum(weight for _, weight in args)
+    for t, (_, weight) in zip(traces, args):
+        for key, times in collections.Counter(key for key, _ in t.accesses if key).items():
+            uses[of(key)] += weight * times
     lines = lambda key: 1 if key in line_of else (size[key] + 15) // 16
     # (one of .bss that's hardly used would leave more empty than it saves: there's little to put between them)
-    much = 200 * len(traces)
-    moved = [k for k in places.lines if isinstance(k, str) and size[k] <= 0x2000 and not NOT.search(k) and (":.bss" not in k or places.uses[k] > much)]
+    moved = [k for k in uses if not NOT.search(k) and (":.bss" not in k or uses[k] > 60 * weights)]
+    stay = {k for k in moved if size[k] > MOST}
+    moved = [k for k in moved if k not in stay]
     for p in SMALL:  # the most used of each of the small parts, up to three quarters of the cache: the rest go after them
         have = 0
-        for k in sorted((k for k in moved if part(k) == p), key=lambda k: -places.uses[k] / lines(k)):
+        for k in sorted((k for k in moved if part(k) == p), key=lambda k: -uses[k] / lines(k)):
             have += lines(k)
             if have > SETS * 3 // 4:
                 moved.remove(k)
-    print(f"{len(moved)} to place, {len(line_of)} small variables in {len({g for g, _ in line_of.values()})} lines; now {places.misses() * MISS:.2f} ms, all together")
+    fixed = stay | set(moved) | {k for k in uses if "src/buffers/" in k}
+
+    def accesses():
+        chance = random.Random(1)
+        for t, (_, weight) in zip(traces, args):
+            for n, (key, at) in enumerate(t.accesses):
+                if n % STRETCH == 0:
+                    by = chance.randrange(SETS), t.name, n
+                one = of(key) if key else None
+                if one in fixed:
+                    yield (one, 0 if key in line_of else at >> 2, weight)
+                else:
+                    yield ((start[key] + (at >> 2) if key else at, by), 0, weight)
+
+    places = Places(accesses(), lambda thing: start[thing] if isinstance(thing, str) else thing[0] + thing[1][0])
+    print(f"{len(moved)} to place, {len(stay)} big ones as they are, {len(line_of)} small variables in {len({g for g, _ in line_of.values()})} lines; now {places.misses() * MISS:.2f} ms, all together")
     places.improve(moved, {k: (part(k), lines(k)) for k in moved if part(k)})
     print(f"placed: {places.misses() * MISS:.2f} ms")
     chosen = set(moved)
     listed = {k: f"{places.at[group]:03x}.{at:x}" for k, (group, at) in line_of.items() if group in chosen}
-    listed |= {k: f"{places.at[k]:03x}" for k in moved if k not in line_of}
+    listed |= {k: f"{places.at[k]:03x}" for k in [*moved, *stay] if k not in line_of}
     with open(out, "w") as f:
         f.write(
             "# Where in the data cache each variable of the game's is best (in 16 bytes, of 8 KB), for n64/tools/icache/order.py; those of a few\n"

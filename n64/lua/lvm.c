@@ -1143,6 +1143,8 @@ void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
   else aotfind(L, t, name, val);
 }
 
+static int aotforgot;  /* there are such names (luaV_aotfound) */
+
 void luaV_aotforget (lua_State *L, const Table *t) {
   AotStrings *a;
   TString **name;
@@ -1150,7 +1152,21 @@ void luaV_aotforget (lua_State *L, const Table *t) {
   for (a = G(L)->aotstrings; a != NULL; a = a->next)
     if (a->env == t) a->env = NULL;
   aotnames(L, a, i, name)
-    if (name[1] == (TString *)t) aotkeep(name, NULL, NULL);
+    if (name[1] == (TString *)t) {
+      aotkeep(name, NULL, NULL);
+      aotforgot = 1;
+    }
+}
+
+/* The scripts' names whose places were forgotten found again, before a typed
+   function that comes to one goes on in its other form for that once, which
+   the console reads from its cartridge (n64/src/lua_code.c, each frame) */
+void luaV_aotfound (lua_State *L) {
+  AotStrings *a;
+  if (!aotforgot) return;
+  aotforgot = 0;
+  for (a = G(L)->aotstrings; a != NULL; a = a->next)
+    if (a->ready == AOT_READY && a->env != NULL) aotfindall(L, a);
 }
 
 /* whether 'v' is what a global is taken for; -1: a script's own isn't there
@@ -1670,6 +1686,7 @@ int luaV_aotready (lua_State *L) {
       }
       a->s[g->name]->extra |= AOT_GRANTED;
     }
+    if (a->ready == AOT_READY) aotfindall(L, a);
 #if defined(TARGET_N64)
     n64_apart_pause();  /* (none of the script's functions is running) */
 #endif

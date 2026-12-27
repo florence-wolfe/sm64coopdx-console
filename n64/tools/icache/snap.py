@@ -158,4 +158,5 @@ def main():
             console.go("c")
 
 
-main()
+if __name__ == "__main__":
+    main()

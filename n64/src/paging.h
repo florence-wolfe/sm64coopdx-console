@@ -1,5 +1,6 @@
 /* Code paged in from the cartridge as it's run (n64/src/paging.c). */
 #pragma once
+#include <stdbool.h>
 #include <ultra64.h>
 
 /* The window paged code is at (linked there; mapped by the TLB, n64/asm/paging.s checks its top byte): 16 MB. */
@@ -22,6 +23,12 @@ u32 n64_paging_drop(u32 rom);
 /* `size` bytes, 64 at most, at `from` in the window: a copy of them, in place until the next call, read by themselves from the
  * cartridge, some 10 microseconds, if their page isn't in a frame, whose copy takes 860. (A mod's addresses in them aren't made right.) */
 const void *n64_paging_peek(const void *from, u32 size);
+
+/* Whether the `size` bytes at `from` in the window are all in frames: to be run with no copy. */
+bool n64_paging_in(const void *from, u32 size);
+/* A mod's function at `from`, `size` bytes, read from the cartridge to `to` (8-aligned) by itself, its addresses made right, to be run there
+ * (n64/src/lua_code.c): some 170 microseconds for 1 KB, where each page of 4 KB with any of it takes 640. FALSE: it can't be run there (it jumps out of itself). */
+bool n64_paging_function(void *to, const void *from, u32 size);
 
 /* What paging has cost: its copies, and their CPU cycles (osGetCount's, half the CPU's), in all and the most. */
 extern u32 gN64PagingFaults, gN64PagingCycles, gN64PagingMostCycles;

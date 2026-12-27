@@ -270,6 +270,8 @@ void handle_vblank(void) {
     gNumVblanks++;
 #ifdef TARGET_N64
     gN64VblankTime = osGetCount();
+    void n64_picture_vblank(void); // src/game/game_init.c
+    n64_picture_vblank();
 #endif
 #ifdef VERSION_SH
     if (gResetTimer > 0 && gResetTimer < 100) {
@@ -386,6 +388,8 @@ void handle_dp_complete(void) {
     gN64RdpBuffer += DPC_COUNTER(0x14);
     gN64RdpPipe += DPC_COUNTER(0x18);
     gN64RdpTmem += DPC_COUNTER(0x1C);
+    void n64_picture_drawn(void); // src/game/game_init.c
+    n64_picture_drawn();
 #endif
 #ifdef TARGET_N64
     // The RDP's end can be handled before the RSP's, when a short frame's task ends as a vblank asks it to

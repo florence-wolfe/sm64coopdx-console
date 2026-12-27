@@ -64,9 +64,13 @@ u32 gGlobalTimer = 0;
 static u16 sCurrFBNum = 0;
 #ifdef TARGET_N64
 u8 gN64ShowFrameNow; // set by the level script's CLEAR_LEVEL (src/engine/level_script.c)
-// The frames' schedule (display_and_vsync): the vblank this frame is due to end at, two after the last one's,
-// and the one the last picture was sent to the screen in.
-static u32 sFrameDueVblank, sSwapVblank;
+// The frames' schedule (display_and_vsync): the vblank this frame is due to end at, two after the last one's.
+static u32 sFrameDueVblank;
+// The pictures: how many were sent to the RSP, drawn, handed to the VI and shown, and the vblank each buffer's is due at.
+static u32 sPicturesSent, sPicturesDrawn, sPicturesHanded, sPictureHandedAt, sPictureDue[3];
+static volatile u32 sPicturesShown;
+static volatile Gfx *sPictureHeld; // where the RSP waits for the rest of this frame's (n64_picture_begin)
+static u32 sPictureWhole;          // the last frame whose picture isn't begun before all of its list is made
 #endif
 u16 frameBufferIndex = 0;
 void (*gGoddardVblankCallback)(void) = NULL;
@@ -243,6 +247,9 @@ void create_task_structure(void) {
     s32 entries = gDisplayListHead - gGfxPool->buffer;
 #endif
 
+#ifdef TARGET_N64
+    if (sPictureHeld != NULL) { return; } // (begun: it's the scheduler's by now)
+#endif
     gGfxSPTask->msgqueue = &D_80339CB8;
     gGfxSPTask->msg = (OSMesg) 2;
     gGfxSPTask->task.t.type = M_GFXTASK;
@@ -309,6 +316,9 @@ void rendering_init(void) {
     init_render_image();
     clear_frame_buffer(0);
     end_master_display_list();
+#ifdef TARGET_N64
+    sPicturesSent++;
+#endif
     send_display_list(&gGfxPool->spTask);
 
     frameBufferIndex++;
@@ -328,11 +338,74 @@ void config_gfx_pool(void) {
     alloc_display_list_reset();
 }
 
+#ifdef TARGET_N64
+// The next picture handed to the VI, which shows it from its next interrupt on, if it's drawn and due by then: four vblanks after
+// its frame was due to begin. The scheduler's thread does it (src/game/main.c), at each vblank and as a picture is drawn. It was
+// the next frame's end that did, so any frame that took a few milliseconds over its two vblanks (a mod's scoreboard made anew each
+// second, a page of code copied) had the picture before its own, drawn long since, up for a vblank too many: a stutter to see.
+// Now its own is drawn that much later, and most often still in time.
+static void picture_hand_over(void) {
+    extern u32 __osViIntrCount; // libultra's
+    u32 next = sPicturesHanded;
+    if (next != sPicturesShown || next == sPicturesDrawn || (s32) (gNumVblanks + 1 - sPictureDue[next % 3]) < 0) { return; }
+    // the screen starts blank (thread1_idle); vanilla's entry script unblanks it (BLACKOUT), coopdx's doesn't
+    if (next == 0) { osViBlack(FALSE); }
+    osViSwapBuffer((void *) PHYSICAL_TO_VIRTUAL(gPhysicalFrameBuffers[next % 3]));
+    sPictureHandedAt = __osViIntrCount;
+    sPicturesHanded = next + 1;
+}
+
+void n64_picture_vblank(void) {
+    extern u32 __osViIntrCount;
+    if (__osViIntrCount != sPictureHandedAt) { sPicturesShown = sPicturesHanded; } // (else that was after this vblank's interrupt)
+    picture_hand_over();
+}
+
+void n64_picture_drawn(void) {
+    sPicturesDrawn++;
+    picture_hand_over();
+}
+
+static void picture_send(void) {
+    // The one a level's end draws (the screen in its transition's color) is shown as soon as it's drawn: the next one loads the
+    // next level, a long frame the screen would show the transition's last (Mario's head, a star) through.
+    sPictureDue[sPicturesSent++ % 3] = gN64ShowFrameNow ? gNumVblanks : sFrameDueVblank + 4;
+    send_display_list(&gGfxPool->spTask);
+}
+
+// The scene's list is made (src/game/area.c's render_game): the RSP begins on it, if it's done with the last frame's, while the CPU
+// makes what's drawn over it, the HUD's, the mods' and DJUI's: some 5 ms, at times 15, that the picture is drawn the sooner by.
+// At the list's end as it is then it waits, a branch to itself (one command read each time round), until display_and_vsync has the
+// rest there.
+void n64_picture_begin(void) {
+#if defined(N64_F3DEX3) && !defined(N64_RDP_TRY) && !defined(N64_DLCOUNT) // (those go through a frame's whole list before it's sent)
+    if (gGoddardVblankCallback != NULL || gGlobalTimer <= sPictureWhole || sPicturesShown + 1 < sPicturesSent) { return; }
+    if (osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_NOBLOCK) != 0) { return; }
+    Gfx *at = gDisplayListHead++;
+    gSPBranchListHint(at, VIRTUAL_TO_PHYSICAL(at), 1);
+    create_task_structure();
+    sPictureHeld = at;
+    picture_send();
+#endif
+}
+
+// Whether all that was sent to the RSP will be drawn with nothing more of the CPU's (n64/src/characters.c waits for that); if not,
+// the next frames' pictures aren't begun so soon, for it to be.
+bool n64_picture_whole(void) {
+    if (sPictureHeld == NULL) { return TRUE; }
+    sPictureWhole = gGlobalTimer + 2;
+    return FALSE;
+}
+#endif
+
 /** Handles vsync. */
 void display_and_vsync(void) {
     profiler_log_thread5_time(BEFORE_DISPLAY_LISTS);
 #ifdef TARGET_N64
     u32 begin = osGetCount();
+#endif
+#ifdef TARGET_N64
+    if (sPictureHeld == NULL) // (else that was before it began)
 #endif
     osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_BLOCK);
 #ifdef TARGET_N64
@@ -366,24 +439,23 @@ void display_and_vsync(void) {
     void dlcount_frame(void *root); // n64/src/dlcount.c
     dlcount_frame(gGfxPool->buffer);
 #endif
-    // the buffer this frame is drawn in was on the screen until the vblank after the last frame's picture was
-    // sent there: waited for, when that frame was late and this one is short
-    while (gNumVblanks == sSwapVblank) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
-    send_display_list(&gGfxPool->spTask);
+    if (sPictureHeld != NULL) {
+        osWritebackDCacheAll();
+        sPictureHeld->words.w0 = _SHIFTL(G_SPNOOP, 24, 8);
+        sPictureHeld = NULL;
+    } else {
+        // the buffer this frame is drawn in had the picture three before its own, on the screen until the next one's: waited for
+        while (sPicturesShown + 1 < sPicturesSent) { osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK); }
+        picture_send();
+    }
 #else
     //send_display_list(&gGfxPool->spTask);
 #endif
 
     profiler_log_thread5_time(AFTER_DISPLAY_LISTS);
+#ifndef TARGET_N64 // (the console's by its scheduler's thread: picture_hand_over)
     osRecvMesg(&gGameVblankQueue, &D_80339BEC, OS_MESG_BLOCK);
     osViSwapBuffer((void *) PHYSICAL_TO_VIRTUAL(gPhysicalFrameBuffers[sCurrFBNum]));
-#ifdef TARGET_N64
-    // the screen starts blank (thread1_idle); vanilla's entry script unblanks it (BLACKOUT), coopdx's doesn't
-    static u8 sUnblanked = FALSE;
-    if (!sUnblanked) {
-        osViBlack(FALSE);
-        sUnblanked = TRUE;
-    }
 #endif
     profiler_log_thread5_time(THREAD5_END);
 #ifdef TARGET_N64
@@ -392,7 +464,6 @@ void display_and_vsync(void) {
     // it that took over two: the game ran at 20 frames a second through a stretch that averaged under two. A
     // late frame doesn't wait here, and the ones after it are due on the same schedule, which a shorter one
     // gets back on. No more than a vblank is made up for (a level's load doesn't run the game fast after it).
-    sSwapVblank = gNumVblanks;
     sFrameDueVblank += 2;
     if ((s32) (gNumVblanks - sFrameDueVblank) > 1) { sFrameDueVblank = gNumVblanks - 1; }
     if (gN64Apart) { n64_apart_frame(sFrameDueVblank); } // what takes more than a frame, some of it in the time there's left (n64/src/apart.c)
@@ -407,13 +478,10 @@ void display_and_vsync(void) {
         frameBufferIndex = 0;
     }
 #ifdef TARGET_N64
-    // A frame is shown the next one, once the RDP has drawn it. The one a level's end draws (the screen in
-    // its transition's color) is shown as soon as it's drawn: the next one loads the next level, a long
-    // frame the screen would show the transition's last (Mario's head, a star) through.
+    // (and the level's memory isn't another's until it's drawn)
     if (gN64ShowFrameNow) {
         gN64ShowFrameNow = FALSE;
         osRecvMesg(&D_80339CB8, &D_80339BEC, OS_MESG_BLOCK);
-        osViSwapBuffer((void *) PHYSICAL_TO_VIRTUAL(gPhysicalFrameBuffers[sCurrFBNum]));
         osSendMesg(&D_80339CB8, D_80339BEC, OS_MESG_NOBLOCK); // for the next frame's wait for it
     }
 #endif

@@ -464,6 +464,10 @@ void render_game(void) {
 #ifdef TARGET_N64
         N64_STAGE(N64_STAGE_SCENE, geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor));
         n64_hidden_depths();
+        void n64_frame_scene(void);   // n64/src/frame.c
+        void n64_picture_begin(void); // src/game/game_init.c
+        n64_frame_scene();
+        n64_picture_begin();
 #else
         geo_process_root(gCurrentArea->root, gViewportOverride, gViewportClip, gFBSetColor);
 #endif

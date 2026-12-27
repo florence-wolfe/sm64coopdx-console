@@ -7,7 +7,7 @@
  * late, but for a margin about the box; what a turn of the camera brings in is drawn, as is everything after a cut. Drawing only:
  * the game reads none of it.
  * Of a piece that's seen, the big triangles that are hidden are left out a command, one or two of them, at a time: in Avalanche Peaks
- * some 20 commands at once, up to 50, were 2.4 ms of a frame's, up to 6. The command is made one that does nothing.
+ * some 20 commands at once, up to 50, were 2.4 ms of a frame's, up to 6; in CO more than the 48 there was room for. The command is made one that does nothing.
  * The sky is drawn only in the part of the screen where nothing was, 1.5 ms for all of it, and often it's none.
  * And a mod's sea, flat and level and reaching further than the RSP has the bits for (n64/port.h's N64_LIST_REACH), Flood's flood, is
  * drawn only in the part of the screen where it was in front of anything: it lies under most of a level, where the RDP read every
@@ -75,7 +75,7 @@ static struct Pair *sPairs;
 static u32 sPairCount, sPairRoom;
 static const Vtx *sSlots[64]; /* the RSP's vertices, as find goes through a list */
 static s32 sBig;              /* and what's as long as BIG in the level is in that list */
-static struct Out { const struct Pair *pair; u32 word; u16 piece; } sOut[48]; /* those left out, and their commands' first words */
+static struct Out { const struct Pair *pair; u32 word; u16 piece; } sOut[128]; /* those left out, and their commands' first words */
 static u32 sOutCount;
 /* The level's lists, each with its pieces and its place (its matrix but for the camera's), as it was drawn first. One that moves is
  * drawn whole. */

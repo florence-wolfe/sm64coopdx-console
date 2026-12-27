@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """place.py OUT TRACE[*WEIGHT]...: where in the instruction cache each of the game's functions is best, for the frames traced
 (trace.sh), written to OUT (n64/code_places.txt), those used most first. Each function is moved to where it, and what it's
-in the way of, miss least, till that's hardly any less. The paged functions and the mods' stay where they were."""
+in the way of, miss least, till that's hardly any less. The paged functions stay where they were; the mods', which are the heap's,
+are elsewhere in each game, so each of them is somewhere by chance in each trace."""
+import random
 import re
 import sys
 
-from traces import Code, Places, arguments
+from traces import SETS, Code, Places, arguments
 
 MISS = 48 / 93750  # ms
 # a test's, the link's of the kind of build, and what runs when nothing does
@@ -21,12 +23,17 @@ if __name__ == "__main__":
             if start >= 0x80000000 and re.search(r"\.[oa]:", name) and not NOT.search(name):
                 game.add(name)
 
-    def accesses(chosen):
-        for trace, (_, weight) in chosen:
-            for name, line in trace.lines():
-                yield name, line, weight / trace.frames
+    chance = random.Random(1)
+    kept = [{name: (name, chance.randrange(SETS), trace.name) for start, _, name in trace.functions if start >= 0x80000000 and name not in game and re.search(r"\.lua:|^coopdx:", name)}
+            for trace in traces]
 
-    places = Places(accesses(zip(traces, args)), lambda name: starts.get(name, int(name[1:], 16) if name[0] == "?" else 0))
+    def accesses(chosen):
+        for trace, (_, weight), mods in chosen:
+            for name, line in trace.lines():
+                yield mods.get(name, name), line, weight / trace.frames
+
+    places = Places(accesses(zip(traces, args, kept)),
+                    lambda name: name[1] if isinstance(name, tuple) else starts.get(name, int(name[1:], 16) if name[0] == "?" else 0))
     print(f"{len(places.lines)} functions, {places.count * 32 // 1024} KB; now {places.misses() * MISS:.2f} ms, all together")
     placed = [name for name in places.lines if name in game]
     places.improve(placed)

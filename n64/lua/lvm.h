@@ -224,6 +224,7 @@ LUAI_FUNC void luaV_aotglobal (lua_State *L, const TValue *t, TString **name,
 /* the typed forms' (laot.h) */
 LUAI_FUNC void luaV_aotstart (lua_State *L, LClosure *cl);
 LUAI_FUNC int luaV_aotready (lua_State *L);
+LUAI_FUNC void luaV_aotfound (lua_State *L);
 LUAI_FUNC void luaV_aotbail (lua_State *L, CallInfo *ci, int pc);
 LUAI_FUNC void luaV_aotunready (lua_State *L, CallInfo *ci, int pc);
 LUAI_FUNC StkId luaV_aotcall (lua_State *L, StkId ra, int b, int results);

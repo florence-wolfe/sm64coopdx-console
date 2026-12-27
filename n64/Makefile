@@ -70,6 +70,11 @@ endif
 ifeq ($(N64_PAGES),1)
   DEFINES += N64_PAGES=1
 endif
+# N64_BOUNDS=1: each index looked at as it's used, and one past its array's end in the log, once for each place (GCC's -fsanitize=bounds,
+# n64/src/report.c). Slower and bigger, and else the same game. What it found first: a word past gN64CellsUsed's end, written since v0.1.0.
+ifeq ($(N64_BOUNDS),1)
+  DEFINES += N64_BOUNDS=1
+endif
 # N64_DLCOUNT=1: what each frame's display list gives the RSP, in the log (n64/src/dlcount.c).
 ifeq ($(N64_DLCOUNT),1)
   DEFINES += N64_DLCOUNT=1
@@ -134,7 +139,7 @@ ROM_ASSETS     := $(PYTHON) $(TOOLS_DIR)/rom_assets.py
 #==============================================================================#
 
 # Builds with options have their own directory: make doesn't rebuild objects when flags change.
-OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(N64_RDP_TRY),-rdptry$(filter-out 1,$(N64_RDP_TRY)))$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter 1,$(N64_WHOLE)),-whole)$(if $(filter sc64,$(LINK)),-sc64)
+OPTIONS := $(if $(filter 0,$(N64_AUDIO)),-mute)$(if $(filter 1,$(N64_AUTOPLAY)),-autoplay)$(if $(filter 1,$(N64_PROFILE)),-profile)$(if $(filter 1,$(N64_PAGES)),-pages)$(if $(filter 1,$(N64_BOUNDS)),-bounds)$(if $(filter 1,$(N64_F3DEX3)),-f3dex3)$(if $(filter 1,$(N64_DLCOUNT)),-dlcount)$(if $(N64_RDP_TRY),-rdptry$(filter-out 1,$(N64_RDP_TRY)))$(if $(filter 1,$(N64_NETLOG)),-netlog)$(if $(filter 1,$(N64_WHOLE)),-whole)$(if $(filter sc64,$(LINK)),-sc64)
 BUILD_DIR := build/n64$(OPTIONS)
 ROM       := $(BUILD_DIR)/$(TARGET).z64
 ELF       := $(BUILD_DIR)/$(TARGET).elf
@@ -652,7 +657,7 @@ define compile_game
 	$(call print,Compiling:,$<,$@)
 	$(V)$(CC) -E $(GAME_CFLAGS) -DROM_ASSETS_SCAN -o $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $<
 	$(V)$(ROM_ASSETS) $(BASEROM) $(BUILD_DIR)/rom_assets/$(subst /,_,$*).i $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h
-	$(V)$(CC) -c -wrapper $(PYTHON),$(TOOLS_DIR)/icache/cold.py,$(COLD) $(GAME_CFLAGS) -MMD -MP -MT $@ -MF $(@:.o=.d) \
+	$(V)$(CC) -c -wrapper $(PYTHON),$(TOOLS_DIR)/icache/cold.py,$(COLD) $(GAME_CFLAGS) $(if $(filter 1,$(N64_BOUNDS)),-fsanitize=bounds) -MMD -MP -MT $@ -MF $(@:.o=.d) \
 	    -include $(BUILD_DIR)/rom_assets/$(subst /,_,$*).h -o $@ $<
 endef
 

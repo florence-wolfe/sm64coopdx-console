@@ -2,8 +2,11 @@
 """rep.py TRACE top [N]: where the time of a traced frame goes (trace.sh), in ms: each function's own, the longest first: its
 instructions, what it waited for of its code, of its data and to write data back, the slow instructions, uncached accesses.
 rep.py TRACE tree FUNCTION [DEPTH] [LEAST]: what's under a function (a regular expression), those of LEAST ms or more.
-rep.py TRACE under FUNCTION [N]: each function's own time in all that's under it, a call of it."""
+rep.py TRACE under FUNCTION [N]: each function's own time in all that's under it, a call of it.
+rep.py OLD NEW [N]: two builds' profiles (step.sh's PROFILE, all of a name's places, OLD-1, OLD-2..): what a frame takes in each, and
+how much of the difference is that calls take longer, that there are more of them, and what's new or gone, by function."""
 import collections
+import glob
 import re
 import sys
 
@@ -57,9 +60,53 @@ def load(name):
     return stack[0], frames
 
 
+def places(name):
+    """what a frame takes at each of its places, [ms by KINDS]; and each function's calls and own time a frame, their mean"""
+    totals, functions = [], collections.defaultdict(lambda: [0.0, 0.0])
+    count = len(glob.glob(f"{DIR}/{name}-[0-9]*.tree"))
+    for k in range(1, count + 1):
+        root, frames = load(f"{name}-{k}")
+        total = [0.0] * len(KINDS)
+        for n in root.walk():
+            if "idle" in n.name:
+                continue
+            own = [c / 93750 / frames for c in n.own]
+            total = [a + b for a, b in zip(total, own)]
+            f = functions[re.sub(r"\.(constprop|part|isra|cold)(\.\d+)?", "", n.name)]
+            f[0] += n.calls / frames / count
+            f[1] += sum(own) / count
+        totals.append(total)
+    return totals, functions
+
+
+def compare(names, most):
+    found = [places(name) for name in names]
+    print(" " * 12 + "".join(f"{k:>9}" for k in [*range(1, len(found[0][0]) + 1), "mean", *KINDS]))
+    for name, (totals, _) in zip(names, found):
+        kinds = [sum(t) / len(totals) for t in zip(*totals)]
+        print(f"{name:12}" + "".join(f"{x:9.2f}" for x in [*(sum(t) for t in totals), sum(kinds), *kinds]))
+    (_, old), (_, new) = found
+    parts = {"calls that take longer": {}, "more calls": {}, "new": {}, "gone": {}}
+    for f in {*old, *new}:
+        (was, took), (calls, takes) = old.get(f, (0, 0)), new.get(f, (0, 0))
+        if f not in old or f not in new:
+            parts["new" if f in new else "gone"][f] = takes - took
+        elif min(was, calls) < 0.02:
+            parts["calls that take longer"][f] = takes - took
+        else:
+            parts["calls that take longer"][f] = takes - calls * took / was
+            parts["more calls"][f] = (calls - was) * took / was
+    for part, by in parts.items():
+        most_first = sorted(by.items(), key=lambda x: -abs(x[1]))[:most]
+        print(f"{part}: {sum(by.values()):+.2f} ms:", ", ".join(f"{f} {ms:+.3f}" for f, ms in most_first))
+
+
 def main():
     sys.setrecursionlimit(10000)
     name, how, *rest = sys.argv[1:]
+    if how not in ("top", "tree", "under"):
+        compare([name, how], int(rest[0]) if rest else 12)
+        return
     root, frames = load(name)
 
     def row(cycles, calls, what, by=frames):

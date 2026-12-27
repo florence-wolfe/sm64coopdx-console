@@ -184,21 +184,32 @@ void n64_frame_begin(void) {
     patch_scroll_targets_before();
 }
 
-/* Before its display list goes to the RSP (pc_main.c: patch_interpolations, at delta 1). */
+/* Before its display list goes to the RSP (pc_main.c: patch_interpolations, at delta 1): the scene's, which the RSP may begin on
+ * before the rest is made (src/game/game_init.c's n64_picture_begin) */
+void n64_frame_scene(void) {
+    extern u8 gSkipInterpolationTitleScreen;
+    if (gSkipInterpolationTitleScreen) { return; }
+    u32 start = osGetCount();
+    gRenderingInterpolated = TRUE;
+    patch_title_screen_interpolated(1.0f);
+    patch_paintings_interpolated(1.0f);
+    patch_bubble_particles_interpolated(1.0f);
+    patch_snow_particles_interpolated(1.0f);
+    patch_scroll_targets_interpolated(1.0f);
+    gRenderingInterpolated = FALSE;
+    sPatchCycles += osGetCount() - start;
+}
+
+/* and the rest */
 void n64_frame_end(void) {
     extern u8 gSkipInterpolationTitleScreen;
     if (gSkipInterpolationTitleScreen) { return; }
     u32 start = osGetCount();
     gRenderingInterpolated = TRUE;
     patch_screen_transition_interpolated(1.0f);
-    patch_title_screen_interpolated(1.0f);
     patch_dialog_interpolated(1.0f);
     patch_hud_interpolated(1.0f);
-    patch_paintings_interpolated(1.0f);
-    patch_bubble_particles_interpolated(1.0f);
-    patch_snow_particles_interpolated(1.0f);
     patch_djui_hud(1.0f);
-    patch_scroll_targets_interpolated(1.0f);
     gRenderingInterpolated = FALSE;
     sPatchCycles += osGetCount() - start;
 

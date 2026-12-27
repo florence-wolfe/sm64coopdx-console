@@ -492,6 +492,8 @@ static void let_go(struct Loaded *l) {
  * to 100 ms; after that, it's free FREE_AFTER frames on. */
 bool n64_drawn_all_sent(void) {
     extern struct SPTask *sCurrentDisplaySPTask, *sNextDisplaySPTask;
+    bool n64_picture_whole(void); /* src/game/game_init.c */
+    if (!n64_picture_whole()) { return FALSE; }
     for (u32 start = osGetCount(); osGetCount() - start < 46875000 / 10;) {
         if (*(struct SPTask *volatile *) &sCurrentDisplaySPTask == NULL
             && *(struct SPTask *volatile *) &sNextDisplaySPTask == NULL) {

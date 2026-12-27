@@ -28,7 +28,8 @@ void n64_hud_let_go(Gfx *list);
 /* While a function that only draws does, for a list of its own of all it draws (n64/src/draws.c): its elements are in that,
  * none of them drawn by a list of theirs, which may go before it. And the cells of mods' textures it draws, a bit each */
 extern bool gN64HudWhole;
-extern u32 gN64CellsUsed[2];
+#define N64_CELLS_USED 3 /* words of them: 96, as n64/src/mod_assets.c's CELLS */
+extern u32 gN64CellsUsed[N64_CELLS_USED];
 
 /* the cells of mods' textures (n64/src/mod_assets.c) drawn since `count` was 0 */
 #define N64_CELLS_DRAWN 6

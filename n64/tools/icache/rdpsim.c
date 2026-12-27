@@ -207,6 +207,8 @@ static void copy_depths(u32 to) {
 }
 #endif
 
+static u32 held; /* where the list has the RSP wait, a branch to itself (src/game/game_init.c's n64_picture_begin) */
+
 static void run(u32 at, int depth) {
     while (budget-- > 0 && depth < 18) {
         u32 w0 = word(at), w1 = word(at + 4);
@@ -251,6 +253,10 @@ static void run(u32 at, int depth) {
                 u32 to = physical(w1);
                 if (depth == 0) { list = w1; }
                 if (leavesOut && word(to) == 0x01008010 && word(to + 8) >> 24 == 0x03 && behind(physical(word(to + 4)))) { break; }
+                if ((w0 >> 16 & 0xFF) && to == at - 8) {
+                    held = to;
+                    return;
+                }
                 if (w0 >> 16 & 0xFF) { at = to; break; }
                 run(to, depth + 1);
                 if (depth == 0) { list = 0; }
@@ -287,7 +293,12 @@ static int by_cycles(const void *a, const void *b) {
 }
 
 #ifdef RDPSIM_IN
-/* A frame's list drawn: how many ms the RDP takes, as it does alone. */
+/* A frame's list drawn, or as much of it as there is before the RSP is to wait: how many ms the RDP takes, as it does alone. */
+static double whole(void) {
+    double all = 393816;
+    for (int i = 0; i < modeCount; i++) { all += cycles(&modes[i], true); }
+    return all / 62500;
+}
 double rdpsim_frame(u8 *memory, u32 root) {
     ram = memory;
     memset(modes, 0, sizeof(modes)), memset(segments, 0, sizeof(segments));
@@ -296,10 +307,15 @@ double rdpsim_frame(u8 *memory, u32 root) {
     left = top = 0, right = WIDTH, bottom = HEIGHT;
     stale = true;
     budget = 400000;
+    held = 0;
     run(root, 0);
-    double whole = 393816;
-    for (int i = 0; i < modeCount; i++) { whole += cycles(&modes[i], true); }
-    return whole / 62500;
+    return whole();
+}
+/* and the rest */
+double rdpsim_rest(void) {
+    double was = whole();
+    if (held != 0) { run(held + 8, 0); }
+    return whole() - was;
 }
 #else
 int main(int argc, char **argv) {

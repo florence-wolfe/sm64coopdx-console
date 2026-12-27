@@ -26,7 +26,8 @@ CHECK = """
 FIND = """
 /* The same to find a field in (n64/tools/lua_fields.py): coopdx's way, by halves through its object's names, reads some ten of them, each on a
  * page of the cartridge's (n64/src/paging.c), and as many rows. These are its object's by their names' hash, 48 bits, which no two of an object's
- * have the same, nor, as good as surely, one that isn't its. A function's or a list's is looked for in coopdx's. */
+ * have the same, nor, as good as surely, one that isn't its. Each is read by itself, some 10 microseconds, where a page's copy
+ * takes 640 and a name wanted three. A function's or a list's is coopdx's own row, the `offset`th. */
 struct Found {
     u32 hash;
     u16 more, offset, lot;
@@ -38,7 +39,7 @@ static const struct Found sFound[] = {
 %s
 };
 static const u16 sFoundFrom[] = { %s };
-static struct LuaObjectField *(*const sCoopdxs)(struct LuaObjectTable *, const char *) = smlua_get_object_field_from_ot;
+const void *n64_paging_peek(const void *from, u32 size); /* n64/src/paging.h */
 struct LuaObjectField *n64_lua_field_find(u16 lot, const char *key, struct LuaObjectField *found) {
     if (lot <= LOT_AUTOGEN_MIN || lot >= LOT_AUTOGEN_MAX) { return smlua_get_object_field(lot, key); }
     u32 of = lot - LOT_AUTOGEN_MIN - 1, hash = 0x811C9DC5, more = 0;
@@ -46,16 +47,26 @@ struct LuaObjectField *n64_lua_field_find(u16 lot, const char *key, struct LuaOb
         hash = (hash ^ (u8) *c) * 0x01000193;
         more = more * 31 + (u8) *c;
     }
-    const struct Found *low = &sFound[sFoundFrom[of]], *high = &sFound[sFoundFrom[of + 1]];
+    static struct Lately { struct LuaObjectField *row; u32 hash; u16 more, lot; } sLately[8]; /* coopdx's, which aren't kept (n64/src/lua_fields.c) */
+    struct Lately *l = &sLately[hash & 7];
+    if (l->hash == hash && l->more == (u16) more && l->lot == lot) { return l->row; }
+    const u16 *from = n64_paging_peek(&sFoundFrom[of], 2 * sizeof(*from));
+    u32 low = from[0], high = from[1];
     while (low < high) {
-        const struct Found *f = low + (high - low) / 2;
+        u32 at = (low + high) / 2;
+        const struct Found *f = n64_paging_peek(&sFound[at], sizeof(*f));
         if (f->hash == hash) {
             if (f->more != (u16) more) { return NULL; }
-            if (f->type == COOPDXS) { return sCoopdxs(&sLuaObjectAutogenTable[of], key); }
+            if (f->type == COOPDXS) {
+                u32 row = f->offset;
+                const struct LuaObjectTable *table = n64_paging_peek(&sLuaObjectAutogenTable[of], sizeof(*table));
+                *l = (struct Lately) { &table->fields[row], hash, more, lot };
+                return l->row;
+            }
             *found = (struct LuaObjectField) { .key = key, .valueType = f->type, .valueOffset = f->offset, .immutable = f->immutable, .lot = f->lot };
             return found;
         }
-        if (f->hash < hash) { low = f + 1; } else { high = f; }
+        if (f->hash < hash) { low = at + 1; } else { high = at; }
     }
     return NULL;
 }
@@ -84,7 +95,7 @@ def find(lines):
         elif table is not None and (m := re.match(r'\s*\{ "(\w+)",\s*(LVT_\w+),\s*(.*?)\s*\},?$', line)):
             name, lvt, rest = m.groups()
             plain = re.match(r"(offsetof\(.+?, \w+\)),\s*(true|false),\s*(LOT_\w+)$", rest)
-            table.append((*hashes(name), f"{plain[1]}, {plain[3]}, {lvt}, {plain[2]}" if plain else "0, 0, COOPDXS, 0", name))
+            table.append((*hashes(name), f"{plain[1]}, {plain[3]}, {lvt}, {plain[2]}" if plain else f"{len(table)}, 0, COOPDXS, 0", name))
     rows, starts = [], []
     for t in order:
         assert len({h for h, *_ in fields[t]}) == len(fields[t]), f"{t}: two names with one hash"

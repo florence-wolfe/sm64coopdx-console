@@ -26,6 +26,7 @@ void n64_models_forget(void *start, void *end); /* n64/src/models.c */
 #define ALIGN16(val) (((val) + 0xF) & ~0xF)
 #define MAX_MODS_ON 16 /* n64/src/lua_calls.c's: 4, and those of characters' moves */
 #define CELLS 96
+_Static_assert(CELLS <= 32 * ARRAY_COUNT(gN64CellsUsed), "a bit for each cell");
 #define KEPT 60 /* frames since it was drawn */
 #define DRAWN 3 /* frames the RSP may still be reading it */
 #define CELL_BYTES 2048

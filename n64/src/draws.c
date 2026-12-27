@@ -50,7 +50,7 @@ static struct Kept {
     f32 z;      /* what it adds to the HUD's depth */
     u32 state[N64_HUD_STATE]; /* what the HUD's set to after it */
     struct N64TextEnd end;
-    u32 cells[2]; /* of mods' textures, that it draws */
+    u32 cells[N64_CELLS_USED]; /* of mods' textures, that it draws */
     bool steady; /* it drew all it did where it had, the last time it ran: all of it goes in its list the next */
     struct Assumed *assumed; /* what it takes for granted (NULL: not looked at yet) */
     u32 count;
@@ -58,7 +58,7 @@ static struct Kept {
 } sKept[KEPT];
 
 bool gN64DrawsNoted, gN64HudModFont;
-u32 gN64CellsUsed[2];
+u32 gN64CellsUsed[N64_CELLS_USED];
 TValue *gN64LuaPrelude;
 static u8 sNoted = NONE;  /* the one running: since when, what it drew (0: nothing), and where the frame's list and pool were */
 static u32 sNotedFrame, sWhere;

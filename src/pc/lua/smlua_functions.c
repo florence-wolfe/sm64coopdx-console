@@ -23,6 +23,7 @@
 #include "include/macros.h"
 #ifdef TARGET_N64
 #include "n64/regions.h"
+#include "n64/src/lua_host.h"
 #endif
 
 bool smlua_functions_valid_param_count(lua_State* L, int expected) {
@@ -228,7 +229,12 @@ int smlua_func_network_init_object(lua_State* L) {
                 continue;
             }
 
+#ifdef TARGET_N64
+            struct LuaObjectField found; // by its name's hash (n64/tools/lua_fields.py)
+            struct LuaObjectField* data = n64_lua_field_find(LOT_OBJECT, fieldIdentifier, &found);
+#else
             struct LuaObjectField* data = smlua_get_object_field(LOT_OBJECT, fieldIdentifier);
+#endif
             if (data == NULL) {
                 data = smlua_get_custom_field(L, LOT_OBJECT, lua_gettop(L));
                 if (data == NULL) {

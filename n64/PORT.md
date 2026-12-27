@@ -338,13 +338,15 @@ near a player would need coopdx's network spawning, so their ids agree between c
   boot: Mario's animations, 569 KB, and the title screen's Mario head's code and the data it only reads, 290 KB, which
   the heap has now; and mods' compiled Lua, below): linked at a window no RAM has (`0x7F000000`, `n64/sm64.ld`'s `paged`
   segment), which the CPU's TLB maps, read-only, each 4 KB page of it copied from the cartridge into one of
-  64 frames of RAM (`n64/src/n64_main.c`, 256 KB of the heap's) when it's first run or read (a TLB
-  miss there, or its entry's other page not yet valid: libultra's refill vector and general one's first ours, anything
-  else its exception as before). The TLB has 32 entries of two pages, which what a round of Flood's runs and reads is more
-  than: one more takes any's place, by the CPU's counter, but a page whose entry's gone stays in its frame and is mapped
-  again as it is, some microseconds where a copy takes 850, until another page takes the frame (the next of those not
-  mapped). (An entry had a pair of frames of its own at first, 20 of them: what a frame uses lies on pairs with one page
-  wanted, so a quarter of them held nothing.)
+  64 frames of RAM (`n64/src/n64_main.c`, 256 KB of the heap's) when it's first run or read (libultra's refill vector and
+  general one's first ours, anything else its exception as before). The TLB has 32 entries of two pages, which what a round of
+  Flood's runs and reads is more than: one more takes any's place, but a page whose entry's gone stays in its frame until
+  another page takes that (the next of those the TLB hasn't), and a list has where each page is (`gN64PagePlaces`), from which
+  the TLB miss's vector makes its entry again, 29 instructions, some 2 microseconds where a copy takes 640. It was the C that
+  did it until 27 December 2026, which looked through the entries and the frames for it: 25 to 50 microseconds, 7 to 11 times a
+  frame of a round's host and 40 of a big mod's, and as much again for what that put out of the caches: 0.74 ms of the host's.
+  (An entry had a pair of frames of its own at first, 20 of them: what a frame uses lies on pairs with one page wanted, so a
+  quarter of them held nothing.)
   The copy waits for the PI's DMA going on, polls its own with interrupts off, and clears the PI's
   interrupt only if no DMA of libultra's PI manager left one first; the caches' lines the frame's last page was read
   through are invalidated first, as they're indexed by the address a line was read at (the caches whole at first, all
@@ -504,7 +506,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   coopdx's functions find them (6 KB of heap while Lua's on), and what isn't kept or isn't a number, a boolean or an
   object goes coopdx's way. The first time, a field is found by 48 bits of its name's hash in one table of all 2,158
   (`n64_lua_field_find`): coopdx's search reads the names themselves, for each some pages of the cartridge, which was most of
-  a mod's first frame. The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
+  a mod's first frame. Each row it looks at is read by itself (`n64_paging_peek`: ten of them some 100 microseconds, where they
+  were on two or three pages to copy). The luamod test does every such field of 17 of the game's structures both ways, 11,834 reads
   and writes, the same. An object no script has is freed (coopdx keeps each it ever gave a script).
   In Ares (`n64/tools/lua_tests/speed`): a table's field 1 us, `m.action` 3 (27 before), an object's field 3 (33),
   `gMarioStates[0].pos.x` 11 (73), a Lua function's call 5-6, a C function's 7-9 (`sins(1)`; 9 and more before:
@@ -572,9 +575,14 @@ near a player would need coopdx's network spawning, so their ids agree between c
   A frame with Flood on took 145-280 ms at first: some 100 pages of 4 KB used in each, 160 KB kept, so nearly all were
   copied again each frame, 0.85 ms each (`N64_PAGES=1`, `n64/tools/pages.py`: the pages and functions each frame uses).
   What a frame runs was 51 of Flood's functions, 90 KB on 53 pages, and 100 of coopdx's and Lua's libraries', 47 KB on 40.
-  So a mod's functions that run often are copied into RAM (`n64/src/lua_code.c`: each in a piece of the heap of its own size,
+  So a mod's functions that run are kept in RAM (`n64/src/lua_code.c`: each in a piece of the heap of its own size,
   at its top, 192 KB of them at most, while 44 KB are left; one not run for 90 frames is given back, and the one run longest
-  ago of those not running when there are less than 32 KB left or something finds no room), and coopdx's are together in the paged
+  ago of those not running when there are less than 32 KB left or something finds no room): read from the cartridge by itself as it's
+  first run, if its page isn't there (`n64_paging_function`: 170 microseconds for 1 KB, where each page with any of it takes 640), or once
+  it has run in a few frames if it is. (At first all of them after a few frames, by their pages: as Mega Man X's moves began
+  each of nine frames wanted some 110 pages of the 64 there are, 495 copies of 159 pages, a third of a second.) Those of 12 to 64 KB too,
+  while 256 KB are left: GeoGuessr's menu runs three each frame, and copied 30 pages in each, 63-70 ms a frame, 36-39 without. And
+  coopdx's are together in the paged
   segment, with their strings (`n64/lua_paged_functions.ld`, by frames of rounds, `n64/tools/icache/paged.py`;
   coopdx's Lua's strings and its libraries'
   aren't merged with others', `n64/Makefile`, which doesn't make a file again as that option changes: "texture" was the
@@ -1603,6 +1611,15 @@ Open:
     the last one was due to. Vanilla waits for the next vblank whenever a frame ends, so a frame a
     millisecond late was three vblanks long and so was each one after it that took over two: 20 fps
     through a stretch that averaged under two vblanks. No more than a vblank is made up for.
+  - The pictures (`src/game/game_init.c`, 27 December 2026). The scheduler's thread shows each four vblanks after its
+    frame was due to begin, or as soon as it's drawn if that's later. The next frame's end did, which is when it's shown
+    still if all goes well, but a frame a few milliseconds late held up the picture before its own, long since drawn. And the
+    RSP begins on a frame's scene once that's made, while the CPU makes the HUD's list, the mods' and DJUI's: it waits at the
+    end of what there is of the list, a branch to itself, until the CPU has the rest there and takes the branch out. So the
+    CPU's time and the RCP's for a frame have four vblanks together, and a mod's HUD that takes 15 ms once a second doesn't
+    show. Pictures that were on the screen for other than two vblanks, three rounds of Flood of a host and two guests
+    (`step.sh`): a host's 14.5% in v0.1.7, 9.3% now, a guest's 10.4% and 0.8%; what's left is mostly CO, whose pictures take
+    the RDP 35 to 45 ms. The tour's 90 picture sums in Ares are the same.
   - The controllers' read (1.8 ms on their bus, which the game waited out) goes on during the network
     update; the EEPROM or the Rumble Pak takes the read first when it needs the bus.
   - The console's model and asset lookups remember what they found (`n64/src/models.c`,
@@ -1837,6 +1854,28 @@ Open:
   With `RDP=1` each frame's list is drawn by `rdpsim.c`, whose estimate of a console's RDP is how long its task takes, and which gives
   `hidden.c` the depths it asks for: what's hidden is left out as on a console, which it isn't in Ares, whose RDP takes no time.
   With `COSTS=console` too a round's frames are a console's to within a millisecond or two. The places are learned with it.
+  `step.sh` runs a game with several consoles so, all in step (`STEP`): it's the same each time, to the last line of the logs, half a
+  minute for a round's four levels. With `QUICK=64` it's the same for any two builds that do the same in each frame, whatever they take
+  for it, so what they take can be compared to a hundredth of a millisecond; `PROFILE` has where the host's time goes in all of it,
+  function by function, `rep.py OLD NEW` why one build takes more than another, and `TRACE` frames from all of it for the placing tools.
+  What's the best place for a variable depends on what else is in the cache, and much of that is another in the next game (the heap's, the
+  objects') or in the next build (a variable with no place): `place.py` and `dplace.py` have those somewhere else by chance in each stretch
+  of a trace, and give a place to all that's used much, however big. Learned from things as they lay, the places were the frames traced's: 5%
+  fewer misses in those, 2% more in the next build.
+- **What each version takes** (27 December 2026): a host of three, in rounds of Flood in BOB, WF, HMC and CO, the same game but for what the
+  versions do (`step.sh`, `QUICK=64`, a console's costs), ms of its work a frame:
+
+  | v0.1.1 | v0.1.4 | v0.1.5 | v0.1.6 | v0.1.7 | after it |
+  |---|---|---|---|---|---|
+  | 29.5 | 29.4 | 29.7 | 31.2 | 31.5 | 30.1 |
+
+  On a console a host lost some 1.5 fps in HMC and CO from v0.1.1 to v0.1.6, a little with each, which went unseen as each was compared with the
+  one before, by averages of games that differ by as much. What v0.1.6 has more isn't slower code: its players don't fall behind as levels load,
+  so half a Mario more is on the screen, and more in the HUD. The rest was the caches, code and variables that each version's had moved. So a
+  version is compared with the best there's been, in the same game, before it's released.
+  And an average hides what's seen: a frame that's late shows the one before for three of the screen's sixtieths, not two. On a console the test's
+  rounds had one each second in BOB, Flood's scoreboard made anew (10 ms, `draws.c`), and in HMC and CO as many as one in five, where the RSP and the RDP take 34
+  to 43 ms. So the pictures have a schedule of their own now (above).
   Not done: under 30 fps the game runs slower, as vanilla does. Drawing every second frame when it's behind would keep its
   speed (three players: some 28 of the game's frames a second, 14 pictures).
 

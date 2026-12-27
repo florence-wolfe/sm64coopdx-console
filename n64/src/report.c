@@ -164,3 +164,14 @@ void n64_report_callers(u32 sp) {
     }
     n64_report("%s", text);
 }
+
+#ifdef N64_BOUNDS
+/* What GCC calls for an index past its array's end (n64/Makefile's N64_BOUNDS), with where that is in the source */
+struct Bounds { const char *file; u32 line, column; const char *array, *index; };
+void __ubsan_handle_out_of_bounds(struct Bounds *at, u32 index);
+void __ubsan_handle_out_of_bounds(struct Bounds *at, u32 index) {
+    if (at->column >> 31) { return; } /* (told of) */
+    at->column |= 0x80000000;
+    printf("BOUNDS %s:%u: %d of %s\n", at->file, at->line, index, at->array + 4);
+}
+#endif

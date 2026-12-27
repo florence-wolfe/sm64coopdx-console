@@ -1640,6 +1640,10 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         check(gLuaState != NULL && gActiveMods.entryCount == 1, "Lua started with it", gN64LuaHeap);
         check(gN64LuaLoadErrors == 0, "its scripts ran, no errors", gN64LuaLoadErrors);
         printf("autoplay: luamod: %u bytes of the heap, %u used in all\n", gHeapUsed - sHeap, gHeapUsed);
+        u32 n64_lua_code_test(u32 *count); /* n64/src/lua_code.c */
+        u32 functions, wrong = n64_lua_code_test(&functions);
+        check(wrong == 0 && functions != 0, "each of its functions the same read by itself as by its pages", wrong);
+        printf("autoplay: luamod: %u functions compared\n", functions);
     }
     bool hooks = strcmp(mod->name, "Hook Test") == 0; /* (its levels' loads leave some 32 bytes more, a mod's with no hooks too) */
     if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
