@@ -1403,6 +1403,57 @@ static void hook_steps(OSContPad *pad, u32 t) {
     if (t > LUAMOD_OFF + 2 && t % 20 < 3) { pad->button = A_BUTTON; } /* its act select */
 }
 
+/* for n64/tools/lua_tests/leaves, which changes what a mod can of the game's own, and mode, a game mode: once it's off, all that is as it was,
+ * but for what the host changed in the pause menu meanwhile */
+static void leaves_steps(u32 t, bool mode) {
+    void n64_host_settings_joined(void); /* n64/src/host_settings.c */
+    static struct ServerSettings sSettings;
+    static struct HostSettings sOwn;
+    static s16 sStars;
+    static const struct GraphNode *sModel;
+    const struct MarioState *m = &gMarioStates[0];
+    const struct NetworkPlayer *np = &gNetworkPlayers[0];
+    if (t == 0) {
+        sSettings = gServerSettings;
+        n64_host_settings_own(&sOwn);
+        sModel = m->marioObj->header.gfx.sharedChild;
+        sStars = mode ? save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_MIN - 1, COURSE_MAX - 1) : m->numStars; /* (as he starts anew) */
+    }
+    if (t == LUAMOD_AGAIN + LUAMOD_OFF - 3 && !mode) { /* the second time as if another's game is joined, whose settings these are (packet_join.c) */
+        sSettings.playerInteractions = PLAYER_INTERACTIONS_NONE;
+        gServerSettings = sSettings;
+        n64_host_settings_joined();
+    }
+    t %= LUAMOD_AGAIN;
+    if (t == LUAMOD_OFF - 5 && mode) { check(m->numStars == 120, "stars a mode gives", m->numStars); }
+    if (t == LUAMOD_OFF - 5 && !mode) {
+        check(gServerSettings.bubbleDeath != sSettings.bubbleDeath && !gServerSettings.enablePlayerList && gNametagsSettings.showSelfTag, "the settings a mod's",
+            gServerSettings.bubbleDeath);
+        check(m->character == &gCharacters[CT_LUIGI] && np->overridePalette.parts[PANTS][0] == 1 && m->marioObj->header.gfx.sharedChild != sModel, "the player as it has him",
+            np->overrideModelIndex);
+        check((m->action & ACT_FLAG_CUSTOM_ACTION) && gTimeStopState != 0, "in an action of its, time stopped", m->action);
+        check(!gSequencePlayers[SEQ_PLAYER_LEVEL].enabled, "the level's music stopped", gSequencePlayers[SEQ_PLAYER_LEVEL].seqId);
+        struct ServerSettings was = gServerSettings;
+        sSettings.pvpType = sOwn.pvpType = gServerSettings.pvpType = !gServerSettings.pvpType;
+        n64_host_settings_changed(&was);
+        struct HostSettings own;
+        n64_host_settings_own(&own);
+        own.mods = sOwn.mods;
+        check(memcmp(&own, &sOwn, sizeof(own)) == 0, "the host's own what it chose, not what a mod did", own.bubbleDeath);
+    }
+    if (t != LUAMOD_LOOK) { return; }
+    check(memcmp(&gServerSettings, &sSettings, sizeof(sSettings)) == 0 && !gNametagsSettings.showHealth && !gNametagsSettings.showSelfTag, "off, the settings the host's",
+        gServerSettings.bubbleDeath);
+    check(np->overrideModelIndex == np->modelIndex && m->character == &gCharacters[np->modelIndex] && memcmp(&np->overridePalette, &np->palette, sizeof(np->palette)) == 0,
+        "the player as he was", np->overrideModelIndex);
+    check(m->marioObj->header.gfx.sharedChild == sModel, "his own model", (u32) m->marioObj->header.gfx.sharedChild);
+    check(gTimeStopState == 0 && (m->action & ACT_FLAG_IDLE) && !(m->action & ACT_FLAG_CUSTOM_ACTION), "time going on, and he free", m->action);
+    check(gCurrLevelNum == (mode ? LEVEL_CASTLE_GROUNDS : LEVEL_BOB), "where a mod that's off leaves him", gCurrLevelNum);
+    check(m->numStars == sStars, "his stars his own", m->numStars);
+    const struct SequencePlayer *level = &gSequencePlayers[SEQ_PLAYER_LEVEL];
+    check(level->enabled && level->seqId == (mode ? SEQ_SOUND_PLAYER : SEQ_LEVEL_GRASS), "the level's music playing", level->seqId);
+}
+
 /* The sound test's tones (n64/tools/lua_tests/sounds), as loud as they are in the buffer the sound chip has now: each
  * side's part of each of five frequencies, whole periods of which fill 512 samples at 32 kHz. */
 #include "audio/data.h"
@@ -1649,6 +1700,8 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     bool hooks = strcmp(mod->name, "Hook Test") == 0; /* (its levels' loads leave some 32 bytes more, a mod's with no hooks too) */
     if (hooks) { hook_steps(pad, t % LUAMOD_AGAIN); }
+    bool mode = strcmp(mod->name, "Mode Test") == 0;
+    if (mode || strcmp(mod->name, "Leaves Test") == 0) { leaves_steps(t, mode); }
     bool warps = strcmp(mod->name, "Warp Test") == 0;
     bool sounds = strcmp(mod->name, "Sound Test") == 0; /* (whose tones last as many frames as they do only if none is long) */
     if (sounds) { sound_steps(t % LUAMOD_AGAIN); }
@@ -1703,7 +1756,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
         sLuamodDone = true;
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff);
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : mode ? 3072 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff); /* (a mode's: the first time from BOB, then from the castle's grounds; the same each time after that) */
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;
@@ -2440,8 +2493,9 @@ static void tint_steps(OSContPad *pad, u32 t) {
 }
 #endif
 
-/* N64_AUTOPLAY_DO=modspanel (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/textures, a gamemode):
- * the pause menu's Mods panel, by its presses, where a mod that can't be on beside one that is is greyed, as coopdx's. */
+/* N64_AUTOPLAY_DO=modspanel (one console, in BOB, the ROM's packs' first Lua mod n64/tools/lua_tests/mode, a gamemode):
+ * the pause menu's Mods panel, by its presses, where a mod that can't be on beside one that is is greyed, as coopdx's; and
+ * open yet as the gamemode, off, leaves the player where a game starts. */
 #ifdef N64_AUTOPLAY_DO_modspanel
 #include "laotmod.h"
 #include "lua_host.h"
@@ -2473,7 +2527,10 @@ static void modspanel_steps(OSContPad *pad, u32 t) {
             sRow += sRow < row ? 1 : -1;
         } else {
             check(((gBuiltinModsEnabled >> row) & 1) == sPresses[sPress].on, sPresses[sPress].what, gBuiltinModsEnabled);
-            if (++sPress == ARRAY_COUNT(sPresses)) { printf("autoplay: checks done\n"); }
+            if (++sPress == ARRAY_COUNT(sPresses)) {
+                check(gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL, "the level behind it where a game starts", gCurrLevelNum);
+                printf("autoplay: checks done\n");
+            }
         }
         sNext = t + 1;
     }
@@ -2588,6 +2645,21 @@ static void luasync_steps(OSContPad *pad, u32 t) {
     if (gN64LuaGame != sLoaded && gLuaState != NULL) {
         sLoaded = gN64LuaGame;
         printf("autoplay: luasync: Lua's game %u, frame %u\n", sLoaded, gGlobalTimer);
+    }
+    static struct ServerSettings sWith; /* as they last were with the mod on */
+    static bool sWas;
+    if (sGoes == 1 && gNetworkType == NT_SERVER && t == sDoneAt + 60) { /* its Server Settings, as they're changed in the pause menu */
+        struct ServerSettings was = gServerSettings;
+        gServerSettings.nametags = FALSE;
+        n64_host_settings_changed(&was);
+    }
+    if (sGoes == 1 && gLuaState != NULL) {
+        sWith = gServerSettings;
+        sWas = true;
+    } else if (sWas && gLuaState == NULL) {
+        sWas = false;
+        check(!sWith.bubbleDeath && !sWith.nametags, "a setting as the mod had it, with what the host changed meanwhile", sWith.bubbleDeath);
+        check(gServerSettings.bubbleDeath && !gServerSettings.nametags, "and all the host's own with the mod off", gServerSettings.bubbleDeath);
     }
     bool last = sGoes == 2 || (sGoes == 1 && t >= sDoneAt + 1200); /* (one that joins in the second) */
     if (sGoes == 1 && gNetworkType == NT_SERVER && (t == sDoneAt + 90 || t == sDoneAt + 120)) {

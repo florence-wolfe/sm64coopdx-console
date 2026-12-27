@@ -20,6 +20,8 @@ syncDone = 0             -- read by the test (n64/src/autoplay.c's luasync_steps
 testErrors = 0
 syncFrames = 0           -- the frames it's had: none in the menus
 
+gServerSettings.bubbleDeath = 0 -- the game's as long as it's on, on each console: the host has it on (luasync_steps)
+
 -- as the script loads: each console sets these itself, and none is sent
 g.start = 5
 g.clock = 0

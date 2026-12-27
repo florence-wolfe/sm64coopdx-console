@@ -17,8 +17,16 @@
 
 STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
+/* coopdx's, of all of them */
+#define SERVER_SETTINGS(X) X(playerInteractions) X(bouncyLevelBounds) X(pvpType) X(stayInLevelAfterStar) X(playerKnockbackStrength) \
+                           X(skipIntro) X(bubbleDeath) X(nametags) X(pauseAnywhere)
+
 bool gN64HostMovesOff;
 static struct HostSettings sOwn;
+/* What Lua's mods make of coopdx's (gServerSettings.bubbleDeath = 0) is only the game's while they're on: what they'd be without. (On a PC each
+ * game starts with the host's own: src/pc/network/network.c's network_init.) */
+static struct HostSettings sBeneath;
+static bool sMods; /* they are on */
 /* The host's sends are numbered: reliable packets aren't ordered, and one sent again can come after a newer one. The
  * host's last number, or in another's game the last taken, if any's been. */
 static u16 sNumber;
@@ -27,31 +35,35 @@ static bool sTaken;
 static void current(struct HostSettings *s) {
     bzero(s, sizeof(*s));
     s->mods = gBuiltinModsEnabled;
-    s->playerInteractions = gServerSettings.playerInteractions;
-    s->bouncyLevelBounds = gServerSettings.bouncyLevelBounds;
-    s->pvpType = gServerSettings.pvpType;
-    s->stayInLevelAfterStar = gServerSettings.stayInLevelAfterStar;
-    s->playerKnockbackStrength = gServerSettings.playerKnockbackStrength;
-    s->skipIntro = gServerSettings.skipIntro;
-    s->bubbleDeath = gServerSettings.bubbleDeath;
-    s->nametags = gServerSettings.nametags;
-    s->pauseAnywhere = gServerSettings.pauseAnywhere;
+#define CURRENT(field) s->field = gServerSettings.field;
+    SERVER_SETTINGS(CURRENT)
+#undef CURRENT
     s->movesOff = gN64HostMovesOff;
     n64_hide_and_seek_settings_beneath(s); /* not what Hide & Seek sets over them while it's on */
 }
 
+static void apply_server(const struct HostSettings *s) {
+#define APPLY(field) gServerSettings.field = s->field;
+    SERVER_SETTINGS(APPLY)
+#undef APPLY
+}
 static void apply(const struct HostSettings *s) {
     gBuiltinModsEnabled = s->mods & (u32) ((1ull << gBuiltinModCount) - 1);
-    gServerSettings.playerInteractions = s->playerInteractions;
-    gServerSettings.bouncyLevelBounds = s->bouncyLevelBounds;
-    gServerSettings.pvpType = s->pvpType;
-    gServerSettings.stayInLevelAfterStar = s->stayInLevelAfterStar;
-    gServerSettings.playerKnockbackStrength = s->playerKnockbackStrength;
-    gServerSettings.skipIntro = s->skipIntro;
-    gServerSettings.bubbleDeath = s->bubbleDeath;
-    gServerSettings.nametags = s->nametags;
-    gServerSettings.pauseAnywhere = s->pauseAnywhere;
+    apply_server(s);
     gN64HostMovesOff = s->movesOff;
+}
+
+/* Lua's mods are about to start, or have ended */
+void n64_host_settings_mods(bool on) {
+    if (on == sMods) { return; }
+    sMods = on;
+    if (on) {
+        current(&sBeneath);
+        return;
+    }
+    apply_server(&sBeneath);
+    gServerSettings.enablePlayersInLevelDisplay = gServerSettings.enablePlayerList = TRUE; /* (no one's to choose) */
+    gNametagsSettings.showHealth = gNametagsSettings.showSelfTag = false;
 }
 
 /* only the host's are the game's */
@@ -63,7 +75,20 @@ bool n64_host_settings_editable(void) {
  * them): sent to its players if it hosts any. */
 void n64_host_settings_keep(void) {
     current(&sOwn);
+    if (sMods) {
+#define OWN(field) sOwn.field = sBeneath.field;
+        SERVER_SETTINGS(OWN)
+#undef OWN
+    }
     n64_host_settings_send();
+}
+
+/* a panel has changed some of coopdx's, which were as given: those are the console's own, whatever a mod had made them */
+void n64_host_settings_changed(const struct ServerSettings *was) {
+#define CHANGED(field) if (gServerSettings.field != was->field) { sBeneath.field = gServerSettings.field; }
+    SERVER_SETTINGS(CHANGED)
+#undef CHANGED
+    n64_host_settings_keep();
 }
 
 /* its players' again: Lua's mods have started again, whose game's number goes with them (n64/src/lua_calls.c) */
@@ -74,7 +99,10 @@ void n64_host_settings_send(void) {
     packet_init(&p, PACKET_N64_HOST_SETTINGS, true, PLMT_NONE);
     sNumber++;
     packet_write(&p, &sNumber, sizeof(u16));
+    struct HostSettings now;
+    current(&now);
     packet_write(&p, &sOwn, sizeof(sOwn));
+    packet_write(&p, &now, sizeof(now)); /* and as Lua's mods have made them */
     n64_mods_write_enabled(&p); /* its mods by their ids, for the players' own lists (sOwn's by its) */
     network_send(&p);
 }
@@ -90,9 +118,18 @@ void n64_host_settings_load(const struct HostSettings *s) {
     current(&sOwn);
 }
 
+/* another's, whose settings coopdx's join packet has set (src/pc/network/packets/packet_join.c): the mods of its own that a console may have on
+ * yet end once it's in */
+void n64_host_settings_joined(void) {
+#define JOINED(field) sBeneath.field = gServerSettings.field;
+    SERVER_SETTINGS(JOINED)
+#undef JOINED
+}
+
 /* leaving another's game */
 void n64_host_settings_restore(void) {
     sTaken = false;
+    sBeneath = sOwn;
     apply(&sOwn);
 }
 
@@ -105,6 +142,7 @@ void network_receive_n64_host_settings(struct Packet *p) {
     if (sTaken && (s16) (number - sNumber) <= 0) { return; } /* older */
     sNumber = number;
     sTaken = true;
+    packet_read(p, &sBeneath, sizeof(sBeneath));
     packet_read(p, &s, sizeof(s));
     apply(&s);
     n64_mods_read_enabled(p);

@@ -71,6 +71,7 @@ static void djui_panel_host_destroy(UNUSED struct DjuiBase *caller) {
 }
 
 static void djui_panel_game_settings_changed(UNUSED struct DjuiBase *caller) {
+    struct ServerSettings was = gServerSettings;
     gServerSettings.playerInteractions = sInteraction;
     gServerSettings.playerKnockbackStrength = sKnockback == 0 ? 10 : sKnockback == 1 ? 25 : 60;
     gServerSettings.pvpType = sPvp;
@@ -80,7 +81,7 @@ static void djui_panel_game_settings_changed(UNUSED struct DjuiBase *caller) {
     gServerSettings.pauseAnywhere = sPauseAnywhere;
     gServerSettings.bubbleDeath = sBubbleDeath;
     gServerSettings.nametags = sNametags;
-    n64_host_settings_keep();
+    n64_host_settings_changed(&was);
 }
 
 static void djui_panel_game_settings_create(struct DjuiBase *caller) {

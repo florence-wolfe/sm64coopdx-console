@@ -22,6 +22,9 @@ struct HostSettings {
 
 bool n64_host_settings_editable(void);
 void n64_host_settings_keep(void);
+struct ServerSettings; /* src/pc/network/network.h */
+void n64_host_settings_changed(const struct ServerSettings *was);
+void n64_host_settings_mods(bool on);
 void n64_host_settings_send(void);
 void n64_host_settings_own(struct HostSettings *s);
 void n64_host_settings_load(const struct HostSettings *s);

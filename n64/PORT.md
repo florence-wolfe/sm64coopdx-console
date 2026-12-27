@@ -492,7 +492,17 @@ near a player would need coopdx's network spawning, so their ids agree between c
     three at a time at most, and in the app. A popup over a menu's row doesn't take its press. `RELAY_SAY="join1=40:/players"`
     types a line in a linked test, whose `relay.log` has what each chat has.
   - `n64/src/stubs.c`: no window, chat box, coopdx's console, free camera or lights, and what each gives then.
-  What a mod sets by them is as it was once Lua stops (`undo_changes`: coopdx does so as a game ends). A mod writes the save
+  What a mod sets by them is as it was once Lua stops (`undo_changes`: coopdx does so as a game ends). On a PC that's the end of the
+  game, and a mod isn't switched off in one; here it is, in the pause menu's Mods, and what it did to the game may not stay (27 December
+  2026: Smash Bros. Co-op's menu was a level of its own without its objects then, black, Mario in the colors it had given him). So:
+    - from a level of a mod's, and as a game mode goes off (its `-- incompatible:` says `gamemode`), the player goes to where a game starts, as
+      by a mod's own `warp_to_level`, with the save's stars (`over`). Any other mod leaves the player where they are.
+    - the players have their own character and colors again; time that a menu had stopped goes on, and the level's music, if the mod had songs of
+      its own; and Mario, in an action of the mod's, which nothing would ever end, stands or falls.
+    - the server settings are the host's own (`gServerSettings.bubbleDeath = 0`, as Flood has it, was the host's from then on, and saved as theirs).
+      `host_settings.c` keeps what they'd be without Lua's mods. What the host chooses in the pause menu meanwhile is their own; its players are
+      sent both.
+  `n64/tools/lua_tests/leaves` and `mode` do all that in `N64_AUTOPLAY_DO=luamod`, and `luasync` does it with consoles linked. A mod writes the save
   only in its file's other copy (coopdx's backup slot), never the player's own (`n64/src/lua_calls.c`'s `may_write_save`):
   Flood sets flags before it goes to that copy, and Usamune's menu gives and takes stars, which on PC stay in the player's
   file. A message of coopdx's with no text for a name (`%s` of NULL) says `(null)`, as on a PC (`n64/lib/src/_Printf.c`).

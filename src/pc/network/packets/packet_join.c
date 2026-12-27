@@ -222,6 +222,8 @@ void network_receive_join(struct Packet* p) {
     gServerSettings.stayInLevelAfterStar = stayInLevelAfterStar;
     gServerSettings.pvpType = pvpType;
 #ifdef TARGET_N64
+    void n64_host_settings_joined(void); // n64/src/host_settings.c
+    n64_host_settings_joined();
     void n64_mods_read_enabled(struct Packet *p);
     n64_mods_read_enabled(p);
 #endif

@@ -6,16 +6,23 @@
 #include <ultra64.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "sm64.h"
 #include "types.h"
 #include "macros.h"
 #include "behavior_table.h"
+#include "audio/load.h"
+#include "audio/external.h"
+#include "game/area.h"
 #include "game/camera.h"
 #include "game/envfx_snow.h"
 #include "game/first_person_cam.h"
+#include "game/hardcoded.h"
 #include "game/hud.h"
 #include "game/ingame_menu.h"
 #include "game/level_geo.h"
+#include "game/mario.h"
 #include "game/object_helpers.h"
+#include "game/object_list_processor.h"
 #include "game/rendering_graph_node.h"
 #include "game/save_file.h"
 #include "game/skybox.h"
@@ -23,6 +30,7 @@
 #include "pc/crash_handler.h"
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_audio_utils.h"
+#include "pc/lua/utils/smlua_level_utils.h"
 #include "pc/lua/utils/smlua_misc_utils.h"
 #include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/mods/mods.h"
@@ -325,10 +333,11 @@ s32 n64_lua_loaded(const struct laot_Mod *mod) {
     }
     return -1;
 }
+static bool is_mode(const struct laot_Mod *mod) { return mod->incompatible != NULL && strstr(mod->incompatible, "gamemode") != NULL; }
 /* whether a mod that's on is a game mode; and whether any mod is on */
 bool n64_lua_game_mode(void) {
     for (u32 i = 0; i < sLoadedOn; i++) {
-        if (sLoaded[i]->incompatible != NULL && strstr(sLoaded[i]->incompatible, "gamemode") != NULL) { return true; }
+        if (is_mode(sLoaded[i])) { return true; }
     }
     return false;
 }
@@ -372,7 +381,7 @@ static void undo_changes(void) {
     gOverrideHideActSelectHud = 0;
     gOverrideBank = -1;
     gPauseMenuHidden = false;
-    gFirstPersonCamera.enabled = false;
+    gFirstPersonCamera.enabled = gFirstPersonCamera.forcePitch = gFirstPersonCamera.forceYaw = false;
     first_person_reset();
     save_file_set_using_backup_slot(false); /* the player's own file, which they left alone */
     gOverrideFreezeCamera = false;
@@ -396,6 +405,17 @@ static void undo_changes(void) {
     n64_tint_forget();
     gLuaVolumeMaster = gLuaVolumeLevel = gLuaVolumeSfx = gLuaVolumeEnv = 127;
     audio_custom_update_volume();
+    if (gCurrentArea != NULL && !n64_lobby_in_menus()
+        && (!gSequencePlayers[SEQ_PLAYER_LEVEL].enabled || get_current_background_music() != (gCurrentArea->musicParam2 & 0xFF))) {
+        play_music(SEQ_PLAYER_LEVEL, gCurrentArea->musicParam2, 0); /* the level's, which a mod with songs of its own stops (nothing, if it's under a boss's) */
+    }
+    for (u32 i = 0; i < MAX_PLAYERS; i++) { /* the players' own characters and colors */
+        gNetworkPlayers[i].overrideModelIndex = gNetworkPlayers[i].modelIndex;
+        network_player_reset_override_palette(&gNetworkPlayers[i]);
+    }
+    n64_host_settings_mods(false);
+    gTimeStopState = 0; /* (a menu's) */
+    if (gMarioStates[0].action & ACT_FLAG_CUSTOM_ACTION) { force_idle_state(&gMarioStates[0]); } /* no one has him do it any more */
 }
 
 static void load_drop(void);
@@ -579,10 +599,32 @@ static void go(bool apart) {
     loaded();
 }
 
+/* Whether the game that was is over, now that other mods are on: in a level of a mod's, which is nothing without it (nor has its number
+ * then), or as a game mode isn't on any more, whose doings are all over the level */
+static bool over(void) {
+    if (sLoadedOn == 0 || n64_lobby_in_menus()) { return false; }
+    if (gCurrLevelNum >= CUSTOM_LEVEL_NUM_START) { return true; }
+    const struct laot_Mod *on[MAX_LUA_MODS];
+    u32 count = mods_on(on);
+    for (u32 i = 0; i < sLoadedOn; i++) {
+        u32 k = 0;
+        while (k < count && on[k] != sLoaded[i]) { k++; }
+        if (k == count && is_mode(sLoaded[i])) { return true; }
+    }
+    return false;
+}
+
 /* Lua, with the mods that are on and the characters' moves wanted: `again`, as a game of its mods' starts (or for the moves alone); `apart`: in
- * the time the next frames have left */
+ * the time the next frames have left. On a PC the mods that are on don't change while there's a game: coopdx goes back to where one starts
+ * as it ends (src/pc/network/network.c's network_shutdown). */
 static void start(bool again, bool apart) {
+    extern s16 gChangeLevel; /* src/game/level_update.c */
+    bool ends = again && over();
     smlua_shutdown();
+    if (ends) {
+        init_mario_from_save_file(); /* his stars are the save's, whatever the mod gave him */
+        if (!warp_to_level(gLevelValues.entryLevel, 1, 0)) { gChangeLevel = gLevelValues.entryLevel; } /* (by a warp there's no intro) */
+    }
     view_save();
     sRoom = false;
     sLoadedCount = sLoadedOn = mods_on(sLoaded);
@@ -605,6 +647,7 @@ static void start(bool again, bool apart) {
         return;
     }
     assets_on();
+    n64_host_settings_mods(true);
     sOn = true;
     sMore = false;
     go(apart);
