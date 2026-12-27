@@ -2164,7 +2164,8 @@ static int packed (lua_State *L) {
   lua_pushinteger(L, n);
   return 1;
 }
-static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); lua_register(L, "packed", packed); }
+static int never (lua_State *L) { luaR_never(hvalue(L->ci->func + 1)); return 0; }
+static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); lua_register(L, "packed", packed); lua_register(L, "never", never); }
 "#;
         let script = r#"
             local N = 420
@@ -2184,6 +2185,11 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             end
             local few = new(N)
             print("packed", packed(few) >= N // 32 - 1, whole(few, N))
+            local own = {} -- one that the game's own code looks into
+            never(own)
+            for i = 1, N do own[i] = i end
+            collectgarbage() collectgarbage()
+            print("never", packed(own))
             local function every(t) local s = 0 for i = 1, N do s = s + t[i][1] end return s end
             local looks = {
                 function(t) return t[70].x end,
@@ -2211,21 +2217,23 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             end"#;
         for args in [&["-O1", "-g", "-fsanitize=address,undefined", "-DROWS_LEAST=32"][..], &["-O1", "-DROWS_LEAST=128"]] {
             let out = run(&game, &[c_of(script, 0, HERE)], args);
-            assert_eq!(out[0], "packed\ttrue\ttrue\n".to_string() + &(1..=10).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
+            assert_eq!(out[0], "packed\ttrue\ttrue\nnever\t0\n".to_string() + &(1..=10).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
         }
     }
 
     /// Long lists of small tables, or of plain values, which the console's collector packs while no one looks into them (n64/lua/lrows.c): whatever's
     /// done with them and with what's in them (long_lists.lua, by chance), it's what Lua does. Here a list is a long one from 32 elements on, once
-    /// with each use of memory looked at, and once with all of Lua's garbage collected each time anything is made.
+    /// with each use of memory looked at, once with all of Lua's garbage collected each time anything is made, and once with a little of a
+    /// collection then, one after another, so that everything's done in the midst of one.
     #[test]
     fn long_lists_do_what_lua_s_do() {
-        const KINDS: usize = 17;
+        const KINDS: usize = 20;
         let program = |i: usize, seed: usize, steps: usize| {
             format!("local SEED, KIND, STEPS = {}, {}, {steps}\n{}", seed + i, i % KINDS + 1, include_str!("long_lists.lua"))
         };
+        let little = NO_GAME.replace("(lua_State *L) { }", "(lua_State *L) { lua_gc(L, LUA_GCSETPAUSE, 0); lua_gc(L, LUA_GCSETSTEPMUL, 100); }");
         let same = |args: &[&str], programs: Vec<String>| {
-            let out = run(NO_GAME, &programs.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), args);
+            let out = run(if args.contains(&"-DGCSTEPSIZE=144") { &little } else { NO_GAME }, &programs.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), args);
             for (i, (source, got)) in programs.iter().zip(&out).enumerate() {
                 assert_eq!(without_wheres(got), without_wheres(&lua(source)), "{args:?}, program {i}");
             }
@@ -2233,6 +2241,7 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
         let checked = ["-O1", "-DROWS_LEAST=32", "-g", "-fsanitize=address,undefined"];
         same(&checked, (0..KINDS).map(|i| program(i, 1, 150)).collect());
         same(&["-O1", "-DROWS_LEAST=32", "-DHARDMEMTESTS"], (0..KINDS).map(|i| program(i, 100, 40)).collect());
+        same(&[&checked[..], &["-DGCSTEPSIZE=144"]].concat(), (0..KINDS).map(|i| program(i, 200, 60)).collect());
         // a list that nothing but what's being finalized has, after a cycle that was given up partway (as it is when there's no memory)
         let finalized = r#"
             local function made(n)
@@ -2259,7 +2268,18 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
                 collectgarbage()
                 local others = made(300)
                 print(steps, had ~= nil and whole(had, 300), whole(others, 300))
-            end"#;
+            end
+            -- names that only the rows have, as they're packed for the first time
+            local named = {}
+            for i = 1, 300 do named[i] = { ["name " .. (i - 1) // 32] = i } end -- (each block's its own)
+            for _ = 1, 4 do collectgarbage() for i = 1, 300 do local _ = "another " .. i end end
+            for i = 1, 300, 50 do print(next(named[i])) end
+            -- and one that's weak from now on: it keeps none of them
+            local weak = made(300)
+            collectgarbage() collectgarbage()
+            setmetatable(weak, { __mode = "v" })
+            collectgarbage()
+            print("weak", next(weak))"#;
         same(&checked, vec![finalized.to_string()]);
     }
 

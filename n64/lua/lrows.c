@@ -66,11 +66,14 @@ unsigned int luaR_did[2];  /* blocks packed, and unpacked, for the tests */
 */
 
 /* how a column's values are: all the same; whole numbers past the least of
-   them; ones of 32 bits; floats that are the console's; of one type; any */
-enum { SAME, BYTES, SHORTS, WORDS, FLOATS, VALUES, ANY };
+   them; ones of 32 bits; floats that are the console's; whole numbers and
+   floats, with as many places after the point at most; of one type; any */
+enum { SAME, BYTES, SHORTS, WORDS, FLOATS, PLACES, VALUES, ANY };
 
 typedef struct Column {
   int kind, tt, least, rows;
+  int places, width;  /* PLACES': in bits, and a value's bytes */
+  unsigned int floats;  /* which are, a bit each */
   const lu_byte *at;
 } Column;
 
@@ -93,9 +96,44 @@ static lua_Unsigned wide (unsigned int f) {
   return (lua_Unsigned)high << 32 | f << 29;
 }
 
+/* Numbers as whole ones, each times two to the power of the places that the one
+   with the most has (a ghost's rows, and between each two of them the mean): how
+   many; -1: there are others than numbers, or one that has too many places or
+   digits. (No float gets to the processor that it would stop at.) */
+static int placesof (const Value *v, const lu_byte *tt, int rows, int *n,
+                     unsigned int *floats) {
+  int i, places = 0;
+  *floats = 0;
+  for (i = 0; i < rows; i++) {
+    if (tt[i] == LUA_TNUMFLT) *floats |= 1u << i;
+    else if (tt[i] != LUA_TNUMINT) return -1;
+  }
+#define exponent(i)	((int)(l_castS2U(v[i].i) >> 52 & 0x7FF) - 1023)
+  for (i = 0; i < rows; i++) {
+    lua_Number f;
+    if (!(*floats >> i & 1) || v[i].i == 0) continue;
+    if (exponent(i) < -14 || exponent(i) + places >= 30) return -1;
+    for (f = v[i].n * (1 << places); (lua_Number)(int)f != f; f *= 2)
+      if (++places > 14 || exponent(i) + places >= 30) return -1;
+  }
+  for (i = 0; i < rows; i++) {
+    int most = 1 << (30 - places);
+    if (*floats >> i & 1) {
+      if (exponent(i) + places >= 30) return -1;
+      n[i] = (int)(v[i].n * (1 << places));
+    }
+    else if (v[i].i > -most && v[i].i < most) n[i] = (int)v[i].i * (1 << places);
+    else return -1;
+  }
+#undef exponent
+  return places;
+}
+
 /* a column of these at 'to'; where it ends */
 static lu_byte *packcolumn (lu_byte *to, const Value *v, const lu_byte *tt,
                             int rows) {
+  int n[ROWS], places;
+  unsigned int floats;
   int i, same = 1, alike = 1;
   for (i = 1; i < rows; i++) {
     alike &= tt[i] == tt[0];
@@ -138,7 +176,32 @@ static lu_byte *packcolumn (lu_byte *to, const Value *v, const lu_byte *tt,
       return to;
     }
   }
-  else if (alike && tt[0] == LUA_TNUMFLT) {
+  else if ((places = placesof(v, tt, rows, n, &floats)) >= 0) {
+    int least = n[0], most = n[0], width;
+    for (i = 1; i < rows; i++) {
+      if (n[i] < least) least = n[i];
+      if (n[i] > most) most = n[i];
+    }
+    width = (most == least) ? 0 : (most - least < 0x100) ? 1
+          : (most - least < 0x10000) ? 2 : 4;
+    if (width < 4 || !alike) {  /* (else as floats, if they can be) */
+      *to++ = PLACES;
+      *to++ = cast_byte(places << 4 | width);
+      memcpy(to, &floats, sizeof(floats));
+      memcpy(to + sizeof(floats), &least, sizeof(least));
+      to += sizeof(floats) + sizeof(least);
+      for (i = 0; i < rows; i++) {
+        unsigned int past = (unsigned int)(n[i] - least);
+        unsigned short few = (unsigned short)past;
+        if (width == 1) *to = (lu_byte)past;
+        else if (width == 2) memcpy(to, &few, sizeof(few));
+        else if (width == 4) memcpy(to, &past, sizeof(past));
+        to += width;
+      }
+      return to;
+    }
+  }
+  if (alike && tt[0] == LUA_TNUMFLT) {
     unsigned int f[ROWS];
     for (i = 0; i < rows && narrow(l_castS2U(v[i].i), &f[i]); i++) {}
     if (i == rows) {
@@ -170,10 +233,18 @@ static int columnsof (const RowsBlock *b, int rows, Column *c) {
       memcpy(&c[i].least, at, sizeof(int));
       at += sizeof(int);
     }
+    else if (kind == PLACES) {
+      c[i].places = *at >> 4;
+      c[i].width = *at++ & 15;
+      memcpy(&c[i].floats, at, sizeof(c[i].floats));
+      memcpy(&c[i].least, at + sizeof(c[i].floats), sizeof(int));
+      at += sizeof(c[i].floats) + sizeof(int);
+    }
     c[i].at = at;
     c[i].rows = rows;
     at += kind == SAME ? sizeof(Value) : kind == BYTES ? rows
         : kind == SHORTS ? 2 * rows : kind == VALUES ? rows * sizeof(Value)
+        : kind == PLACES ? c[i].width * rows
         : kind == ANY ? rows + rows * sizeof(Value) : 4 * rows;
   }
   return n;
@@ -199,6 +270,24 @@ static void unpackvalue (const Column *c, int row, TValue *to) {
       memcpy(&f, c->at + row * sizeof(f), sizeof(f));
       val_(to).i = l_castU2S(wide(f));
       settt_(to, LUA_TNUMFLT);
+      break;
+    }
+    case PLACES: {
+      const lu_byte *at = c->at + row * c->width;
+      unsigned int past = 0;
+      unsigned short few;
+      int n;
+      if (c->width == 1) past = *at;
+      else if (c->width == 2) {
+        memcpy(&few, at, sizeof(few));
+        past = few;
+      }
+      else if (c->width == 4) memcpy(&past, at, sizeof(past));
+      n = (int)((unsigned int)c->least + past);
+      if (c->floats >> row & 1) {
+        setfltvalue(to, (lua_Number)n / (1 << c->places));
+      }
+      else setivalue(to, n / (1 << c->places));
       break;
     }
     default: {
@@ -475,6 +564,18 @@ static void markstrings (global_State *g, const RowsBlock *b, int rows,
   }
 }
 
+/* the names of a list's tables marked */
+static void marknames (global_State *g, const Rows *r, luaR_Mark mark) {
+  const RowsShape *s;
+  int i;
+  for (s = r->shapes; s != NULL; s = s->next) {
+    for (i = 0; i < s->nodes; i++) {
+      if ((s->key[i].tt & BIT_ISCOLLECTABLE) && iswhite(s->key[i].val.gc))
+        (*mark)(g, s->key[i].val.gc);
+    }
+  }
+}
+
 /* the elements of one that isn't packed marked */
 static void markelements (global_State *g, const RowsBlock *b, luaR_Mark mark) {
   int i;
@@ -492,16 +593,10 @@ static void markelements (global_State *g, const RowsBlock *b, luaR_Mark mark) {
    is, and comes again at the cycle's end; else it's a table as any. */
 lu_mem luaR_traverse (global_State *g, Table *h, luaR_Mark mark) {
   Rows *r = rowsof(h);
-  const RowsShape *s;
   lu_mem work = sizeof(Rows) + r->blocks * sizeof(RowsBlock);
   int i, left = 0;
   if (g->gcstate == GCSpropagate) choose(g, r);
-  for (s = r->shapes; s != NULL; s = s->next) {
-    for (i = 0; i < s->nodes; i++) {
-      if ((s->key[i].tt & BIT_ISCOLLECTABLE) && iswhite(s->key[i].val.gc))
-        (*mark)(g, s->key[i].val.gc);
-    }
-  }
+  marknames(g, r, mark);
   for (i = 0; i < r->blocks; i++) {
     RowsBlock *b = &r->block[i];
     if (b->chosen != g->rowscycle) b->chosen = 0;  /* (that was given up) */
@@ -617,6 +712,7 @@ void luaR_packed (global_State *g, luaR_Mark mark) {
         unchoose(g, b, mark);
       }
     }
+    marknames(g, r, mark);  /* (new ones: only the tables may have had them) */
   }
 }
 
@@ -1014,7 +1110,7 @@ static int make (lua_State *L, Table *t, unsigned int asize) {
   const TValue *mode = gfasttm(G(L), t->metatable, TM_MODE);
   unsigned int i, n = t->sizearray;
   Make m = { NULL, n };
-  if (mode != NULL || aotkept(t)) return 0;
+  if (mode != NULL || aotkept(t) || testbit(t->marked, NEVERBIT)) return 0;
   if (ttistable(t->array)) {
     for (i = 0; i < n; i++) {
       if (!istable(&t->array[i])) return 0;

@@ -14,6 +14,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "lobject.h"
+#include "lrows.h"
 #include "lstate.h"
 #include "lgc.h"
 #include "ldo.h"
@@ -261,6 +262,14 @@ void n64_lua_ended(int status) {
     if (status != LUA_ERRMEM) { return; } /* (Lua calls no handler for that one) */
     gN64LuaOut = true;
     n64_lua_log("", "not enough memory");
+}
+
+/* A table's field, a table that the game's own code looks into outside any call of a mod's (a sync table's, as it's sent), is never packed as
+ * long lists are (n64/lua/lrows.h): with the memory full a look would be the console's end. */
+void n64_lua_never_packed(lua_State *L, int index, const char *name) {
+    lua_getfield(L, index, name);
+    luaR_never((Table *) lua_topointer(L, -1));
+    lua_pop(L, 1);
 }
 
 /* An error no pcall is there for. */

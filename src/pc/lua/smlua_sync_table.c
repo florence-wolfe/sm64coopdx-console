@@ -18,6 +18,11 @@ static void smlua_sync_table_create(u16 modRemoteIndex, enum LuaSyncTableType ls
     smlua_push_table_field(t, "_seq");
     smlua_push_table_field(t, "_table");
     smlua_push_table_field(t, "_hook_on_changed");
+#ifdef TARGET_N64
+    void n64_lua_never_packed(lua_State *L, int index, const char *name); // n64/src/lua_host.c
+    n64_lua_never_packed(L, t, "_seq");
+    n64_lua_never_packed(L, t, "_table");
+#endif
 
     // set parent
     lua_pushstring(L, "_parent");

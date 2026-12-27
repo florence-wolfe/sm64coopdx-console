@@ -1,8 +1,8 @@
 /*
 ** Long lists, packed while nobody looks into them.
 ** A mod that keeps a record of each frame (a ghost's, a log's) puts a small
-** table of numbers in a list, 30 a second: 232 bytes each, which had the
-** console's memory full after two minutes. So a list that grows past LEAST
+** table of numbers in a list, 15 a second: 232 bytes each, which had the
+** console's memory full after four minutes. So a list that grows past LEAST
 ** elements, all tables of plain values, or all plain values, is kept in
 ** blocks of ROWS, and the collector packs those no one has looked into for a
 ** cycle, a column at a time: some 15 bytes each. One that's looked into is as
@@ -75,6 +75,12 @@ typedef struct Rows {
 LUAI_DDEC TString *const luaR_is[1];
 #define isrows(t)	((t)->strs == (TString **)luaR_is)
 #define rowsof(t)	((Rows *)(t)->array)
+
+/* In a table's 'marked': it's never one of these. (A look into a packed block
+   takes memory: what the game's own code looks into, in no call that an error
+   would end, isn't to need any.) */
+#define NEVERBIT	6
+#define luaR_never(t)	l_setbit((t)->marked, NEVERBIT)
 
 /* (All of it is in the cartridge, n64/sm64.ld's LUA_COLD: what the rest of Lua
    looks at itself is whether a table is one of these.) */

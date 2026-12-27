@@ -22,6 +22,7 @@
 #include "lgc.h"
 #include "lmem.h"
 #include "lobject.h"
+#include "lrows.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -868,6 +869,11 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
   }
   switch (ttnov(obj)) {
     case LUA_TTABLE: {
+#if defined(LUA_AOT)
+      if (mt != NULL && luaH_numbers(hvalue(obj)) != NULL &&
+          isrows(hvalue(obj)) && gfasttm(G(L), mt, TM_MODE) != NULL)
+        luaR_expand(hvalue(obj));  /* (what's weak isn't one: lrows.h) */
+#endif
       hvalue(obj)->metatable = mt;
 #if defined(LUA_AOT)
       if (aotkept(hvalue(obj))) luaV_aotreplaceall(L);

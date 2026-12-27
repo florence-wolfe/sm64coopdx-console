@@ -24,6 +24,7 @@ struct Storage {
     struct Storage *next;
 };
 static struct Storage *sStorage;
+static char *sCut; /* mod_storage_load's */
 bool gN64LuaStorageChanged;
 
 /* its entry's name in the list, not its files' */
@@ -139,13 +140,19 @@ bool mod_storage_save_bool(const char *key, bool value) {
     return mod_storage_save(key, value ? "true" : "false");
 }
 
-/* (kept until the next change: Lua copies it) */
+/* (Kept until the next change: Lua copies it.) On a PC one of the most there can be comes without its last character, the end's place: a mod that
+ * keeps something long in pieces of as many counts on that, as Usamune does its ghosts. */
 const char *mod_storage_load(const char *key, const char *defaultValue) {
     struct Storage *s = storage();
     if (s == NULL || !valid(key, true)) { return defaultValue; }
     u32 length = trimmed(&key);
     char *at = find(s, key, length);
-    return at != NULL ? after(at) : defaultValue;
+    if (at == NULL) { return defaultValue; }
+    const char *value = after(at);
+    if (strlen(value) < MAX_KEY_VALUE_LENGTH) { return value; }
+    if (sCut == NULL && (sCut = malloc(MAX_KEY_VALUE_LENGTH)) == NULL) { return defaultValue; }
+    snprintf(sCut, MAX_KEY_VALUE_LENGTH, "%s", value);
+    return sCut;
 }
 
 lua_Integer mod_storage_load_integer(const char *key, lua_Integer defaultValue) {
@@ -219,6 +226,8 @@ void n64_lua_storage_write(void) {
 
 void mod_storage_shutdown(void) {
     n64_lua_storage_write();
+    free(sCut);
+    sCut = NULL;
     while (sStorage != NULL) {
         struct Storage *s = sStorage;
         sStorage = s->next;

@@ -24,6 +24,15 @@ local rowKinds = {
     function(i) return i % 5 == 0 end,
     function(i) return i % 2 == 0 and i or "x" .. i end,
     function(i) return random(50) == 0 and { i } or i end,
+    -- a ghost's: whole numbers, and between each two of them their mean, big ones too, and columns with one that's too much for that
+    function(i)
+        if i % 2 == 0 then return { i * 10, 0x0C400201 + i, -i, 7, i, i, i, i, random(40) == 0 and 1 << 40 or i } end
+        return { (i * 20 + 5) / 2, 0x0C400201 + i / 4, -i / 2, 7.0, i % 9 == 0 and -0.0 or i, i / 16384, i % 5 == 0 and i / 32768 or 0.0, i % 11 == 0 and 2^30 or -2^29,
+            random(60) == 0 and (random(2) == 0 and 1 / 0 or 5e-324) or 1.5 }
+    end,
+    function(i) return i % 3 == 0 and i or i / 8 end,
+    -- names made as it runs, which nothing else has after a while
+    function(i) return { ["name " .. (i - 1) // 32] = i, "text " .. i // 50 } end,
 }
 local new = rowKinds[KIND]
 local count = 0
