@@ -111,6 +111,39 @@ struct Drawn {
     mesh: String,
 }
 
+/// What says whether a triangle's texture is read through a palette, as the lists have set it by then.
+#[derive(Clone, Default)]
+struct Reads {
+    /// G_MDSFT_TEXTLUT's; None: no list has said.
+    mode: Option<u32>,
+    /// The tiles' formats.
+    formats: HashMap<i64, i64>,
+    /// The tile that's read, if one is.
+    tile: Option<i64>,
+    /// Whether the combine has a texture in it.
+    combined: bool,
+}
+
+impl Reads {
+    fn set(&mut self, c: &Cmd) {
+        match c {
+            Cmd::OtherMode { high: true, shift, n, data } if *shift <= 14 && shift + n >= 16 => self.mode = Some(data & 0xC000),
+            Cmd::SetTile(t) => {
+                self.formats.insert(t.tile, t.fmt);
+            }
+            Cmd::Texture { tile, on, .. } => self.tile = (*on != 0).then_some(*tile),
+            Cmd::Combine(lerp) => self.combined = lerp.iter().any(|a| a.starts_with("TEXEL")),
+            _ => {}
+        }
+    }
+
+    /// The mode that a triangle drawn now needs, if the lists have it another: palettes for a CI texture, none for others.
+    fn wanted(&self) -> Option<u32> {
+        let wanted = if *self.formats.get(&self.tile?)? == 2 { 0x8000 } else { 0 };
+        (self.combined && self.mode.is_some_and(|m| m != wanted)).then_some(wanted)
+    }
+}
+
 type State = BTreeMap<i64, BTreeSet<String>>;
 pub type ColorSites = IndexMap<[i64; 6], usize>;
 /// The most player colors a character sets: what the game makes room for (src/game/mario_misc.c).
@@ -633,6 +666,11 @@ impl Converter {
         Ok(self)
     }
 
+    /// How many bytes of `objects`, what it wrote (write), are its textures'.
+    pub fn texture_bytes(&self, objects: &[Object]) -> usize {
+        objects.iter().filter(|o| self.textures.contains_key(&o.name)).map(|o| o.bytes.len()).sum()
+    }
+
     fn issue(&mut self, kind: &'static str, what: impl Into<String>) {
         self.issues.entry(kind).or_default().insert(what.into());
     }
@@ -881,6 +919,7 @@ impl Converter {
             self.cmds[li] = self.batch_vertices(li, VERTEX_BUFFER, self.keep.get(&name).copied(), &pinned)?;
         }
         self.two_cycles();
+        self.palettes()?;
         self.decals()
     }
 
@@ -1839,6 +1878,58 @@ impl Converter {
         }
     }
 
+    /// The mode that list's triangles need, or those of lists it calls, if it's another by then (the first of them); `reads` as it is after it.
+    fn wanted(&self, list: &str, reads: &mut Reads) -> Option<u32> {
+        let mut wanted = None;
+        for c in self.cmds.get(list).into_iter().flatten() {
+            let now = match called(c) {
+                Some(t) => self.wanted(t, reads),
+                None if matches!(c, Cmd::Tri(_)) => reads.wanted(),
+                None => {
+                    reads.set(c);
+                    None
+                }
+            };
+            wanted = wanted.or(now);
+        }
+        wanted
+    }
+
+    /// A PC reads a CI texture through its palette whatever mode the lists have set (src/pc/gfx/gfx_pc.c never looks), so nobody sees there that
+    /// some of fast64's undo a material before its triangles come (Mega Man X's face as he blinks, black here): the mode those need is set
+    /// for them, and then as the list has it again.
+    fn palettes(&mut self) -> Result<(), String> {
+        for name in self.dl_order()? {
+            if self.kept.contains(&name) {
+                continue;
+            }
+            let (mut reads, mut out, mut put) = (Reads::default(), vec![], None);
+            let set = |data| [Cmd::PipeSync, Cmd::OtherMode { high: true, shift: 14, n: 2, data }];
+            for c in self.cmds[&name].clone() {
+                let before = reads.mode;
+                let wanted = match called(&c) {
+                    Some(t) => self.wanted(t, &mut reads),
+                    None if matches!(c, Cmd::Tri(_)) => reads.wanted(),
+                    None => {
+                        reads.set(&c);
+                        None
+                    }
+                };
+                if put.is_some() && wanted.is_none() && !matches!(c, Cmd::Vtx { .. }) {
+                    out.extend(before.into_iter().flat_map(set));
+                    put = None;
+                }
+                if wanted.is_some() && put != wanted {
+                    out.extend(wanted.into_iter().flat_map(set));
+                    put = wanted;
+                }
+                out.push(c);
+            }
+            self.cmds[&name] = out;
+        }
+        Ok(())
+    }
+
     /// The triangles list dl draws, by their vertices' places (those whose slots it loads), in cache.
     fn triangles(&self, dl: &str, cache: &mut HashMap<String, Vec<[[i64; 3]; 3]>>) -> Result<(), String> {
         if !cache.contains_key(dl) {
@@ -2725,6 +2816,45 @@ mod tests {
         let decal = Cmd::OtherMode { high: false, shift: 10, n: 2, data: 0xC00 };
         assert_eq!(c.cmds["eyes_mesh"], [decal, call("eyes"), Cmd::LayerMode, Cmd::End]);
         assert_eq!(c.cmds["dome_mesh"], [call("dome"), Cmd::End]);
+    }
+
+    /// A material undone before its triangles are drawn, as fast64 has some for eyes that blink: a PC doesn't mind, but here the face was black.
+    #[test]
+    fn palettes_are_on_for_the_triangles_that_read_one_and_off_for_others() {
+        let call = |list: &str| Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(list.into(), 0))), raw: 0, branch: false };
+        let mode = |data| Cmd::OtherMode { high: true, shift: 14, n: 2, data };
+        let (on, off) = (mode(0x8000), mode(0));
+        let material = |fmt, color, mode: &Cmd| {
+            let mut lerp = ["0"; 16];
+            lerp[0] = color;
+            let tile = Tile { fmt, siz: 1, line: 4, tmem: 0, tile: 0, palette: 0, cmt: 0, maskt: 0, shiftt: 0, cms: 0, masks: 0, shifts: 0, load: false };
+            vec![Cmd::Combine(lerp), Cmd::Texture { s: 0xFFFF, t: 0xFFFF, level: 0, tile: 0, on: 1 }, mode.clone(), Cmd::SetTile(tile), Cmd::End]
+        };
+        let triangles = Cmd::Tri(vec![[0, 1, 2]]);
+        let mut c = Converter::default();
+        for (name, list) in [
+            ("face", material(2, "TEXEL0", &on)),
+            ("skin", material(2, "SHADE", &on)),
+            ("cap", material(0, "TEXEL0", &on)),
+            ("undo", vec![off.clone(), Cmd::End]),
+            ("triangles", vec![triangles.clone(), Cmd::End]),
+            // as they should be, and with a color that has no texture in it: left as they are
+            ("open", vec![call("face"), call("triangles"), call("undo"), Cmd::End]),
+            ("chin", vec![call("skin"), call("undo"), call("triangles"), Cmd::End]),
+            ("blink", vec![call("face"), call("undo"), call("triangles"), call("undo"), Cmd::End]),
+            // a texture without one, and palettes on; its triangles in the list itself
+            ("hat", [material(0, "TEXEL0", &on)[..4].to_vec(), vec![triangles.clone(), triangles.clone(), Cmd::End]].concat()),
+            ("whole", vec![call("blink"), call("cap"), call("triangles"), Cmd::End]),
+        ] {
+            c.cmds.insert(name.into(), list);
+        }
+        let was = c.cmds.clone();
+        c.palettes().unwrap();
+        let fixed: Vec<&String> = c.cmds.iter().filter(|(n, list)| was[*n] != **list).map(|(n, _)| n).collect();
+        assert_eq!(fixed, ["blink", "hat", "whole"]);
+        assert_eq!(c.cmds["blink"], [call("face"), call("undo"), Cmd::PipeSync, on.clone(), call("triangles"), Cmd::PipeSync, off.clone(), call("undo"), Cmd::End]);
+        assert_eq!(c.cmds["hat"][4..], [Cmd::PipeSync, off.clone(), triangles.clone(), triangles, Cmd::PipeSync, on.clone(), Cmd::End]);
+        assert_eq!(c.cmds["whole"], [call("blink"), call("cap"), Cmd::PipeSync, off, call("triangles"), Cmd::PipeSync, on, Cmd::End]);
     }
 
     #[test]

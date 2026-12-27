@@ -555,7 +555,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   The runtime does the tables' metamethods itself (`lvm.c`'s `synctable` and `syncsame`: a read is of the table in `_table`,
   and a field set to what it is does nothing), if they're coopdx's own.
   `N64_AUTOPLAY_DO=luasync` (consoles linked, `n64/tools/lua_tests/sync`'s pack appended): every kind of value, a field set
-  each frame, a hundred at once, messages to all and to one, on each console what the others set; then the host switches the
+  each frame, a hundred at once, messages to all and to one, popups to all, on each console what the others set; then the host switches the
   mod off and on, and all of it again; with `RELAY_LATE=join2=130` and `N64_AUTOPLAY_PLAYERS=2`, one that joins once it's over has the tables too (but a field gone since is as its script set it: coopdx sends the
   fields there are). The mod
   alone (`luamod`) has what's local, and what coopdx doesn't let: an error in the log and its popup, "has script errors!".
@@ -620,8 +620,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   Vanilla's textures that mods ask for by name (`mod_assets.c`'s `sGame`): three that Flood does, in the game's paged segment,
   and the health meter's, which are in RAM anyway, by Character Select's names for its own too.
   A mod's own models (its `actors/*.bin`) and collisions (`*.col`), by their files' names as DynOS has them: a model is made
-  a block as a character's (`netplay/app/src/convert/models.rs`, `model.rs`), its textures smaller until it's 48 KB at most
-  (Flood's 20 are 1-27 KB, one 46), and stays in the cartridge. Its row's address in the mod's paged data is what DynOS's
+  a block as a character's (`netplay/app/src/convert/models.rs`, `model.rs`), its textures smaller until they're 48 KB at most, all
+  of them (Flood's 20 are 1-27 KB, one 53; a fighter of Smash Bros. Co-op's 103, most of it its triangles), and stays in the cartridge. Its row's address in the mod's paged data is what DynOS's
   geo layout is on PC: `n64/src/models.c` has `n64_mod_model_geo` read the block into the heap and link it as an object
   first has the model in a level, and its graph nodes made; all of a level's go with its models. With no room for one it's
   tried again half a second on. A collision (Flood's eight are 2 KB) is in the mod's paged data, read there each frame.
@@ -1017,7 +1017,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   of its own, a texture loaded as a rectangle that still doesn't fit TMEM halved until it does (its loads, tiles'
   lines, masks, shifts and sizes with it, as a block's are), a CI texture read through two palettes a copy for each
   (on PC a mod's texture is drawn in its PNG's colors whatever palette is loaded: the Triple Baka Pack's Luigi Teto,
-  Shadow Teto, Silver Neru and Wario Neru); and a character whose block doesn't fit the pool is
+  Shadow Teto, Silver Neru and Wario Neru), and is read through it whatever mode the lists have by its triangles, which a PC
+  never looks at (some of fast64's undo a material before them: Mega Man X's face was black as he blinked; `Converter::palettes`);
+  and a character whose block doesn't fit the pool is
   made again with every texture at most 4 KB, then 2 KB and so on to 256 bytes, or, still too big (its vertices
   and display lists alone), not made, struck out in the window's list. The Spongebob mod's 10 characters: 9 made,
   each drawn in the `characters` test.
@@ -1553,8 +1555,7 @@ Open:
   allocation that fails logs its size and its caller (`heap: no room for`).
 - **DJUI**: checked in Ares with three consoles (`N64_AUTOPLAY_DO=djui`). The player panel and the palette
   editor, coopdx's left-side panels (532 units wide, of the screen's 640), are 352 on the console, and the
-  editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: popups for leaving, nametags' health
-  meters (stubbed), and DJUI's CPU cost
+  editor's camera moves to Mario's right so he stands in the middle of the rest. Not yet: DJUI's CPU cost
   (each glyph is a tile load and a quad; the frame's gfx pool peaked at 126 KB with three players and the
   player list, of 192). Its sizes are coopdx's in DJUI's units, made to fit the console's 640 by 480 where
   they didn't (the player list's rows, the centered theme's panel width).
@@ -1845,10 +1846,9 @@ Next to coopdx on PC:
 - No way for a player to leave a game from the console: the pause panel has Player, Settings, Mods and
   Resume, and the host's Return to Menu, which takes the room with it (`n64/src/djui_panels.c`); the
   computer's app joins and leaves, and names the player.
-- The host's settings are coopdx's but its Lua mods' dev mode, in the pause menu's Settings panel;
-  nametags' health meters are off (stubbed, `n64/src/stubs.c`).
+- The host's settings are coopdx's but its Lua mods' dev mode, in the pause menu's Settings panel.
 - coopdx's five palette presets only (no saved ones); a player says something to the others from the computer's app
-  only (no keyboard); the popup for a player leaving and the Rumble Pak untested.
+  only (no keyboard); the Rumble Pak untested.
 - Not coming: DynOS's model packs, Discord, coopnet.
 
 Small:

@@ -212,7 +212,6 @@ void audio_custom_update_volume(void) { /* coopdx's (src/pc/pc_main.c), with no 
     set_sequence_player_volume(SEQ_PLAYER_SFX, master * gLuaVolumeSfx / 127.0f);
     set_sequence_player_volume(SEQ_PLAYER_ENV, master * gLuaVolumeEnv / 127.0f);
 }
-void network_send_global_popup(UNUSED const char *message, UNUSED int lines) {} /* only here, yet */
 static char sLastError[64];
 void djui_lua_error(char *text, UNUSED struct DjuiColor color) { /* once a mod's: they can come every frame */
     void n64_popup(const char *message); /* n64/src/djui_n64.c */
@@ -282,7 +281,7 @@ struct DjuiChatBox *gDjuiChatBox = NULL;
 struct DjuiChatBox *djui_chat_box_create(void) { return NULL; }
 void djui_panel_modlist_create(UNUSED struct DjuiBase *caller) {}
 void djui_panel_join_message_error(UNUSED char *message) {}
-/* the receivers of what the console doesn't send: mods' files, moderators' commands, popups */
+/* the receivers of what the console doesn't send: mods' files, moderators' commands */
 void network_receive_mod_list_request(UNUSED struct Packet *p) {}
 void network_receive_mod_list(UNUSED struct Packet *p) {}
 void network_receive_mod_list_entry(UNUSED struct Packet *p) {}
@@ -294,7 +293,6 @@ void network_receive_custom(UNUSED struct Packet *p) {}
 void network_send_chat_command(UNUSED u8 globalIndex, UNUSED enum ChatConfirmCommand ccc) {} /* (a moderator's: none here) */
 void network_receive_chat_command(UNUSED struct Packet *p) {}
 void network_receive_moderator(UNUSED struct Packet *p) {}
-void network_receive_global_popup(UNUSED struct Packet *p) {}
 
 struct MarioState *lag_compensation_get_local_state(UNUSED struct NetworkPlayer *otherNp) { return &gMarioStates[0]; }
 void lag_compensation_store(void) {}

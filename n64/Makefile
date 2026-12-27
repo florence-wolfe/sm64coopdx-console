@@ -180,7 +180,7 @@ DJUI_C_FILES    := $(addprefix src/pc/djui/djui_,base.c root.c rect.c text.c fon
                      slider.c three_panel.c theme.c paginated.c panel.c panel_menu.c \
                      panel_playerlist.c chat_message.c) src/pc/nametags.c
 NETWORK_PACKETS := $(filter-out $(addprefix src/pc/network/packets/packet_,mod_list.c download.c lua_custom.c \
-                     lua_sync_table.c command_mod.c custom.c global_popup.c reliable.c), \
+                     lua_sync_table.c command_mod.c custom.c reliable.c), \
                      $(wildcard src/pc/network/packets/*.c))
 # coopdx's Lua (its runtime is n64/lua's, its constants n64/tools/lua_globals.py's), its code paged (n64/sm64.ld)
 LUA_C_FILES     := $(addprefix src/pc/lua/smlua,.c _require.c _utils.c _functions.c _functions_autogen.c _cobject.c \
@@ -663,9 +663,10 @@ $(BUILD_DIR)/src/pc/network/version.o: GAME_CFLAGS += -DN64_RELEASE=$(N64_RELEAS
 $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 
 # Code paged in from the cartridge (n64/src/paging.c) calls the game's long: its addresses aren't the game's 256 MB.
-# The Mario head's (n64/sm64.ld); the mods' menus' and the chat's.
+# The Mario head's (n64/sm64.ld); the mods' menus', the chat's and the messages' to all.
 $(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES) $(addprefix $(BUILD_DIR)/,$(N64)/src/mod_menu.o $(N64)/src/chat.o \
-    src/pc/chat_commands.o src/pc/network/packets/packet_chat.o src/pc/djui/djui_chat_message.o): GAME_CFLAGS += -mlong-calls
+    src/pc/chat_commands.o src/pc/network/packets/packet_chat.o src/pc/network/packets/packet_global_popup.o \
+    src/pc/djui/djui_chat_message.o): GAME_CFLAGS += -mlong-calls
 # coopdx's Lua's, and the functions it has that the game calls named for it (n64/src/lua_calls.c).
 LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/$(N64)/src/mod_gfx.o $(BUILD_DIR)/$(N64)/src/mod_audio.o $(BUILD_DIR)/$(N64)/src/mod_files.o $(BUILD_DIR)/$(N64)/src/mod_storage.o $(BUILD_DIR)/$(N64)/src/mod_text.o $(BUILD_DIR)/$(N64)/src/moves.o \
                      $(BUILD_DIR)/src/pc/mods/mods_utils.o

@@ -42,19 +42,34 @@ impl Model {
     }
 }
 
-/// The most bytes a model's block has: its textures are made smaller until it does, each limit tried in turn.
-const MOST: usize = 48 << 10;
+/// The most bytes a model's textures have, all of them: they're made smaller until they do, each limit tried in turn. What its
+/// triangles take isn't counted, which no texture made smaller makes up for.
+const TEXTURES_MOST: usize = 48 << 10;
 const TEXTURE_CAPS: [Option<usize>; 5] = [None, Some(2048), Some(1024), Some(512), Some(256)];
 
-fn convert(name: &str, raw: &[u8], cap: Option<usize>, names: &HashSet<String>, issues: &mut Vec<String>) -> Result<Model, String> {
-    let mut c = Converter::for_lua(format!("{name}.bin"), dynos::Model::read(raw)?, cap, names)?;
+/// The model, and its textures' bytes.
+fn convert(name: &str, m: &dynos::Model, cap: Option<usize>, names: &HashSet<String>, issues: &mut Vec<String>) -> Result<(Model, usize), String> {
+    let mut c = Converter::for_lua(format!("{name}.bin"), m.clone(), cap, names)?;
     let objects = c.write()?;
     issues.extend(c.issues.iter().flat_map(|(kind, what)| what.iter().map(move |w| format!("actors/{name}.bin: {kind}: {w}"))));
     let block = block::link(&objects)?;
     let geo = *block.symbols.get(name).ok_or_else(|| format!("no geo layout named {name}"))?;
     let bytes = |n: &str| objects.iter().find(|o| o.name == n).map_or(0, |o| o.bytes.len() as u32);
     let lists = c.kept.iter().filter_map(|n| Some((n.clone(), *block.symbols.get(n)?, bytes(n) / 8))).collect();
-    Ok(Model { name: name.into(), block, geo, lists, nodes: 0 })
+    Ok((Model { name: name.into(), block, geo, lists, nodes: 0 }, c.texture_bytes(&objects)))
+}
+
+/// A mod's model, its textures no smaller than they have to be, and what was left out of it.
+fn made(name: &str, m: &dynos::Model, names: &HashSet<String>) -> Result<(Model, Vec<String>), String> {
+    let mut last = Err(String::new());
+    for cap in TEXTURE_CAPS {
+        let mut issues = vec![];
+        last = convert(name, m, cap, names, &mut issues).map(|(made, textures)| (made, issues, textures));
+        if last.as_ref().map_or(true, |(.., textures)| *textures <= TEXTURES_MOST) {
+            break;
+        }
+    }
+    last.map(|(made, issues, _)| (made, issues))
 }
 
 /// A character's shape as a model, named `name`, its colors numbered on from its body's and the other shapes' (`sites`).
@@ -65,13 +80,14 @@ pub fn shape(name: String, m: &dynos::Model, sites: &mut ColorSites) -> Result<M
             c.color_sites = sites.clone();
             let mut objects = c.write()?;
             objects.retain(|o| o.name != "n64_color_sites"); // (its body's has them all)
-            Ok((block::link(&objects)?, c.color_sites))
+            let textures = c.texture_bytes(&objects);
+            Ok((block::link(&objects)?, c.color_sites, textures))
         });
-        if last.as_ref().map_or(true, |(block, _)| block.data.len() <= MOST) {
+        if last.as_ref().map_or(true, |(.., textures)| *textures <= TEXTURES_MOST) {
             break;
         }
     }
-    let (block, colors) = last?;
+    let (block, colors, _) = last?;
     *sites = colors;
     let geo = block.symbols["shape"];
     let nodes = super::pack::graph_nodes(&block.data, &[geo])?;
@@ -89,18 +105,7 @@ pub fn models(source: &Source, names: &HashSet<String>, others: &HashSet<String>
     let paths = source.paths();
     let read = |path: &str| source.read(path).unwrap_or_else(|| Err("it's gone".into()));
     for (name, path) in stems(&paths, ".bin").filter(|(name, _)| !others.contains(*name)) {
-        let made = read(path).and_then(|raw| {
-            let mut last = Err(String::new());
-            for cap in TEXTURE_CAPS {
-                let mut found = vec![];
-                last = convert(name, &raw, cap, names, &mut found).map(|m| (m, found));
-                if last.as_ref().map_or(true, |(m, _)| m.block.data.len() <= MOST) {
-                    break;
-                }
-            }
-            last
-        });
-        match made {
+        match read(path).and_then(|raw| made(name, &dynos::Model::read(&raw)?, names)) {
             Ok((m, found)) => {
                 issues.extend(found);
                 models.push(m);
@@ -150,7 +155,7 @@ mod tests {
     fn an_object_with_a_player_s_colors_has_mario_s() {
         let actor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../n64/tools/lua_tests/moves2/actors/test_dropper_geo.bin");
         let mut issues = vec![];
-        let m = convert("test_dropper_geo", &std::fs::read(actor).unwrap(), None, &HashSet::new(), &mut issues).unwrap();
+        let m = convert("test_dropper_geo", &dynos::Model::read(&std::fs::read(actor).unwrap()).unwrap(), None, &HashSet::new(), &mut issues).unwrap().0;
         let words: Vec<u32> = m.block.data.chunks(4).map(|w| u32::from_be_bytes(w.try_into().unwrap())).collect();
         assert!(!words.windows(2).any(|w| w[0] == 0xDE00_0000 && w[1] >> 24 == 0x0E), "no list of a player's colors");
         // (gloves, its badge's; and in its body's list overalls, shirt and gloves)
@@ -158,6 +163,26 @@ mod tests {
         assert_eq!(set, [0xFFFF_FFFF, 0x0000_FFFF, 0xFF00_00FF, 0xFFFF_FFFF]);
         let said = |list| format!("actors/test_dropper_geo.bin: a player's colors, which an object hasn't on the console (Mario's): {list}");
         assert_eq!(issues, [said("dropper_badge"), said("dropper_body")]);
+    }
+
+    /// Triangles that alone take more than a model's textures may had every texture made as small as can be, to no use. Too many
+    /// textures are made smaller still, by no more than that takes.
+    #[test]
+    fn textures_are_made_smaller_for_textures_alone() {
+        let read = |name| dynos::Model::read(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(name)).unwrap()).unwrap();
+        let sign = read("n64/tools/lua_tests/textures/actors/test_sign_geo.bin");
+        let mut big = sign.clone();
+        let vertices = big.vertices.get_mut("sign_vtx").unwrap();
+        let one = vertices[0];
+        vertices.extend((0..4000).map(|i| dynos::Vertex { pos: [i, 0, 0], ..one }));
+        let of_mod = |m| made("test_sign_geo", m, &HashSet::new()).map(|(m, issues)| (m.block.data.len(), issues)).unwrap();
+        assert_eq!(of_mod(&big), (of_mod(&sign).0 + 4000 * 16, vec![]));
+        let of_character = |m| shape("sign".into(), m, &mut ColorSites::default()).unwrap().block.data.len();
+        assert_eq!(of_character(&big), of_character(&sign) + 4000 * 16);
+
+        let (_, issues) = made("dnc_skybox_geo", &read("mods/day-night-cycle/actors/dnc_skybox_geo.bin"), &HashSet::new()).unwrap();
+        let smaller: Vec<&str> = issues.iter().filter(|i| i.contains("made smaller")).map(|i| i.rsplit(" to ").next().unwrap()).collect();
+        assert_eq!((smaller.len(), smaller.iter().copied().collect::<HashSet<_>>()), (29, HashSet::from(["16x32 16-bit"]))); // 29 KB; twice that is too much
     }
 
     #[test]
@@ -184,7 +209,7 @@ mod tests {
         assert_eq!((tile >> 4 & 15, tile & 15, word(&sign.block.data, at + 9 * 8 + 4)), (5, 15, 31 << 14 | 31 << 2));
     }
 
-    /// What each of a mod's models takes, by how small its textures are made (MODELS_MOD: the mod's folder).
+    /// What each of a mod's models takes, and its textures of that, by how small they're made (MODELS_MOD: the mod's folder).
     #[test]
     #[ignore]
     fn sizes() {
@@ -198,11 +223,11 @@ mod tests {
                 println!("col {name}: {:?}", m.collisions.iter().map(|(n, w)| (n, w.len() * 2)).collect::<Vec<_>>());
                 continue;
             }
-            let mut line = format!("{name:18}");
+            let (mut line, m) = (format!("{name:18}"), dynos::Model::read(&raw).unwrap());
             for cap in TEXTURE_CAPS {
                 let mut issues = vec![];
-                match convert(&name, &raw, cap, &HashSet::new(), &mut issues) {
-                    Ok(m) => line += &format!(" {:7}", m.block.data.len()),
+                match convert(&name, &m, cap, &HashSet::new(), &mut issues) {
+                    Ok((m, textures)) => line += &format!(" {:7} ({textures:6})", m.block.data.len()),
                     Err(e) => line += &format!(" ERR {e}"),
                 }
                 if cap.is_none() {

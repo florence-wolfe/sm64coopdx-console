@@ -195,6 +195,7 @@ hook_event(HOOK_UPDATE, function()
         if t == 100 then
             network_send(true, message(false))
             network_send_bytestring(true, string.char(global(0)) .. "a\0b")
+            djui_popup_create_global("To all, from " .. global(0), 1) -- (n64/src/autoplay.c's luasync_steps looks for each other's)
         end
         if t == 150 and global(0) == 1 then g.guest = 77 end
     end

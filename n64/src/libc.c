@@ -253,18 +253,6 @@ void n64_heap_log(void) {
 }
 #endif
 
-void n64_frag(void) {
-    static const u32 sizes[] = { 64, 256, 1024, 4112, 16400, 65536, 0xFFFFFFFF }; u32 n[7] = { 0 }, bytes[7] = { 0 };
-    static struct { u32 caller, n, bytes; } c[96]; bzero(c, sizeof(c));
-    for (struct Block *b = (struct Block *) ALIGN16((uintptr_t) _heapStart); b != NULL; b = next_block(b)) {
-        if (!b->used) { u32 i = 0; while (b->size > sizes[i]) { i++; } n[i]++; bytes[i] += b->size; continue; }
-        u32 i = 0; while (i < 95 && c[i].caller != 0 && c[i].caller != b->caller) { i++; } c[i].caller = b->caller; c[i].n++; c[i].bytes += b->size;
-    }
-    static u32 sOnce; if (!sOnce) { sOnce = 1; u32 k = 0, run = 0; for (struct Block *b = (struct Block *) ALIGN16((uintptr_t) _heapStart); b != NULL && k < 400; b = next_block(b)) { if (b->size == 4096 && b->used) { run = 6; } if (run) { run--; if (k % 10 == 0) { printf("\nseq:"); } k++; printf(" %s%u", b->used ? b->size == 4096 ? "C" : "u" : "FREE", b->size); if (b->used && b->size != 4096) { printf("@%x", b->caller); } } } printf("\n"); }
-    printf("frag: used %u, free", gHeapUsed); for (u32 i = 0; i < 7; i++) { printf(" <=%u: %u, %u;", sizes[i], n[i], bytes[i]); } printf("\n");
-    for (u32 i = 0; i < 95 && c[i].caller; i++) { if (c[i].bytes > 3000) { printf("frag: by %08x: %u, %u\n", c[i].caller, c[i].n, c[i].bytes); } }
-}
-
 void *calloc(size_t n, size_t size) {
     void *p = heap_alloc(n * size, __builtin_return_address(0));
     if (p) { memset(p, 0, n * size); }

@@ -892,7 +892,6 @@ static void luarun_steps(OSContPad *pad, u32 t) {
     extern u32 gN64LuaCodeHeap; /* n64/src/lua_code.c */
     static u32 sCopies;
     static void **sFill; /* each the one before */
-    if (t == 20 || t == 338) { void n64_frag(void); n64_frag(); }
     if (t == 340) {
         sCopies = gN64LuaCodeHeap;
         for (void **p; _heapEnd - _heapStart - gHeapUsed > 0x6000 && gN64LuaCodeHeap == sCopies && (p = malloc(0x300)) != NULL; sFill = p) {
@@ -2535,6 +2534,14 @@ static void modmenu_steps(OSContPad *pad, u32 t) {
 }
 #endif
 
+/* whether a popup on the screen has that in it */
+static bool popup_says(const char *text) {
+    for (struct DjuiBaseChild *c = gDjuiRoot->base.child; c != NULL; c = c->next) {
+        if (c->base->width.value == 400 && strstr(((struct DjuiPopup *) c->base)->text->message, text) != NULL) { return true; } /* (by its width) */
+    }
+    return false;
+}
+
 /* N64_AUTOPLAY_DO=luasync (consoles linked, in BOB; checks.py): the ROM's packs' first Lua mod (n64/tools/lua_tests/sync)
  * on the host before anyone joins: what it shares, which it checks itself on each console (its syncDone, then); then the
  * host switches it off, and on again a second later: each console's Lua starts again, and all of it a second time. One
@@ -2555,6 +2562,12 @@ static void luasync_steps(OSContPad *pad, u32 t) {
     static u16 sTold; /* the number a join has, sent in the frame the mod's switched on */
     static u32 sToldAt;
     if (sToldAt != 0 && t == sToldAt + 1) { check(sTold == gN64LuaGame, "one that joins as the mod's switched on has its game's number", sTold); }
+    static u32 sToAll; /* whose message to all has been on the screen, by their global indices */
+    for (u32 i = 0; i < MAX_PLAYERS; i++) {
+        char text[] = "To all, from 0";
+        text[sizeof(text) - 2] += i;
+        if (popup_says(text)) { sToAll |= 1 << i; }
+    }
     if (t == 240) {
         check(sFramesInMenus == 0, "the mod had no frames in the menus", sFramesInMenus);
         check(gN64LuaStarts == 1, "Lua started once, joining too", gN64LuaStarts); /* (twice is 3 seconds of Flood's) */
@@ -2590,6 +2603,9 @@ static void luasync_steps(OSContPad *pad, u32 t) {
     if ((last && t >= sDoneAt + 60 && !sSaid) || (t == COURSE_FRAMES - 60 && !sSaid)) {
         sSaid = TRUE;
         check(last, "the mod's checks came", sGoes);
+        u32 all = 0;
+        for (u32 i = 0; i < MAX_PLAYERS; i++) { all |= gNetworkPlayers[i].connected << gNetworkPlayers[i].globalIndex; }
+        if (sGoes == 2) { check(sToAll == all, "everyone's message to all on the screen", sToAll); } /* (else it joined with them said) */
         check(gN64LuaErrors == 0, "no errors", gN64LuaErrors);
         printf("autoplay: checks done\n");
     }
@@ -2743,7 +2759,7 @@ static void coop_steps(OSContPad *pad, u32 t) {
  * go offline instead (the link's test message, n64/tools/relay.py: each side's told its peers are gone). */
 static void leave_steps(OSContPad *pad, u32 t) {
     extern u8 *gOverrideEeprom; /* n64/src/net.c */
-    static bool sThreeSeen, sThirdGone, sLeft;
+    static bool sThreeSeen, sThirdGone, sLeft, sSaid;
     static u32 sThirdGoneAt;
     static u8 sPlayer;
     u8 count = network_player_connected_count();
@@ -2758,6 +2774,7 @@ static void leave_steps(OSContPad *pad, u32 t) {
         sThirdGoneAt = t;
         printf("autoplay: leave: the third player gone, frame %u\n", gGlobalTimer);
     }
+    sSaid |= popup_says(" disconnected");
     if (!sLeft && sThreeSeen && ((sPlayer == 2 && t >= 300) || (sPlayer == 0 && sThirdGone && t >= sThirdGoneAt + 120))) {
         printf("autoplay: leave: player %u leaves, frame %u\n", sPlayer, gGlobalTimer);
 #ifdef N64_AUTOPLAY_DO_vanish
@@ -2776,7 +2793,10 @@ static void leave_steps(OSContPad *pad, u32 t) {
         check(sThreeSeen, "saw all three", 0);
         check(gNetworkType == NT_SERVER && count == 1, "alone in a game of its own", count);
         check(gOverrideEeprom == NULL, "on its own save", 0);
-        if (sPlayer != 2) { check(sThirdGone, "saw the third leave", 0); }
+        if (sPlayer != 2) {
+            check(sThirdGone, "saw the third leave", 0);
+            check(sSaid, "and its popup", 0);
+        }
         printf("autoplay: checks done\n");
     }
 }
