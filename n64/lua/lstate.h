@@ -213,6 +213,9 @@ typedef struct global_State {
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
 #if defined(LUA_AOT)
   AotStrings *aotstrings;  /* compiled scripts' strings */
+  GCObject *rows;  /* long lists with blocks to pack at a cycle's end (lrows.h) */
+  GCObject *rowspacked;  /* those whose are, but for what's in them */
+  lu_byte rowscycle;  /* which cycle this is, never 0 */
 #endif
 } global_State;
 

@@ -72,10 +72,10 @@ OUTPUT_ARCH (mips)
 
 /* coopdx's Lua (src/pc/lua, but of its utils only the animations'), its names' table's lookup, and what it only reads
  * (its objects' fields are a table C lets it write): paged too, with what Lua's runtime has that isn't called often
- * (LUA_COLD: its libraries, its errors, what loads a script; called long, n64/lua/luaconf.h's LUAI_COLD). What it writes
+ * (LUA_COLD: its libraries, its errors, what loads a script, long lists; called long, n64/lua/luaconf.h's LUAI_COLD). What it writes
  * is the game's. */
 #define LUA_COLD *n64/lua/lstrlib.o *n64/lua/laotlib.o *n64/lua/lauxlib.o *n64/lua/lbaselib.o *n64/lua/ltablib.o \
-                 *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o
+                 *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o *n64/lua/lrows.o
 #define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_natives.o *lua_globals.o *mods_utils.o *mod_gfx.o *mod_audio.o *mod_files.o *mod_storage.o *mod_text.o *mod_menu.o *n64/src/moves.o *src/chat.o *chat_commands.o *packet_chat.o *packet_global_popup.o *djui_chat_message.o *extended_bank.o *smlua_anim_utils.o *smlua_deprecated.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */

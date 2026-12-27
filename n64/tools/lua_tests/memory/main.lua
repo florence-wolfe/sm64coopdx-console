@@ -21,9 +21,12 @@ end
 
 testErrors = 22 -- (two of each of the frames 4 to 14)
 local long = string.rep("x", 40000)
+-- each table kept has a string of its own: a long list of numbers alone is packed (n64/lua/lrows.h), of which there'd be room for so many
+-- that the frame takes seconds
+local function own(i) return string.rep("-", 400) .. i end
 local kept, frame, went, failed = {}, 0, 0, 0
 local ways = {
-    { "tables", 1000, function(i) kept[i + 1] = { x = i, y = i, z = i } end },
+    { "tables", 1000, function(i) kept[i + 1] = { x = i, y = i, z = own(i) } end },
     { "a string as long as all before it", 5, function(i) kept[1] = (kept[1] or "a string") .. (kept[1] or "") end },
     { "functions, each with a string", 1000, function(i)
         local name = "function " .. i
@@ -45,7 +48,7 @@ hook_event(HOOK_UPDATE, function()
         djui_popup_create("With none left for a mod", 1)
     elseif frame >= 4 and frame <= 14 then -- with none left, each frame's own asks for more, which nothing here catches
         failed = failed + 1
-        until_none(function(i) kept[#kept + 1] = { i } end)
+        until_none(function(i) kept[#kept + 1] = { own(i) } end)
         kept[#kept + 1] = long .. frame
         failed = failed - 1000
     elseif frame == 16 then

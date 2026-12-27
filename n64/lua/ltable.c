@@ -34,6 +34,7 @@
 #include "lgc.h"
 #include "lmem.h"
 #include "lobject.h"
+#include "lrows.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -400,7 +401,9 @@ static void copy_literal (lua_State *L, void *ud) {
    would; without the memory for it, as it was */
 static void __attribute__((noinline)) literal (Table *t) {
   const unsigned short *from = (const unsigned short *)t->array;
-  Literal of = { t, from, t->strs, keptof(from) };
+  Literal of = { t, from, t->strs, NULL };
+  if (isrows(t)) { luaR_expand(t); return; }
+  of.kept = keptof(from);
   t->array = NULL;
   t->strs = NULL;
   if (isblack(obj2gco(t))) luaC_barrierback_(lists, t);
@@ -431,6 +434,10 @@ static void __attribute__((noinline)) numbers (Table *t) {
 }
 #define islist(t)	__builtin_expect(luaH_numbers(t) != NULL, 0)
 #define fill(t)	{ if (islist(t)) numbers(t); }
+/* one of lrows.h's, which some of these know, and leave as it is */
+#define islong(t)	(islist(t) && isrows(t))
+#define fillshort(t)	{ if (islist(t) && !isrows(t)) numbers(t); }
+
 #else
 #define fill(t)	{ (void)0; }
 #endif
@@ -438,7 +445,10 @@ static void __attribute__((noinline)) numbers (Table *t) {
 
 int luaH_next (lua_State *L, Table *t, StkId key) {
   unsigned int i;
-  fill(t);
+#if defined(LUA_AOT)
+  if (islong(t)) { if (luaR_next(L, t, key)) return 1; }
+  else fill(t);
+#endif
   i = findindex(L, t, key);  /* find original element */
   for (; i < t->sizearray; i++) {  /* try first array part */
     if (!ttisnil(&t->array[i])) {  /* a non-nil value? */
@@ -612,6 +622,7 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
 #if defined(LUA_AOT)
   int kept = aotkept(t);
   t->flags &= ~AOT_KEPT;
+  if (!islong(t) || nasize > 0)
 #endif
   fill(t);
   oldhsize = allocsizenode(t);
@@ -622,6 +633,9 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   /* create new hash part with appropriate size */
   asn.t = t; asn.nhsize = nhsize;
   if (luaD_rawrunprotected(L, auxsetnode, &asn) != LUA_OK) {  /* mem. error? */
+#if defined(LUA_AOT)
+    if (nasize > oldasize)  /* (a long list's 'array' isn't one) */
+#endif
     setarrayvector(L, t, oldasize);  /* array back to its original size */
 #if defined(LUA_AOT)
     t->flags |= kept;
@@ -716,6 +730,10 @@ static void rehash (lua_State *L, Table *t, const TValue *ek) {
   int i;
   int totaluse;
   for (i = 0; i <= MAXABITS; i++) nums[i] = 0;  /* reset counts */
+#if defined(LUA_AOT)
+  if (islong(t)) na = luaR_count(t, nums);
+  else
+#endif
   na = numusearray(t, nums);  /* count keys in array part */
   totaluse = na;  /* all those keys are integer keys */
   totaluse += numusehash(t, nums, &na);  /* count keys in hash part */
@@ -724,6 +742,11 @@ static void rehash (lua_State *L, Table *t, const TValue *ek) {
   totaluse++;
   /* compute new size for array part */
   asize = computesizes(nums, &na);
+#if defined(LUA_AOT)
+  if (islong(t) || t->sizearray >= ROWS_LEAST) {  /* (lrows.h) */
+    if (luaR_resize(L, t, asize)) asize = 0;
+  }
+#endif
   /* resize the table to new computed sizes */
   luaH_resize(L, t, asize, totaluse - na);
 }
@@ -752,6 +775,7 @@ Table *luaH_new (lua_State *L) {
 void luaH_free (lua_State *L, Table *t) {
 #if defined(LUA_AOT)
   if (aotkept(t)) luaV_aotforget(L, t);
+  if (islong(t)) luaR_free(L, t);
 #endif
   if (!isdummy(t))
     luaM_freearray(L, t->node, cast(size_t, sizenode(t)));
@@ -788,8 +812,8 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
   const TString *moved = NULL;  /* a name whose place the new one takes */
   TValue was;
   t->synced = NULL;  /* (it may have other names than its own now) */
+  fillshort(t);
 #endif
-  fill(t);
   if (ttisnil(key)) luaG_runerror(L, "table index is nil");
   else if (ttisfloat(key)) {
     lua_Integer k;
@@ -800,6 +824,10 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
     else if (luai_numisnan(fltvalue(key)))
       luaG_runerror(L, "table index is NaN");
   }
+#if defined(LUA_AOT)
+  if (islong(t) && arrayindex(key) - 1 < rowsof(t)->asize)
+    return luaR_new(L, t, arrayindex(key));
+#endif
   mp = mainposition(t, key);
   if (!ttisnil(gval(mp)) || isdummy(t)) {  /* main position is taken? */
     Node *othern;
@@ -860,13 +888,20 @@ const TValue *luaH_getint (Table *t, lua_Integer key) {
   if (l_castS2U(key) - 1 < t->sizearray)
     return &t->array[key - 1];
 #if defined(LUA_AOT)
-  else if (islist(t)) {
+  else if (islist(t) && !isrows(t)) {
     numbers(t);
     return luaH_getint(t, key);
   }
 #endif
   else {
-    Node *n = hashint(t, key);
+    Node *n;
+#if defined(LUA_AOT)
+    if (islong(t)) {
+      const TValue *v = luaR_get(t, key);
+      if (v != NULL) return v;
+    }
+#endif
+    n = hashint(t, key);
     for (;;) {  /* check whether 'key' is somewhere in the chain */
       if (keyisint(n, key))
         return gval(n);  /* that's it */
@@ -894,7 +929,7 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
       int nx = gnext(n);
       if (nx == 0) {
 #if defined(LUA_AOT)
-        if (t->strs != NULL) {
+        if (t->strs != NULL && !isrows(t)) {
           literal(t);
           return luaH_getshortstr(t, key);
         }
@@ -915,7 +950,7 @@ static const TValue *getgeneric (Table *t, const TValue *key) {
   TValue aux;
   Node *n;
 #if defined(LUA_AOT)
-  if (t->strs != NULL) literal(t);
+  if (t->strs != NULL && !isrows(t)) literal(t);
 #endif
   n = mainposition(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
@@ -1030,6 +1065,11 @@ lua_Unsigned luaH_getn (Table *t) {
   }
   /* else must find a boundary in hash part */
 #if defined(LUA_AOT)
+  else if (islong(t)) {
+    j = luaR_getn(t);
+    if (j < rowsof(t)->asize || isdummy(t)) return j;
+    return unbound_search(t, j);
+  }
   else if (islist(t)) {
     if (t->strs == NULL) return laot_count(luaH_numbers(t));
     literal(t);

@@ -2109,20 +2109,8 @@ end"#,
     #[test]
     fn tables_of_constants_without_memory() {
         let game = NO_GAME.replace("static void game (lua_State *L) { }", "")
-            + r#"
-#include <stdlib.h>
-#include "lauxlib.h"
-static int sLeft = -1;
-static void *some (void *ud, void *p, size_t had, size_t n) {
-  (void)ud;
-  if (n == 0) { free(p); return NULL; }
-  if (sLeft == 0 && (p == NULL || n > had)) return NULL;
-  if (sLeft > 0 && (p == NULL || n > had)) sLeft--;
-  return realloc(p, n);
-}
-static int left (lua_State *L) { sLeft = (int)lua_tointeger(L, 1); return 0; }
-static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); }
-"#;
+            + LEFT
+            + "static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, \"left\", left); }\n";
         let script = r#"
             local function new() return { [0] = { r = 1, g = 2 }, { 3, "four" }, name = "a name", list = { 1, 2, 3 }, deep = { a = { b = { c = 5 } } }, x = 0.5, on = true } end
             local function whole(t) return t.name == "a name" and t[0].g == 2 and t[1][2] == "four" and #t.list == 3 and t.deep.a.b.c == 5 and t.x == 0.5 and t.on and #t == 1 end
@@ -2145,6 +2133,134 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             end"#;
         let out = run(&game, &[c_of(script, 0, HERE)], &["-O1"]);
         assert_eq!(out[0], "true\ttrue\n".to_string() + &(1..=6).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
+    }
+
+    /// Lua's state with an allocator of its own for a program: `left(n)` lets it have memory `n` times more and then none (-1: always).
+    const LEFT: &str = r#"
+#include <stdlib.h>
+#include "lauxlib.h"
+static int sLeft = -1;
+static void *some (void *ud, void *p, size_t had, size_t n) {
+  (void)ud;
+  if (n == 0) { free(p); return NULL; }
+  if (sLeft == 0 && (p == NULL || n > had)) return NULL;
+  if (sLeft > 0 && (p == NULL || n > had)) sLeft--;
+  return realloc(p, n);
+}
+static int left (lua_State *L) { sLeft = (int)lua_tointeger(L, 1); return 0; }
+"#;
+
+    /// Such a list with no memory left at any point of packing it, or unpacking it: an error, and it's there as it was.
+    #[test]
+    fn long_lists_without_memory() {
+        let game = NO_GAME.replace("static void game (lua_State *L) { }", "")
+            + LEFT
+            + r#"
+#include "lrows.h"
+static int packed (lua_State *L) {
+  const Table *t = hvalue(L->ci->func + 1);
+  int i, n = 0;
+  if (isrows(t)) for (i = 0; i < rowsof(t)->blocks; i++) n += rowsof(t)->block[i].raw == NULL;
+  lua_pushinteger(L, n);
+  return 1;
+}
+static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); lua_register(L, "packed", packed); }
+"#;
+        let script = r#"
+            local N = 420
+            local function row(i) return { i, x = i * 0.5, y = "s" .. i % 9, i % 2 == 0 } end
+            local function new(n)
+                local t = {}
+                for i = 1, n do t[i] = row(i) end
+                collectgarbage() collectgarbage()
+                return t
+            end
+            local function whole(t, n)
+                for i = 1, n do
+                    local r = t[i]
+                    if r[1] ~= i or r.x ~= i * 0.5 or r.y ~= "s" .. i % 9 or r[2] ~= (i % 2 == 0) then return false end
+                end
+                return true
+            end
+            local few = new(N)
+            print("packed", packed(few) >= N // 32 - 1, whole(few, N))
+            local function every(t) local s = 0 for i = 1, N do s = s + t[i][1] end return s end
+            local looks = {
+                function(t) return t[70].x end,
+                function(t) return #t + select(2, next(t))[1] end,
+                function(t) t[N + 1] = row(N + 1) end,
+                function(t) for i = 1, 100 do t[#t + 1] = row(N + i) end end,
+                function(t) t[N + 100] = 1 end,
+                function(t) t.name = "a name" t.other = 1 t.more = 2 end,
+                every,
+                function(t) local s = {} for i = 1, N, 7 do s[#s + 1] = t[i].y .. i end return table.concat(s) end,
+                function(t) every(t) every(t) collectgarbage() every(t) collectgarbage() every(t) collectgarbage() every(t) end,
+                function(t) for i = 1, 60 do t[#t + 1] = row(N + i) end for i = 1, 60 do table.remove(t, N + 1) end end,
+            }
+            for i, look in ipairs(looks) do
+                local failed, wrong = 0, 0
+                for n = 0, i > 6 and 900 or 60, i > 6 and 37 or 1 do
+                    local t = new(N)
+                    left(n)
+                    local ok, e = pcall(look, t)
+                    left(-1)
+                    if not ok then failed = failed + 1 if e ~= "not enough memory" then print(e) end end
+                    if not whole(t, N) then wrong = wrong + 1 end
+                end
+                print(i, failed > 0, wrong)
+            end"#;
+        for args in [&["-O1", "-g", "-fsanitize=address,undefined", "-DROWS_LEAST=32"][..], &["-O1", "-DROWS_LEAST=128"]] {
+            let out = run(&game, &[c_of(script, 0, HERE)], args);
+            assert_eq!(out[0], "packed\ttrue\ttrue\n".to_string() + &(1..=10).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
+        }
+    }
+
+    /// Long lists of small tables, or of plain values, which the console's collector packs while no one looks into them (n64/lua/lrows.c): whatever's
+    /// done with them and with what's in them (long_lists.lua, by chance), it's what Lua does. Here a list is a long one from 32 elements on, once
+    /// with each use of memory looked at, and once with all of Lua's garbage collected each time anything is made.
+    #[test]
+    fn long_lists_do_what_lua_s_do() {
+        const KINDS: usize = 17;
+        let program = |i: usize, seed: usize, steps: usize| {
+            format!("local SEED, KIND, STEPS = {}, {}, {steps}\n{}", seed + i, i % KINDS + 1, include_str!("long_lists.lua"))
+        };
+        let same = |args: &[&str], programs: Vec<String>| {
+            let out = run(NO_GAME, &programs.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), args);
+            for (i, (source, got)) in programs.iter().zip(&out).enumerate() {
+                assert_eq!(without_wheres(got), without_wheres(&lua(source)), "{args:?}, program {i}");
+            }
+        };
+        let checked = ["-O1", "-DROWS_LEAST=32", "-g", "-fsanitize=address,undefined"];
+        same(&checked, (0..KINDS).map(|i| program(i, 1, 150)).collect());
+        same(&["-O1", "-DROWS_LEAST=32", "-DHARDMEMTESTS"], (0..KINDS).map(|i| program(i, 100, 40)).collect());
+        // a list that nothing but what's being finalized has, after a cycle that was given up partway (as it is when there's no memory)
+        let finalized = r#"
+            local function made(n)
+                local t = {}
+                for i = 1, n do t[i] = { i, x = i * 0.5, s = "s" .. i } end
+                return t
+            end
+            local function whole(t, n)
+                for i = 1, n do
+                    if t[i][1] ~= i or t[i].x ~= i * 0.5 or t[i].s ~= "s" .. i then return false end
+                end
+                return #t == n
+            end
+            local other = made(300)
+            for steps = 0, 120 do
+                local had
+                local holder = setmetatable({ made(300) }, { __gc = function(o) had = o[1] end })
+                collectgarbage() collectgarbage()
+                whole(holder[1], 300) -- (all of it unpacked, and left alone since the next cycle)
+                collectgarbage()
+                for i = 1, 300 do local _ = other[i] end
+                for _ = 1, steps do collectgarbage("step", 0) end
+                holder = nil
+                collectgarbage()
+                local others = made(300)
+                print(steps, had ~= nil and whole(had, 300), whole(others, 300))
+            end"#;
+        same(&checked, vec![finalized.to_string()]);
     }
 
     #[test]

@@ -610,6 +610,23 @@ near a player would need coopdx's network spawning, so their ids agree between c
   there and makes a place for it, 500 cycles each. The names are where Lua would have them after all, so that `pairs` gives them in the
   same order (one that's given nil keeps its place, which Lua may give to a later name). `lua_c.rs`'s and `typed.rs`'s tests have such
   tables looked into in each way, and with the memory out at any point of it.
+  A long list is packed while nobody looks into it (`n64/lua/lrows.c`, 27 December 2026). A mod that keeps a record of each frame puts a
+  small table of numbers in a list: Usamune's ghost 11 of them, 232 bytes in the heap, 30 times a second, so that its memory was full after
+  two minutes without a reset, and all its scripts ended. A list that grows past 128 elements, all tables of plain values or all plain values,
+  is kept in blocks of 32; the collector packs those that nobody has looked into for a cycle, a column at a time (the least of its numbers, and
+  0, 1, 2 or 4 bytes each past it; floats of 32 bits, if that's all they are): 10 to 15 bytes for one of Usamune's. A block that's looked into
+  is unpacked, 1.5 ms. It's done in the collector's last step, when it's known what else has any of the 32 tables: if anything has,
+  they stay, so that a script can't tell that a table was gone, and nobody can have changed it meanwhile. Eight blocks of a list a cycle (0.6 ms
+  each, all in one frame), all that can be when the heap has less than 256 KB: a script may make all of a list in one call, as GeoGuessr does the
+  16,384 places of a level that its Bob may hide in, 2.5 MB as Lua has them. It took 4,096 of them before, and an error; now all of them are
+  in some 80 KB. It then takes them out by chance, up to 128 a frame, and Lua moves all that come after each: here a block has one less.
+  A list that's looked into all the time is an array again after two cycles. What `#` and `pairs` say of a list with holes in it comes of its
+  array's size, and mustn't come of when the collector ran, which isn't the same on all consoles of a game: so such a list grows, and is
+  searched, just as the array that it isn't. All of it is in the cartridge, and nothing of it runs without such a list. A script that asks for
+  small tables without end has its error later: after 65,536 of them and five seconds, not 4,096 and one. `lua_c.rs`'s tests do
+  all that a script can to such lists, by chance (`long_lists.lua`), against Lua itself, with a whole collection at each allocation, with
+  each use of memory looked at, and with the memory out at any point of it. (Coop's Usamune, by the simulator at a console's costs: 1,136 KB
+  of the heap in use after a minute, 1,383 after fourteen; v0.1.8 had none left after 113 seconds.)
   A `for` over `pairs`, `ipairs` or `next` takes a table's next without a call (`lvm.c`'s `luaV_aottforcall`), which was ten
   times as long. A mod may give `_G` a metatable (Extra Characters does, `{ __index = charSelect }`). The console's `_G` has one
   already, by which coopdx's names are found, so the mod's is looked in after it (`lua_globals.c`'s `n64_lua_global_metatable`):

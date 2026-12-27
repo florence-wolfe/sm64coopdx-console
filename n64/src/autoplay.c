@@ -885,7 +885,9 @@ static void luarun_steps(OSContPad *pad, u32 t) {
     if (t % 60 == 10) {
         void n64_lua_code_log(void); /* n64/src/lua_code.c */
         n64_lua_code_log();
-        printf("lua: %u bytes of the heap, %u made a frame; the game's heap %u\n", gN64LuaHeap, (gN64LuaMade - sMade) / 60, gHeapUsed);
+        extern u32 luaR_did[2]; /* n64/lua/lrows.c */
+        printf("lua: %u bytes of the heap, %u made a frame; the game's heap %u; %u blocks of long lists packed, %u unpacked\n", gN64LuaHeap, (gN64LuaMade - sMade) / 60, gHeapUsed,
+            luaR_did[0], luaR_did[1]);
         sMade = gN64LuaMade;
     }
     extern u8 _heapStart[], _heapEnd[];

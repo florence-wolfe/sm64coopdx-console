@@ -22,6 +22,7 @@
 #include "lgc.h"
 #include "llex.h"
 #include "lmem.h"
+#include "lrows.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -254,6 +255,7 @@ static void close_state (lua_State *L) {
     luai_userstateclose(L);
 #if defined(LUA_AOT)
   luaH_forget(L);
+  luaR_close(L);
   while (g->aotstrings != NULL) {
     AotStrings *a = g->aotstrings;
     g->aotstrings = a->next;

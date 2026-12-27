@@ -224,7 +224,7 @@ MAIN_O_FILES  := $(filter-out $(ASSET_O_FILES),$(O_FILES))
 # and Lua mods, vanilla's unused ones.
 $(MAIN_O_FILES): GAME_CFLAGS += -ffunction-sections -fdata-sections
 # Lua's that aren't called often: paged (n64/sm64.ld's LUA_COLD), so what they call is long.
-$(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib lutf8lib lundump ldump ldebug): GAME_CFLAGS += -mlong-calls
+$(patsubst %,$(BUILD_DIR)/$(N64)/lua/%.o,lstrlib laotlib lauxlib lbaselib ltablib lmathlib lutf8lib lundump ldump ldebug lrows): GAME_CFLAGS += -mlong-calls
 # Lua's (n64/lua): its square roots the FPU's alone, with no C library's errno for a negative one's.
 $(filter $(BUILD_DIR)/$(N64)/lua/%,$(MAIN_O_FILES)): GAME_CFLAGS += -fno-math-errno
 # What the Lua test's programs print (N64_AUTOPLAY_DO=lua); they're a pack's, put after the ROM (characters.py append).

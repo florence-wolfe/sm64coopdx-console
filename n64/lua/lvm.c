@@ -170,7 +170,7 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
    name without isn't looked for among them (shortstrof) */
 static int ownnames (const Table *h) {
   int i;
-  if (h->sizearray != 0) return 0;
+  if (h->sizearray != 0 || luaH_numbers(h) != NULL) return 0;
   for (i = 0; i < sizenode(h); i++) {
     const Node *n = gnode(h, i);
     TValue aux;

@@ -20,6 +20,7 @@
 #include "lgc.h"
 #include "lmem.h"
 #include "lobject.h"
+#include "lrows.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -388,6 +389,10 @@ void luaC_fixaot (lua_State *L) {
 static void restartcollection (global_State *g) {
   g->gray = g->grayagain = NULL;
   g->weak = g->allweak = g->ephemeron = NULL;
+#if defined(LUA_AOT)
+  g->rows = g->rowspacked = NULL;
+  if (++g->rowscycle == 0) g->rowscycle = 1;
+#endif
   markobject(g, g->mainthread);
   markvalue(g, &g->l_registry);
   markmt(g);
@@ -509,6 +514,11 @@ static lu_mem traversetable (global_State *g, Table *h) {
   markobjectN(g, h->metatable);
 #if defined(LUA_AOT)
   markobjectN(g, h->synced);
+  if (h->sizearray == 0 && h->array != NULL && isrows(h)) {
+    traversestrongtable(g, h);  /* its names */
+    return sizeof(Table) + sizeof(Node) * cast(size_t, allocsizenode(h)) +
+           luaR_traverse(g, h, reallymarkobject);
+  }
 #endif
   if (mode && ttisstring(mode) &&  /* is there a weak mode? */
       ((weakkey = strchr(svalue(mode), 'k')),
@@ -1070,6 +1080,16 @@ static l_mem atomic (lua_State *L) {
   propagateall(g);  /* traverse 'grayagain' list */
   g->GCmemtrav = 0;  /* restart counting */
   convergeephemerons(g);
+#if defined(LUA_AOT)
+  if (g->rows != NULL) {  /* long lists with blocks to be packed (lrows.h) */
+    int more;
+    do {
+      more = luaR_pack(g, reallymarkobject);
+      propagateall(g);
+      convergeephemerons(g);
+    } while (more);
+  }
+#endif
   /* at this point, all strongly accessible objects are marked. */
   /* Clear values from weak tables, before checking finalizers */
   clearvalues(g, g->weak, NULL);
@@ -1082,6 +1102,12 @@ static l_mem atomic (lua_State *L) {
   propagateall(g);  /* remark, to propagate 'resurrection' */
   g->GCmemtrav = 0;  /* restart counting */
   convergeephemerons(g);
+#if defined(LUA_AOT)
+  if (g->rowspacked != NULL) {
+    luaR_packed(g, reallymarkobject);
+    propagateall(g);
+  }
+#endif
   /* at this point, all resurrected objects are marked. */
   /* remove dead objects from weak tables */
   clearkeys(g, g->ephemeron, NULL);  /* clear keys from all ephemeron tables */
