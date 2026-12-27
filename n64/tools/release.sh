@@ -44,15 +44,19 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.1.6**
+**New in v0.1.7**
 
-- The game goes on while mods load. Switching a mod on in a game, or playing as a character with moves, stopped it for a second or more, for everyone in it. Now a mod says that it's loading, and is there a few seconds later. Only as you start or join a game does everything still load at once.
-- While the host's console loads a level, the other players keep seeing each other move.
-- Songs play whole. A mod's sounds and music of more than 20 seconds were silent; now they play, with their loops. Those that are in stereo play in mono, and where a mod has more than about 15 minutes of them, the long ones are of a lower quality.
-- Levels and mods load somewhat faster, as the SummerCart64 is read faster. In Flood you no longer hear a moment of the level's own music before Flood's.
-- Fixed: players whose computers have different systems (Windows, Linux, a Mac) could be kept from playing a mod with sounds of its own together, such as Flood ("made, its packs aren't the host's"), or from having a character's own moves: each system made slightly different packs of the same mod. They're the same on all of them now.
-- Fixed: a rare crash that some mods could cause since v0.1.2.
+- Levels load faster: changing levels in Flood takes about 0.4 seconds instead of 0.6, in the game's own levels about 0.3 instead of 0.4.
+- Mods' scripts run faster. Mega Man X's own moves were too much for the console until now: X runs at about 29 fps with them, Zero and Axl at 24 to 26.
+- Mods can change the light, the colors and the fog of the world.
+- Songs that are in stereo play in stereo.
+- The settings that a character mod has of its own are in a menu: in the pause menu's Mods, press a C button on "Characters' own moves", while someone has theirs on.
+- Mods' models are sharper. The app made the textures of the biggest ones much smaller than it had to, such as the fighters' in Super Smash Bros. Co-op and Super Sonic's in Extra Characters Plus.
+- A message that a mod sends to all players is seen by all of them, not only on the console that sent it.
+- Fixed: Mega Man X's face, and Alia's, turned black whenever they blinked.
+- Fixed: in rare cases a mod's script read one of its own variables wrong.
 - The app makes its packs of your mods again by itself, the first time you open it.
+- Not tried on a real console yet: all of this was tested in an emulator, and the numbers are from there too.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
@@ -60,11 +64,11 @@ notes=$(cat <<'EOF'
 2. Tick the mod, then host.
 3. Switch it on in the game: pause, press R, then Mods. A mod always starts switched off. Its own options and commands, if it has any, open with a C button there.
 
-Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried, alone and with three consoles, in an emulator so far. Not everything works yet: lighting, fog and shader effects are left out, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
+Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried, alone and with three consoles, in an emulator so far. Not everything works yet: point lights and shader effects are left out, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
 
 **Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), go in the same folder: tick those your game is to have, and pick one in the player menu, with its palettes, life icon and voices (no Character Select needed). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
 
-**Characters' own moves**, such as Sonic's spin dash and homing attack, or just animations: the app's list says "moves" or "animations" beside a character that has any. Each player switches them on for each character in the Player menu, under its name; some mods give Mario, Luigi, Toad, Waluigi and Wario moves too. A host can keep them off for everyone, in the last row of Mods, and while Flood or another Lua game mode is on, nobody has any. Guests have them only with the same version of the mod in their own folder, or if the host added the mod by its page's address. Without it they can still join, and everyone plays on; they just don't have or see the special moves. [CS] Extra Characters Plus, [CS] Supersponge Spongebob V3 and [CS] Triple Baka Pack run at about 30 fps with them on, in an emulator so far, and Extra Characters Plus's Sonic on a real console too. Mega Man X's moves are too much for the console: leave them off.
+**Characters' own moves**, such as Sonic's spin dash and homing attack, or just animations: the app's list says "moves" or "animations" beside a character that has any. Each player switches them on for each character in the Player menu, under its name; some mods give Mario, Luigi, Toad, Waluigi and Wario moves too. A host can keep them off for everyone, in the last row of Mods, and while Flood or another Lua game mode is on, nobody has any. Guests have them only with the same version of the mod in their own folder, or if the host added the mod by its page's address. Without it they can still join, and everyone plays on; they just don't have or see the special moves. [CS] Extra Characters Plus, [CS] Supersponge Spongebob V3 and [CS] Triple Baka Pack run at about 30 fps with them on, in an emulator so far, and Extra Characters Plus's Sonic on a real console too. Of Mega Man X's, X runs at about 29 fps with them, Zero and Axl at 24 to 26, in an emulator too.
 
 An early release: up to eight players, five tried so far, one of them on a real console and the others in an emulator.
 
