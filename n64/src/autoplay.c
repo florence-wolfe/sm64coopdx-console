@@ -1403,6 +1403,35 @@ static void hook_steps(OSContPad *pad, u32 t) {
     if (t > LUAMOD_OFF + 2 && t % 20 < 3) { pad->button = A_BUTTON; } /* its act select */
 }
 
+/* coopdx's gObjectAnimations, copies in the cartridge (n64/tools/object_anims.py): all of each list read, and those of an object that BOB has as its
+ * level's are */
+#include "pc/lua/utils/smlua_anim_utils.h"
+#include "actors/common0.h"
+static u32 anims_sum(const struct AnimationTable *list, bool paged, u32 *wrong) {
+    u32 sum = list->count;
+    for (u32 i = 0; i < list->count; i++) {
+        const struct Animation *a = list->anims[i];
+        if (a == NULL) { continue; }
+        if (paged && ((u32) a >> 24 != 0x7F || (u32) a->values >> 24 != 0x7F || (u32) a->index >> 24 != 0x7F)) {
+            (*wrong)++;
+            continue;
+        }
+        sum = ((sum * 31 + a->flags) * 31 + a->loopEnd) * 31 + a->startFrame;
+        for (u32 k = 0; k < a->valuesLength; k++) { sum = sum * 31 + a->values[k]; }
+        for (u32 k = 0; k < a->indexLength; k++) { sum = sum * 31 + a->index[k]; }
+    }
+    return sum;
+}
+static void anims_check(void) {
+    const struct AnimationTable *const *lists = (const struct AnimationTable *const *) &gGlobalObjectAnimations;
+    u32 wrong = 0, count = sizeof(gGlobalObjectAnimations) / sizeof(lists[0]);
+    for (u32 i = 0; i < count; i++) {
+        if ((u32) lists[i] >> 24 != 0x7F || lists[i]->count == 0) { wrong++; } else { anims_sum(lists[i], true, &wrong); }
+    }
+    check(wrong == 0, "the animations of vanilla's objects in the cartridge", count);
+    check(anims_sum(gGlobalObjectAnimations.goomba_seg8_anims_0801DA4C, true, &wrong) == anims_sum(&goomba_seg8_anims_0801DA4C, false, &wrong), "each as its level has it", wrong);
+}
+
 /* for n64/tools/lua_tests/leaves, which changes what a mod can of the game's own, and mode, a game mode: once it's off, all that is as it was,
  * but for what the host changed in the pause menu meanwhile */
 static void leaves_steps(u32 t, bool mode) {
@@ -1720,6 +1749,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
             printf("autoplay: luamod: %u reads and writes compared\n", sDirect);
         }
     }
+    if (t == 5 && strcmp(mod->name, "Object Test") == 0) { anims_check(); }
     if (t == LUAMOD_OFF || t == LUAMOD_AGAIN + LUAMOD_OFF) { gBuiltinModsEnabled = sBefore; }
     if (t == 0 || t == 1 || t == LUAMOD_OFF || t == LUAMOD_OFF + 1) { /* (Lua starts, and stops, between two frames) */
         static u32 sLevel;

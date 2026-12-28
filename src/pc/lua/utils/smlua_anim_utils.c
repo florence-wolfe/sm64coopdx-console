@@ -30,6 +30,7 @@
 #include "actors/zcustom0.h"
 #include "levels/castle_grounds/header.h"
 
+#ifndef TARGET_N64 // (the console's are copies in the cartridge, their levels' being gone with them: n64/tools/object_anims.py)
 struct GlobalObjectAnimations gGlobalObjectAnimations = {
     .amp_seg8_anims_08004034          = (struct AnimationTable*) &amp_seg8_anims_08004034,
     .birds_seg5_anims_050009E8        = (struct AnimationTable*) &birds_seg5_anims_050009E8,
@@ -88,6 +89,7 @@ struct GlobalObjectAnimations gGlobalObjectAnimations = {
     .wiggler_seg5_anims_0500EC8C      = (struct AnimationTable*) &wiggler_seg5_anims_0500EC8C,
     .yoshi_seg5_anims_05024100        = (struct AnimationTable*) &yoshi_seg5_anims_05024100,
 };
+#endif
 
 struct Animation *get_mario_vanilla_animation(u16 index) {
     static struct MarioAnimDmaRelatedThing *marioAnims = (struct MarioAnimDmaRelatedThing *) gMarioAnims;

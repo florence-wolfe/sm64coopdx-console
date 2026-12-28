@@ -80,7 +80,7 @@ OUTPUT_ARCH (mips)
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
-                 *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o GODDARD_PAGED
+                 *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o *object_anims.o GODDARD_PAGED
 
 SECTIONS
 {
@@ -189,6 +189,7 @@ SECTIONS
         LUA_PAGED(.text* .rodata*);
         *smlua_cobject_autogen.o(.data*);
         *(.lua_globals);
+        KEEP(BUILD_DIR/object_anims.o(.data* .rodata*)); /* those of vanilla's objects for mods' (n64/tools/object_anims.py) */
     }
     END_SEG(paged)
 

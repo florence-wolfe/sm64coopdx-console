@@ -234,6 +234,7 @@ ifeq ($(N64_AUTOPLAY)$(N64_AUTOPLAY_DO),1lua)
   endif
   MAIN_O_FILES += $(BUILD_DIR)/lua_test/lua_test.o
 endif
+MAIN_O_FILES += $(BUILD_DIR)/object_anims.o
 # A built-in mod made a pack's instead (N64_PACK_MODS, above) is left out of the game.
 MAIN_O_FILES  := $(filter-out $(N64_PACK_MODS:%=$(BUILD_DIR)/$(N64)/src/mods/%.o),$(MAIN_O_FILES))
 # Each built-in mod's code as a pack's (n64/src/mods.h), for the app to make a block of (its convert-mod): made as
@@ -244,7 +245,7 @@ ULTRA_O_FILES   := $(foreach file,$(ULTRA_S_FILES),$(BUILD_DIR)/$(file:.s=.o)) \
 GODDARD_O_FILES := $(foreach file,$(GODDARD_C_FILES),$(BUILD_DIR)/$(file:.c=.o))
 
 DEP_FILES := $(O_FILES:.o=.d) $(ULTRA_O_FILES:.o=.d) $(GODDARD_O_FILES:.o=.d) $(BUILD_DIR)/sm64.ld.d \
-             $(PACK_MOD_O_FILES:.o=.d) $(BUILD_DIR)/$(N64)/segments/vanilla_objects.d
+             $(PACK_MOD_O_FILES:.o=.d) $(BUILD_DIR)/$(N64)/segments/vanilla_objects.d $(BUILD_DIR)/n64gen/object_anims.d
 
 #==============================================================================#
 # Flags                                                                        #
@@ -361,6 +362,13 @@ $(BUILD_DIR)/n64gen/djui_lang.c: lang/English.ini $(TOOLS_DIR)/djui_lang.py $(DJ
 # coopdx's hooks' dispatchers, calling the built-in mods' (n64/tools/mod_hooks.py, n64/src/mods.h).
 $(BUILD_DIR)/n64gen/mod_hooks.c: src/pc/lua/smlua_hook_events.inl $(TOOLS_DIR)/mod_hooks.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/mod_hooks.py $< $@ $(BUILD_DIR)/n64gen/lua_event_names.h
+# The animations of vanilla's objects for mods' own (coopdx's gObjectAnimations): copies that stay in the cartridge (n64/sm64.ld's paged
+# segment), none of their names but their table's for others: those are the originals', in their segments.
+$(BUILD_DIR)/n64gen/object_anims.c: src/pc/lua/utils/smlua_anim_utils.c $(TOOLS_DIR)/object_anims.py
+	$(V)$(PYTHON) $(TOOLS_DIR)/object_anims.py $@
+$(BUILD_DIR)/n64gen/object_anims.o: GAME_CFLAGS += -G 0
+$(BUILD_DIR)/object_anims.o: $(BUILD_DIR)/n64gen/object_anims.o
+	$(V)$(OBJCOPY) --keep-global-symbol=gGlobalObjectAnimations $< $@
 # and coopdx's own calls of its Lua mods' (n64/src/lua_hooks.c)
 $(BUILD_DIR)/n64gen/lua_hook_events.inl: src/pc/lua/smlua_hook_events_autogen.inl $(TOOLS_DIR)/lua_hook_events.py
 	$(V)$(PYTHON) $(TOOLS_DIR)/lua_hook_events.py $< $@

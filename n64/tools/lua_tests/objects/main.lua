@@ -86,3 +86,29 @@ hook_event(HOOK_ON_MODS_LOADED, function()
     collect()
     is("every one ran", m.marioObj, o)
 end)
+
+-- vanilla's objects' animations, a mod's own object's in any level: BOB's own, and those of objects that aren't in it
+local names = { "bobomb_seg8_anims_0802396C", "penguin_seg5_anims_05008B74", "bowser_seg6_anims_06057690", "toad_seg6_anims_0600FB58",
+    "butterfly_seg3_anims_030056B0", "castle_grounds_seg7_anims_flags", "yoshi_seg5_anims_05024100" }
+local id_bhvAnimated = hook_behavior(nil, OBJ_LIST_LEVEL, true, function(o) o.oFlags = OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE end, function(o)
+    local at = o.oAction -- (its own count)
+    o.oAction = at + 1
+    local name = names[at // 4 + 1]
+    if name == nil then
+        obj_mark_for_deletion(o)
+    elseif at % 4 == 0 then
+        o.oAnimations = gObjectAnimations[name]
+        cur_obj_init_animation(0)
+    elseif at % 4 == 3 then
+        local info = o.header.gfx.animInfo
+        check(name .. " goes on", info.curAnim ~= nil and info.curAnim.loopEnd > 0 and info.animFrame > 0, info.animFrame)
+    end
+end, "bhvAnimated")
+local updates = 0
+hook_event(HOOK_UPDATE, function()
+    updates = updates + 1
+    if updates == 10 then
+        local m = gMarioStates[0]
+        spawn_non_sync_object(id_bhvAnimated, E_MODEL_GOOMBA, m.pos.x + 300, m.pos.y, m.pos.z, nil)
+    end
+end)

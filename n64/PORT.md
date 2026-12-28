@@ -707,6 +707,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   animations then has none, and Mario his own again before he's next drawn; the objects of its own behaviors go, and one of
   the game's that it only hooked is the game's again (`smlua_unhook_objects`, `src/pc/lua/smlua_hooks.c`). A frame of one who watches is 40-43 ms in BOB,
   its functions placed with the others of each frame (48-59 with them where their files have them).
+  Those of vanilla's objects (`gObjectAnimations`, for an object of a mod's own: GeoGuessr's Bob, Smash's bob-omb) are a PC's levels'
+  own, all in memory. A console's levels are there one at a time: a mod's are copies in the cartridge (`n64/tools/object_anims.py`, 56 lists,
+  447 KB), paged as Mario's are, so that each is there in any level and takes the memory of what's read of it. Their shapes to
+  collide with (`gGlobalObjectCollisionData`) aren't there. `n64/tools/lua_tests/objects`.
   A mod's own sounds (its `sound/` files, Ogg Vorbis, MP3 and AIFF), whole songs too: the app makes each ADPCM as a character's
   voices are, at up to 32 kHz (`netplay/app/src/convert/sounds.rs`), which stays in the cartridge. A stereo one of more than 5 seconds
   whose two sides differ has both, by one codebook, in twice the room, while the mod's sounds have that; any other is one
