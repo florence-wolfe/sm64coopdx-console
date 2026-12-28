@@ -1716,13 +1716,13 @@ end"#,
         let objects = [objects(&files, &dir, args), runtime(args)].concat();
         let linked = Command::new("cc").args(args).args(&objects).args(["-lm", "-o"]).arg(&program).output().unwrap();
         assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-        // three minutes at most (one looping for ever fails the test rather than hang it, and a busy computer takes its time)
+        // ten minutes at most: one looping for ever fails the test rather than hang it (GitHub's computers take some times as long as others)
         // (into a file: a pipe takes so much and no more till it's read)
         let to = std::fs::File::create(dir.join("out")).unwrap();
         let mut child = Command::new(&program).stdout(to).spawn().unwrap();
         let start = std::time::Instant::now();
         while child.try_wait().unwrap().is_none() {
-            if start.elapsed().as_secs() > 180 {
+            if start.elapsed().as_secs() > 600 {
                 child.kill().unwrap();
                 break;
             }
