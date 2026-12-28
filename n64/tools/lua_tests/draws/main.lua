@@ -22,15 +22,16 @@ local function work()
     for i = 1, 250 do n = (n * 31 + i) % 1009 end
     return n
 end
-function draw_box(x, y) djui_hud_render_rect(x, y, 10, 10) end
+-- (Lua has a name of more than 40 letters once for each that says it: what's kept of this one mustn't go with the others)
+function draw_a_box_by_a_name_of_more_than_40_letters(x, y) djui_hud_render_rect(x, y, 10, 10) end
 local function draw_rows(count)
     djui_hud_set_resolution(RESOLUTION_N64)
     djui_hud_set_font(FONT_TINY)
-    local x = phase == MOVING and 20 + get_global_timer() % 50 or 20
+    local x = phase == MOVING and 21 + get_global_timer() % 50 or 20 -- (never where it was)
     local rows = {}
     for i = 1, count do table.insert(rows, { text = "row " .. i .. ": " .. work(), y = 50 + 20 * i }) end
     for _, row in ipairs(rows) do
-        draw_box(x, row.y)
+        draw_a_box_by_a_name_of_more_than_40_letters(x, row.y)
         local text = row.text .. ", " .. string.rep("i", get_global_timer() % 4)
         djui_hud_print_text(text, x + 14, row.y, 0.5)
         djui_hud_print_text("!", x + 14 + djui_hud_measure_text(text) * 0.5, row.y, 0.5) -- goes on after it, wherever it ends
@@ -70,6 +71,7 @@ local rect, rects, boxes = djui_hud_render_rect, 0, 0
 hook_event(HOOK_UPDATE, function()
     frame = frame + 1
     phase = math.min(DONE, 1 + frame // EVERY)
+    for i = 1, 600 do local _ = string.rep("x", 41 + i % 32) end -- (Lua collects a few times in each phase, and something else is where that was)
     if frame % EVERY == 0 then
         -- by names the app can't see: it takes each for what it was
         if phase == CONSOLE_S_REPLACED then
@@ -80,7 +82,7 @@ hook_event(HOOK_UPDATE, function()
         elseif phase == OTHER_ARGUMENTS then
             _G["djui_hud_render_" .. "rect"] = rect
         elseif phase == OWN_REPLACED then
-            _ENV["draw_" .. "box"] = function(x, y)
+            _ENV["draw_a_box_by_a_name_of_more" .. "_than_40_letters"] = function(x, y)
                 boxes = boxes + 1
                 rect(x, y, 10, 10)
             end

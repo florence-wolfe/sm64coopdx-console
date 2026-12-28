@@ -162,7 +162,7 @@ static lu_byte *packcolumn (lu_byte *to, const Value *v, const lu_byte *tt,
       }
       for (i = 0; i < rows; i++) {
         int n = (int)v[i].i;
-        unsigned short past = (unsigned short)(n - from);
+        unsigned short past = (unsigned short)(cast(unsigned int, n) - from);
         if (kind == BYTES) *to++ = (lu_byte)past;
         else if (kind == SHORTS) {
           memcpy(to, &past, sizeof(past));
@@ -332,12 +332,14 @@ static int isplain (const TValue *v) {
   }
 }
 
-/* a table and nothing else: what it has, its shape says and its values are */
+/* a table and nothing else: what it has, its shape says and its values are (and
+   the collector has it as any: none that had a finalizer) */
 static int istable (const TValue *v) {
   const Table *t;
   if (!ttistable(v)) return 0;
   t = hvalue(v);
-  return t->metatable == NULL && t->synced == NULL && t->strs == NULL &&
+  return !testbits(t->marked, bit2mask(FINALIZEDBIT, TOLDBIT)) &&
+         t->metatable == NULL && t->synced == NULL && t->strs == NULL &&
          luaH_numbers(t) == NULL && !(t->flags & (AOT_KEPT | AOT_BEHIND));
 }
 
@@ -626,23 +628,29 @@ lu_mem luaR_traverse (global_State *g, Table *h, luaR_Mark mark) {
 #define isrow(v) \
 	(ttistable(v) && testbit(gcvalue(v)->marked, ROWBIT) && iswhite(gcvalue(v)))
 
-/* those that a weak table has stay: it'd be seen that they had gone */
-static void markweak (global_State *g, GCObject *l, luaR_Mark mark) {
+static int markrow (global_State *g, const TValue *v, luaR_Mark mark) {
+  if (!isrow(v)) return 0;
+  (*mark)(g, gcvalue(v));
+  return 1;
+}
+
+/* those that a weak table has stay: it'd be seen that they had gone. 1: there
+   were some, and what they lead to may be other weak tables */
+static int markweak (global_State *g, GCObject *l, luaR_Mark mark) {
+  int any = 0;
   for (; l != NULL; l = gco2t(l)->gclist) {
     const Table *h = gco2t(l);
     unsigned int i;
     int j;
-    for (i = 0; i < h->sizearray; i++) {
-      if (isrow(&h->array[i])) (*mark)(g, gcvalue(&h->array[i]));
-    }
+    for (i = 0; i < h->sizearray; i++) any |= markrow(g, &h->array[i], mark);
     for (j = 0; j < allocsizenode(h); j++) {
       TValue aux;
       const TValue *key = nodekey(gnode(h, j), &aux), *v = gval(gnode(h, j));
       if (ttisnil(v)) continue;
-      if (isrow(v)) (*mark)(g, gcvalue(v));
-      if (isrow(key)) (*mark)(g, gcvalue(key));
+      any |= markrow(g, v, mark) | markrow(g, key, mark);
     }
   }
+  return any;
 }
 
 /* a block that isn't packed after all */
@@ -661,12 +669,9 @@ static void unchoose (global_State *g, RowsBlock *b, luaR_Mark mark) {
    marked: it may lead to some of the others', or to more such lists. */
 int luaR_pack (global_State *g, luaR_Mark mark) {
   int i, j;
-  if (g->rows == NULL) {
-    markweak(g, g->weak, mark);
-    markweak(g, g->allweak, mark);
-    markweak(g, g->ephemeron, mark);
-    return 0;
-  }
+  if (g->rows == NULL)
+    return markweak(g, g->weak, mark) | markweak(g, g->allweak, mark) |
+           markweak(g, g->ephemeron, mark);
   while (g->rows != NULL) {
     Table *h = gco2t(g->rows);
     Rows *r = rowsof(h);
@@ -763,6 +768,7 @@ static void unpackblock (lua_State *L, void *ud) {
         t->node = node;
         t->lsizenode = cast_byte(luaO_ceillog2(cast(unsigned int, s->nodes)));
         t->lastfree = &node[s->lastfree];
+        invalidateTMcache(t);
       }
     }
   }
@@ -788,15 +794,20 @@ static void __attribute__((noinline)) unpack (Table *t, int at) {
 }
 
 
-/* all of it in 'array', of 'size', and that's the list's */
+/* all of it in 'array', of 'size', and that's the list's (but for tables that
+   are packed: 'luaR_weaken') */
 static void toarray (lua_State *L, Table *t, TValue *array, unsigned int size) {
   const Rows *r = rowsof(t);
   unsigned int n = 0;
   int i, j;
   for (i = 0; i < r->blocks; i++) {
-    const TValue *raw = r->block[i].raw;
+    const RowsBlock *b = &r->block[i];
+    int plain = (b->raw == NULL && b->packed != NULL && b->shape == NULL);
+    Column c;
+    if (plain) columnsof(b, r->count[i], &c);
     for (j = 0; j < r->count[i]; j++, n++) {
-      if (raw != NULL) { setobj2t(L, &array[n], &raw[j]); }
+      if (b->raw != NULL) { setobj2t(L, &array[n], &b->raw[j]); }
+      else if (plain) unpackvalue(&c, j, &array[n]);
       else setnilvalue(&array[n]);
     }
   }
@@ -820,6 +831,15 @@ static int cool (Table *t) {
   array = (TValue *)some(G(L), NULL, 0, size * sizeof(TValue));
   if (array == NULL) return 0;
   toarray(L, t, array, size);
+  return 1;
+}
+
+
+int luaR_weaken (global_State *g, Table *h) {
+  unsigned int size = rowsof(h)->asize;
+  TValue *array = (TValue *)some(g, NULL, 0, size * sizeof(TValue));
+  if (array == NULL) return 0;
+  toarray(g->mainthread, h, array, size);
   return 1;
 }
 
@@ -1018,27 +1038,38 @@ static void grow (lua_State *L, Rows *r) {
   r->size = size;
 }
 
+/* the block that 'key' is to be in, past the last element there is: the last
+   one, while it has 'room' */
+static int blockfor (lua_State *L, Rows *r, unsigned int key, int *room) {
+  int at = r->blocks - 1, more = cast_int(key - r->n);
+  *room = 0;
+  if (at >= 0 && (r->block[at].raw != NULL || r->block[at].packed == NULL))
+    *room = ROWS - r->count[at];
+  if (more > *room) at += (more - *room + ROWS - 1) / ROWS;
+  while (at >= r->size) grow(L, r);
+  return at;
+}
+
+/* memory for the elements of a block that has only nils, or none yet */
+static void fillblock (lua_State *L, RowsBlock *b) {
+  TValue *raw;
+  int i;
+  if (b->raw != NULL) return;
+  raw = luaM_newvector(L, ROWS, TValue);
+  for (i = 0; i < ROWS; i++) setnilvalue(&raw[i]);
+  b->raw = raw;
+  b->rest = 0;
+}
+
 /* (Up to it, nils after the last. All the memory for it first: without, the list
    is as it was.) */
 TValue *luaR_new (lua_State *L, Table *t, unsigned int key) {
   Rows *r = rowsof(t);
   RowsBlock *b;
-  TValue *raw = NULL;
   unsigned int i = key - 1;
   int more = key > r->n ? cast_int(key - r->n) : 0;
-  int at = r->blocks - 1, room = 0;  /* in the last block */
-  if (more == 0) at = find(r, &i);
-  else {
-    if (at >= 0 && (r->block[at].raw != NULL || r->block[at].packed == NULL))
-      room = ROWS - r->count[at];
-    if (more > room) at += (more - room + ROWS - 1) / ROWS;
-    while (at >= r->size) grow(L, r);
-  }
-  if (r->block[at].raw == NULL) {
-    int j;
-    raw = luaM_newvector(L, ROWS, TValue);
-    for (j = 0; j < ROWS; j++) setnilvalue(&raw[j]);
-  }
+  int room = 0, at = more > 0 ? blockfor(L, r, key, &room) : find(r, &i);
+  fillblock(L, &r->block[at]);
   if (more > 0) {
     int last = r->blocks - 1;
     if (room > more) room = more;
@@ -1053,10 +1084,6 @@ TValue *luaR_new (lua_State *L, Table *t, unsigned int key) {
     i = r->count[at] - 1;
   }
   b = &r->block[at];
-  if (raw != NULL) {
-    b->raw = raw;
-    b->rest = 0;
-  }
   b->chosen = 0;
   b->marked = 0;
   return &b->raw[i];
@@ -1106,7 +1133,7 @@ static void makerows (lua_State *L, void *ud) {
 }
 
 /* a full array of such tables, or values */
-static int make (lua_State *L, Table *t, unsigned int asize) {
+static int make (lua_State *L, Table *t) {
   const TValue *mode = gfasttm(G(L), t->metatable, TM_MODE);
   unsigned int i, n = t->sizearray;
   Make m = { NULL, n };
@@ -1139,7 +1166,7 @@ static int make (lua_State *L, Table *t, unsigned int asize) {
   }
   for (i = 0; i < n; i++) m.r->count[i / ROWS]++;
   m.r->n = n;
-  m.r->asize = asize;
+  m.r->asize = m.r->later = n;
   m.r->blocks = cast_int((n + ROWS - 1) / ROWS);
   m.r->even = INT_MAX;
   luaM_freearray(L, t->array, n);
@@ -1150,25 +1177,27 @@ static int make (lua_State *L, Table *t, unsigned int asize) {
 }
 
 int luaR_resize (lua_State *L, Table *t, unsigned int asize) {
+  Rows *r;
   int i;
   if (luaH_numbers(t) == NULL || !isrows(t)) {
     if (t->sizearray < ROWS_LEAST || asize <= t->sizearray ||
-        !make(L, t, asize)) return 0;
+        !make(L, t)) return 0;
   }
   else if (asize < rowsof(t)->n) {  /* (its nodes are to have the others) */
     luaR_expand(t);
     return 0;
   }
-  rowsof(t)->asize = asize;
+  r = rowsof(t);
   for (i = 0; i < allocsizenode(t); i++) {  /* those that come from its nodes */
-    Node *n = gnode(t, i);
+    const Node *n = gnode(t, i);
     if (n->u.key_tt == LUA_TNUMINT && !ttisnil(gval(n)) &&
         l_castS2U(n->u.key_val.i) - 1 < asize) {
-      TValue *to = luaR_new(L, t, cast(unsigned int, n->u.key_val.i));
-      setobj2t(L, to, gval(n));
-      setnilvalue(gval(n));
+      int room;
+      int at = blockfor(L, r, cast(unsigned int, n->u.key_val.i), &room);
+      fillblock(L, &r->block[at]);
     }
   }
+  r->later = asize;
   return 1;
 }
 

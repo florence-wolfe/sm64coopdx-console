@@ -634,6 +634,7 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
   asn.t = t; asn.nhsize = nhsize;
   if (luaD_rawrunprotected(L, auxsetnode, &asn) != LUA_OK) {  /* mem. error? */
 #if defined(LUA_AOT)
+    if (islong(t)) rowsof(t)->later = rowsof(t)->asize;
     if (nasize > oldasize)  /* (a long list's 'array' isn't one) */
 #endif
     setarrayvector(L, t, oldasize);  /* array back to its original size */
@@ -642,15 +643,21 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
 #endif
     luaD_throw(L, LUA_ERRMEM);  /* rethrow memory error */
   }
+#if defined(LUA_AOT)
+  if (islong(t)) rowsof(t)->asize = rowsof(t)->later;
+#endif
   if (nasize < oldasize) {  /* array part must shrink? */
+    TValue *array = t->array;
     t->sizearray = nasize;
+    if (nasize == 0) t->array = NULL;  /* (else it'd be a list: lobject.h) */
     /* re-insert elements from vanishing slice */
     for (i=nasize; i<oldasize; i++) {
-      if (!ttisnil(&t->array[i]))
-        luaH_setint(L, t, i + 1, &t->array[i]);
+      if (!ttisnil(&array[i]))
+        luaH_setint(L, t, i + 1, &array[i]);
     }
     /* shrink array */
-    luaM_reallocvector(L, t->array, oldasize, nasize, TValue);
+    luaM_reallocvector(L, array, oldasize, nasize, TValue);
+    t->array = array;
   }
   /* re-insert elements from hash part */
   for (j = oldhsize - 1; j >= 0; j--) {

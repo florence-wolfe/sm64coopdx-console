@@ -629,7 +629,9 @@ near a player would need coopdx's network spawning, so their ids agree between c
   0, 1, 2 or 4 bytes each past it; those with some places after the point as whole ones, once doubled as often; floats of 32 bits, if that's all
   they are): 10 to 15 bytes for one of Usamune's, 25 for one of the ghost it makes of them, which has the mean of each two in between. A block that's looked into
   is unpacked, 1.5 ms. It's done in the collector's last step, when it's known what else has any of the 32 tables: if anything has,
-  they stay, so that a script can't tell that a table was gone, and nobody can have changed it meanwhile. Eight blocks of a list a cycle (0.6 ms
+  they stay, so that a script can't tell that a table was gone, and nobody can have changed it meanwhile. Nor does one go that a script was told
+  the name of (`tostring`: it'd have another), or that had a finalizer. The list grows once all the memory for that is there: a script that
+  gets an error for want of it has the list as it was. Eight blocks of a list a cycle (0.6 ms
   each, all in one frame), all that can be when the heap has less than 256 KB: a script may make all of a list in one call, as GeoGuessr does the
   16,384 places of a level that its Bob may hide in, 2.5 MB as Lua has them. It took 4,096 of them before, and an error; now all of them are
   in some 80 KB. It then takes them out by chance, up to 128 a frame, and Lua moves all that come after each: here a block has one less.

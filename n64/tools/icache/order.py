@@ -243,7 +243,7 @@ if __name__ == "__main__":
         lent = spare(parts["bss"], data, most)
         few, others = parts["sbss"] + lent, [x for x in parts["bss"] if x not in lent]
         at = parts["stack"][0]
-        for _ in range(2):  # (the first time to where it is with them)
+        for _ in range(5):  # (each time by where it was with them the last, till it stays there)
             turn = (at - data["stack"][0] * DATA[1]) // DATA[1]
             wanted = {k: (line + turn & DATA[0] // DATA[1] - 1, byte) for k, (line, byte) in data.items() if k != without}
             listed, end = order(parts["data"], wanted, data_at, DATA)
@@ -254,9 +254,13 @@ if __name__ == "__main__":
             sbss, end = order(few, wanted, noload, DATA, True)
             bss, end = order(others, wanted, end, DATA, True)
             was, at = at, (end + 0x3F & ~0x3F) + parts["stack"][0] - parts["buffers"][0]
+            if was == at:
+                break
         empty = (was - at) % DATA[0]
         if best is None or empty < best[0]:
             best = empty, listed, small_at, small, noload, sbss, bss, end
+        if empty == 0:
+            break
     empty, listed, small_at, small, noload, sbss, bss, end = best
     write(f"{out}/data_order.ld", listed, MAIN)
     write(f"{out}/small_order.ld", small, small_at)

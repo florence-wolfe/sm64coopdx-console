@@ -14,6 +14,8 @@
 #include "macros.h"
 #include "lprefix.h"
 #include "lua.h"
+#include "lauxlib.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
@@ -37,7 +39,7 @@
 #define NONE 0xFF
 
 /* lua_AotAssumed as Lua has it, in RAM: the mod's own is paged in from the cartridge, and would be each time */
-struct Assumed { TString *name, *field; /* (the scripts' own strings, which Lua keeps while it's on) */ lua_AotFunction function; u32 whose; };
+struct Assumed { TString *name, *field; /* (name_of's) */ lua_AotFunction function; u32 whose; };
 
 static struct Kept {
     Proto *p;
@@ -53,7 +55,7 @@ static struct Kept {
     u32 cells[N64_CELLS_USED]; /* of mods' textures, that it draws */
     bool steady; /* it drew all it did where it had, the last time it ran: all of it goes in its list the next */
     struct Assumed *assumed; /* what it takes for granted (NULL: not looked at yet) */
-    u32 count;
+    u32 count, known; /* how much, and how much of it is there: there may have been no memory for a name */
     Table *own; /* its mod's globals, those of all behind them (coopdx's _ENV and _G) */
 } sKept[KEPT];
 
@@ -186,6 +188,23 @@ static bool is_still(Table *own, Table *all, const struct Assumed *a) {
     return a->whose == LUA_AOTPRELUDE ? p->k == gN64LuaPrelude : n64_lua_code_home(p) == a->function;
 }
 
+/* A name that a script has, as Lua has it: its own string, which is there while Lua's on (luaC_fixaot). But one of more than 40 letters is
+ * another each time it's asked for, which nothing has, and is gone the next time Lua collects: that's kept here, once. */
+static TString *name_of(lua_State *L, const char *name) {
+    TString *s = luaS_new(L, name);
+    if (isgray(s)) { return s; }
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, "names of what draws");
+    if (lua_getfield(L, -1, name) == LUA_TNIL) {
+        lua_pop(L, 1);
+        lua_pushstring(L, name);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -3, name);
+    }
+    s = tsvalue(L->top - 1);
+    lua_pop(L, 2);
+    return s;
+}
+
 void n64_draws_done(lua_State *L, Proto *p) {
     struct Kept *k = &sKept[sNoted];
     u32 took = osGetCount() - sBegan;
@@ -197,17 +216,17 @@ void n64_draws_done(lua_State *L, Proto *p) {
     k->where = sWhere;
     if (!k->steady || !whole) { return; }
     if (k->assumed == NULL) {
-        const lua_AotDraws *d = luaV_aotdrawsof(p);
+        k->count = luaV_aotdrawsof(p)->count;
+        k->known = 0;
         lua_getfield(L, LUA_REGISTRYINDEX, gLuaActiveMod->relativePath);
         k->own = ttistable(L->top - 1) ? hvalue(L->top - 1) : NULL;
         lua_pop(L, 1);
-        k->assumed = k->own != NULL ? malloc(d->count * sizeof(*k->assumed)) : NULL;
+        k->assumed = k->own != NULL ? malloc(k->count * sizeof(*k->assumed)) : NULL;
         if (k->assumed == NULL) { return; }
-        k->count = d->count;
-        for (u32 i = 0; i < k->count; i++) {
-            const lua_AotAssumed *a = &d->assumed[i];
-            k->assumed[i] = (struct Assumed) { luaS_new(L, a->name), a->field != NULL ? luaS_new(L, a->field) : NULL, a->function, a->whose };
-        }
+    }
+    for (; k->known < k->count; k->known++) {
+        const lua_AotAssumed *a = &luaV_aotdrawsof(p)->assumed[k->known];
+        k->assumed[k->known] = (struct Assumed) { name_of(L, a->name), a->field != NULL ? name_of(L, a->field) : NULL, a->function, a->whose };
     }
     Table *all = hvalue(luaH_getint(hvalue(&G(L)->l_registry), LUA_RIDX_GLOBALS));
     for (u32 i = 0; i < k->count; i++) {

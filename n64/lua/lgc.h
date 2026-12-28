@@ -79,7 +79,8 @@
 #define WHITE1BIT	1  /* object is white (type 1) */
 #define BLACKBIT	2  /* object is black */
 #define FINALIZEDBIT	3  /* object has been marked for finalization */
-/* bit 7 is currently used by tests (luaL_checkmemory) */
+/* (bit 4 is luaC_fixaot's, 5 to 7 are those of long lists, lrows.h: none is
+   left) */
 
 #define WHITEBITS	bit2mask(WHITE0BIT, WHITE1BIT)
 

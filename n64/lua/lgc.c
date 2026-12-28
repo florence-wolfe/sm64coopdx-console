@@ -514,7 +514,9 @@ static lu_mem traversetable (global_State *g, Table *h) {
   markobjectN(g, h->metatable);
 #if defined(LUA_AOT)
   markobjectN(g, h->synced);
-  if (h->sizearray == 0 && h->array != NULL && isrows(h)) {
+  if (h->sizearray == 0 && h->array != NULL && isrows(h) &&
+      !(mode && ttisstring(mode) && strchr(svalue(mode), 'v') &&
+        luaR_weaken(g, h))) {
     traversestrongtable(g, h);  /* its names */
     return sizeof(Table) + sizeof(Node) * cast(size_t, allocsizenode(h)) +
            luaR_traverse(g, h, reallymarkobject);
@@ -1056,6 +1058,18 @@ void luaC_freeallobjects (lua_State *L) {
 }
 
 
+#if defined(LUA_AOT)
+/* the blocks of long lists that are to be packed (lrows.h), and all marked that
+   can be got at by what can't be, or by what weak tables have of them */
+static void packrows (global_State *g) {
+  while (luaR_pack(g, reallymarkobject)) {
+    propagateall(g);
+    convergeephemerons(g);
+  }
+}
+#endif
+
+
 static l_mem atomic (lua_State *L) {
   global_State *g = G(L);
   l_mem work;
@@ -1081,14 +1095,7 @@ static l_mem atomic (lua_State *L) {
   g->GCmemtrav = 0;  /* restart counting */
   convergeephemerons(g);
 #if defined(LUA_AOT)
-  if (g->rows != NULL) {  /* long lists with blocks to be packed (lrows.h) */
-    int more;
-    do {
-      more = luaR_pack(g, reallymarkobject);
-      propagateall(g);
-      convergeephemerons(g);
-    } while (more);
-  }
+  if (g->rows != NULL) packrows(g);
 #endif
   /* at this point, all strongly accessible objects are marked. */
   /* Clear values from weak tables, before checking finalizers */
@@ -1104,6 +1111,7 @@ static l_mem atomic (lua_State *L) {
   convergeephemerons(g);
 #if defined(LUA_AOT)
   if (g->rowspacked != NULL) {
+    if (g->tobefnz != NULL) packrows(g);  /* (they may have weak tables too) */
     luaR_packed(g, reallymarkobject);
     propagateall(g);
   }

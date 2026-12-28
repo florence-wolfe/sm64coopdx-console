@@ -9,7 +9,8 @@
 ** it was again.
 ** What a script sees is what Lua's own lists have: a block is packed only
 ** when the collector has found that nothing but the list has any of its
-** tables, so no one can tell that they were gone, or have changed them since.
+** tables, so no one can tell that they were gone, or have changed them since
+** (and one whose name was told, "table: 0x...", is to have that one).
 ** And it grows and is searched as the array of 'asize' that Lua would have:
 ** what '#' and 'pairs' say of a list with holes comes of that, and may not come
 ** of when the collector ran, which isn't the same on all of a game's consoles.
@@ -59,6 +60,7 @@ typedef struct RowsBlock {
 typedef struct Rows {
   unsigned int n;  /* its elements are 1 to n (the last ones may be nil), */
   unsigned int asize;  /* and nil from there to this, its array's size in Lua */
+  unsigned int later;  /* what that's going to be ('luaR_resize'): else, it */
   int size;  /* blocks there's room for */
   RowsBlock *block;
   RowsShape *shapes;
@@ -81,12 +83,16 @@ LUAI_DDEC TString *const luaR_is[1];
    would end, isn't to need any.) */
 #define NEVERBIT	6
 #define luaR_never(t)	l_setbit((t)->marked, NEVERBIT)
+/* its address has been told: no list it's in is packed with it */
+#define TOLDBIT		7
+#define luaR_told(t)	l_setbit((t)->marked, TOLDBIT)
 
 /* (All of it is in the cartridge, n64/sm64.ld's LUA_COLD: what the rest of Lua
    looks at itself is whether a table is one of these.) */
 
-/* 't''s array is to have this size: 1 if it's one of these, from now on or yet
-   (its nodes are to be put in anew) */
+/* 't''s array is to have this size: 1 if it's one of these, from now on or yet.
+   There's the memory then for what comes from its nodes, which are to be put in
+   anew: once there's that for them too, 'later' is its 'asize' */
 LUAI_COLD LUAI_FUNC int luaR_resize (lua_State *L, Table *t,
                                      unsigned int asize);
 /* its elements counted as 'rehash' does */
@@ -113,8 +119,12 @@ typedef void (*luaR_Mark) (global_State *g, GCObject *o);
 /* what's in a list marked, but for the blocks to be packed at the cycle's end */
 LUAI_COLD LUAI_FUNC lu_mem luaR_traverse (global_State *g, Table *h,
                                           luaR_Mark mark);
-/* they're packed, and what can't be is marked, once all that's strongly
-   accessible is; 1: once more, when that has been traversed */
+/* one whose metatable has a '__mode' since, for its values: Lua's own, without
+   the tables that are packed, which nothing else has; 0: no memory for that */
+LUAI_COLD LUAI_FUNC int luaR_weaken (global_State *g, Table *h);
+/* they're packed, and what can't be is marked, and what weak tables have of
+   them, once all that's strongly accessible is; 1: once more, when that has
+   been traversed */
 LUAI_COLD LUAI_FUNC int luaR_pack (global_State *g, luaR_Mark mark);
 /* and those that nothing else has a table of have them no more */
 LUAI_COLD LUAI_FUNC void luaR_packed (global_State *g, luaR_Mark mark);

@@ -986,6 +986,24 @@ pub(super) mod tests {
         end
         print(math.mininteger)
         "#,
+        // arrays with one element left, when a name comes: it's in the nodes from then on, and no array is
+        r#"
+        for n = 2, 40 do
+          for left = 1, n do
+            local t = {}
+            for i = 1, n do t[i] = i * 11 end
+            for i = 1, n do if i ~= left then t[i] = nil end end
+            t.name = "one"
+            local all = 0
+            for _ in pairs(t) do all = all + 1 end
+            if t[left] ~= left * 11 or t.name ~= "one" or all ~= 2 then print("wrong", n, left, t[left], t.name, all) end
+          end
+        end
+        local few = { 11, 22, 33, 44 }
+        few[1], few[2], few[4] = nil, nil, nil
+        few.x = 1
+        print(few[1], few[2], few[3], few[4], few.x)
+        "#,
         // its globals, each looked for where it was found last (luaV_aotglobal): in _ENV, then in what its metatable has
         r#"
         local base = { a = 1, b = 2 }
@@ -1698,13 +1716,13 @@ end"#,
         let objects = [objects(&files, &dir, args), runtime(args)].concat();
         let linked = Command::new("cc").args(args).args(&objects).args(["-lm", "-o"]).arg(&program).output().unwrap();
         assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-        // a minute at most (one looping for ever fails the test rather than hang it)
+        // three minutes at most (one looping for ever fails the test rather than hang it, and a busy computer takes its time)
         // (into a file: a pipe takes so much and no more till it's read)
         let to = std::fs::File::create(dir.join("out")).unwrap();
         let mut child = Command::new(&program).stdout(to).spawn().unwrap();
         let start = std::time::Instant::now();
         while child.try_wait().unwrap().is_none() {
-            if start.elapsed().as_secs() > 60 {
+            if start.elapsed().as_secs() > 180 {
                 child.kill().unwrap();
                 break;
             }
@@ -2156,6 +2174,7 @@ static int left (lua_State *L) { sLeft = (int)lua_tointeger(L, 1); return 0; }
         let game = NO_GAME.replace("static void game (lua_State *L) { }", "")
             + LEFT
             + r#"
+#include "lgc.h"
 #include "lrows.h"
 static int packed (lua_State *L) {
   const Table *t = hvalue(L->ci->func + 1);
@@ -2165,7 +2184,8 @@ static int packed (lua_State *L) {
   return 1;
 }
 static int never (lua_State *L) { luaR_never(hvalue(L->ci->func + 1)); return 0; }
-static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); lua_register(L, "packed", packed); lua_register(L, "never", never); }
+static int loaded (lua_State *L) { lua_gc(L, LUA_GCCOLLECT, 0); luaC_fixaot(L); return 0; }
+static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, "left", left); lua_register(L, "packed", packed); lua_register(L, "never", never); lua_register(L, "loaded", loaded); }
 "#;
         let script = r#"
             local N = 420
@@ -2190,6 +2210,12 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             for i = 1, N do own[i] = i end
             collectgarbage() collectgarbage()
             print("never", packed(own))
+            -- a table whose name was told as its script was loaded, which is before what scripts have for good is set apart (luaC_fixaot)
+            local told = { row(1), { row(2) } }
+            told.name = tostring(told)
+            loaded()
+            collectgarbage() whole(new(N), N) collectgarbage()
+            print("told", told[1][1], told[2][1].y, tostring(told) == told.name)
             local function every(t) local s = 0 for i = 1, N do s = s + t[i][1] end return s end
             local looks = {
                 function(t) return t[70].x end,
@@ -2203,6 +2229,30 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
                 function(t) every(t) every(t) collectgarbage() every(t) collectgarbage() every(t) collectgarbage() every(t) end,
                 function(t) for i = 1, 60 do t[#t + 1] = row(N + i) end for i = 1, 60 do table.remove(t, N + 1) end end,
             }
+            -- one with names, and more numbers in its nodes, that grows: what it had it has, and it grows on
+            for _, more in ipairs { 0, 3 } do
+                local failed, wrong = 0, 0
+                for n = 0, 40 do
+                    local t = { name = "a list", id = 7, of = 8 }
+                    for i = 1, 256 do t[i] = row(i) end
+                    for i = 1, more do t[256 + i * 40] = row(256 + i * 40) end
+                    collectgarbage() collectgarbage()
+                    local function grow() for i = 257, 400 do t[i] = row(i) end end
+                    left(n)
+                    local ok = pcall(grow)
+                    left(-1)
+                    if not ok then failed = failed + 1 end
+                    local function count() local k = 0 for _ in pairs(t) do k = k + 1 if k > 5000 then return -1 end end return k end
+                    local there, beyond = 0, 0
+                    while t[there + 1] ~= nil do there = there + 1 end
+                    for i = 1, more do if 256 + i * 40 > there and t[256 + i * 40] ~= nil then beyond = beyond + 1 end end
+                    if there < 256 or not whole(t, there) or count() ~= there + beyond + 3 then wrong = wrong + 1 end
+                    table.remove(t, 1)
+                    for i = there, 420 do t[i] = row(i + 1) end
+                    if t.name ~= "a list" or t.of ~= 8 or #t ~= 420 or count() ~= 423 or t[1][1] ~= 2 or t[420][1] ~= 421 then wrong = wrong + 1 end
+                end
+                print("grows", more, failed > 0, wrong)
+            end
             for i, look in ipairs(looks) do
                 local failed, wrong = 0, 0
                 for n = 0, i > 6 and 900 or 60, i > 6 and 37 or 1 do
@@ -2217,7 +2267,7 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             end"#;
         for args in [&["-O1", "-g", "-fsanitize=address,undefined", "-DROWS_LEAST=32"][..], &["-O1", "-DROWS_LEAST=128"]] {
             let out = run(&game, &[c_of(script, 0, HERE)], args);
-            assert_eq!(out[0], "packed\ttrue\ttrue\nnever\t0\n".to_string() + &(1..=10).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
+            assert_eq!(out[0], "packed\ttrue\ttrue\nnever\t0\ntold\t1\ts2\ttrue\ngrows\t0\ttrue\t0\ngrows\t3\ttrue\t0\n".to_string() + &(1..=10).map(|i| format!("{i}\ttrue\t0\n")).collect::<String>());
         }
     }
 
@@ -2227,23 +2277,47 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
     /// collection then, one after another, so that everything's done in the midst of one.
     #[test]
     fn long_lists_do_what_lua_s_do() {
-        const KINDS: usize = 20;
-        let program = |i: usize, seed: usize, steps: usize| {
-            format!("local SEED, KIND, STEPS = {}, {}, {steps}\n{}", seed + i, i % KINDS + 1, include_str!("long_lists.lua"))
-        };
+        same(&CHECKED, lists(1, 150));
+    }
+
+    #[test]
+    fn long_lists_with_all_collected_each_time() {
+        same(&["-O1", "-DROWS_LEAST=32", "-DHARDMEMTESTS"], lists(100, 40));
+    }
+
+    #[test]
+    fn long_lists_amid_a_collection() {
+        same(&[&CHECKED[..], &["-DGCSTEPSIZE=144"]].concat(), lists(200, 60));
+    }
+
+    const CHECKED: [&str; 4] = ["-O1", "-DROWS_LEAST=32", "-g", "-fsanitize=address,undefined"];
+
+    /// long_lists.lua with each kind of list.
+    fn lists(seed: usize, steps: usize) -> Vec<String> {
+        let program = |i| format!("local SEED, KIND, STEPS = {}, {}, {steps}\n{}", seed + i, i + 1, include_str!("long_lists.lua"));
+        (0..20).map(program).collect()
+    }
+
+    fn same(args: &[&str], programs: Vec<String>) {
         let little = NO_GAME.replace("(lua_State *L) { }", "(lua_State *L) { lua_gc(L, LUA_GCSETPAUSE, 0); lua_gc(L, LUA_GCSETSTEPMUL, 100); }");
-        let same = |args: &[&str], programs: Vec<String>| {
-            let out = run(if args.contains(&"-DGCSTEPSIZE=144") { &little } else { NO_GAME }, &programs.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), args);
-            for (i, (source, got)) in programs.iter().zip(&out).enumerate() {
-                assert_eq!(without_wheres(got), without_wheres(&lua(source)), "{args:?}, program {i}");
+        let game = if args.contains(&"-DGCSTEPSIZE=144") { &little } else { NO_GAME };
+        std::thread::scope(|s| {
+            for half in programs.chunks(programs.len().div_ceil(2)) {
+                s.spawn(move || {
+                    let out = run(game, &half.iter().enumerate().map(|(i, p)| c_of(p, i, HERE)).collect::<Vec<_>>(), args);
+                    for (source, got) in half.iter().zip(&out) {
+                        assert_eq!(without_wheres(got), without_wheres(&lua(source)), "{args:?}, {}", source.lines().next().unwrap());
+                    }
+                });
             }
-        };
-        let checked = ["-O1", "-DROWS_LEAST=32", "-g", "-fsanitize=address,undefined"];
-        same(&checked, (0..KINDS).map(|i| program(i, 1, 150)).collect());
-        same(&["-O1", "-DROWS_LEAST=32", "-DHARDMEMTESTS"], (0..KINDS).map(|i| program(i, 100, 40)).collect());
-        same(&[&checked[..], &["-DGCSTEPSIZE=144"]].concat(), (0..KINDS).map(|i| program(i, 200, 60)).collect());
+        });
+    }
+
+    /// What's seldom done with such lists, or while they're packed: what has them is finalized, or weak, or they're metatables themselves.
+    #[test]
+    fn long_lists_and_what_has_them() {
         // a list that nothing but what's being finalized has, after a cycle that was given up partway (as it is when there's no memory)
-        let finalized = r#"
+        let program = r#"
             local function made(n)
                 local t = {}
                 for i = 1, n do t[i] = { i, x = i * 0.5, s = "s" .. i } end
@@ -2279,8 +2353,59 @@ static void game (lua_State *L) { lua_setallocf(L, some, NULL); lua_register(L, 
             collectgarbage() collectgarbage()
             setmetatable(weak, { __mode = "v" })
             collectgarbage()
-            print("weak", next(weak))"#;
-        same(&checked, vec![finalized.to_string()]);
+            print("weak", next(weak))
+            local later = setmetatable(made(300), {})
+            for i = 301, 600 do later[i] = i end
+            collectgarbage() whole(other, 300) collectgarbage()
+            getmetatable(later).__mode = "v"
+            collectgarbage()
+            print("weak later", next(later), later[600])
+            -- rows that weak tables have, which only a weak table's entry leads to, or an object being finalized
+            for _, final in ipairs { false, true } do
+                local list, entries, holder, seen = made(300), setmetatable({}, { __mode = "k" }), nil, nil
+                local function look(o) seen = rawequal(o.values[1], list[40]) and (o.keys[list[2]] or {}).is end
+                local function fill()
+                    local o = { row = list[1], keys = setmetatable({}, { __mode = "k" }), values = setmetatable({}, { __mode = "v" }) }
+                    o.keys[list[2]] = { is = "the second's" }
+                    o.values[1] = list[40]
+                    if final then holder = setmetatable(o, { __gc = look }) else o.row = nil entries[list[1]] = o end
+                end
+                fill()
+                collectgarbage() whole(other, 300)
+                holder = nil
+                collectgarbage()
+                if not final then look(entries[list[1]]) end
+                print("weak ones", final, seen)
+            end
+            -- a row that's a metatable once it was packed
+            local list = {}
+            for i = 1, 300 do list[i] = { i, __index = "text", __mode = "v" } end
+            collectgarbage() whole(other, 300) collectgarbage()
+            local of
+            local function weakly() of = setmetatable({ made(1) }, list[250]) end
+            weakly()
+            collectgarbage()
+            print("a metatable", setmetatable({}, list[5]).len == string.len, #of)
+            -- one that a script has told the name of has that name
+            local told, others = {}, 0
+            list = made(300)
+            for i = 1, 300 do told[i] = tostring(list[i]) end
+            collectgarbage() whole(other, 300) collectgarbage()
+            for i = 1, 300 do if tostring(list[i]) ~= told[i] then others = others + 1 end end
+            print("told", others)
+            -- one that was to be finalized once isn't while it's there, though it's to be again
+            local early = 0
+            local with = { __gc = function(r) if rawequal(list[r[1]], r) then early = early + 1 end end }
+            for steps = 0, 160 do
+                list = made(300)
+                for i = 1, 300 do setmetatable(setmetatable(list[i], with), nil) end
+                collectgarbage() whole(other, 300)
+                for _ = 1, steps do collectgarbage("step", 0) end
+                for i = 1, 300 do setmetatable(list[i], with) end
+                collectgarbage()
+            end
+            print("early", early)"#;
+        same(&CHECKED, vec![program.to_string()]);
     }
 
     #[test]
