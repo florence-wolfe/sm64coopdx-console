@@ -25,7 +25,7 @@ mod voice;
 
 use gbi::Pointer;
 pub use lua::{Character, Found, Own};
-pub use pack::abi;
+pub use pack::{LEVEL_ROW, abi};
 pub use source::Source;
 use std::collections::BTreeMap;
 
@@ -66,7 +66,7 @@ impl Object {
 
 /// Raised when the packs this makes of the same mod change: packs made with another revision, another version of
 /// the app, for another game (pack.rs's abi) or with another compiler are made again.
-const REVISION: u32 = 15;
+const REVISION: u32 = 16;
 
 /// Whether the console's game gives a block this name (its export table: characters.py's EXPORTS, then mods' code's).
 pub fn exported(name: &str) -> bool {
@@ -259,8 +259,9 @@ pub fn game_pack(path: &std::path::Path, source: &Source) -> Result<(Vec<u8>, Ve
     let mut paths: Vec<String> = source.paths().into_iter().filter(|p| p.starts_with("levels/") && p.to_lowercase().ends_with(".lvl")).collect();
     paths.sort();
     let files = paths.into_iter().filter_map(|p| Some(source.read(&p)?.map(|raw| (p, raw)))).collect::<Result<Vec<_>, _>>()?;
-    let (levels, more) = levels(&files)?;
-    let (block, mut issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?, Default::default())?;
+    let (mut levels, more) = levels(&files)?;
+    let paths = levels.iter_mut().flat_map(|l| std::mem::take(&mut l.trajectories)).collect();
+    let (block, mut issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?, Default::default(), paths)?;
     issues.extend(more);
     let names = levels.iter().map(|l| l.name.clone()).collect();
     Ok((pack::pack(&[], &levels, &[], &[block])?, names, issues))
@@ -286,7 +287,7 @@ pub fn mod_pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 /// A mod's Lua alone (the mod at `path`), compiled, in a pack; and what was left out of it.
 pub fn lua_pack(path: &std::path::Path) -> Result<(Vec<u8>, Vec<String>), String> {
     let source = Source::open(path)?;
-    let (block, issues) = lua_c::mod_block(&source.folder(path), &source, &compiler::gcc()?, Default::default())?;
+    let (block, issues) = lua_c::mod_block(&source.folder(path), &source, &compiler::gcc()?, Default::default(), vec![])?;
     Ok((pack::pack(&[], &[], &[], &[block])?, issues))
 }
 
@@ -315,7 +316,7 @@ pub fn moves_pack(path: &std::path::Path, source: &Source, found: &Found, packs:
         sounds: found.characters.iter().flat_map(|c| c.voices.iter().flat_map(|(_, files)| files.clone())).filter(|f| !found.sounds.contains(f)).collect(),
         unheard: found.menu.clone(),
     };
-    let (block, issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?, select)?;
+    let (block, issues) = lua_c::mod_block(&source.folder(path), source, &compiler::gcc()?, select, vec![])?;
     Ok((pack::pack(&[], &[], &[], &[block])?, issues))
 }
 

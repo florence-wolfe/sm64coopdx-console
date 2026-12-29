@@ -59,16 +59,11 @@ static const LevelScript *const sScripts[LEVEL_COUNT] = {
 
 /* A pack's level's is in the cartridge until it's loaded: only the one the player is in has one here */
 static const LevelScript *script_of(s32 level) {
-    if (level >= CUSTOM_LEVEL_NUM_START) { return level == gCurrLevelNum ? n64_custom_level_script() : NULL; }
+    if (n64_level_asset(level) != NULL) { return level == gCurrLevelNum && gN64PackLevel != NULL ? n64_custom_level_script() : NULL; }
     return level > 0 && level < LEVEL_COUNT ? sScripts[level] : NULL;
 }
 void *dynos_level_get_script(s32 level) {
-    return level >= CUSTOM_LEVEL_NUM_START && n64_warping() ? NULL : (void *) script_of(level); /* (not there yet) */
-}
-
-s32 dynos_level_get_mod_index(s32 level) {
-    struct CustomLevelInfo *info = level >= CUSTOM_LEVEL_NUM_START ? smlua_level_util_get_info(level) : NULL;
-    return info != NULL ? info->modIndex : -1;
+    return n64_level_asset(level) != NULL && n64_warping() ? NULL : (void *) script_of(level); /* (not there yet) */
 }
 
 #define BYTE(offset) (*(const u8 *) (cmd + (offset)))
@@ -187,12 +182,12 @@ static bool find_node(const LevelScript *script, s16 area, s8 id, struct EntryNo
     return sFind.found;
 }
 
-/* the one a warp to a level's area comes in by (DynOS_Level_GetWarpEntry) */
-static bool find_entry(const LevelScript *script, s16 level, s16 area, struct EntryNode *node) {
+/* the one a warp to a level's area comes in by (DynOS_Level_GetWarpEntry): the castle's own have others */
+static bool find_entry(const LevelScript *script, s16 area, struct EntryNode *node) {
     s8 id = 0x0A;
-    if (level == LEVEL_CASTLE) { id = area == 3 ? 0x00 : 0x01; }
-    if (level == LEVEL_CASTLE_COURTYARD) { id = 0x01; }
-    if (level == LEVEL_CASTLE_GROUNDS) { id = MARIO_POS_NODE; }
+    if (script == level_castle_inside_entry) { id = area == 3 ? 0x00 : 0x01; }
+    if (script == level_castle_courtyard_entry) { id = 0x01; }
+    if (script == level_castle_grounds_entry) { id = MARIO_POS_NODE; }
     return find_node(script, area, id, node);
 }
 
@@ -209,11 +204,11 @@ static bool find_death(s32 level, s16 area, struct EntryNode *node) {
 static bool ask(s32 level, s32 area, s32 act, s8 id) {
     struct EntryNode node;
     if (n64_lobby_in_menus()) { return false; } /* (a message of the host's mod's to a player who isn't in the game yet) */
-    if (level >= CUSTOM_LEVEL_NUM_START) {
+    if (level >= CUSTOM_LEVEL_NUM_START || n64_level_asset(level) != NULL) {
         if (n64_level_asset(level) == NULL) { return false; }
     } else {
         const LevelScript *script = script_of(level);
-        if (script == NULL || !(id == ENTRY ? find_entry(script, level, area, &node) : find_node(script, area, id, &node))) { return false; }
+        if (script == NULL || !(id == ENTRY ? find_entry(script, area, &node) : find_node(script, area, id, &node))) { return false; }
     }
     if (sGoing.level == level && sGoing.area == area && sGoing.act == act && sGoing.node == id && !sGoing.out) { return true; }
     if (id == ENTRY || level != gCurrLevelNum) { play_music(SEQ_PLAYER_LEVEL, 0, 0); } /* the level's stops */
@@ -354,13 +349,13 @@ static void enter(void) {
     }
     struct EntryNode node;
     const LevelScript *script = script_of(gCurrLevelNum);
-    if (sGoing.node == ENTRY ? find_entry(script, gCurrLevelNum, gCurrAreaIndex, &node) : find_node(script, gCurrAreaIndex, sGoing.node, &node)) {
+    if (sGoing.node == ENTRY ? find_entry(script, gCurrAreaIndex, &node) : find_node(script, gCurrAreaIndex, sGoing.node, &node)) {
         f32 out = node.spawn == MARIO_SPAWN_DOOR_WARP ? 300.0f : 0.0f;
         gMarioSpawnInfo->startPos[0] = node.pos[0] + out * sins(node.angle);
         gMarioSpawnInfo->startPos[1] = node.pos[1];
         gMarioSpawnInfo->startPos[2] = node.pos[2] + out * coss(node.angle);
         gMarioSpawnInfo->startAngle[0] = 0;
-        gMarioSpawnInfo->startAngle[1] = node.angle + (gCurrLevelNum == LEVEL_CASTLE_GROUNDS ? 0x8000 : 0);
+        gMarioSpawnInfo->startAngle[1] = node.angle + (script == level_castle_grounds_entry ? 0x8000 : 0);
         gMarioSpawnInfo->startAngle[2] = 0;
         gMarioSpawnInfo->areaIndex = gCurrAreaIndex;
         init_mario();

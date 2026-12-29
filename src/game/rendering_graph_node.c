@@ -587,7 +587,7 @@ static bool mods_list(const void *displayList) {
     extern u8 _heapStart[], _heapEnd[]; // n64/sm64.ld
     u32 list = (u32) displayList;
     return list - (u32) _heapStart < (u32) (_heapEnd - _heapStart)
-           || (gCurrLevelNum >= CUSTOM_LEVEL_NUM_START && list - REGION_07 < REGION_08 - REGION_07);
+           || (gN64PackLevel != NULL && list - REGION_07 < REGION_08 - REGION_07);
 }
 
 /**
@@ -697,7 +697,7 @@ static void geo_process_master_list_sub(struct GraphNodeMasterList *node) {
                 if (N64_LIST_REACH(first) != 0) {
                     const Mtx *matrix = n64_read_back(currList->transform, sizeof(Mtx_Fixed));
                     s32 part[4]; // of the screen, where it's seen (n64/src/hidden.c)
-                    hidden = n64_hidden_sea(first, matrix, part);
+                    if (mods_list(first)) { hidden = n64_hidden_sea(first, matrix, part); } // (water's is made anew each frame)
                     if (hidden == HIDDEN_BUT) { gDPSetScissor(gDisplayListHead++, G_SC_NON_INTERLACE, part[0], part[1], part[2], part[3]); }
                     shift = reach_shift(matrix, N64_LIST_REACH(first));
                 }

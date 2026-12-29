@@ -188,6 +188,8 @@ pub struct Converter {
     cases: bool,
     /// A Lua mod's model (for_lua): its geo layouts call the functions its Lua has by their names.
     lua: bool,
+    /// The geo layouts a level's scripts name (for_level): each area's, its objects'.
+    named: Vec<String>,
     /// The lists its Lua names, and may change (n64/src/mod_gfx.c): each command in its place, as coopdx has them.
     pub kept: BTreeSet<String>,
     alias: HashMap<String, String>,
@@ -498,6 +500,8 @@ struct Pieces {
 }
 
 type Placed = Vec<(usize, [Vertex; 3])>;
+/// A list of fewer triangles is left as it is: a piece's box costs the RSP as much as a dozen vertices.
+const FEWEST_IN_PIECES: usize = 12;
 
 impl Pieces {
     fn array(&self) -> String {
@@ -648,10 +652,18 @@ impl Converter {
         Converter { cap, lua: true, kept, ..Converter::default() }.made(vec![(file, m)])
     }
 
+    /// A level's models, `named` the geo layouts its scripts name, any number of them.
+    pub(super) fn for_level(m: Model, named: Vec<String>) -> Result<Converter, String> {
+        Converter { named, ..Converter::default() }.made(vec![(String::new(), m)])
+    }
+
     fn made(mut self, files: Vec<(String, Model)>) -> Result<Converter, String> {
         self.funcs = builtin_functions();
         for (file, m) in files {
             self.add(&file, m);
+        }
+        if !self.named.is_empty() {
+            self.tops = self.named.iter().map(|n| (n.clone(), n.clone())).collect();
         }
         if !self.lua && !self.cases {
             self.first_cases()?;
@@ -992,7 +1004,7 @@ impl Converter {
                     tiles.insert(t.tile, i);
                     let load = self.load_tile(li, i, t.tile);
                     self.tile_mut((li, i)).load = load;
-                    if !load && loaded.contains_key(&t.tmem) {
+                    if !load && loaded.contains_key(&t.tmem) && !self.loaded_anew(li, i, t, &tiles) {
                         self.read(li, i, i, &loaded, &tlut, &mut group, &mut read_by)?;
                     }
                 }
@@ -1005,6 +1017,11 @@ impl Converter {
                     }
                     let (image, src) = match &timg {
                         Some((at, Some(Ptr::To(name, _)), _)) => (*at, self.tex_name(name)),
+                        // (a ROM hack's level's list begins with its editor's own load, of what was there, and nothing's drawn with it)
+                        None if !self.drawn_after(li, i) => {
+                            self.cmds[li][i] = Cmd::Dropped;
+                            continue;
+                        }
                         _ => return Err(format!("{dl}: a load with no texture image before it")),
                     };
                     let tile = match c {
@@ -1113,6 +1130,29 @@ impl Converter {
         t.uses.push(u);
         group.push((tex, u));
         Ok(())
+    }
+
+    /// Whether something's drawn after command i, a load, before the next one.
+    fn drawn_after(&self, li: usize, i: usize) -> bool {
+        let mut next = self.cmds[li][i + 1..].iter();
+        next.find(|c| matches!(c, Cmd::LoadBlock { .. } | Cmd::LoadTile(_) | Cmd::Tri(_) | Cmd::Dl { .. })).is_some_and(|c| matches!(c, Cmd::Tri(_) | Cmd::Dl { .. }))
+    }
+
+    /// Whether what `set` (command i, a tile's) reads as something's drawn is loaded after it: vanilla's star door has its tile set
+    /// first, then its texture loaded.
+    fn loaded_anew(&self, li: usize, i: usize, set: Tile, tiles: &HashMap<i64, usize>) -> bool {
+        let mut at: HashMap<i64, i64> = tiles.iter().map(|(&t, &k)| (t, self.tile_at((li, k)).tmem)).collect();
+        let mut anew = false;
+        for c in &self.cmds[li][i + 1..] {
+            match c {
+                Cmd::SetTile(t) if t.tile == set.tile => return false,
+                Cmd::SetTile(t) => _ = at.insert(t.tile, t.tmem),
+                Cmd::LoadBlock { tile, .. } | Cmd::LoadTile(Rect { tile, .. }) => anew |= at.get(tile) == Some(&set.tmem),
+                Cmd::Tri(_) | Cmd::Dl { .. } => return anew,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether the next load after command i, before any triangle, loads through tile.
@@ -2063,12 +2103,69 @@ impl Converter {
         Ok(())
     }
 
+    /// The triangles between a list's other commands, each run of them a list of its own that it calls, as fast64 has those of a
+    /// texture. A ROM hack's level is one list, its textures' loads and thousands of triangles in turn, which pieces would leave
+    /// as it is. Not a run that shares its loads' vertices with another, whose lights or colors may be others.
+    fn runs(&mut self) {
+        for name in self.cmds.keys().cloned().collect::<Vec<_>>() {
+            let cmds = &self.cmds[&name];
+            let of_triangles = |c: &Cmd| matches!(c, Cmd::Vtx { .. } | Cmd::Tri(_));
+            if self.inherited.get(&name).is_some_and(|slots| !slots.is_empty()) || self.keep.contains_key(&name) || cmds.iter().all(|c| of_triangles(c) || matches!(c, Cmd::End)) {
+                continue;
+            }
+            // each command's run, by the place it starts at, and which run loaded each slot's vertex
+            let (mut run, mut start) = (vec![None; cmds.len()], None);
+            for (i, c) in cmds.iter().enumerate() {
+                start = of_triangles(c).then(|| start.unwrap_or(i));
+                run[i] = start;
+            }
+            let (mut loaded, mut shared, mut count): (HashMap<i64, usize>, HashSet<usize>, BTreeMap<usize, usize>) = Default::default();
+            for (c, run) in cmds.iter().zip(&run) {
+                match (c, run) {
+                    (Cmd::Vtx { n, v0, .. }, Some(run)) => loaded.extend((*v0..v0 + n).map(|v| (v, *run))),
+                    (Cmd::Tri(ts), Some(run)) => {
+                        *count.entry(*run).or_default() += ts.len();
+                        for v in ts.iter().flatten() {
+                            match loaded.get(v) {
+                                Some(by) if by == run => {}
+                                Some(by) => shared.extend([*by, *run]),
+                                None => _ = shared.insert(*run),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let own: BTreeSet<usize> = count.into_iter().filter(|(run, n)| *n >= FEWEST_IN_PIECES && !shared.contains(run)).map(|(run, _)| run).collect();
+            let (mut out, mut lists): (Vec<Cmd>, Vec<(String, Vec<Cmd>)>) = Default::default();
+            for (i, c) in std::mem::take(&mut self.cmds[&name]).into_iter().enumerate() {
+                if run[i].is_none_or(|run| !own.contains(&run)) {
+                    out.push(c);
+                    continue;
+                }
+                if run[i] == Some(i) {
+                    let list = format!("{name}_run{}", lists.len());
+                    out.push(Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To(list.clone(), 0))), raw: 0, branch: false });
+                    lists.push((list, vec![]));
+                }
+                lists.last_mut().unwrap().1.push(c);
+            }
+            self.cmds[&name] = out;
+            for (list, mut cmds) in lists {
+                cmds.push(Cmd::End);
+                self.inherited.insert(list.clone(), BTreeSet::new());
+                self.cmds.insert(list, cmds);
+            }
+        }
+    }
+
     /// A level's meshes in pieces, each drawn only if the box it's in is on the screen. A level is one mesh, or a few that are
     /// each as long as it is: CO's has 17,000 vertices, 34 ms of the RSP's for each frame, most of them behind the camera or
     /// beside it. So a list of triangles (fast64 has those of a texture together, with no other command) becomes the lists of
     /// those near each other; in the layers drawn through, where which comes first shows, of those that follow each other.
     /// Each some `loads` of the RSP's vertices: 2 are best, its box's test taking as long as a dozen vertices; and 160 bytes.
     pub(super) fn pieces(&mut self, loads: usize) -> Result<(), String> {
+        self.runs();
         let mut through: HashMap<String, bool> = HashMap::new();
         let mut nodes = vec![];
         for root in self.roots()? {
@@ -2097,7 +2194,7 @@ impl Converter {
                 }
                 tris.push(tri.try_into().unwrap());
             }
-            if tris.len() < 12 {
+            if tris.len() < FEWEST_IN_PIECES {
                 continue;
             }
             let mut p = Pieces { name: name.clone(), most: loads * VERTEX_BUFFER as usize, through, vertices: vec![], lists: vec![] };
@@ -2975,6 +3072,50 @@ mod tests {
         for o in c.write().unwrap() {
             assert!(!o.name.ends_with("_tri") || o.bytes[8..16] == [3, 0, 0, 0, 0, 0, 0, 14]);
         }
+    }
+
+    /// A ROM hack's level is one list, its textures' loads and their triangles in turn: each run of enough of them is a list of its own,
+    /// for pieces, but for one that shares its vertices with another; and what its editor loads first, nothing's drawn with.
+    #[test]
+    fn a_rom_hack_s_one_list_has_a_list_for_each_run_of_triangles() {
+        let at = |i: u32| Cmd::Vtx { ptr: Pointer::Read(Some(Ptr::To("vtx".into(), i))), n: 4, v0: 0 };
+        let two = Cmd::Tri(vec![[0, 1, 2], [2, 1, 3]]);
+        let load = Cmd::LoadBlock { tile: 7, uls: 0, ult: 0, lrs: 2047, dxt: 256 };
+        let tile = Cmd::SetTile(Tile { fmt: 0, siz: 2, line: 0, tmem: 0, tile: 7, palette: 0, cmt: 0, maskt: 0, shiftt: 0, cms: 0, masks: 0, shifts: 0, load: false });
+        let quads = |from: u32, n: u32| (from..from + n).flat_map(|k| [at(4 * k), two.clone()]).collect::<Vec<_>>();
+        let mut c = Converter::default();
+        c.vertices.insert("vtx".into(), (0..160).map(|i| Vertex { pos: [i, i * 7 % 50, i * 3 % 40], flag: 0, st: [0, 0], color: [0; 4] }).collect());
+        // 20 quads; 2, too few; 10 whose last's vertices are drawn again in another color; and 5
+        let image = Cmd::Timg { fmt: 0, siz: 2, width: 1, ptr: Pointer::Read(Some(Ptr::To("grass".into(), 0))), raw: 0, tex: None };
+        let whole = [vec![tile, load.clone(), image, load], quads(0, 20), vec![Cmd::PipeSync], quads(20, 2), vec![Cmd::PipeSync], quads(22, 10), vec![Cmd::PipeSync, two.clone(), Cmd::PipeSync], quads(32, 5), vec![Cmd::End]].concat();
+        c.cmds.insert("whole".into(), whole.clone());
+        c.pngs.insert("grass".into(), vec![1]);
+        c.simulate(0).unwrap();
+        assert!(c.cmds["whole"][1] == Cmd::Dropped && c.cmds["whole"][3] != Cmd::Dropped);
+        c.runs();
+        // the first run called in its place, and the rest as it was
+        let call = Cmd::Dl { ptr: Pointer::Read(Some(Ptr::To("whole_run0".into(), 0))), raw: 0, branch: false };
+        assert_eq!(c.cmds["whole"][4..], [vec![call], whole[4 + 40..].to_vec()].concat());
+        assert_eq!((&c.cmds["whole_run0"], c.cmds.len()), (&[quads(0, 20), vec![Cmd::End]].concat(), 2));
+    }
+
+    /// Vanilla's star door's second texture: its tile's set, then it's loaded where the first was. What the tile reads isn't the first.
+    #[test]
+    fn a_tile_set_before_its_texture_s_load_reads_that() {
+        let to = |name: &str| Pointer::Read(Some(Ptr::To(name.into(), 0)));
+        let tile = |tile| Cmd::SetTile(Tile { fmt: 0, siz: 2, line: 8, tmem: 0, tile, palette: 0, cmt: 0, maskt: 0, shiftt: 0, cms: 0, masks: 0, shifts: 0, load: false });
+        let image = |name| Cmd::Timg { fmt: 0, siz: 2, width: 1, ptr: to(name), raw: 0, tex: None };
+        let load = Cmd::LoadBlock { tile: 7, uls: 0, ult: 0, lrs: 1023, dxt: 256 };
+        let (sync, tri) = (Cmd::TileSync, Cmd::Tri(vec![[0, 1, 2]]));
+        let mut c = Converter::default();
+        for name in ["left", "right"] {
+            c.pngs.insert(name.into(), vec![1]);
+        }
+        let list = vec![tile(7), tile(0), image("left"), load.clone(), tri.clone(), sync.clone(), tile(0), image("right"), tile(7), load, tri, Cmd::End];
+        c.cmds.insert("door".into(), list);
+        c.simulate(0).unwrap();
+        let read: Vec<Vec<&str>> = c.groups.iter().map(|(_, group)| group.iter().map(|(name, _)| name.as_str()).collect()).collect();
+        assert_eq!(read, [["left"], ["right"]]);
     }
 
     #[test]

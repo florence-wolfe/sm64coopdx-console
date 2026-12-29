@@ -78,9 +78,12 @@ OUTPUT_ARCH (mips)
                  *n64/lua/lmathlib.o *n64/lua/lutf8lib.o *n64/lua/lundump.o *n64/lua/ldump.o *n64/lua/ldebug.o *n64/lua/lrows.o
 #define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_natives.o *lua_globals.o *mods_utils.o *mod_gfx.o *mod_audio.o *mod_files.o *mod_storage.o *mod_text.o *mod_menu.o *n64/src/moves.o *src/chat.o *chat_commands.o *packet_chat.o *packet_global_popup.o *djui_chat_message.o *extended_bank.o *smlua_anim_utils.o *smlua_deprecated.o
 
+/* The game's seldom done, paged after all of that, whose places in the caches stay what they are (what it writes is the game's too) */
+#define PAGED_LAST *n64/src/letter.o
+
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
-                 *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o *object_anims.o GODDARD_PAGED
+                 *sound_data.o *.mio0.o *characters.bin.o *mario_anim_data.o *object_anims.o *builtin_names.o *n64gen/anywhere.o GODDARD_PAGED
 
 SECTIONS
 {
@@ -103,14 +106,14 @@ SECTIONS
         /* the code frames run, each function at its place in the instruction cache (n64/code_places.txt), and between them
            what they don't: in the order n64/tools/icache/order.py makes, none in the link it makes it from (n64/Makefile) */
         INCLUDE code_order.ld
-        EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED) *(.text*); /* the Mario head's code paged */
+        EXCLUDE_FILE(NOT_MAIN *libgoddard.a:* LUA_PAGED PAGED_LAST) *(.text*); /* the Mario head's code paged */
         __n64_text_end = .; /* for n64/src/n64_main.c's backtraces */
         /* The strings first, which the linker merges: as big in both links. */
-        EXCLUDE_FILE(NOT_MAIN LUA_PAGED) *(.rodata*.str* .rodata*.cst*);
+        EXCLUDE_FILE(NOT_MAIN LUA_PAGED PAGED_LAST) *(.rodata*.str* .rodata*.cst*);
         /* and the variables frames use, each at its place in the data cache (n64/data_places.txt), as in the parts after */
         INCLUDE data_order.ld
-        EXCLUDE_FILE(NOT_MAIN *smlua_cobject_autogen.o) *(.data*);
-        EXCLUDE_FILE(NOT_MAIN LUA_PAGED) *(.rodata*);
+        EXCLUDE_FILE(NOT_MAIN *smlua_cobject_autogen.o PAGED_LAST) *(.data*);
+        EXCLUDE_FILE(NOT_MAIN LUA_PAGED PAGED_LAST) *(.rodata*);
         . = ALIGN(0x10);
     }
     END_SEG(main)
@@ -190,6 +193,10 @@ SECTIONS
         *smlua_cobject_autogen.o(.data*);
         *(.lua_globals);
         KEEP(BUILD_DIR/object_anims.o(.data* .rodata*)); /* those of vanilla's objects for mods' (n64/tools/object_anims.py) */
+        KEEP(BUILD_DIR/n64gen/builtin_names.o(.data* .rodata*)); /* the names a mod's level may have (n64/tools/builtin_names.py) */
+        *n64gen/anywhere.o(.data* .rodata*); /* vanilla's objects' collision and paths (n64/tools/anywhere.py) */
+        *(.object_collisions); /* and the former's table (src/pc/lua/utils/smlua_collision_utils.c) */
+        PAGED_LAST(.text* .rodata* .data*);
     }
     END_SEG(paged)
 

@@ -2220,6 +2220,14 @@ void do_cutscene_handler(void) {
 
 // "Dear Mario" message handler
 void print_peach_letter_message(void) {
+#ifdef TARGET_N64
+    // (in the castle grounds' data, where a mod's game may not start: n64/src/letter.c)
+    const Gfx *n64_letter_list(const Gfx *list) __attribute__((long_call));
+    const Gfx *paper = n64_letter_list(castle_grounds_seg7_dl_0700EA58), *picture = n64_letter_list(castle_grounds_seg7_us_dl_0700F2E8);
+    if (paper == NULL) { paper = picture = dl_ia_text_end; }
+#else
+    const Gfx *paper = castle_grounds_seg7_dl_0700EA58, *picture = castle_grounds_seg7_us_dl_0700F2E8;
+#endif
     struct DialogEntry *dialog = dialog_table_get(gDialogID);
 
     const u8* str = sOverrideDialogHookString != NULL ? sOverrideDialogHookString : dialog->str;
@@ -2227,7 +2235,7 @@ void print_peach_letter_message(void) {
     create_dl_translation_matrix(MENU_MTX_PUSH, 97.0f, 118.0f, 0);
 
     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gCutsceneMsgFade);
-    gSPDisplayList(gDisplayListHead++, castle_grounds_seg7_dl_0700EA58);
+    gSPDisplayList(gDisplayListHead++, paper);
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
     gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
     gDPSetEnvColor(gDisplayListHead++, 20, 20, 20, gCutsceneMsgFade);
@@ -2240,7 +2248,7 @@ void print_peach_letter_message(void) {
 #ifndef VERSION_JP
     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
     gDPSetEnvColor(gDisplayListHead++, 200, 80, 120, gCutsceneMsgFade);
-    gSPDisplayList(gDisplayListHead++, castle_grounds_seg7_us_dl_0700F2E8);
+    gSPDisplayList(gDisplayListHead++, picture);
 #endif
 
     // at the start/end of message, reset the fade.

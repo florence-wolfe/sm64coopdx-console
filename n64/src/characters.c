@@ -115,15 +115,18 @@ static volatile bool sRemaking;            /* the tables are being made again: t
 static u32 sDeliveredSums[N64_PACKS_DELIVERED_MAX]; /* each delivered pack's checksum */
 static u8 sDeliveredPacks;
 /* The packs' levels, each one's number CUSTOM_LEVEL_NUM_START on in the order found. */
-#define MAX_PACK_LEVELS 32
-static struct N64LevelAsset sLevels[MAX_PACK_LEVELS];
+static struct PackLevels {
+    struct PackLevels *next;
+    u32 count, checksum;
+    bool instead;
+    struct N64LevelAsset rows[];
+} *sLevels;
 /* The packs' mods added, each its pack's checksum and row: the ROM's packs' as the game starts, a delivered pack's as it's
  * first delivered, each kept (its code may be running, its objects' behaviors may be its) until the game restarts, but for
  * a delivered one in Lua, which goes with its pack. */
 static struct { u32 checksum, row; bool goes; } sModsAdded[MAX_MODS];
 static u32 sModsAddedCount;
 static u32 sModsHeap; /* the heap their code takes */
-static u8 sLevelCount;
 
 static void set_cap_enemy(u8 character, const struct N64CharacterAsset *a, u8 *data) {
     struct Character *c = &gCharacters[character];
@@ -262,18 +265,62 @@ u32 n64_mods_heap(void) {
     return sModsHeap;
 }
 
-/* the level Lua registered as this number (level_register), if it did, else the packs' in their order */
+/* the row of the level that stands in for one of the game's, of a mod that's on, and its pack's checksum; or NULL */
+static const struct N64LevelAsset *instead_of(s16 levelNum, u32 *checksum) {
+    for (struct PackLevels *p = levelNum != 0 ? sLevels : NULL; p != NULL; p = p->next) {
+        if (!p->instead || !n64_lua_pack_on(p->checksum)) { continue; }
+        *checksum = p->checksum;
+        for (u32 i = 0; i < p->count; i++) {
+            if (p->rows[i].instead == levelNum) { return &p->rows[i]; }
+        }
+    }
+    return NULL;
+}
+
 const struct N64LevelAsset *n64_level_asset(s16 levelNum) {
+    u32 checksum;
+    if (levelNum < CUSTOM_LEVEL_NUM_START) { return instead_of(levelNum, &checksum); }
     struct CustomLevelInfo *info = smlua_level_util_get_info(levelNum);
     if (info != NULL) { return (const struct N64LevelAsset *) info->script; }
     s32 i = levelNum - CUSTOM_LEVEL_NUM_START;
-    return i >= 0 && i < sLevelCount ? &sLevels[i] : NULL;
+    for (struct PackLevels *p = i >= 0 ? sLevels : NULL; p != NULL; i -= p->count, p = p->next) {
+        if (i < (s32) p->count) { return &p->rows[i]; }
+    }
+    return NULL;
+}
+
+/* the mod a level is of, or -1: it's the game's (data/dynos_level.cpp's DynOS_Level_GetModIndex) */
+s32 dynos_level_get_mod_index(s32 level) {
+    u32 checksum;
+    if (level < CUSTOM_LEVEL_NUM_START) { return instead_of(level, &checksum) != NULL ? n64_lua_pack_index(checksum) : -1; }
+    struct CustomLevelInfo *info = smlua_level_util_get_info(level);
+    return info != NULL ? info->modIndex : -1;
+}
+
+bool n64_levels_instead(u32 checksum) {
+    for (struct PackLevels *p = sLevels; p != NULL; p = p->next) {
+        if (p->checksum == checksum && p->instead) { return true; }
+    }
+    return false;
 }
 
 /* what level_register looks for a level's script with: here its pack's row, which has its script */
 LevelScript *dynos_get_level_script(const char *scriptEntryName) {
-    for (u32 i = 0; i < sLevelCount; i++) {
-        if (strcmp(sLevels[i].name, scriptEntryName) == 0) { return (LevelScript *) &sLevels[i]; }
+    for (struct PackLevels *p = sLevels; p != NULL; p = p->next) {
+        for (u32 i = 0; i < p->count; i++) {
+            if (strcmp(p->rows[i].name, scriptEntryName) == 0) { return (LevelScript *) &p->rows[i]; }
+        }
+    }
+    return NULL;
+}
+
+const struct N64Builtin *n64_builtin(const char *name) {
+    u32 low = 1, high = (u32) gN64Builtins[0].address + 1;
+    while (low < high) {
+        u32 middle = (low + high) / 2;
+        s32 order = strcmp(name, gN64Builtins[middle].name);
+        if (order == 0) { return &gN64Builtins[middle]; }
+        if (order < 0) { high = middle; } else { low = middle + 1; }
     }
     return NULL;
 }
@@ -292,6 +339,11 @@ static bool add_pack(u32 rom, const struct N64PackHeader *h) {
         void *address = NULL; /* none the game has: a block's Lua geo function's (n64_lua_geo), not a mod's */
         for (u32 k = 0; k < gN64ExportCount; k++) {
             if (strcmp(name, gN64Exports[k].name) == 0) { address = gN64Exports[k].address; }
+        }
+        if (name[0] == '@') {
+            const struct N64Builtin *its = n64_builtin(name + 1);
+            address = its != NULL ? its->address : NULL;
+            if (address == NULL) { printf("characters: the game hasn't %s\n", name + 1); }
         }
         sLuaNames[sImportCount] = address == NULL && models ? strdup(name) : NULL;
         sImports[sImportCount++] = address;
@@ -346,15 +398,22 @@ static bool add_pack(u32 rom, const struct N64PackHeader *h) {
         }
         set_cap_enemy(a->character, a, NULL);
     }
-    for (u32 i = 0; i < h->levels; i++) {
-        if (sLevelCount == MAX_PACK_LEVELS) {
-            printf("characters: the levels' list is full, without %s\n", levels[i].name);
-            continue;
+    struct PackLevels *its = h->levels != 0 ? malloc(sizeof(*its) + h->levels * sizeof(*its->rows)) : NULL;
+    if (its != NULL) {
+        struct PackLevels **last = &sLevels;
+        while (*last != NULL) { last = &(*last)->next; }
+        *last = its;
+        its->next = NULL;
+        its->count = h->levels;
+        its->checksum = h->checksum;
+        its->instead = false;
+        for (u32 i = 0; i < h->levels; i++) {
+            struct N64LevelAsset *l = &its->rows[i];
+            *l = levels[i];
+            l->firstImport = firstImport;
+            l->rom += rom;
+            its->instead |= l->instead != 0;
         }
-        struct N64LevelAsset *l = &sLevels[sLevelCount++];
-        *l = levels[i];
-        l->firstImport = firstImport;
-        l->rom += rom;
     }
     /* its mods, but those added already (as the tables were made before) */
     bool all = TRUE;
@@ -694,8 +753,7 @@ static bool delivered_left(void) {
     static bool sLeaving;
     static u32 sGone;
     if (gNetworkType == NT_CLIENT) { network_shutdown(true, false, false, false); }
-    const struct N64LevelAsset *level = n64_level_asset(gCurrLevelNum);
-    bool in = !n64_lobby_in_menus() && level != NULL && level->rom >= N64_PACKS_DELIVERED;
+    bool in = !n64_lobby_in_menus() && gN64PackLevel != NULL && gN64PackLevel->rom >= N64_PACKS_DELIVERED;
     if ((n64_lua_mods_delivered_off() || in) && !sLeaving && !n64_lobby_in_menus()) {
         gChangeLevel = gLevelValues.entryLevel;
         sGone = gN64LevelsGone;
@@ -757,7 +815,12 @@ bool n64_characters_deliver(bool delivered) {
     for (u32 i = 0; i < sImportCount; i++) { free(sLuaNames[i]); }
     free(sLuaNames);
     gCharacterCount = CT_N64_PACK;
-    sPackCharacters = sImportCount = sDeliveredPacks = sLevelCount = 0;
+    while (sLevels != NULL) {
+        struct PackLevels *next = sLevels->next;
+        free(sLevels);
+        sLevels = next;
+    }
+    sPackCharacters = sImportCount = sDeliveredPacks = 0;
     make_tables(delivered);
     for (s32 i = 0; i < MAX_LOADED; i++) {
         struct Loaded *l = &sLoaded[i];

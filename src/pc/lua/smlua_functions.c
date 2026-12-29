@@ -509,7 +509,8 @@ struct LuaLevelScriptParse sLevelScriptParse = { 0 };
 static bool smlua_func_level_find_lua_param(u64 *param, void *cmd, u32 offset, u32 luaParams, u32 luaParamFlag) {
     *param = dynos_level_cmd_get(cmd, offset);
 #ifdef TARGET_N64 // (as src/engine/level_script.c's find_lua_param)
-    if (*param < REGION_07 || *param >= REGION_08) { return true; }
+    bool n64_level_has(const void *data); // n64/src/levels.c
+    if (!n64_level_has((const void *) *param)) { return true; }
     gSmLuaConvertSuccess = false;
     *param = smlua_get_any_integer_mod_variable((const char *) (uintptr_t) *param);
     bool found = gSmLuaConvertSuccess;

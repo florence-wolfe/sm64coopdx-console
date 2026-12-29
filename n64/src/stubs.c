@@ -47,6 +47,7 @@
 #include "pc/lua/utils/smlua_camera_utils.h"
 #include "pc/lua/utils/smlua_gfx_utils.h"
 #include "pc/lua/utils/smlua_level_utils.h"
+#include "n64/src/characters.h"
 #include "pc/lua/utils/smlua_text_utils.h"
 
 /* ---- settings: coopdx's defaults (src/pc/configfile.c), but where noted ---- */
@@ -255,17 +256,15 @@ void dynos_update_gfx(void) {}
 void dynos_gfx_swap_animations(UNUSED void *ptr) {}
 Gfx *dynos_gfx_get_writable_display_list(Gfx *gfx) { return gfx; }
 void dynos_smlua_clear_gfx_command_cache(void) {}
-void dynos_actor_override(UNUSED struct Object *obj, UNUSED void **aSharedChild) {}
 void dynos_actor_register_modified_graph_node(UNUSED struct GraphNode *node) {} /* (what Lua changed goes with its level) */
 bool dynos_behavior_get_active_mod_index(UNUSED BehaviorScript *bhvScript, UNUSED s32 *modIndex,
                                          UNUSED s32 *modFileIndex) { return false; }
 const char *dynos_behavior_get_token(UNUSED BehaviorScript *bhvScript, UNUSED u32 index) { return NULL; }
 const char *dynos_level_get_token(UNUSED u32 index) { return NULL; }
-bool dynos_level_is_vanilla_level(s32 level) { return level < CUSTOM_LEVEL_NUM_START; } /* a pack's isn't (n64/src/levels.c) */
+bool dynos_level_is_vanilla_level(s32 level) { /* a pack's isn't (n64/src/levels.c) */
+    return level == gCurrLevelNum ? gN64PackLevel == NULL : n64_level_asset(level) == NULL;
+}
 void dynos_level_load_background(UNUSED void *ptr) {}
-Trajectory *dynos_level_get_trajectory(UNUSED const char *name) { return NULL; }
-struct MovtexQuadCollection *dynos_movtexqc_get_from_id(UNUSED u32 id) { return NULL; }
-struct MovtexQuadCollection *dynos_movtexqc_get_from_index(UNUSED s32 index) { return NULL; }
 
 /* ---- networking: coopdx's (n64/src/net.c), but for what its mods, Lua, chat and menus do ---- */
 

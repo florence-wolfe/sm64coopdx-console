@@ -151,8 +151,17 @@ static const struct Sm64Char sSm64CharMap[] = {
 #define SM64_TO_ASCII_MAX_CHAR_SIZE     4
 
 static const char *ascii_to_sm64_char(u8 *str64, const char *strAscii, bool menu) {
-    for (u32 i = 0; i < ARRAY_COUNT(sSm64CharMap); ++i) {
+    u32 i = 0;
+#ifdef TARGET_N64
+    // from a digit's or a letter's place in the map, or after them (a ROM hack replaces 170 dialogs at once: they took 3.5 seconds)
+    u32 c = (u8) *strAscii;
+    i = c - '0' < 10 ? c - '0' : c - 'A' < 26 ? 10 + c - 'A' : c - 'a' < 26 ? 36 + c - 'a' : 62;
+#endif
+    for (; i < ARRAY_COUNT(sSm64CharMap); ++i) {
         const struct Sm64Char *ch = &sSm64CharMap[i];
+#ifdef TARGET_N64
+        if (*strAscii != *ch->str) { continue; }
+#endif
         if (menu && !ch->menu) {
             continue;
         }

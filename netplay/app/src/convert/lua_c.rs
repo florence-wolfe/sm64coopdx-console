@@ -329,12 +329,13 @@ fn strings(f: &luac::Function, names: &mut HashSet<String>) {
 }
 
 /// What a mod has besides its scripts, as its list says it: its textures, its models (each with its block's place) and
-/// its collisions, its sounds and its music.
+/// its collisions, its levels' objects' paths, its sounds and its music.
 #[derive(Default)]
 struct Assets {
     textures: Vec<super::textures::Texture>,
     models: Vec<(super::models::Model, usize)>,
     collisions: Vec<super::models::Collision>,
+    trajectories: Vec<super::models::Collision>,
     sounds: Vec<super::sounds::Sound>,
     music: Vec<super::sounds::Music>,
 }
@@ -385,9 +386,11 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         writeln!(out, "  {{ {}, {at}, {}, {geo}, {}, {}, {} }},", string(&m.name), b.data.len(), b.relocs.len(), b.imports.len(), m.nodes).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
-    for (i, c) in assets.collisions.iter().enumerate() {
-        let words: Vec<String> = c.words.iter().map(|w| w.to_string()).collect();
-        writeln!(out, "\nstatic const short collision_{i}[] = {{ {} }};", words.join(", ")).unwrap();
+    for (kind, all) in [("collision", &assets.collisions), ("trajectory", &assets.trajectories)] {
+        for (i, c) in all.iter().enumerate() {
+            let words: Vec<String> = c.words.iter().map(|w| w.to_string()).collect();
+            writeln!(out, "\nstatic const short {kind}_{i}[] = {{ {} }};", words.join(", ")).unwrap();
+        }
     }
     // (by their names, as the console looks for them)
     let mut lists: Vec<_> = assets.models.iter().enumerate().flat_map(|(i, (m, _))| m.lists.iter().map(move |l| (l, i))).collect();
@@ -400,6 +403,11 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
     writeln!(out, "\nstatic const struct laot_Collision collisions[] = {{").unwrap();
     for (i, c) in assets.collisions.iter().enumerate() {
         writeln!(out, "  {{ {}, collision_{i} }},", string(&c.name)).unwrap();
+    }
+    writeln!(out, "  {{ 0 }}\n}};").unwrap();
+    writeln!(out, "\nstatic const struct laot_Trajectory trajectories[] = {{").unwrap();
+    for (i, t) in assets.trajectories.iter().enumerate() {
+        writeln!(out, "  {{ {}, trajectory_{i} }},", string(&t.name)).unwrap();
     }
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
     writeln!(out, "\nstatic const struct laot_Sound sounds[] = {{").unwrap();
@@ -423,7 +431,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
     writeln!(out, "  {{ 0 }}\n}};").unwrap();
     write!(
         out,
-        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, sounds, {},\n  music, {}, {select}, characters, {}, {}, {{\n",
+        "\nconst struct laot_Mod laot_mod = {{\n  {},\n  {},\n  {}, {}, {},\n  {}, {}, {prelude},\n  textures, {}, models, {}, lists, {}, collisions, {}, trajectories, {}, sounds, {},\n  music, {}, {select}, characters, {}, {}, {{\n",
         string(header.name.as_deref().unwrap_or(folder)),
         or_null(&header.description),
         or_null(&header.category),
@@ -435,6 +443,7 @@ fn list(header: &Header, folder: &str, prelude: &str, scripts: &[(String, String
         assets.models.len(),
         lists.len(),
         assets.collisions.len(),
+        assets.trajectories.len(),
         assets.sounds.len(),
         assets.music.len(),
         characters.len(),
@@ -518,7 +527,7 @@ impl Drop for Scratch {
 /// The scripts of the mod in `source`, its folder named `folder`, compiled by `gcc` (mips-elf-gcc) into one block, in the
 /// order coopdx loads them (their paths'); and what was left out of it: a script Lua can't compile isn't loaded, as
 /// coopdx doesn't. With `select`, that of its characters' moves.
-pub fn mod_block(folder: &str, source: &Source, gcc: &Path, select: Select) -> Result<(Paged, Vec<String>), String> {
+pub fn mod_block(folder: &str, source: &Source, gcc: &Path, select: Select, mut trajectories: Vec<super::models::Collision>) -> Result<(Paged, Vec<String>), String> {
     let mut issues = vec![];
     let compile = |file: &str, text: &[u8]| {
         mlua::Lua::new().load(text).set_name(format!("={file}")).into_function().map(|f| f.dump(false)).map_err(|e| format!("{file}: {e}"))
@@ -585,11 +594,13 @@ pub fn mod_block(folder: &str, source: &Source, gcc: &Path, select: Select) -> R
             (m, at)
         })
         .collect();
+    trajectories.sort_by(|a, b| a.name.cmp(&b.name));
+    trajectories.dedup_by(|b, a| a.name == b.name); // (coopdx finds the first level's of a name)
     let (sounds, silent) = super::sounds::sounds(source, &select.sounds, &select.unheard, &mut assets);
     issues.extend(silent);
     let (music, unread) = super::sounds::music(source, &mut assets);
     issues.extend(unread);
-    let has = Assets { textures, models, collisions, sounds, music };
+    let has = Assets { textures, models, collisions, trajectories, sounds, music };
     sources.push(("list".into(), list(&header, folder, "prelude", &scripts, &has, &select.characters)));
     let objects = compiled(&sources, gcc)?;
     let mut name = source.name().unwrap_or_else(|| folder.to_string());
@@ -1980,7 +1991,7 @@ end"#,
         let folder = std::env::var("MOD").expect("MOD: a mod's folder");
         std::fs::create_dir_all(&out).unwrap();
         KEPT.with(|k| *k.borrow_mut() = Some(out));
-        mod_block("mod", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default()).unwrap();
+        mod_block("mod", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default(), vec![]).unwrap();
     }
 
     /// Flood (FLOOD its folder) compiled for the console (MIPS_GCC the app's GCC, mips-elf-gcc): one block, and how big.
@@ -1989,7 +2000,7 @@ end"#,
     fn flood_compiled() {
         let folder = std::env::var("FLOOD").expect("FLOOD: Flood Expanded's folder");
         let gcc = std::env::var("MIPS_GCC").expect("MIPS_GCC: the app's GCC (mips-elf-gcc)");
-        let (block, issues) = mod_block("flood", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default()).unwrap();
+        let (block, issues) = mod_block("flood", &Source::open(Path::new(&folder)).unwrap(), Path::new(&gcc), Select::default(), vec![]).unwrap();
         println!("{} bytes, {} of addresses, {issues:?}", block.data.len(), block.fixes.len() * 2);
         assert!(issues.is_empty());
     }

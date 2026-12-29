@@ -1321,6 +1321,7 @@ mod_storage_save_bool
 mod_storage_save_integer
 mod_storage_save_number
 move_mario_head_c_up
+movtexqc_register
 mtxf_align_terrain_normal
 mtxf_align_terrain_triangle
 mtxf_billboard

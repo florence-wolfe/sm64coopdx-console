@@ -6,6 +6,7 @@
 //! names the folder they keep packs in and ticks those for a game they host (gui.rs); a guest's game has the
 //! host's, which its app is sent (sync.rs) and keeps in the folder's received/.
 
+use crate::convert::LEVEL_ROW;
 use crate::link::{Link, PEER_COMPUTER, packs_message, packs_report};
 use crate::play::{Ui, log};
 use sm64coopdx_online_proto::Offered;
@@ -29,9 +30,7 @@ const ROW_ROM: usize = 36;
 const ROW_SIZE: usize = 40;
 const ROW_RELOCS: usize = 44;
 const ROW_BODY: usize = 48;
-/// A level's row (struct N64LevelAsset), and a mod's (struct N64ModAsset): their names first too, and a mod's whether it's
-/// one in Lua.
-const LEVEL_ROW: usize = 60;
+/// A mod's row (struct N64ModAsset), after the levels': its name first too, and whether it's one in Lua.
 const MOD_ROW: usize = 56;
 const MOD_ROW_LUA: usize = 52;
 /// Where a guest keeps the packs hosts have sent it, in its packs folder, each by its checksum.
@@ -41,17 +40,11 @@ pub const RECEIVED: &str = "received";
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const ASK_GIVE_UP: Duration = Duration::from_secs(15);
 
-/// A number the console's game is made with, of its source (`#define NAME N`).
-fn defined(source: &str, name: &str) -> usize {
-    let define = format!("#define {name} ");
-    let at = source.find(&define).unwrap() + define.len();
+/// The most mods in Lua that the console's game has a place for (its source's `#define MAX_LUA_MODS N`).
+fn most() -> usize {
+    let (source, define) = (include_str!("../../../n64/src/lua_calls.c"), "#define MAX_LUA_MODS ");
+    let at = source.find(define).unwrap() + define.len();
     source[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
-}
-
-/// The most levels, and mods in Lua, that the console's game has a place for.
-fn most() -> (usize, usize) {
-    let of = |source, name| defined(source, name);
-    (of(include_str!("../../../n64/src/characters.c"), "MAX_PACK_LEVELS"), of(include_str!("../../../n64/src/lua_calls.c"), "MAX_LUA_MODS"))
 }
 
 struct Pack {
@@ -106,11 +99,9 @@ pub fn load(files: &[PathBuf]) -> Result<Packs, String> {
     }
     packs.bytes.extend_from_slice(MAGIC);
     packs.bytes.resize(packs.bytes.len() + HEADER - MAGIC.len(), 0);
-    let count = |of: fn(&[u8]) -> usize| packs.packs.iter().map(|p| of(&p.file)).sum::<usize>();
-    let (levels, games) = (count(|f| half(f, LEVELS)), count(|f| mods(f).filter(|(_, kind)| *kind == Kind::Lua).count()));
-    let (most_levels, most_games) = most();
-    if games > most_games || levels > most_levels {
-        return Err(format!("A console's game takes {most_games} mods' games at once and {most_levels} levels, and these have {games} and {levels}: take some off."));
+    let games: usize = packs.packs.iter().map(|p| mods(&p.file).filter(|(_, kind)| *kind == Kind::Lua).count()).sum();
+    if games > most() {
+        return Err(format!("A console's game takes {} mods' games at once, and these have {games}: take some off.", most()));
     }
     Ok(packs)
 }

@@ -333,6 +333,19 @@ s32 n64_lua_loaded(const struct laot_Mod *mod) {
     }
     return -1;
 }
+bool n64_lua_pack_on(u32 checksum) {
+    for (u32 i = 0; i < sLuaModCount; i++) {
+        if (sSums[i] == checksum && !is_moves(sLuaMods[i]) && n64_mod_enabled(&sListed[i])) { return true; }
+    }
+    return false;
+}
+s32 n64_lua_pack_index(u32 checksum) {
+    for (u32 i = 0; i < sLuaModCount; i++) {
+        struct Mod *mod = sSums[i] == checksum && !is_moves(sLuaMods[i]) ? n64_lua_mod_running(&sListed[i]) : NULL;
+        if (mod != NULL) { return mod->index; }
+    }
+    return -1;
+}
 static bool is_mode(const struct laot_Mod *mod) { return mod->incompatible != NULL && strstr(mod->incompatible, "gamemode") != NULL; }
 /* whether a mod that's on is a game mode; and whether any mod is on */
 bool n64_lua_game_mode(void) {
@@ -348,6 +361,8 @@ static const struct BuiltinMod *listed(const struct laot_Mod *mod) {
     while (sLuaMods[i] != mod) { i++; }
     return &sListed[i];
 }
+/* whether a mod's levels stand in for the game's: a ROM hack, whose world is another */
+static bool is_world(const struct laot_Mod *mod) { return n64_levels_instead(sSums[listed(mod) - sListed]); }
 struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod) {
     for (u32 i = 0; sOn && i < sLoadedCount; i++) {
         if (listed(sLoaded[i]) == mod) { return gActiveMods.entries[i]; }
@@ -374,6 +389,7 @@ PAGED(void, smlua_shutdown, void);
  * network.c's network_shutdown), where here a mod can be switched off in one. */
 static void undo_changes(void) {
     void n64_dialog_texts_free(void); /* n64/src/stubs.c */
+    void n64_quads_forget(void); /* n64/src/levels.c */
     extern u8 gOverrideFreezeCamera;
     extern s16 gTTCSpeedSetting;
     extern u8 gOverrideHideActSelectHud; /* src/menu/star_select.c */
@@ -400,6 +416,7 @@ static void undo_changes(void) {
     gOverrideDialogColor = 0;
     gDialogMinWidth = 0;
     n64_dialog_texts_free();
+    n64_quads_forget();
     djui_reset_popup_disabled_override();
     gSkyboxColor[0] = gSkyboxColor[1] = gSkyboxColor[2] = 0xFF;
     n64_tint_forget();
@@ -567,8 +584,16 @@ static void load(void) {
         n64_lua_code_warm();
     }
 }
+/* the game from where one starts */
+static void from_the_start(void) {
+    extern s16 gChangeLevel; /* src/game/level_update.c */
+    init_mario_from_save_file(); /* his stars are the save's, whatever a mod gave him */
+    if (!warp_to_level(gLevelValues.entryLevel, 1, 0)) { gChangeLevel = gLevelValues.entryLevel; } /* (by a warp there's no intro) */
+}
+
 /* loaded, now or apart */
 static bool sGame; /* it's as the mods on have changed in a game */
+static bool sWorld; /* and one of those that have come on is another world */
 static void loaded(void) {
     if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */
         sOn = false;
@@ -586,6 +611,8 @@ static void loaded(void) {
         if (LUA_HOOKED(HOOK_JOINED_GAME)) { n64smlua_call_event_hooks_HOOK_JOINED_GAME(); }
     }
     kept_packets(true);
+    if (sWorld && !n64_lobby_in_menus()) { from_the_start(); } /* (else its game starts there: n64/src/lobby.c's lvl_n64_game_begin) */
+    sWorld = false;
 }
 
 static void go(bool apart) {
@@ -600,7 +627,7 @@ static void go(bool apart) {
 }
 
 /* Whether the game that was is over, now that other mods are on: in a level of a mod's, which is nothing without it (nor has its number
- * then), or as a game mode isn't on any more, whose doings are all over the level */
+ * then), or as a game mode isn't on any more, whose doings are all over the level, or another world */
 static bool over(void) {
     if (sLoadedOn == 0 || n64_lobby_in_menus()) { return false; }
     if (gCurrLevelNum >= CUSTOM_LEVEL_NUM_START) { return true; }
@@ -609,7 +636,18 @@ static bool over(void) {
     for (u32 i = 0; i < sLoadedOn; i++) {
         u32 k = 0;
         while (k < count && on[k] != sLoaded[i]) { k++; }
-        if (k == count && is_mode(sLoaded[i])) { return true; }
+        if (k == count && (is_mode(sLoaded[i]) || is_world(sLoaded[i]))) { return true; }
+    }
+    return false;
+}
+/* Whether one that has come on is another world */
+static bool world(void) {
+    const struct laot_Mod *on[MAX_LUA_MODS];
+    u32 count = mods_on(on);
+    for (u32 i = 0; i < count; i++) {
+        u32 k = 0;
+        while (k < sLoadedOn && sLoaded[k] != on[i]) { k++; }
+        if (k == sLoadedOn && is_world(on[i])) { return true; }
     }
     return false;
 }
@@ -618,13 +656,9 @@ static bool over(void) {
  * the time the next frames have left. On a PC the mods that are on don't change while there's a game: coopdx goes back to where one starts
  * as it ends (src/pc/network/network.c's network_shutdown). */
 static void start(bool again, bool apart) {
-    extern s16 gChangeLevel; /* src/game/level_update.c */
-    bool ends = again && over();
+    bool ends = again && over(), begins = again && world();
     smlua_shutdown();
-    if (ends) {
-        init_mario_from_save_file(); /* his stars are the save's, whatever the mod gave him */
-        if (!warp_to_level(gLevelValues.entryLevel, 1, 0)) { gChangeLevel = gLevelValues.entryLevel; } /* (by a warp there's no intro) */
-    }
+    if (ends && !begins) { from_the_start(); }
     view_save();
     sRoom = false;
     sLoadedCount = sLoadedOn = mods_on(sLoaded);
@@ -639,6 +673,7 @@ static void start(bool again, bool apart) {
     if (sLoadedCount == 0) { return; }
     djui_lua_error_clear(); /* (said again, if there's one again) */
     sGame = again && apart;
+    sWorld = begins;
     sBegan = osGetCount();
     sErrors = gN64LuaErrors;
     sHeap = 0;

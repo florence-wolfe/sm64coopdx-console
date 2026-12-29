@@ -20,6 +20,7 @@
 #include "pc/rom_assets.h"
 #include "mod_assets.h"
 #include "hud_kept.h"
+#include "n64/regions.h"
 
 void n64_models_forget(void *start, void *end); /* n64/src/models.c */
 
@@ -63,6 +64,9 @@ static struct laot_Texture sGame[] __attribute__((section(".mod_textures"))) = {
 
 static struct N64ModAssets sMods[MAX_MODS_ON];
 static u32 sCount;
+/* The mods' models that are drawn for the game's of their names (coopdx's data/dynos_mgr_actor.cpp), by its geo layouts */
+static struct { const void *of; const struct laot_Model *model; } *sInstead;
+static u32 sInsteadCount;
 /* The textures asked for lately, by their names and by their rows: those a mod draws with each frame, whose lists are paged
  * in from the cartridge (n64/src/paging.c), a page for a few bytes */
 static struct { struct TextureInfo info; char name[28]; } sNamed[8];
@@ -73,6 +77,41 @@ static u8 sWhere[64]; /* the one each was in last, by a hash of them: most are s
 static struct { const struct laot_Model *of; u8 *data; u32 bytes; bool kept; } sModels[MODELS];
 static u32 sModelCount, sNoRoom;
 static u32 sFrame = KEPT;
+
+static void find_instead(void) {
+    sInsteadCount = 0;
+    for (u32 i = 0; i < sCount; i++) {
+        for (u32 k = 0; k < sMods[i].mod->model_count; k++) {
+            const struct laot_Model *m = &sMods[i].mod->models[k];
+            const struct N64Builtin *of = n64_builtin(m->name);
+            if (of == NULL || of->kind != N64_BUILTIN_ACTOR || of->address == NULL) { continue; }
+            void *more = realloc(sInstead, (sInsteadCount + 1) * sizeof(*sInstead));
+            if (more == NULL) { return; }
+            sInstead = more;
+            sInstead[sInsteadCount].of = of->address;
+            sInstead[sInsteadCount++].model = m;
+        }
+    }
+    if (sInsteadCount == 0) {
+        free(sInstead);
+        sInstead = NULL;
+    }
+}
+
+/* As an object's given its model: a mod's, if it has one of its name. It's the same model to the game, by its geo layout. */
+void dynos_actor_override(UNUSED struct Object *obj, void **child) {
+    if (sInsteadCount == 0 || child == NULL || *child == NULL) { return; }
+    const void *of = ((struct GraphNode *) *child)->georef;
+    for (u32 i = sInsteadCount; of != NULL && i-- != 0;) { /* (the last mod's, as there) */
+        if (sInstead[i].of != of) { continue; }
+        u32 id = 0;
+        struct GraphNode *node = dynos_model_load_geo(&id, MODEL_POOL_SESSION, (void *) sInstead[i].model, true);
+        if (node == NULL) { return; }
+        node->georef = of;
+        *child = node;
+        return;
+    }
+}
 
 void n64_mod_assets_on(const struct N64ModAssets *mods, u32 count) {
     if (count == 0) { /* (what the level still draws is there until it goes; a mod on again has its models as they were made) */
@@ -89,6 +128,7 @@ void n64_mod_assets_on(const struct N64ModAssets *mods, u32 count) {
     bzero(sRows, sizeof(sRows));
     sCount = MIN(count, MAX_MODS_ON);
     for (u32 i = 0; i < sCount; i++) { sMods[i] = mods[i]; }
+    find_instead();
 }
 
 static void let_go(u32 i) {
@@ -355,6 +395,17 @@ Collision *dynos_collision_get(const char *name) {
     for (u32 i = 0; i < sCount; i++) {
         const struct laot_Collision *c = FIND(sMods[i].mod->collisions, sMods[i].mod->collision_count, name);
         if (c != NULL) { return (Collision *) c->words; }
+    }
+    /* one of the game's: what its objects have (n64/tools/anywhere.py); a level's ground is only there with its level */
+    const struct N64Builtin *its = n64_builtin(name);
+    if (its == NULL || its->kind != N64_BUILTIN_COLLISION || (u32) its->address - REGION_07 < REGION_08 - REGION_07) { return NULL; }
+    return its->address;
+}
+
+Trajectory *dynos_level_get_trajectory(const char *name) {
+    for (u32 i = 0; i < sCount; i++) {
+        const struct laot_Trajectory *t = FIND(sMods[i].mod->trajectories, sMods[i].mod->trajectory_count, name);
+        if (t != NULL) { return (Trajectory *) t->words; }
     }
     return NULL;
 }

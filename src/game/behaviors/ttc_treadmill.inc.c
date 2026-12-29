@@ -29,6 +29,16 @@ void bhv_ttc_treadmill_init(void) {
 
     o->oTTCTreadmillBigSurface = segmented_to_virtual(ttc_movtex_tris_big_surface_treadmill);
     o->oTTCTreadmillSmallSurface = segmented_to_virtual(ttc_movtex_tris_small_surface_treadmill);
+#ifdef TARGET_N64
+    // (they're in TTC's data, which another level of a ROM hack's hasn't: its own would be written over)
+    extern u8 _ttc_segment_7SegmentRomStart[];
+    bool n64_segment_is(s32 segment, const u8 *src); // n64/src/segments.c
+    static s16 sNotThere[2];
+    if (!n64_segment_is(0x07, _ttc_segment_7SegmentRomStart)) {
+        o->oTTCTreadmillBigSurface = &sNotThere[0];
+        o->oTTCTreadmillSmallSurface = &sNotThere[1];
+    }
+#endif
 
     *o->oTTCTreadmillBigSurface = *o->oTTCTreadmillSmallSurface = gTTCTreadmillSpeeds[gTTCSpeedSetting];
 

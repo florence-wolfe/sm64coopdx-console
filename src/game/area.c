@@ -279,6 +279,10 @@ void clear_area_graph_nodes(void) {
 
 void load_area(s32 index) {
     if (gCurrentArea == NULL && gAreaData[index].root != NULL) {
+#ifdef TARGET_N64
+        void n64_level_area(s32 index); // n64/src/levels.c
+        n64_level_area(index);
+#endif
         gCurrentArea = &gAreaData[index];
         gCurrentArea->localAreaTimer = 0;
         if (gCurrentArea->objectSpawnInfos) {

@@ -48,7 +48,7 @@
 #include "pc/djui/djui_panel_menu_options.h"
 #include "pc/lua/smlua_hooks.h"
 #ifdef TARGET_N64
-#include "pc/lua/utils/smlua_level_utils.h"
+#include "n64/src/characters.h"
 #endif
 #include "pc/mods/mods.h"
 #include "pc/nametags.h"
@@ -442,7 +442,7 @@ void init_mario_after_warp(void) {
     // DynOS does for a level with no warp object (data/dynos_level.cpp's DYNOS_LEVEL_MARIO_POS_WARP_ID)
     static struct Object sMarioPos;
     static struct ObjectWarpNode sMarioPosNode = { .object = &sMarioPos };
-    if ((spawnNode == NULL || spawnNode->object == NULL) && gCurrLevelNum >= CUSTOM_LEVEL_NUM_START) {
+    if ((spawnNode == NULL || spawnNode->object == NULL) && gN64PackLevel != NULL) {
         sMarioPos.oPosX = gMarioSpawnInfo->startPos[0];
         sMarioPos.oPosY = gMarioSpawnInfo->startPos[1];
         sMarioPos.oPosZ = gMarioSpawnInfo->startPos[2];
@@ -1872,6 +1872,10 @@ s32 init_level(void) {
             } else if (!gDebugLevelSelect) {
                 if (gMarioState && gMarioState->action != ACT_UNINITIALIZED) {
                     bool skipIntro = (gNetworkType == NT_NONE || gServerSettings.skipIntro != 0);
+#ifdef TARGET_N64 // a mod's game may start where its Peach and Lakitu aren't (n64/src/letter.c)
+                    bool n64_intro_there(void) __attribute__((long_call));
+                    skipIntro = skipIntro || !n64_intro_there();
+#endif
                     if (gDjuiInMainMenu && gNetworkType == NT_NONE) {
                         // pick random main menu level
                         if (configMenuRandom) {

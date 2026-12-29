@@ -14,6 +14,10 @@
 #include "rendering_graph_node.h"
 #include "object_list_processor.h"
 #include "data/dynos.c.h"
+#ifdef TARGET_N64
+#include "object_helpers.h"
+#include "n64/src/characters.h"
+#endif
 
 /**
  * This file contains functions for generating display lists with moving textures
@@ -545,6 +549,10 @@ extern u8 ttm_movtex_puddle[];
  * Find the quadCollection for a given quad collection id.
  */
 void *get_quad_collection_from_id(u32 id) {
+#ifdef TARGET_N64
+    // a pack's level has its own only, unless it loads a vanilla one's data (on PC all of theirs is in memory)
+    if (gN64PackLevel != NULL && !(gN64PackLevel->segments >> 0x07 & 1)) { return dynos_movtexqc_get_from_id(id); }
+#endif
     switch (id) {
         case BBH_MOVTEX_MERRY_GO_ROUND_WATER_ENTRANCE:
             return bbh_movtex_merry_go_round_water_entrance;
@@ -620,6 +628,33 @@ void movtex_change_texture_format(u32 quadCollectionId, Gfx **gfx) {
     }
 }
 
+#ifdef TARGET_N64
+/**
+ * How far a mod's collection of quads reaches, if one is so long that the RSP hasn't the bits for where the camera has its
+ * corners (n64/port.h's N64_LIST_REACH): a ROM hack's sea is one from end to end of its level, where vanilla's are cut in
+ * some of 8192 at most.
+ */
+static u32 quads_reach(const struct MovtexQuadCollection *collection) {
+    s32 reach = 0;
+    for (; gN64PackLevel != NULL && collection->id != -1; collection++) {
+        const s16 *quads = segmented_to_virtual(collection->quadArraySegmented);
+        for (s32 i = 0; i < quads[0]; i++) {
+            const s16 *corners = &((const struct MovtexQuad *) &quads[i * (sizeof(struct MovtexQuad) / 2) + 1])->x1;
+            for (s32 k = 0; k < 8; k++) {
+                if (absi(corners[k] - corners[(k + 2) % 8]) > 12000) { reach = MAX(reach, MAX(8192, MAX(absi(corners[k]), absi(corners[(k + 2) % 8])))); }
+            }
+        }
+    }
+    return reach;
+}
+#define QUADS_MARK(gfx, quads) { \
+    u32 reach = quads_reach(quads); \
+    if (reach != 0) { gfx->words.w0 = _SHIFTL(G_SPNOOP, 24, 8) | reach, gfx++->words.w1 = 0; } \
+}
+#else
+#define QUADS_MARK(gfx, quads)
+#endif
+
 /**
  * Geo script responsible for drawing quads with a moving texture at the height
  * of the corresponding water region. The node's parameter determines which quad
@@ -634,7 +669,7 @@ Gfx *geo_movtex_draw_water_regions(s32 callContext, struct GraphNode *node, UNUS
             return NULL;
         }
         s16 numWaterBoxes = gEnvironmentRegions[0];
-        gfxHead = alloc_display_list((numWaterBoxes + 3) * sizeof(*gfxHead));
+        gfxHead = alloc_display_list((numWaterBoxes + 4) * sizeof(*gfxHead));
         if (gfxHead == NULL) {
             return NULL;
         }
@@ -666,6 +701,7 @@ Gfx *geo_movtex_draw_water_regions(s32 callContext, struct GraphNode *node, UNUS
 
         asGenerated->fnNode.node.flags = (asGenerated->fnNode.node.flags & 0xFF) | (LAYER_TRANSPARENT_INTER << 8);
 
+        QUADS_MARK(gfx, quadCollection);
         movtex_change_texture_format(asGenerated->parameter, &gfx);
         gMovetexLastTextureId = -1;
         for (s32 i = 0; i < numWaterBoxes; i++) {
@@ -700,7 +736,7 @@ Gfx *geo_movtex_draw_water_regions_ext(s32 callContext, struct GraphNode *node, 
         gMovtexVtxColor = MOVTEX_VTX_COLOR_DEFAULT;
 
         s16 numWaterBoxes = gEnvironmentRegions[0];
-        gfxHead = alloc_display_list((numWaterBoxes + 3) * sizeof(*gfxHead));
+        gfxHead = alloc_display_list((numWaterBoxes + 4) * sizeof(*gfxHead));
         if (gfxHead == NULL) {
             return NULL;
         }
@@ -719,6 +755,7 @@ Gfx *geo_movtex_draw_water_regions_ext(s32 callContext, struct GraphNode *node, 
 
         asGenerated->fnNode.node.flags = (asGenerated->fnNode.node.flags & 0xFF) | (LAYER_TRANSPARENT_INTER << 8);
 
+        QUADS_MARK(gfx, quadCollection);
         movtex_change_texture_format(asGenerated->parameter, &gfx);
         gMovetexLastTextureId = -1;
         for (s32 i = 0; i < numWaterBoxes; i++) {

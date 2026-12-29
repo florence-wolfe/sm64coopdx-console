@@ -79,7 +79,8 @@ fn compiler() {
 
 /// Each E_MODEL_* coopdx has (src/pc/lua/utils/smlua_model_utils.c) and where its geo layout's data is, a line each:
 /// the actors' segment of its geo layout's folder (actors/NAME_geo.c includes it: common0, common1, group0-17), or
-/// `level NAME`, a level's own data (levels/NAME/...).
+/// `level NAME`, a level's own data (levels/NAME/...); then each geo layout, collision and list of macro objects, by its name,
+/// as a level's script has it. And what each level's script loads for its own (levels/NAME/script.c): a segment's number and name.
 fn coopdx_model_places() {
     let repo = Path::new("../..");
     let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -109,7 +110,7 @@ fn coopdx_model_places() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     dirs.push(path);
-                } else if path.file_name().is_some_and(|n| n == "geo.inc.c") {
+                } else if path.file_name().is_some_and(|n| n == "geo.inc.c" || n == "collision.inc.c" || n == "macro.inc.c") {
                     files.push(path);
                 }
             }
@@ -126,12 +127,17 @@ fn coopdx_model_places() {
             (Some("levels"), Some(level)) => format!("level {level}"),
             _ => continue,
         };
-        for part in read(&path).split("const GeoLayout ").skip(1) {
-            let name = &part[..part.find('[').unwrap()];
-            place_of.insert(name.trim().to_string(), place.clone());
+        let text = read(&path);
+        for kind in ["const GeoLayout ", "const Collision ", "const MacroObject ", "ROM_ASSET_LOAD_COLLISION("] {
+            for part in text.split(kind).skip(1) {
+                let name = &part[..part.find(['[', ',']).unwrap()];
+                place_of.insert(name.trim().to_string(), place.clone());
+            }
         }
     }
-    let mut out = String::new();
+    let mut names: Vec<_> = place_of.iter().map(|(name, place)| format!("{name} {place}\n")).collect();
+    names.sort();
+    let mut out = names.concat();
     for part in read(&models).split("MODEL_UTIL_GEO").skip(1) {
         let args = &part[part.find('(').unwrap() + 1..part.find(')').unwrap()];
         let mut args = args.split(',').map(str::trim);
@@ -140,5 +146,21 @@ fn coopdx_model_places() {
             out += &format!("{model} {place}\n");
         }
     }
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("coopdx_model_places.txt"), out).unwrap();
+    let written = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(Path::new(&written).join("coopdx_model_places.txt"), out).unwrap();
+    // (its own data, 7; its textures, 9; its skybox, A; its effects, B)
+    let mut levels: Vec<_> = std::fs::read_dir(repo.join("levels")).unwrap().map(|e| e.unwrap().path().join("script.c")).filter(|p| p.exists()).collect();
+    levels.sort();
+    let mut loads = String::new();
+    for path in levels {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let level = path.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        for line in read(&path).lines().filter(|l| l.trim_start().starts_with("LOAD_MIO0")) {
+            let (Some(segment), Some(name)) = (line.split("0x").nth(1).map(|s| &s[..2]), line.split(", _").nth(1).and_then(|s| s.split("SegmentRomStart").next())) else { continue };
+            if matches!(segment, "07" | "09" | "0A" | "0B") {
+                loads += &format!("{level} {segment} {name}\n");
+            }
+        }
+    }
+    std::fs::write(Path::new(&written).join("coopdx_level_loads.txt"), loads).unwrap();
 }

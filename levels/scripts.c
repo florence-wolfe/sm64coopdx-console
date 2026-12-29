@@ -209,21 +209,19 @@ static const LevelScript script_L5[] = {
 #define DEFINE_LEVEL(_0, levelenum, _2, folder, _4, _5, _6, _7, _8, _9, _10) JUMP_IF(OP_EQ, levelenum, script_exec_ ## folder),
 
 #ifdef TARGET_N64
-// a pack's level (n64/src/levels.c), as coopdx numbers a mod's (src/pc/lua/utils/smlua_level_utils.h)
-#include "pc/lua/utils/smlua_level_utils.h"
+// a pack's level (n64/src/levels.c)
 extern LevelScript gN64CustomLevelScript[];
 s32 lvl_n64_vanilla_cells(s16 arg, s32 unused);
 #endif
 static const LevelScript script_exec_level_table[] = {
 #ifdef TARGET_N64
-    // a vanilla level's collision cells, after a pack's level's bigger ones (n64/src/levels.c)
+    // a vanilla level's collision cells, after a pack's level's bigger ones; and a pack's level, if that's what's gone to, one of
+    // its mod's own or in a vanilla one's place (n64/src/levels.c)
     CALL(/*arg*/ 0, /*func*/ lvl_n64_vanilla_cells),
+    JUMP_IF(/*op*/ OP_NEQ, /*arg*/ 0, gN64CustomLevelScript),
 #endif
     GET_OR_SET(/*op*/ OP_GET, /*var*/ VAR_CURR_LEVEL_NUM),
     #include "levels/level_defines.h"
-#ifdef TARGET_N64
-    JUMP_IF(/*op*/ OP_GEQ, /*arg*/ CUSTOM_LEVEL_NUM_START, gN64CustomLevelScript),
-#endif
     EXIT(),
 };
 #undef DEFINE_LEVEL

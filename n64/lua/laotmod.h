@@ -54,6 +54,13 @@ struct laot_Collision {
   const short *words;
 };
 
+/* an object's path, of one of its levels': the scripts ask for it by its name
+** wherever they are, so it's here too */
+struct laot_Trajectory {
+  const char *name;
+  const short *words;
+};
+
 /* a sound file, ADPCM: its bytes (none: it's silent here; after them the two samples
 ** before every 32nd 9 of them: n64/src/mod_sounds.c), its samples, their rate and its
 ** file's, and its codebook (two predictors of order 2) */
@@ -101,6 +108,8 @@ struct laot_Mod {
   unsigned int list_count;
   const struct laot_Collision *collisions;
   unsigned int collision_count;
+  const struct laot_Trajectory *trajectories;
+  unsigned int trajectory_count;
   const struct laot_Sound *sounds;
   unsigned int sound_count;
   const struct laot_Music *music;

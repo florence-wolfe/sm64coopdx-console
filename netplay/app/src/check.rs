@@ -9,12 +9,14 @@
 //! checked (nor does the console's one other write, its samples' places). Levels and mods aren't read so: a pack with
 //! them must be the player's own (sync.rs's own_code), made here of a mod's files, which are theirs to trust.
 
+use crate::convert::LEVEL_ROW;
 use std::collections::{HashMap, HashSet};
 
 const HEADER: usize = 32;
 const ROW: usize = 136;
-const LEVEL_ROW: usize = 60;
 const MOD_ROW: usize = 56;
+/// struct N64LevelArea
+const LEVEL_AREA: usize = 20;
 /// F3DEX3's vertex buffer, as the console has it (convert/pack.rs's VERTEX_BUFFER).
 const VERTICES: u32 = 56;
 /// The master list's layers (GFX_NUM_MASTER_LISTS).
@@ -466,8 +468,9 @@ impl Block<'_> {
     }
 }
 
-/// A block's data, relocations and imports, from `rom` in the pack (`names` its pack's), each within the data.
-fn block<'a>(pack: &'a [u8], rom: usize, size: usize, relocs: usize, imports: usize, names: &[&'a str]) -> Result<Block<'a>, String> {
+/// A block's data, relocations and imports, from `rom` in the pack (`names` its pack's), each within the data; what a relocation points
+/// to is in the data too, or in what's loaded beside it: so many bytes `before` it, or `after`.
+fn block<'a>(pack: &'a [u8], [rom, size, relocs, imports]: [usize; 4], names: &[&'a str], before: usize, after: usize) -> Result<Block<'a>, String> {
     let end = rom.checked_add(size).and_then(|e| e.checked_add(4 * relocs + 8 * imports)).filter(|&e| e <= pack.len());
     if end.is_none() || size % 4 != 0 {
         return Err(format!("a block at {rom:#x} past the pack's end"));
@@ -488,7 +491,7 @@ fn block<'a>(pack: &'a [u8], rom: usize, size: usize, relocs: usize, imports: us
     for i in 0..relocs {
         let at = be32(pack, rom + size + 4 * i)?;
         let to = be32(data, at as usize).ok().filter(|_| at % 4 == 0).ok_or_else(|| format!("a relocation at {at:#x}, past the block"))?;
-        if to as usize >= size || b.relocs.insert(at, to).is_some() {
+        if (to as usize).wrapping_add(before) as u32 as usize >= before + size + after || b.relocs.insert(at, to).is_some() {
             return Err(format!("a relocation at {at:#x} to {to:#x}, past the block or there twice"));
         }
     }
@@ -531,8 +534,18 @@ pub fn pack(file: &[u8]) -> Result<(), String> {
     // levels' and mods' blocks within it (what they are, the player's to trust)
     for i in 0..levels {
         let r = HEADER + ROW * characters + LEVEL_ROW * i;
-        let (rom, size, relocs, imp) = (word(r + 32)? as usize, word(r + 36)? as usize, half(r + 40)?, half(r + 42)?);
-        block(file, rom, size, relocs, imp, &names)?;
+        let its = [word(r + 32)? as usize, word(r + 36)? as usize, half(r + 40)?, half(r + 42)?];
+        // and what its areas have of their own (struct N64LevelArea), which are loaded in turn after its data
+        let (mut parts, mut at) = (vec![], its[0].saturating_add(word(r + 60)? as usize));
+        while word(r + 60)? != u32::MAX && word(at)? != u32::MAX {
+            parts.push([its[0].saturating_add(word(at + 8)? as usize), word(at + 12)? as usize, half(at + 16)?, half(at + 18)?]);
+            at += LEVEL_AREA;
+        }
+        let end = its[1].next_multiple_of(16);
+        block(file, its, &names, 0, end - its[1] + parts.iter().map(|p| p[1]).max().unwrap_or(0))?;
+        for part in parts {
+            block(file, part, &names, end, 0)?;
+        }
     }
     for i in 0..mods {
         let r = HEADER + ROW * characters + LEVEL_ROW * levels + MOD_ROW * i;
@@ -559,7 +572,7 @@ fn character(file: &[u8], r: usize, head: usize, names: &[&str]) -> Result<(), S
     }
     let (rom, size) = (word(r + 36)? as usize, word(r + 40)? as usize);
     let (relocs, imports) = (usize::from(be16(file, r + 44)?), usize::from(be16(file, r + 46)?));
-    let mut b = block(file, rom, size, relocs, imports, names)?;
+    let mut b = block(file, [rom, size, relocs, imports], names, 0, 0)?;
     b.claims = vec![None; size];
     let icon = word(r + 116)? as usize;
     if icon != 0 && icon.checked_add(512).is_none_or(|e| e > head) {
@@ -748,6 +761,30 @@ mod tests {
             match pack(&t.pack()) {
                 Ok(()) => panic!("{why}: passed"),
                 Err(e) => assert!(e.contains(why), "{why}: {e}"),
+            }
+        }
+    }
+
+    /// A level too big at once, whose areas' parts are loaded in turn after its own data (coopdx's Super Mario 74's Bowser in the Sky): it
+    /// points to them and they to it; none of them past the other.
+    #[test]
+    fn a_level_whose_areas_are_loaded_in_turn_passes() {
+        let name = "level_bits_entry.lvl";
+        let raw = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/sm74/levels").join(name)).unwrap();
+        let (file, _) = crate::convert::level_pack(&[(name.into(), raw)]).unwrap();
+        let file = &file[..file.len() - HEADER];
+        assert_eq!(pack(file), Ok(()));
+        let word = |at: usize| be32(file, at).unwrap() as usize;
+        let (rom, size) = (word(HEADER + 32), word(HEADER + 36));
+        let area = rom + word(HEADER + 60);
+        let (part, its_size) = (rom + word(area + 8), word(area + 12));
+        // the first pointer of the level's block, and of an area's part: as far as the bigger part's end, or its own
+        let most = size.next_multiple_of(16) + its_size.max(word(area + LEVEL_AREA + 12));
+        for (at, end) in [(rom + word(rom + size), most), (part + word(part + its_size), its_size)] {
+            for (to, passes) in [(end - 4, true), (end, false), (0x7FFF_FFF0, false)] {
+                let mut f = file.to_vec();
+                f[at..at + 4].copy_from_slice(&(to as u32).to_be_bytes());
+                assert_eq!(pack(&f).is_ok(), passes, "{at:#x} to {to:#x}");
             }
         }
     }

@@ -19,6 +19,7 @@
 #include "course_table.h"
 #include "dialog_ids.h"
 #include "game/area.h"
+#include "game/hardcoded.h"
 #include "game/ingame_menu.h"
 #include "game/level_update.h"
 #include "game/save_file.h"
@@ -378,13 +379,13 @@ s16 n64_lobby_file_selected(s16 file) {
 
 /* The game's start (levels/scripts.c's level_main_scripts_entry, before its models and Mario, set up in
  * the same frame): out of the menus, with no level change waiting (a join's): the game starts in the castle
- * grounds, where it would go; Hide & Seek's save and settings in place before its load reads them (its intro).
- * The script's register, the level to start, is the one it had. */
+ * grounds, where it would go, or where a mod's Lua has a game start (a ROM hack's hub), as a PC's host does; Hide &
+ * Seek's save and settings in place before its load reads them (its intro). The script's register is the level to start. */
 s32 lvl_n64_game_begin(UNUSED s16 arg, s32 level) {
     if (sScreen != LOBBY_GAME) {
         sScreen = LOBBY_GAME;
         gChangeLevel = -1;
     }
     n64_hide_and_seek_game_begin();
-    return level;
+    return level == LEVEL_CASTLE_GROUNDS ? (s32) gLevelValues.entryLevel : level;
 }

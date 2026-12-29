@@ -1188,7 +1188,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   are (`src/engine/level_script.c`); one of the mod's own (a name coopdx hasn't) keeps its name, which the console looks for
   among the mod's as it places the object (`find_lua_param`), as coopdx does. A pack's
   header's last word counts its levels, whose rows follow its characters' (a pack made before has none); the game
-  numbers them from coopdx's `CUSTOM_LEVEL_NUM_START` (50) on, in the order found, and the level table's last test
+  numbers them from coopdx's `CUSTOM_LEVEL_NUM_START` (50) on, in the order found, and the level table's first test
   (`levels/scripts.c`) sends a warp to one there: its block is read into the level region (REGION_07, a vanilla
   level's data's) and linked as a character's (`n64_block_load`), and its script run. A level with no object at a
   warp node has Mario at its `MARIO_POS` (`src/game/level_update.c`), as DynOS does.
@@ -1236,14 +1236,36 @@ near a player would need coopdx's network spawning, so their ids agree between c
   allocations, 1,500 graph nodes mostly, are in blocks of 2 KB, not each with the heap's 16 bytes and a list's; and its
   terrain's data isn't copied, 100 KB in some (CO's heap at its fullest, in the levels' test: 885 KB at first, 767 now).
   Objects whose models are another vanilla level's (Bowser courses' seesaws, TTC's hexagon, RR's swinging platform),
-  their data and their behaviors' collision in that level's data, in the level region: a segment of copies of them
+  their data in that level's data, in the level region: a segment of copies of them
   (`n64/segments/vanilla_objects.c`, their textures from their levels' texture bins), in the texture bins' region,
   which a pack's level doesn't otherwise load, their symbols the originals' with `n64_copy_` before them; while a level
   that loads it is loaded, the copies stand in for the originals (`n64_vanilla_copy`, n64/src/levels.c) as a model
-  loads (`dynos_model_load_geo`) and as an object's collision does (`load_object_collision_model`), and their
-  models are forgotten as the next level loads. FCS, MC and UP have theirs, each on its copy's collision (the level
-  test checks it). Not yet: textures bigger than TMEM drawn in pieces (shrunk instead: Wansion's 512x512 skies to 32x64),
-  a level's name.
+  loads (`dynos_model_load_geo`), and their models are forgotten as the next level loads. FCS, MC and UP have theirs. What
+  vanilla's objects collide with, and the paths they go, is there in every level: copies of all of it stay in the cartridge
+  (`n64/tools/anywhere.py`, 46 KB), each at an address of its own, and the game's code has those for the originals. Not
+  yet: textures bigger than TMEM drawn in pieces (shrunk instead: Wansion's 512x512 skies to 32x64), a level's name.
+- **ROM hacks** (December 2026, coopdx's own Super Mario 74, `mods/sm74`: 30 levels, each with an area for each of its two
+  editions). A level whose script has a vanilla level's name (`level_bob_entry`) stands in for that one while its mod is
+  on, as in coopdx: its row says which (`instead`), and `n64_level_asset` has it for that number. The mods with such levels
+  are worlds of their own (`n64/src/lua_calls.c`'s `is_world`): one switched on in a game starts it over in its hub
+  (`gLevelValues.entryLevel`), and off, in the castle's grounds; a game begun with it on starts in the hub too
+  (`n64/src/lobby.c`'s `lvl_n64_game_begin`), its opening scene as on a PC, whose letter's paper is in the castle grounds' data
+  (`n64/src/letter.c`). The first edition's stars are the player's file's, as on a PC; the second's are in its other copy.
+  Such a level was made of the original ROM: what it has of the game's is much more than Flood's levels have, vanilla's
+  behaviors, functions, geo layouts, collision and macro lists by their names (`n64/tools/builtin_names.py`, a table in the
+  cartridge; in a pack such a name has a `@` before it). It calls the actors' groups' scripts itself, each loaded before its
+  call, for each area what that area's way calls (`JUMP_AREA_EXT`; level.rs's `groups_called`): a level has room for one
+  group of 1-11 and one of 12-17 at a time. Those that kept a vanilla level's own scenery (the castle's grounds, Bowser's)
+  load that level's data, and their own block is in the heap.
+  Both areas' data are in the level's file. Where they don't fit at once (three of the 30), each area's own part is loaded
+  as it's gone to, over the last one's (`struct N64LevelArea`, `n64_level_area`), and so is its sky, where they differ.
+  A level's mesh is one flat display list: the converter makes each run of triangles a list of its own (model.rs's `runs`), so
+  that it's drawn in pieces as Flood's are. The hacks' water is squares that a mod's Lua names (`movtexqc_register`), some so
+  long that they say how far they reach. A mod's Lua finds the hack's paths and vanilla's collision by name
+  (`get_trajectory`, `smlua_collision_util_get`), and its geo layouts named as vanilla's objects' are drawn for those.
+  Speeds, one player, in the simulator at the console's costs: 28 or more in 56 of the 60 areas; the others RR (27.1) and
+  Bowser 3 (27.6), and of the Extreme Edition the Secret Aquarium (26.3) and Bowser 3 (16.7, the RDP's: twelve
+  flamethrowers at once around the player). `N64_AUTOPLAY_DO=world` plays through it on one console, `worldlink` on three.
 - **Mods' code from packs** (`n64/src/characters.c`'s `add_mod`, the app's `netplay/app/src/convert/code.rs`; the
   way a mod compiled by the app will come, Flood's first). A pack's mod row has a block of code: a MIPS object
   (`.o`) laid out at 0, its instructions, read-only data and data padded to 16, then its zeroed bytes, and its

@@ -88,6 +88,27 @@ struct N64LevelAsset {
     u16 surfaces;     /* its static surfaces (its collision's triangles), at most: their pool's size, which then doesn't
                        * grow (src/engine/surface_load.c) */
     u32 nodes;        /* and their nodes in its cells */
+    u32 areas;        /* what its areas have of their own (struct N64LevelArea), an offset in its data; N64_NONE: nothing */
+    u32 quads;        /* its moving textures by their names (struct N64LevelQuads), an offset in its data; N64_NONE: it has none */
+    u8 instead;       /* the level of the game's that it stands in for while its mod is on, as coopdx has it for one with that
+                       * level's script's name (a ROM hack's); 0: none */
+};
+#define N64_NONE 0xFFFFFFFF
+/* What Lua's movtexqc_register asks for by its name, in its file's order; its name NULL: no more. */
+struct MovtexQuadCollection;
+struct N64LevelQuads {
+    const char *name;
+    struct MovtexQuadCollection *quads;
+};
+/* What one of a level's areas has of its own, loaded as it's gone to (n64/src/levels.c's n64_level_area): its skybox, where another
+ * area has another, and a part of the level's data, where all of it is more than there's room for: a block, linked right after the
+ * level's own data, where each area's part goes in turn. */
+struct N64LevelArea {
+    u32 area;         /* its index; N64_NONE after the last */
+    u8 *skybox;       /* its segment in the ROM, or NULL */
+    u32 rom;          /* its part's place, from the level's block's */
+    u32 size;         /* and its data's bytes; 0: it has none */
+    u16 relocs, imports;
 };
 /* A mod's row in its pack (the app's netplay/app/src/convert/code.rs makes it): its code (a built-in mod's, n64/src/
  * mods.h), which the game reads into the heap and links there as it reads the pack. Its block is its code and data,
@@ -120,7 +141,8 @@ struct N64CodeReloc {
     s32 addend;
 };
 STATIC_ASSERT(sizeof(struct N64PackHeader) == 32, "characters.py's PACK_HEADER");
-STATIC_ASSERT(sizeof(struct N64LevelAsset) == 60, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
+STATIC_ASSERT(sizeof(struct N64LevelAsset) == 72, "the app's LEVEL_ROW (netplay/app/src/convert/pack.rs)");
+STATIC_ASSERT(sizeof(struct N64LevelArea) == 20, "the app's table of them (netplay/app/src/convert/level.rs)");
 STATIC_ASSERT(sizeof(struct N64ModAsset) == 56, "the app's MOD_ROW (netplay/app/src/convert/pack.rs)");
 STATIC_ASSERT(sizeof(struct N64CharacterAsset) == 136, "characters.py's PACK_ROW");
 
@@ -132,6 +154,16 @@ struct N64Export {
 };
 extern const struct N64Export gN64Exports[];
 extern const u32 gN64ExportCount;
+/* What a mod's level may have of the game's besides (n64/tools/builtin_names.py), in its names' order; first how many. Its pack has
+ * a '@' before such a name. */
+extern const struct N64Builtin {
+    const char *name;
+    void *address;
+    u32 kind;
+} gN64Builtins[];
+enum { N64_BUILTIN_ACTOR = 1, /* an object's geo layout, which a mod's model of its name is drawn in the place of (n64/src/mod_assets.c) */
+       N64_BUILTIN_COLLISION }; /* what smlua_collision_util_get has, too */
+const struct N64Builtin *n64_builtin(const char *name); /* or NULL */
 extern const u32 gN64PackAbi;
 extern const u8 gN64VoiceIds[];   /* each CharacterSound's sound id on the voices' channel */
 extern const u16 gN64VoiceScript; /* the voices' channel's script, its offset in the sound player sequence; 0: none */
@@ -173,8 +205,13 @@ const struct N64CharacterAsset *n64_character_asset(u8 character);
  * them (n64/lua/laotmod.h's laot_Character). */
 u32 n64_character_pack(u8 character);
 u8 n64_character_of_pack(u32 checksum);
-/* The packs' levels' rows, each level's number CUSTOM_LEVEL_NUM_START on in the order found: a level's, or NULL. */
+/* The packs' levels' rows: a level's, or NULL. A mod's own is numbered by Lua (level_register), or from CUSTOM_LEVEL_NUM_START on in the
+ * order found; one of the game's is the one that stands in for it, of a mod that's on. */
 const struct N64LevelAsset *n64_level_asset(s16 levelNum);
+/* The one that's loaded; NULL: a level of the game's own is. */
+extern const struct N64LevelAsset *gN64PackLevel;
+bool n64_level_has(const void *data); /* whether that's in its block */
+bool n64_levels_instead(u32 checksum); /* whether a pack has levels that stand in for the game's */
 /* The level script of the last one loaded (n64/src/levels.c). */
 const LevelScript *n64_custom_level_script(void);
 /* A block (a character's, a level's) read from the ROM into at, with its tables after its data, and its pointers made

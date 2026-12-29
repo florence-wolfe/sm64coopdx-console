@@ -6,14 +6,14 @@ use super::block::Block;
 use super::dynos::Ptr;
 use super::model::geo_length;
 use super::voice;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const TOOL: &str = include_str!("../../../../n64/tools/characters.py");
 const MAGIC: &[u8; 8] = b"N64CPACK";
 const HEADER: usize = 32;
 const ROW: usize = 136;
 /// A level's row (struct N64LevelAsset), after the characters'.
-const LEVEL_ROW: usize = 60;
+pub const LEVEL_ROW: usize = 72;
 /// struct N64ModAsset
 const MOD_ROW: usize = 56;
 const CHECKSUM: usize = 24;
@@ -54,6 +54,18 @@ impl Converted {
 /// The names of the game's characters' and levels' blocks may use (characters.py's EXPORTS).
 pub fn exports() -> Vec<&'static str> {
     tool_list("EXPORTS")
+}
+
+/// And what a level's may have besides, by its name (n64/tools/builtin_names.py, which has them from the same places).
+fn builtins() -> HashSet<&'static str> {
+    let builtin = include_str!("../../../../data/dynos_mgr_builtin.cpp");
+    let listed = |text: &'static str, before: &'static str| text.split(before).skip(1).map(|s| s[..s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len())].trim());
+    let tables = ["ScriptPtrs", "Actors", "LvlMacros", "LvlGeos", "Cols", "Funcs"].iter().flat_map(|table| {
+        let body = &builtin[builtin.find(&format!("sDynosBuiltin{table}[] = {{")).unwrap()..];
+        let body = &body[..body.find("\n};").unwrap()];
+        listed(body, "define_builtin(").chain(listed(body, "define_builtin_ptr(")).chain(listed(body, "define_builtin_function("))
+    });
+    tables.chain(listed(include_str!("../../../../data/behavior_table.c"), "BHV_ENTRY(")).collect()
 }
 
 fn tool_list(name: &str) -> Vec<&'static str> {
@@ -213,6 +225,7 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
     blob.resize(blob.len().next_multiple_of(16), 0);
     // each level's block, as a character's, and its row: its name, its block's place, sizes and tables, its script
     let mut level_rows: Vec<Vec<u8>> = vec![];
+    let builtins = builtins();
     for l in levels {
         let name = l.name.as_bytes();
         if name.len() > 31 {
@@ -220,23 +233,28 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
         }
         let b = &l.block;
         let offset = blob.len();
-        blob.extend(&b.data);
-        for r in &b.relocs {
-            blob.extend(r.to_be_bytes());
-        }
-        for (off, symbol) in &b.imports {
-            if !exports.contains(&symbol.as_str()) {
-                return Err(format!("{}: it uses {symbol}, which isn't the game's to give", l.name));
+        // its block, and what its areas have of their own (level.rs has their places)
+        for b in [b].into_iter().chain(&l.parts) {
+            blob.extend(&b.data);
+            for r in &b.relocs {
+                blob.extend(r.to_be_bytes());
             }
-            let index = imports.iter().position(|n| n == symbol).unwrap_or_else(|| {
-                imports.push(symbol.clone());
-                imports.len() - 1
-            });
-            blob.extend(off.to_be_bytes());
-            blob.extend((index as u16).to_be_bytes());
-            blob.extend([0, 0]);
+            for (off, symbol) in &b.imports {
+                let symbol = &match symbol.as_str() {
+                    s if exports.contains(&s) => s.to_string(),
+                    s if builtins.contains(s) || s.contains("SegmentRom") => format!("@{s}"),
+                    _ => return Err(format!("{}: it uses {symbol}, which isn't the game's to give", l.name)),
+                };
+                let index = imports.iter().position(|n| n == symbol).unwrap_or_else(|| {
+                    imports.push(symbol.clone());
+                    imports.len() - 1
+                });
+                blob.extend(off.to_be_bytes());
+                blob.extend((index as u16).to_be_bytes());
+                blob.extend([0, 0]);
+            }
+            blob.resize(blob.len().next_multiple_of(16), 0);
         }
-        blob.resize(blob.len().next_multiple_of(16), 0);
         let mut row = vec![0; 32];
         row[..name.len()].copy_from_slice(name);
         row.extend((offset as u32).to_be_bytes()); // its place, past the head (below)
@@ -249,6 +267,9 @@ pub fn pack(characters: &[Converted], levels: &[super::level::Level], mods: &[su
         row.extend(l.segments.to_be_bytes());
         row.extend(l.surfaces.to_be_bytes());
         row.extend(l.nodes.to_be_bytes());
+        row.extend(l.areas.to_be_bytes());
+        row.extend(l.quads.to_be_bytes());
+        row.extend([l.instead, 0, 0, 0]);
         debug_assert_eq!(row.len(), LEVEL_ROW);
         level_rows.push(row);
     }

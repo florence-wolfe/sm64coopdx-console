@@ -1751,11 +1751,6 @@ static void load_object_collision_model_internal(bool isSOC) {
     static bool sIsLoadingCollision = false;
 
     if (!gCurrentObject) { return; }
-#ifdef TARGET_N64
-    // in a pack's level, an object whose collision is another vanilla level's has its copy's (n64/src/levels.c)
-    const void *n64_vanilla_copy(const void *original);
-    SET_CHANGED(gCurrentObject->collisionData, (Collision *) n64_vanilla_copy(gCurrentObject->collisionData));
-#endif
     if (gCurrentObject->collisionData == NULL) { return; }
     if (sIsLoadingCollision) { return; }
 

@@ -892,9 +892,7 @@ void smlua_cobject_init_globals(void) {
 
     EXPOSE_GLOBAL(LOT_PAINTINGVALUES, gPaintingValues);
 
-#ifndef TARGET_N64 // (the console's are its levels', not in memory all the time)
     EXPOSE_GLOBAL(LOT_GLOBALOBJECTCOLLISIONDATA, gGlobalObjectCollisionData);
-#endif
 
     EXPOSE_GLOBAL(LOT_LEVELVALUES, gLevelValues);
 

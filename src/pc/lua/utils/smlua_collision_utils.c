@@ -57,6 +57,9 @@
 #include "levels/bowser_2/header.h"
 #include "levels/ttm/header.h"
 
+#ifdef TARGET_N64 // (in the cartridge, with what they are: n64/tools/anywhere.py)
+__attribute__((section(".object_collisions")))
+#endif
 struct GlobalObjectCollisionData gGlobalObjectCollisionData = {
     .bbh_seg7_collision_coffin                       = (Collision*) bbh_seg7_collision_coffin,
     .bbh_seg7_collision_haunted_bookshelf            = (Collision*) bbh_seg7_collision_haunted_bookshelf,

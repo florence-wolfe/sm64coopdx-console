@@ -962,7 +962,8 @@ static bool find_lua_param(uintptr_t *param, u32 offset, u32 luaParams, u32 luaP
 #ifdef TARGET_N64
     // a pack's level (n64/src/levels.c) has a Lua name's number in its place if it's coopdx's, else the name, in its
     // block (netplay/app/src/convert/level.rs): its mod's, which there is if it's on
-    if (*param < REGION_07 || *param >= REGION_08) { return true; }
+    bool n64_level_has(const void *data);
+    if (!n64_level_has((const void *) *param)) { return true; }
     gSmLuaConvertSuccess = false;
     *param = smlua_get_any_integer_mod_variable((const char *) *param);
     bool found = gSmLuaConvertSuccess;
@@ -1065,7 +1066,11 @@ static void level_cmd_place_object_ext_lua_params(void) {
 
 static void level_cmd_load_model_from_geo_ext(void) {
     s16 modelSlot = CMD_GET(s16, 2);
+#ifdef TARGET_N64 // (in the level's block: netplay/app/src/convert/level.rs)
+    const char* geoName = CMD_GET(const char*, 4);
+#else
     const char* geoName = dynos_level_get_token(CMD_GET(u32, 4));
+#endif
     smlua_model_util_store_in_slot(modelSlot, geoName);
     sCurrentCmd = CMD_NEXT;
 }

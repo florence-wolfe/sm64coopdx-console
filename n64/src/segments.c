@@ -7,6 +7,7 @@
 #include "game/main.h"
 #include "game/memory.h"
 #include "macros.h"
+#include "characters.h"
 
 void n64_fatal(const char *message, u32 a, u32 b); /* n64/src/libc.c */
 
@@ -95,6 +96,10 @@ static const u8 *sum_up(const u8 *from, const u8 *to, u32 *sums) {
 }
 static void sum_rest(const u8 *from, const u8 *to, u32 *sums) {
     for (from = sum_up(from, to, sums); from < to; from++) { sums[1] += sums[0] += *from; }
+}
+/* whether that's what the level there loaded into a segment's region (a pack's level may have its own data in the level's) */
+bool n64_segment_is(s32 segment, const u8 *src) {
+    return sKept[segment].src == src && (gN64PackLevel == NULL || gN64PackLevel->segments >> segment & 1);
 }
 static bool kept(s32 segment, const u8 *src) {
     const struct Kept *k = &sKept[segment];

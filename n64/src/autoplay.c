@@ -65,15 +65,21 @@ extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
 void n64_heap_log(void);
 void n64_lua_heap_log(void); /* n64/src/lua_host.c */
 
+#ifdef N64_AUTOPLAY_MODON
+#include "laotmod.h"
+#endif
+#ifndef N64_AUTOPLAY_AREA
+#define N64_AUTOPLAY_AREA 1 /* the one of each level's that the test goes to */
+#endif
 /* the tests of linked consoles (n64/tools/link_test.sh), which start in the menus, as a room does
  * (lobby_phase) */
-#if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || defined(N64_AUTOPLAY_DO_fps) \
+#if defined(N64_AUTOPLAY_DO_goomba) || defined(N64_AUTOPLAY_DO_djui) || (defined(N64_AUTOPLAY_DO_fps) && N64_AUTOPLAY_PLAYERS != 1) \
     || defined(N64_AUTOPLAY_DO_coop) || defined(N64_AUTOPLAY_DO_leave) || defined(N64_AUTOPLAY_DO_vanish) || defined(N64_AUTOPLAY_DO_passon) \
     || defined(N64_AUTOPLAY_DO_kick) || defined(N64_AUTOPLAY_DO_bubble) || defined(N64_AUTOPLAY_DO_hostmods) \
     || defined(N64_AUTOPLAY_DO_stars) || defined(N64_AUTOPLAY_DO_menus) \
     || defined(N64_AUTOPLAY_DO_horse) || defined(N64_AUTOPLAY_DO_horsegame) || defined(N64_AUTOPLAY_DO_horseroutes) \
     || defined(N64_AUTOPLAY_DO_horselate) || defined(N64_AUTOPLAY_DO_hideseek) || defined(N64_AUTOPLAY_DO_luasync) \
-    || defined(N64_AUTOPLAY_DO_moveslink) \
+    || defined(N64_AUTOPLAY_DO_moveslink) || defined(N64_AUTOPLAY_DO_worldlink) \
     || (defined(N64_AUTOPLAY_DO_flood) && N64_AUTOPLAY_PLAYERS != 1)
 #define N64_AUTOPLAY_LINKED 1
 #endif
@@ -296,6 +302,9 @@ static void warp_to(s16 level, s16 area, s16 node) {
 #define COURSE_FRAMES 2100 /* its steps */
 #elif defined(N64_AUTOPLAY_DO_level)
 #define COURSE_FRAMES (240 + LEVEL_FRAMES + 60) /* its steps */
+#elif defined(N64_AUTOPLAY_DO_world) || defined(N64_AUTOPLAY_DO_worldlink)
+#define WORLD_FRAMES 7000
+#define COURSE_FRAMES (240 + WORLD_FRAMES + 60) /* its steps */
 #elif defined(N64_AUTOPLAY_DO_luasync)
 #define COURSE_FRAMES 4500 /* two goes of its mod's steps, or one that joins 70 seconds in */
 #elif defined(N64_AUTOPLAY_DO_luarun)
@@ -332,6 +341,20 @@ static u32 count_objects(void) {
         for (struct ObjectNode *n = h->next; n != h; n = n->next) { total++; }
     }
     return total;
+}
+
+/* what each object there collides with is a shape: a vanilla object's, in a level of a pack's, isn't where its own level has it (n64/tools/anywhere.py) */
+static void check_shapes(void) {
+    u32 have = 0, wrong = 0;
+    for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        struct Object *o = &gObjectPool[i];
+        if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || o->collisionData == NULL) { continue; }
+        have++;
+        if (*(const s16 *) o->collisionData == COL_INIT()) { continue; }
+        wrong++;
+        printf("autoplay: object of behavior %u has no shape at %p\n", get_id_from_behavior(o->behavior), o->collisionData);
+    }
+    printf("autoplay: check objects' shapes: %s (%u of %u wrong)\n", wrong == 0 ? "ok" : "FAIL", wrong, have);
 }
 
 static void log_marios(const char *when) {
@@ -1786,7 +1809,7 @@ static void luamod_steps(OSContPad *pad, u32 t) {
     }
     if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
         sLuamodDone = true;
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : mode ? 3072 : 0) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff); /* (a mode's: the first time from BOB, then from the castle's grounds; the same each time after that) */
+        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : mode ? 3072 : 16) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff); /* (16: a free block's end too small to be one, which the one before it has; a mode's: the first time from BOB, then from the castle's grounds; the same each time after that) */
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;
@@ -2343,6 +2366,289 @@ static void luapacks_steps(OSContPad *pad, u32 t) {
     if (t == LUAPACKS_FRAMES - 1) { printf("autoplay: checks done\n"); }
 }
 #endif
+/* N64_AUTOPLAY_DO=world (one console, in the castle's grounds: N64_AUTOPLAY_LEVELS=16; its ROM with coopdx's Super Mario 74 after it,
+ * mods/sm74 made a pack by the app's convert): a ROM hack, whose levels stand in for the game's, as it's played. Switched on in a game, it starts
+ * over in its hub; from there into a course and back with a star, back dead, and out by the pause menu, to the course's place and to
+ * where the hack has the castle's; its other edition by its chat command, there and in the middle of a course; and off, in the game's
+ * own grounds with the player's own stars. Then on and off twice more, which keeps no more of the heap. */
+#if defined(N64_AUTOPLAY_DO_world) || defined(N64_AUTOPLAY_DO_worldlink)
+#include "laotmod.h"
+#include "pc/chat_commands.h"
+#include "pc/lua/utils/smlua_misc_utils.h"
+#include "pc/lua/utils/smlua_level_utils.h"
+#include "pc/lua/utils/smlua_obj_utils.h"
+#include "data/dynos.c.h"
+static bool world_at(s32 level, s32 area) { /* the hack's, there and playing */
+    return gCurrLevelNum == level && gCurrAreaIndex == area && gN64PackLevel != NULL && gN64PackLevel->instead == level && gMarioStates[0].marioObj != NULL
+           && sCurrPlayMode == PLAY_MODE_NORMAL && !gWarpTransition.isActive && sDelayedWarpOp == WARP_OP_NONE;
+}
+static bool world_near(s32 x, s32 y, s32 z) { /* (thrown out of a course, he lands 1,800 from its place) */
+    f32 *pos = gMarioStates[0].pos;
+    Vec3f from = { x, y, z };
+    printf("autoplay: Mario at %d %d %d, for %d %d %d\n", (s32) pos[0], (s32) pos[1], (s32) pos[2], x, y, z);
+    return vec3f_dist(pos, from) < 2000.0f;
+}
+#ifdef N64_AUTOPLAY_DO_world
+static void world_steps(OSContPad *pad, u32 t) {
+    extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
+    extern __typeof__(exec_chat_command) exec_chat_command __attribute__((long_call)); /* (paged) */
+    static u32 sStep, sSince, sHeap, sIn, sErrors;
+    static s32 sLives;
+    struct MarioState *m = &gMarioStates[0];
+    const struct BuiltinMod *mod = n64_mod_named(n64_lua_mod(0)->name);
+    u32 u = t - sSince; /* frames in this step */
+    s32 file = gCurrSaveFileNum - 1;
+    bool next = false;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (sStep == 99) { return; }
+    if (u > 900) {
+        check(FALSE, "a step came", sStep);
+        printf("autoplay: in level %d area %d, action %08x, play mode %d; checks done\n", gCurrLevelNum, gCurrAreaIndex, m->action, sCurrPlayMode);
+        sStep = 99;
+        return;
+    }
+    switch (sStep) {
+        case 0:
+            sErrors = gN64LuaErrors;
+            n64_mod_enable(mod, true);
+            next = true;
+            break;
+        case 1: /* its hub */
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            check(m->floor != NULL && m->pos[1] >= m->floorHeight && world_near(-3446, -696, 5347), "in its hub, where a warp goes", u);
+            check(m->numStars == 0 && !save_file_get_using_backup_slot(), "its stars the player's file's", m->numStars);
+            /* its scripts give the star doors a shape of its own, for the game's: they know that by its name */
+            struct Object *door = obj_get_first_with_behavior_id(id_bhvStarDoor);
+            check(door != NULL && door->collisionData != NULL && door->collisionData == dynos_collision_get("collision_star_door"), "a star door's shape its own", (s32) door);
+            check(dynos_collision_get("inside_castle_seg7_collision_star_door") != NULL && dynos_collision_get("inside_castle_seg7_collision_ddd_warp") != NULL,
+                  "the game's shapes by their names", 0);
+            check(dynos_collision_get("bob_seg7_collision_level") == NULL && dynos_collision_get("bhvStarDoor") == NULL, "but no level's ground, nor what isn't one", 0);
+            door_warp(0x0C);
+            next = true;
+            break;
+        case 2: /* a course, its star in front of him */
+        case 4:
+        case 6:
+        case 8:
+            pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* (the act select) */
+            sIn = world_at(LEVEL_BOB, 1) ? sIn + 1 : 0;
+            if (sIn < 60) { break; }
+            sIn = 0;
+            check(gCurrCourseNum == COURSE_BOB && strcmp(gN64PackLevel->name, "level_bob_entry") == 0, "in its first course", u);
+            sLives = m->numLives;
+            if (sStep == 2) { vec3f_set(m->pos, 3215, 1979, 2246); }
+            if (sStep == 4) { m->health = 0; }
+            next = true;
+            break;
+        case 3:
+            pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* (the star's dialog, and saved) */
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 120) { break; }
+            check(world_near(5371, 260, 2295), "back in the hub with a star, at that course's place", u);
+            check(m->numStars == 1 && (save_file_get_star_flags(file, COURSE_BOB - 1) & 1), "the star counted and saved", m->numStars);
+            door_warp(0x0C);
+            next = true;
+            break;
+        case 5:
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 210) { break; }
+            check(world_near(5371, 260, 2295) && m->numLives == sLives - 1, "dead, back in the hub at that course's place", m->numLives);
+            door_warp(0x0C);
+            next = true;
+            break;
+        case 7: /* the pause menu's line for the course's place, then the one for the castle */
+        case 9:
+            if (gCurrLevelNum == LEVEL_BOB) {
+                pause_course(pad, u, true);
+                if (sStep == 9 && u >= 50 && u < 56) { pad->stick_y = -80; }
+                break;
+            }
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 210) { break; }
+            if (sStep == 7) {
+                check(world_near(5371, 260, 2295) && m->numLives == sLives, "out of a course by the pause menu, at that course's place", m->numLives);
+                door_warp(0x0C);
+            } else {
+                check(world_near(-3446, -696, 5347), "to the castle by the pause menu, where the hack has it", u);
+                check(exec_chat_command((char[]) { "/swap" }), "its chat command", 0);
+            }
+            next = true;
+            break;
+        case 10: /* its other edition */
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 2) || u < 60) { break; }
+            check(save_file_get_using_backup_slot() && m->numStars == 0, "in the hub's other area, with stars of its own", m->numStars);
+            check(m->floor != NULL && m->pos[1] >= m->floorHeight && world_near(5481, -523, 6290), "where a warp goes there", m->pos[1]);
+            door_warp(0x01);
+            next = true;
+            break;
+        case 11:
+            pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
+            sIn = world_at(LEVEL_BOB, 2) ? sIn + 1 : 0;
+            if (sIn < 60) { break; }
+            sIn = 0;
+            check(TRUE, "in that one's first course", u);
+            check(exec_chat_command((char[]) { "/swap" }), "its chat command, in a course", 0);
+            next = true;
+            break;
+        case 12:
+        case 14:
+        case 16:
+            pad->button = sStep == 12 && gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
+            if (!world_at(sStep == 12 ? LEVEL_BOB : LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            check(!save_file_get_using_backup_slot() && m->floor != NULL, sStep == 12 ? "in the same course of the first edition" : "on again, in its hub", u);
+            check(gN64LuaErrors == sErrors, "no errors of its scripts", gN64LuaErrors - sErrors);
+            n64_mod_enable(mod, false);
+            next = true;
+            break;
+        case 13: /* the game's own again */
+        case 15:
+        case 17:
+            if (gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || u < 120) { break; }
+            check(!save_file_get_using_backup_slot() && m->numStars == 1, "off, in the castle's grounds with the player's own stars", m->numStars);
+            check(level_is_vanilla_level(LEVEL_BOB) && n64_level_asset(LEVEL_BOB) == NULL, "the courses the game's own", 0);
+            check(sStep == 13 || gHeapUsed <= sHeap + 2048, "none of it kept", gHeapUsed - sHeap); /* (a block of a level's pool, more or less) */
+            printf("autoplay: world: off, %u of the heap\n", gHeapUsed);
+            sHeap = gHeapUsed;
+            if (sStep == 17) {
+                printf("autoplay: checks done\n");
+                sStep = 98;
+            } else {
+                n64_mod_enable(mod, true);
+            }
+            next = true;
+            break;
+    }
+    if (next) {
+        printf("autoplay: world: step %u after %u frames, frame %u\n", sStep, u, gGlobalTimer);
+        sStep++, sSince = t;
+    }
+}
+#endif
+
+/* N64_AUTOPLAY_DO=worldlink (three consoles linked, from the castle's grounds; checks.py): the same hack with others. The host switches it
+ * on: all come to its hub, and see one another. A guest gets a star, which is everyone's; the host goes to the other edition and gets one
+ * there, which is in everyone's save for that one, not among the stars of those in the first. Another guest leaves, and is in a game of
+ * its own, by no other level. Then it's off for all. */
+#ifdef N64_AUTOPLAY_DO_worldlink
+/* every other player's there, as this console has them */
+static bool others_at(s32 level, s32 area) {
+    for (u32 i = 1; i < MAX_PLAYERS; i++) {
+        struct NetworkPlayer *np = &gNetworkPlayers[i];
+        if (np->connected && (np->currLevelNum != level || np->currAreaIndex != area || !np->currLevelSyncValid || !np->currAreaSyncValid)) { return false; }
+    }
+    return true;
+}
+static u32 other_edition_s_stars(s32 file) {
+    bool was = save_file_get_using_backup_slot();
+    save_file_set_using_backup_slot(true);
+    u32 flags = save_file_get_star_flags(file, COURSE_BOB - 1);
+    save_file_set_using_backup_slot(was);
+    return flags;
+}
+static void worldlink_steps(OSContPad *pad, u32 t) {
+    extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
+    extern __typeof__(exec_chat_command) exec_chat_command __attribute__((long_call)); /* (paged) */
+    enum { ON, HUB, STAR, EDITION, ITS_STAR, OFF, DONE, LEFT /* (one that leaves) */ };
+    static u32 sStep, sSince, sIn, sSaid, sElsewhere;
+    static bool sThere;
+    struct MarioState *m = &gMarioStates[0];
+    const struct BuiltinMod *mod = n64_mod_named(n64_lua_mod(0)->name);
+    u32 u = t - sSince, who = gNetworkPlayerLocal != NULL ? gNetworkPlayerLocal->globalIndex : 0;
+    s32 file = gCurrSaveFileNum - 1;
+    bool next = false, ready = false;
+    pad->button = 0;
+    pad->stick_x = pad->stick_y = 0;
+    if (sStep == DONE) { return; }
+    if (u > 1500) {
+        check(FALSE, "a step came", sStep);
+        for (u32 i = 0; i < MAX_PLAYERS; i++) {
+            struct NetworkPlayer *np = &gNetworkPlayers[i];
+            if (np->connected) { printf("autoplay: player %u in level %d area %d, valid %d %d\n", np->globalIndex, np->currLevelNum, np->currAreaIndex, np->currLevelSyncValid, np->currAreaSyncValid); }
+        }
+        printf("autoplay: in level %d area %d, action %08x, stars %d, play mode %d; checks done\n", gCurrLevelNum, gCurrAreaIndex, m->action, m->numStars, sCurrPlayMode);
+        sStep = DONE;
+        return;
+    }
+    switch (sStep) {
+        case ON:
+            if (who == 0) {
+                n64_mod_enable(mod, true);
+                n64_host_settings_keep();
+            }
+            next = true;
+            break;
+        case HUB:
+            ready = world_at(LEVEL_CASTLE_COURTYARD, 1) && others_at(LEVEL_CASTLE_COURTYARD, 1);
+            sIn = ready ? sIn + 1 : 0;
+            if (sIn < (who == 1 ? 180 : 60)) { break; } /* (that one leaves then) */
+            sSaid = 0;
+            for (u32 i = 1; i < MAX_PLAYERS; i++) { sSaid += gNetworkPlayers[i].connected && is_player_active(&gMarioStates[i]) && gMarioStates[i].marioObj != NULL; }
+            check(sSaid == N64_AUTOPLAY_PLAYERS - 1, "all in its hub, and seen there", sSaid);
+            if (who == 1) { door_warp(0x0C); }
+            next = true;
+            break;
+        case STAR: /* a guest's, everyone's */
+            if (who == 1) { pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; }
+            if (who == 1 && !sThere && world_at(LEVEL_BOB, 1)) {
+                if (++sIn == 60) { vec3f_set(m->pos, 3215, 1979, 2246), sThere = true; }
+                break;
+            }
+            if (u < 120 || !(save_file_get_star_flags(file, COURSE_BOB - 1) & 1) || !world_at(LEVEL_CASTLE_COURTYARD, 1)) { break; }
+            if (who == 0 && !others_at(LEVEL_CASTLE_COURTYARD, 1)) { break; } /* (which then goes on, away from them) */
+            check(m->numStars == 1 && !(other_edition_s_stars(file) & 1), "a guest's star is everyone's, of the first edition", m->numStars);
+            if (who == 0) { exec_chat_command((char[]) { "/swap" }); }
+            next = true;
+            break;
+        case EDITION: /* the host in the other */
+            if (u < 90 || !(who == 0 ? world_at(LEVEL_CASTLE_COURTYARD, 2) : network_player_from_global_index(0)->currAreaIndex == 2)) { break; }
+            check(save_file_get_using_backup_slot() == (who == 0) && m->numStars == (who != 0), "the host's in the other edition, with stars of its own", m->numStars);
+            if (who == 0) { door_warp(0x01); }
+            sThere = false;
+            next = true;
+            break;
+        case ITS_STAR:
+            if (who == 0) { pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; }
+            if (who == 0 && !sThere && world_at(LEVEL_BOB, 2)) {
+                if (++sIn == 60) { vec3f_set(m->pos, -4417, 2631, 2478), sThere = true; }
+                break;
+            }
+            if (!(other_edition_s_stars(file) & 1) || (who == 0 && !world_at(LEVEL_CASTLE_COURTYARD, 2))) { break; }
+            check(m->numStars == 1 && save_file_get_using_backup_slot() == (who == 0), "its star is that edition's, for all", m->numStars);
+            check(who == 0 || world_at(LEVEL_CASTLE_COURTYARD, 1), "the others where they were", gCurrLevelNum);
+            if (who == 2) {
+                network_shutdown(true, false, false, false);
+                sStep = LEFT, sSince = t;
+                break;
+            }
+            next = true;
+            break;
+        case LEFT:
+            if (gN64PackLevel == NULL && gCurrLevelNum != LEVEL_CASTLE_GROUNDS) { sElsewhere = gCurrLevelNum; }
+            if (u < 150 || gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL) { break; }
+            check(gLuaState == NULL && gNetworkType == NT_SERVER && m->numStars == 0, "one that leaves is in a game of its own, with its own stars", m->numStars);
+            check(sElsewhere == 0, "by no other level", sElsewhere);
+            printf("autoplay: checks done\n");
+            sStep = DONE;
+            break;
+        case OFF:
+            if (who == 0 && u == 120) {
+                check(network_player_connected_count() == N64_AUTOPLAY_PLAYERS - (N64_AUTOPLAY_PLAYERS > 2), "one has left", network_player_connected_count());
+                check(gN64LuaErrors == 0, "no errors of its scripts", gN64LuaErrors);
+                n64_mod_enable(mod, false);
+                n64_host_settings_keep();
+            }
+            if (u < 180 || gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || !others_at(LEVEL_CASTLE_GROUNDS, 1)) { break; }
+            check(gLuaState == NULL && !save_file_get_using_backup_slot() && m->numStars == 1, "off for all, in the castle's grounds", m->numStars);
+            check(gN64LuaErrors == 0, "and no errors", gN64LuaErrors);
+            printf("autoplay: checks done\n");
+            next = true;
+            break;
+    }
+    if (next) {
+        printf("autoplay: worldlink: step %u after %u frames, frame %u\n", sStep, u, gGlobalTimer);
+        sStep++, sSince = t, sIn = 0;
+    }
+}
+#endif
+#endif
 #ifdef N64_AUTOPLAY_DO_level
 /* N64_AUTOPLAY_DO=level (N64_AUTOPLAY_LEVELS=50 and on: a pack's levels, n64/src/levels.c): in each, the warp has taken
  * Mario to where the level puts him (its spawn object, or its MARIO_POS); he's dropped from 300 above there and lands
@@ -2380,8 +2686,8 @@ static void level_steps(OSContPad *pad, u32 t) {
         vec3f_set(m->vel, 0, 0, 0);
         set_mario_action(m, ACT_FREEFALL, 0);
     }
-    if (t == 30) { /* another vanilla level's objects (n64/segments/vanilla_objects.c), on their copies' collision */
-        u32 placed = 0, copied = 0;
+    if (t == 30) { /* another vanilla level's objects, their collision there (n64/tools/anywhere.py) */
+        u32 placed = 0, there = 0;
         for (s32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
             struct Object *o = &gObjectPool[i];
             if (o->activeFlags == ACTIVE_FLAG_DEACTIVATED || !(obj_has_behavior(o, bhvSeesawPlatform)
@@ -2389,9 +2695,9 @@ static void level_steps(OSContPad *pad, u32 t) {
                 continue;
             }
             placed++;
-            copied += (u8 *) o->collisionData >= (u8 *) REGION_09 && (u8 *) o->collisionData < (u8 *) REGION_0A;
+            there += o->collisionData != NULL && o->collisionData[0] == COL_INIT();
         }
-        check(copied == placed, "another level's objects on their copies' collision", placed);
+        check(there == placed, "another level's objects have their collision", placed);
     }
     if (t == 90) {
         check(level_landed(m), "landed on its floor or in its water", gCurrLevelNum);
@@ -4285,6 +4591,8 @@ static void hideseek_steps(OSContPad *pad) {
 #define LATE_CYCLES (46875 * 40) /* 40 ms, at the CPU counter's 46.875 MHz: a 30 fps frame is 33.4 */
 #ifdef N64_AUTOPLAY_MOD_hideseek
 #define FPS_FRAMES 900 /* of a round, or as many as it has */
+#elif defined(N64_AUTOPLAY_FRAMES)
+#define FPS_FRAMES N64_AUTOPLAY_FRAMES
 #else
 #define FPS_FRAMES 360
 #endif
@@ -4892,6 +5200,7 @@ static void tour_courses(OSContPad *pad) {
                    gHeapPeak, gMarioStates[0].numLives, sObjectsPeak, OBJECT_POOL_CAPACITY, gN64ObjectsUnloadedForRoom,
                    gN64ObjectsNotSpawned);
             log_marios("leaving");
+            check_shapes();
 #ifdef N64_AUTOPLAY_DO_luamod
             check(sLuamodDone, "every step of the test came", sLuamodDone);
 #endif
@@ -4924,7 +5233,7 @@ static void tour_courses(OSContPad *pad) {
         gLevelValues.fixCollisionBugs = TRUE;
         gLevelValues.fixCollisionBugsRoundedCorners = FALSE;
 #endif
-        warp_to(sCourses[sCourse], 1, 0x0A);
+        warp_to(sCourses[sCourse], N64_AUTOPLAY_AREA, 0x0A);
 #endif
         sWarped = sFrames;
         gN64GfxPeak = gHeapPeak = sObjectsPeak = gN64ObjectsUnloadedForRoom = gN64ObjectsNotSpawned = 0;
@@ -5012,6 +5321,12 @@ static void tour_courses(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_level
     if (t >= 240 && t < 240 + LEVEL_FRAMES) { level_steps(pad, t - 240); return; }
 #endif
+#ifdef N64_AUTOPLAY_DO_world
+    if (t >= 240 && t < 240 + WORLD_FRAMES) { world_steps(pad, t - 240); return; }
+#endif
+#ifdef N64_AUTOPLAY_DO_worldlink
+    if (t >= 240 && t < 240 + WORLD_FRAMES) { worldlink_steps(pad, t - 240); return; }
+#endif
 #ifdef N64_AUTOPLAY_DO_stars
     if (t >= 240) { stars_steps(pad, t); return; }
 #endif
@@ -5075,7 +5390,7 @@ static void tour_courses(OSContPad *pad) {
     sFpsOut = t >= 240 && gCurrLevelNum != sCourses[sCourse] ? sFpsOut + 1 : 0;
     if (sFpsOut == 90) {
         printf("autoplay: fps level %d: back from level %d, frame %u\n", sCourses[sCourse], gCurrLevelNum, gGlobalTimer);
-        warp_to(sCourses[sCourse], 1, 0x0A);
+        warp_to(sCourses[sCourse], N64_AUTOPLAY_AREA, 0x0A);
         sFpsOut = 0;
     }
 #endif
@@ -5384,9 +5699,13 @@ static bool lobby_phase(OSContPad *pad) {
     return TRUE;
 #endif
     struct MarioState *m = &gMarioStates[0];
-    bool stands = m->marioObj != NULL && gCurrLevelNum == LEVEL_CASTLE_GROUNDS && sCurrPlayMode == PLAY_MODE_NORMAL
-                  && m->action == ACT_IDLE && get_dialog_id() == DIALOG_NONE;
+    bool stands = m->marioObj != NULL && gCurrLevelNum == (s16) gLevelValues.entryLevel && sCurrPlayMode == PLAY_MODE_NORMAL
+                  && (m->action == ACT_IDLE || m->action == ACT_WATER_IDLE) && get_dialog_id() == DIALOG_NONE;
     sStood = stands ? sStood + 1 : 0;
+    if (sFrames % 300 == 0) {
+        printf("autoplay: lobby: in level %d area %d, Mario %08x at %d %d %d, dialog %d, frame %u\n", gCurrLevelNum, gCurrAreaIndex, m->action,
+               (s32) m->pos[0], (s32) m->pos[1], (s32) m->pos[2], get_dialog_id(), sFrames);
+    }
     /* A for the intro and its dialogs, not to a Mario that can move: he'd jump, and land as the next came, for ever */
     bool moves = m->marioObj != NULL && (m->action & ACT_GROUP_MASK) != ACT_GROUP_CUTSCENE && get_dialog_id() == DIALOG_NONE;
     if (!moves && sFrames % 20 < 3) { pad->button = A_BUTTON; }
@@ -5519,6 +5838,9 @@ void n64_autoplay(OSContPad *pad) {
     host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
     if (n64_lobby_in_menus() && gLuaState != NULL) { sFramesInMenus = smlua_get_any_integer_mod_variable("syncFrames"); }
 #endif
+#if defined(N64_AUTOPLAY_MODON) && defined(N64_AUTOPLAY_LINKED)
+    host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE); /* a game with it on from the start */
+#endif
 #ifdef N64_AUTOPLAY_DO_flood
 #ifdef N64_AUTOPLAY_LINKED
     if (n64_lua_mod(0) != NULL) { host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE); } /* (NULL: to be delivered yet) */
@@ -5599,7 +5921,12 @@ void n64_autoplay(OSContPad *pad) {
     pad->button = gGlobalTimer % 20 < 3 ? A_BUTTON : 0; /* the intro's first dialog, then the levels */
     pad->stick_x = pad->stick_y = 0;
 #ifndef N64_AUTOPLAY_LINKED
+#ifdef N64_AUTOPLAY_MODON /* the ROM's packs' first Lua mod on, a while before, as a player switches it on: a ROM hack, whose levels are the courses then */
+    if (gGlobalTimer == LEVELS_START) { n64_mod_enable(n64_mod_named(n64_lua_mod(0)->name), true); }
+    if (gGlobalTimer == LEVELS_START + N64_AUTOPLAY_MODON) { sTourDone = TRUE; }
+#else
     if (gGlobalTimer == LEVELS_START) { sTourDone = TRUE; }
+#endif
 #endif
     tour_courses(pad);
     return;
