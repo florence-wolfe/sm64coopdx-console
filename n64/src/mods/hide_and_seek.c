@@ -218,7 +218,6 @@ static u16 round_time(void) {
 
 static u8 sSave[sizeof(struct SaveBuffer)];
 static u8 *sSaveBefore;                       /* the save in use before (NULL: the console's own) */
-static u8 sSaveBeneath[sizeof(struct SaveBuffer)]; /* the host's, as it was: what a player joining gets */
 static s8 sSaveCannons = -1;                  /* the save's cannons as the Cannons setting had them */
 
 static s32 save_file_index(void) {
@@ -244,7 +243,7 @@ static void save_begin(void) {
     struct SaveBuffer *b = (struct SaveBuffer *) sSave;
     s32 file = save_file_index();
     STATIC_ASSERT(sizeof(gSaveBuffer) == sizeof(sSave), "the save is the EEPROM's 512 bytes");
-    memcpy(sSaveBeneath, &gSaveBuffer, sizeof(sSaveBeneath));
+    if (gSaveFileModified) { save_file_do_save(file, TRUE); }
     sSaveBefore = gOverrideEeprom;
     bzero(sSave, sizeof(sSave));
     memcpy(b->menuData, gSaveBuffer.menuData, sizeof(b->menuData)); /* its sound and scores */
@@ -279,10 +278,8 @@ static void save_end(void) {
     sSaveCannons = -1;
 }
 
-/* The host's save as a player joining is to get it (src/pc/network/packets/packet_join.c): the one under the
- * mod's, which the player makes itself; NULL when it isn't in place. */
-const void *n64_hide_and_seek_save_beneath(void) {
-    return gOverrideEeprom == sSave ? sSaveBeneath : NULL;
+bool n64_hide_and_seek_save(void) {
+    return gOverrideEeprom == sSave;
 }
 
 /* ---- the game's settings the mod sets (enforcements.lua's): what they were, and what it set ---- */
@@ -1860,7 +1857,7 @@ static bool hud_render(UNUSED void (*resetFunc)(void)) {
 const struct BuiltinMod gModHideAndSeek = {
     .name = "Hide & Seek",
     .description = "Hide from the seekers; tagged, you seek too.",
-    .incompatible = "gamemode",
+    .incompatible = "gamemode romhack",
     .hooks = { .HOOK_UPDATE = update, .HOOK_BEFORE_MARIO_UPDATE = before_mario_update,
                .HOOK_MARIO_UPDATE = mario_update, .HOOK_BEFORE_SET_MARIO_ACTION = before_set_mario_action,
                .HOOK_ON_INTERACT = on_interact, .HOOK_ALLOW_PVP_ATTACK = allow_pvp_attack,

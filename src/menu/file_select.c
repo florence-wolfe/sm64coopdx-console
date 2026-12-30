@@ -24,6 +24,9 @@
 #ifdef TARGET_N64
 #include "n64/src/lobby.h"
 #include "n64/src/mods/horse.h"
+#include "pc/djui/djui_text.h"
+#include "laotmod.h"
+const struct laot_Mod *n64_lua_hack(void); // n64/src/lua_calls.c
 #endif
 
 #include "eu_translation.h"
@@ -2825,6 +2828,35 @@ void print_save_file_scores(s8 fileIndex) {
     gSPDisplayList(gDisplayListHead++, dl_menu_ia8_text_end);
 }
 
+#ifdef TARGET_N64
+/**
+ * The files are others from now on, the mods being switched in the menus' own panel (n64/src/hack_save.c): Mario's face on those there are.
+ */
+void n64_file_select_files(void) {
+    for (s32 i = SAVE_FILE_A; i <= SAVE_FILE_D; i++) {
+        struct Object *button = sMainMenuButtons[MENU_BUTTON_PLAY_FILE_A + i];
+        if (button == NULL || button->activeFlags == ACTIVE_FLAG_DEACTIVATED || !obj_has_behavior(button, bhvMenuButton)) { continue; }
+        button->header.gfx.sharedChild =
+            dynos_model_get_geo(save_file_exists(i) ? MODEL_MAIN_MENU_MARIO_SAVE_BUTTON_FADE : MODEL_MAIN_MENU_MARIO_NEW_BUTTON_FADE);
+    }
+}
+
+/**
+ * With a ROM hack on, its name: the files are the hack's own then, not the player's (n64/src/hack_save.c).
+ */
+static void print_whose_files(void) {
+    const struct laot_Mod *hack = n64_lua_hack();
+    char name[64];
+    if (hack == NULL) { return; }
+    djui_text_get_uncolored_string(name, sizeof(name), hack->name);
+    for (char *c = name; *c != '\0'; c++) { if (*c == '+') { *c = '&'; } } // (the game's font has an arrow for a +)
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+    gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, sTextBaseAlpha);
+    print_generic_ascii_string(160 - get_generic_ascii_string_width(name) / 2, 16, name);
+    gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+}
+#endif
+
 /**
  * Prints file select strings depending on the menu selected.
  * Also checks if all saves exists and defines text and main menu timers.
@@ -2833,6 +2865,11 @@ static void print_file_select_strings(void) {
     UNUSED s32 unused1;
     UNUSED s32 unused2;
 
+#ifdef TARGET_N64 // each file's own stars, not its other copy's, which a mod may have had the game use
+    extern u8 gSaveFileUsingBackupSlot;
+    u8 backupSlot = gSaveFileUsingBackupSlot;
+    gSaveFileUsingBackupSlot = FALSE;
+#endif
     create_dl_ortho_matrix();
 
     switch (sSelectedButtonID) {
@@ -2870,6 +2907,13 @@ static void print_file_select_strings(void) {
             print_sound_mode_menu_strings();
             break;
     }
+#ifdef TARGET_N64
+    gSaveFileUsingBackupSlot = backupSlot;
+    if (sSelectedButtonID == MENU_BUTTON_NONE || sSelectedButtonID == MENU_BUTTON_SCORE || sSelectedButtonID == MENU_BUTTON_COPY
+        || sSelectedButtonID == MENU_BUTTON_ERASE) {
+        print_whose_files();
+    }
+#endif
     // If all 4 save file exists, define true to sAllFilesExist to prevent more copies in copy menu
     if (save_file_exists(SAVE_FILE_A) == TRUE && save_file_exists(SAVE_FILE_B) == TRUE &&
         save_file_exists(SAVE_FILE_C) == TRUE && save_file_exists(SAVE_FILE_D) == TRUE) {

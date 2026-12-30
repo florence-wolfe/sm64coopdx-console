@@ -5,7 +5,8 @@
  * in its save (the mod's storage), shared with its players for the file it plays. A console collecting a
  * star tells the host, which gives it to that player's name if no one has it yet. A file's stars from before
  * the host first played it are the host's; starting a file that doesn't exist (new, or erased) forgets its
- * owners. The host's owners are its own saves': on another (HORSE's, n64/src/mods/horse.c) it keeps none.
+ * owners. The host's owners are its own saves', and a ROM hack's of the hack's own (n64/src/hack_save.c): on another (HORSE's, n64/src/mods/horse.c)
+ * it keeps none.
  * The owners are kept whether the mod's on or off (`keep`, n64_personal_star_count_collected): the mod only
  * shows them, so switched on in the middle of a game it has every star's since the file began. */
 #include <ultra64.h>
@@ -24,6 +25,7 @@
 #include "pc/network/network_player.h"
 #include "n64/src/lobby.h"
 #include "n64/src/mods.h"
+#include "n64/src/hack_save.h"
 
 #define NAMES 8
 #define NAME_LENGTH 16
@@ -36,7 +38,8 @@ struct FileOwners {
     u8 seen;                        /* the host has played the file: its stars from before are the host's */
 };
 
-static struct FileOwners sStorage[NUM_SAVE_FILES]; /* the console's own files' */
+static struct FileOwners sStorage[NUM_SAVE_FILES]; /* the console's own files', or its ROM hack's */
+static u32 sOwnersOf;                              /* whose they are (gN64SaveOf) */
 static struct FileOwners sShared;                  /* the host's, for the file played */
 
 extern u8 *gOverrideEeprom; /* the save in use when it isn't the console's own (n64/src/net.c) */
@@ -82,8 +85,15 @@ static s32 current_file(void) {
 }
 
 /* the host's own: its file's owners, as it starts playing it, and shared */
+static bool sInGame;
+static void owners_there(void) { /* those of the save in use */
+    if (sOwnersOf == gN64SaveOf) { return; }
+    sOwnersOf = gN64SaveOf;
+    sInGame = FALSE;
+    n64_mod_storage_again(&gModPersonalStarCount);
+}
 static void host_update(s32 file) {
-    static bool sInGame;
+    owners_there();
     struct FileOwners *f = &sStorage[file];
     bool inGame = !n64_lobby_in_menus();
     if (inGame && !sInGame) {
@@ -134,6 +144,11 @@ static bool update(void) {
     return false;
 }
 
+struct Collected {
+    u32 of; /* whose save it's in */
+    u8 slot;
+};
+
 /* This console's player got a star (not a key, nor the grand star): the host's to give. The game's own call
  * (src/game/interaction.c's interact_star_or_key), not a hook's, which only a mod that's on gets. */
 void n64_personal_star_count_collected(struct Object *obj) {
@@ -142,21 +157,25 @@ void n64_personal_star_count_collected(struct Object *obj) {
     }
     u8 star = (obj->oBehParams >> 24) & 0x1F;
     if (star >= 7 || gCurrCourseNum < 0 || gCurrCourseNum > 25) { return; }
-    u8 slot = gCurrCourseNum * 7 + star;
-    n64_mod_send_to_host(&gModPersonalStarCount, &slot, sizeof(slot));
+    struct Collected c = { gN64SaveOf, gCurrCourseNum * 7 + star };
+    n64_mod_send_to_host(&gModPersonalStarCount, &c, sizeof(c));
 }
 
 /* on the host: the star's the player's if no one has it */
 static void on_message(u8 fromGlobalIndex, const u8 *data, u16 length) {
     s32 file = current_file();
     struct NetworkPlayer *np = network_player_from_global_index(fromGlobalIndex);
-    if (file < 0 || np == NULL || length != 1 || data[0] >= SLOTS || gOverrideEeprom != NULL) { return; }
+    struct Collected c;
+    if (file < 0 || np == NULL || length != sizeof(c) || gOverrideEeprom != NULL) { return; }
+    memcpy(&c, data, sizeof(c));
+    if (c.slot >= SLOTS || c.of != gN64SaveOf) { return; }
+    owners_there();
     struct FileOwners *f = &sStorage[file];
-    if (owner_of(f, data[0]) != 0) { return; }
+    if (owner_of(f, c.slot) != 0) { return; }
     s32 i = name_index(f, file, np->name, TRUE);
     if (i < 0) { return; }
     f->characters[i] = np->overrideModelIndex;
-    set_owner(f, data[0], i + 1);
+    set_owner(f, c.slot, i + 1);
     n64_mod_storage_save(&gModPersonalStarCount);
 }
 

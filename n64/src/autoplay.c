@@ -55,6 +55,7 @@
 #include "mod_assets.h"
 #include "paging.h"
 s32 n64_save_read(u16 block, void *buffer, u32 bytes); /* n64/src/save.c */
+void n64_save_write(u16 block, const void *buffer, u32 bytes);
 #include "pc/lua/smlua.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
 #include "goddard/gd_main.h"
@@ -1393,7 +1394,8 @@ static void moveslink_steps(OSContPad *pad, u32 t) {
 #include "pc/mods/mods.h"
 /* its frames: on, off, what it leaves looked at once its popups are gone (they last 6 seconds), and all that again; over
  * before the test's own last checks (timers_check, frame 900) */
-enum { LUAMOD_OFF = 110, LUAMOD_LOOK = 212, LUAMOD_AGAIN = 215, LUAMOD_FRAMES = 2 * LUAMOD_AGAIN + 5 };
+/* (LOOK: what's kept of a HUD that's no longer drawn is given back within 104 frames, n64/src/hud_kept.c) */
+enum { LUAMOD_OFF = 110, LUAMOD_LOOK = 218, LUAMOD_AGAIN = 221, LUAMOD_FRAMES = 2 * LUAMOD_AGAIN + 5 };
 static bool sLuamodDone;
 
 /* for n64/tools/lua_tests/hooks (whose frames these are): the hooks not seen in BOB's hundred frames, called as the game
@@ -2373,7 +2375,14 @@ static void luapacks_steps(OSContPad *pad, u32 t) {
  * own grounds with the player's own stars. Then on and off twice more, which keeps no more of the heap. */
 #if defined(N64_AUTOPLAY_DO_world) || defined(N64_AUTOPLAY_DO_worldlink)
 #include "laotmod.h"
+#include "hack_save.h"
+#include "pc/mods/mods.h"
 #include "pc/chat_commands.h"
+#ifdef N64_AUTOPLAY_FRAMES
+#define WORLD_HOLD N64_AUTOPLAY_FRAMES /* the frames the host waits before it switches the hack off, for one that joins meanwhile */
+#else
+#define WORLD_HOLD 120
+#endif
 #include "pc/lua/utils/smlua_misc_utils.h"
 #include "pc/lua/utils/smlua_level_utils.h"
 #include "pc/lua/utils/smlua_obj_utils.h"
@@ -2388,14 +2397,81 @@ static bool world_near(s32 x, s32 y, s32 z) { /* (thrown out of a course, he lan
     printf("autoplay: Mario at %d %d %d, for %d %d %d\n", (s32) pos[0], (s32) pos[1], (s32) pos[2], x, y, z);
     return vec3f_dist(pos, from) < 2000.0f;
 }
+/* The player's own save, two stars in it and a door opened since it was last saved, and another file; as the cartridge has it once the hack's is in use, and whether it's that still */
+extern struct SaveBuffer gSaveBuffer; /* src/buffers/buffers.c */
+static struct SaveBuffer sOwnSave ALIGNED8;
+static void own_stars(void) {
+    save_file_set_star_flags(gCurrSaveFileNum % 4, COURSE_WF - 1, 1);
+    save_file_do_save(gCurrSaveFileNum % 4, TRUE);
+    save_file_set_star_flags(gCurrSaveFileNum - 1, COURSE_WF - 1, 3);
+    save_file_do_save(gCurrSaveFileNum - 1, TRUE);
+    save_file_set_flags(SAVE_FLAG_UNLOCKED_WF_DOOR);
+}
+static bool own_save_there(void) {
+    n64_save_read(0, &sOwnSave, sizeof(sOwnSave));
+    const struct SaveFile *f = sOwnSave.files[gCurrSaveFileNum - 1];
+    return f->courseStars[COURSE_WF - 1] == 3 && (f->flags & SAVE_FLAG_UNLOCKED_WF_DOOR);
+}
+static bool own_save_kept(void) {
+    static struct SaveBuffer sNow ALIGNED8;
+    n64_save_read(0, &sNow, sizeof(sNow));
+    return memcmp(&sNow, &sOwnSave, sizeof(sNow)) == 0;
+}
+/* Who got each star, Personal Star Count's: as it is now, kept (0: the player's own, 1: the hack's), or whether it's that */
+static bool owners(u32 whose, bool keep) {
+    static u8 sOwners[2][1024];
+    const struct BuiltinMod *mod = &gModPersonalStarCount;
+    if (keep) { memcpy(sOwners[whose], mod->storage, mod->storageSize); }
+    return memcmp(sOwners[whose], mod->storage, mod->storageSize) == 0;
+}
 #ifdef N64_AUTOPLAY_DO_world
+/* the save with no room for a hack's (its own, there at `block`, given up): one mod's files in all that's left at its end, another's in that place */
+static u8 *sFull;
+static u32 sFullSize;
+static void fill_save(u32 block) {
+    struct StorageHeader h;
+    u32 at = n64_storage_list();
+    n64_save_read(block, &h, sizeof(h));
+    h.mod = h.name = 0;
+    n64_save_write(block, &h, sizeof(h));
+    while (at < STORAGE_END && n64_save_read(at, &h, sizeof(h)) == 0 && h.magic == STORAGE_MAGIC) { at += 1 + (h.size + 7) / 8; }
+    sFullSize = (STORAGE_END - at - 1) * 8;
+    sFull = malloc(8 + sFullSize);
+    for (u32 i = 0; i < sFullSize; i++) { sFull[8 + i] = i * 7; }
+    check(n64_files_save("full", sFull, sFullSize) && n64_files_save("fuller", sFull, sizeof(struct SaveBuffer)), "the save filled", sFullSize);
+}
+static bool clashes(const struct BuiltinMod *mod) {
+    u8 i = 0;
+    while (gBuiltinMods[i] != mod) { i++; }
+    return n64_mod_clashes(i);
+}
+static bool save_full(void) { /* what filled it is there still, whole */
+    u32 size = 0;
+    u8 *saved = n64_files_saved("full", &size);
+    bool same = saved != NULL && size == sFullSize && memcmp(saved, sFull + 8, size) == 0;
+    free(saved);
+    return same;
+}
+
+/* the file select's buttons with Mario's face, those of the files there are */
+static u32 faces(void) {
+    u32 count = 0;
+    for (u32 i = 0; i < OBJECT_POOL_CAPACITY; i++) {
+        const struct Object *o = &gObjectPool[i];
+        count += o->activeFlags != ACTIVE_FLAG_DEACTIVATED && o->behavior == bhvMenuButton
+                 && o->header.gfx.sharedChild == dynos_model_get_geo(MODEL_MAIN_MENU_MARIO_SAVE_BUTTON_FADE);
+    }
+    return count;
+}
+
 static void world_steps(OSContPad *pad, u32 t) {
     extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
     extern __typeof__(exec_chat_command) exec_chat_command __attribute__((long_call)); /* (paged) */
     static u32 sStep, sSince, sHeap, sIn, sErrors;
-    static s32 sLives;
+    static u16 sPlace; /* its save's */
+    static s32 sLives, sBefore; /* sBefore: the hack's stars from the last time, with the save kept (its own test: the ROM started twice) */
     struct MarioState *m = &gMarioStates[0];
-    const struct BuiltinMod *mod = n64_mod_named(n64_lua_mod(0)->name);
+    const struct BuiltinMod *mod = n64_mod_named(n64_lua_mod(0)->name), *beside = n64_lua_mod(1) != NULL ? n64_mod_named(n64_lua_mod(1)->name) : NULL;
     u32 u = t - sSince; /* frames in this step */
     s32 file = gCurrSaveFileNum - 1;
     bool next = false;
@@ -2411,13 +2487,17 @@ static void world_steps(OSContPad *pad, u32 t) {
     switch (sStep) {
         case 0:
             sErrors = gN64LuaErrors;
+            sBefore = m->numStars == 2;
+            own_stars();
+            owners(0, true);
             n64_mod_enable(mod, true);
             next = true;
             break;
         case 1: /* its hub */
             if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
             check(m->floor != NULL && m->pos[1] >= m->floorHeight && world_near(-3446, -696, 5347), "in its hub, where a warp goes", u);
-            check(m->numStars == 0 && !save_file_get_using_backup_slot(), "its stars the player's file's", m->numStars);
+            check(own_save_there(), "the player's own saved first", 0);
+            check(m->numStars == sBefore && !save_file_get_using_backup_slot(), sBefore ? "with its star of the last time" : "in a save of its own, empty", m->numStars);
             /* its scripts give the star doors a shape of its own, for the game's: they know that by its name */
             struct Object *door = obj_get_first_with_behavior_id(id_bhvStarDoor);
             check(door != NULL && door->collisionData != NULL && door->collisionData == dynos_collision_get("collision_star_door"), "a star door's shape its own", (s32) door);
@@ -2446,6 +2526,8 @@ static void world_steps(OSContPad *pad, u32 t) {
             if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 120) { break; }
             check(world_near(5371, 260, 2295), "back in the hub with a star, at that course's place", u);
             check(m->numStars == 1 && (save_file_get_star_flags(file, COURSE_BOB - 1) & 1), "the star counted and saved", m->numStars);
+            check(!owners(0, false), "and whose it is", 0);
+            owners(1, true);
             door_warp(0x0C);
             next = true;
             break;
@@ -2493,7 +2575,8 @@ static void world_steps(OSContPad *pad, u32 t) {
         case 16:
             pad->button = sStep == 12 && gGlobalTimer % 20 < 3 ? A_BUTTON : 0;
             if (!world_at(sStep == 12 ? LEVEL_BOB : LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
-            check(!save_file_get_using_backup_slot() && m->floor != NULL, sStep == 12 ? "in the same course of the first edition" : "on again, in its hub", u);
+            check(!save_file_get_using_backup_slot() && m->floor != NULL && m->numStars == 1, sStep == 12 ? "in the same course of the first edition" : "on again, in its hub with its star", m->numStars);
+            check(owners(1, false), "whose, too", 0);
             check(gN64LuaErrors == sErrors, "no errors of its scripts", gN64LuaErrors - sErrors);
             n64_mod_enable(mod, false);
             next = true;
@@ -2502,17 +2585,89 @@ static void world_steps(OSContPad *pad, u32 t) {
         case 15:
         case 17:
             if (gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || u < 120) { break; }
-            check(!save_file_get_using_backup_slot() && m->numStars == 1, "off, in the castle's grounds with the player's own stars", m->numStars);
+            check(!save_file_get_using_backup_slot() && m->numStars == 2, "off, in the castle's grounds with the player's own stars", m->numStars);
+            check(own_save_kept() && (save_file_get_flags() & SAVE_FLAG_UNLOCKED_WF_DOOR), "the player's own save as it was", save_file_get_flags());
+            check(owners(0, false), "and whose its stars are", 0);
             check(level_is_vanilla_level(LEVEL_BOB) && n64_level_asset(LEVEL_BOB) == NULL, "the courses the game's own", 0);
             check(sStep == 13 || gHeapUsed <= sHeap + 2048, "none of it kept", gHeapUsed - sHeap); /* (a block of a level's pool, more or less) */
             printf("autoplay: world: off, %u of the heap\n", gHeapUsed);
             sHeap = gHeapUsed;
-            if (sStep == 17) {
-                printf("autoplay: checks done\n");
-                sStep = 98;
-            } else {
+            n64_mod_enable(mod, true);
+            next = true;
+            break;
+        case 18: /* to the menus with it on, from its other edition, which leaves the game on the files' other copies */
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            sPlace = gN64SaveAt;
+            save_file_set_using_backup_slot(true);
+            n64_lobby_return_to_menus();
+            next = true;
+            break;
+        case 19: /* the title, its files; the player's own with it switched off there, and its again; and a game with one */
+            sIn = n64_lobby_in_file_select() ? sIn + 1 : 0;
+            if (sIn == 0) { pad->button = gGlobalTimer % 40 < 3 ? START_BUTTON : 0; }
+            if (sIn == 60 || sIn == 240) {
+                check(gN64SaveOf != 0 && (gSaveBuffer.files[file][0].courseStars[COURSE_BOB - 1] & 1) && !save_file_exists((file + 1) % 4) && faces() == 1,
+                      "the file select has its files", faces());
+            }
+            if (sIn == 60) {
+                check(gCamera == NULL, "no camera of the last level's, which is gone", (s32) gCamera);
+                n64_mod_enable(mod, false);
+            }
+            if (sIn == 120) {
+                check(gN64SaveOf == 0 && gSaveBuffer.files[file][0].courseStars[COURSE_WF - 1] == 3 && save_file_exists((file + 1) % 4) && faces() == 2,
+                      "the player's own, off", faces());
                 n64_mod_enable(mod, true);
             }
+            if (sIn < 240) { break; }
+            next = true;
+            break;
+        case 20:
+            if (n64_lobby_in_menus()) { pad->button = gGlobalTimer % 40 < 3 ? START_BUTTON : 0; }
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            check(m->numStars == 1 && !save_file_get_using_backup_slot() && gN64SaveAt == sPlace, "a game from the menus in its hub, with its star", m->numStars);
+            n64_mod_enable(mod, false);
+            next = true;
+            break;
+        case 21:
+        case 23:
+        case 25:
+        case 27:
+            if (gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || u < 120) { break; }
+            check(m->numStars == 2 && own_save_kept() && owners(0, false), "off, the player's own save as it was", m->numStars);
+            check(sStep != 27 || save_full(), "and what else is saved", 0);
+            if (sStep == 27 || (sStep == 25 && !sBefore)) {
+                printf("autoplay: checks done\n");
+                sStep = 98;
+            } else if (sStep == 23) {
+                n64_mod_enable(&gModHideAndSeek, true);
+            } else {
+                if (sStep == 25) { fill_save(sPlace - 1); }
+                n64_mod_enable(mod, true);
+            }
+            next = true;
+            break;
+        case 24: /* Hide & Seek's save, in place of the player's while that's on */
+            if (u < 60) { break; }
+            check(m->numStars == 120 && clashes(mod), "in Hide & Seek's save, with which the hack can't be on", m->numStars);
+            n64_mod_enable(&gModHideAndSeek, false);
+            next = true;
+            break;
+        case 22: /* another mod switched on before the hack has come, if the ROM has one */
+            if (u == 10 && beside != NULL) { n64_mod_enable(beside, true); }
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            check(m->numStars == 1 && gActiveMods.entryCount == 1 + (beside != NULL), "with another mod beside it, in its hub with its star", gActiveMods.entryCount);
+            check(clashes(&gModHideAndSeek) && clashes(&gModHorse) && !clashes(&gModPersonalStarCount), "but not with Hide & Seek nor HORSE, which are played in the game's own levels", 0);
+            if (beside != NULL) { n64_mod_enable(beside, false); }
+            n64_mod_enable(mod, false);
+            next = true;
+            break;
+        case 26: /* no room in the save for its own */
+            if (!world_at(LEVEL_CASTLE_COURTYARD, 1) || u < 60) { break; }
+            check(m->numStars == 0 && gN64SaveAt == STORAGE_END, "without room for its save, empty", m->numStars);
+            save_file_set_star_flags(file, COURSE_BOB - 1, 1);
+            save_file_do_save(file, TRUE);
+            check(save_file_get_total_star_count(file, COURSE_MIN - 1, COURSE_MAX - 1) == 1, "a star in memory", 0);
+            n64_mod_enable(mod, false);
             next = true;
             break;
     }
@@ -2536,6 +2691,13 @@ static bool others_at(s32 level, s32 area) {
     }
     return true;
 }
+/* a course's first star, told the others as one in another save than the one in use here */
+static void tell_star(u32 of, s32 file, s32 course) {
+    u32 was = gN64SaveOf;
+    gN64SaveOf = of;
+    network_send_save_set_flag(file, course - 1, 1, SAVE_FLAG_FILE_EXISTS);
+    gN64SaveOf = was;
+}
 static u32 other_edition_s_stars(s32 file) {
     bool was = save_file_get_using_backup_slot();
     save_file_set_using_backup_slot(true);
@@ -2543,10 +2705,19 @@ static u32 other_edition_s_stars(s32 file) {
     save_file_set_using_backup_slot(was);
     return flags;
 }
+/* the host's own file, before anyone joins: two stars, and a door opened since it was last saved */
+static void worldlink_before_joins(void) {
+    static bool sDone;
+    extern char gN64RoomCode[]; /* n64/src/net.c: set once the computer gave this console its role */
+    if (sDone || gN64RoomCode[0] == '\0' || gNetworkType != NT_SERVER) { return; }
+    own_stars();
+    sDone = true;
+}
 static void worldlink_steps(OSContPad *pad, u32 t) {
     extern u32 gN64LuaErrors; /* n64/src/lua_host.c */
     extern __typeof__(exec_chat_command) exec_chat_command __attribute__((long_call)); /* (paged) */
-    enum { ON, HUB, STAR, EDITION, ITS_STAR, OFF, DONE, LEFT /* (one that leaves) */ };
+    enum { ON, HUB, STAR, EDITION, ITS_STAR, OFF, AGAIN, BACK, DONE, LEFT /* (one that leaves) */ };
+    static u32 sHack; /* whose its save is */
     static u32 sStep, sSince, sIn, sSaid, sElsewhere;
     static bool sThere;
     struct MarioState *m = &gMarioStates[0];
@@ -2569,6 +2740,13 @@ static void worldlink_steps(OSContPad *pad, u32 t) {
     }
     switch (sStep) {
         case ON:
+            if (gN64SaveOf != 0) { /* one that joins with it on (LATE: n64/tools/icache/step.sh) */
+                check(gN64PackLevel != NULL && m->numStars == 1 && (save_file_get_star_flags(file, COURSE_BOB - 1) & 1), "joined in its world, with its star", m->numStars);
+                printf("autoplay: checks done\n");
+                sStep = DONE;
+                break;
+            }
+            check(m->numStars == 2 && (save_file_get_flags() & SAVE_FLAG_UNLOCKED_WF_DOOR), "the host's own stars and door, everyone's", m->numStars);
             if (who == 0) {
                 n64_mod_enable(mod, true);
                 n64_host_settings_keep();
@@ -2582,6 +2760,9 @@ static void worldlink_steps(OSContPad *pad, u32 t) {
             sSaid = 0;
             for (u32 i = 1; i < MAX_PLAYERS; i++) { sSaid += gNetworkPlayers[i].connected && is_player_active(&gMarioStates[i]) && gMarioStates[i].marioObj != NULL; }
             check(sSaid == N64_AUTOPLAY_PLAYERS - 1, "all in its hub, and seen there", sSaid);
+            check(m->numStars == 0 && !(save_file_get_flags() & SAVE_FLAG_UNLOCKED_WF_DOOR), "in a save of the hack's, empty", m->numStars);
+            check(who != 0 || own_save_there(), "the host's own saved first", 0);
+            sHack = gN64SaveOf;
             if (who == 1) { door_warp(0x0C); }
             next = true;
             break;
@@ -2629,15 +2810,41 @@ static void worldlink_steps(OSContPad *pad, u32 t) {
             sStep = DONE;
             break;
         case OFF:
-            if (who == 0 && u == 120) {
-                check(network_player_connected_count() == N64_AUTOPLAY_PLAYERS - (N64_AUTOPLAY_PLAYERS > 2), "one has left", network_player_connected_count());
+            if (who == 0 && u == WORLD_HOLD) {
+                check(N64_AUTOPLAY_PLAYERS == 2 || network_player_connected_count() == N64_AUTOPLAY_PLAYERS - 1, "one has left", network_player_connected_count());
                 check(gN64LuaErrors == 0, "no errors of its scripts", gN64LuaErrors);
                 n64_mod_enable(mod, false);
                 n64_host_settings_keep();
             }
             if (u < 180 || gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || !others_at(LEVEL_CASTLE_GROUNDS, 1)) { break; }
-            check(gLuaState == NULL && !save_file_get_using_backup_slot() && m->numStars == 1, "off for all, in the castle's grounds", m->numStars);
+            check(gLuaState == NULL && !save_file_get_using_backup_slot() && m->numStars == 2 && (save_file_get_flags() & SAVE_FLAG_UNLOCKED_WF_DOOR),
+                  "off for all, in the castle's grounds with the host's own stars", m->numStars);
+            check(who != 0 || own_save_kept(), "the host's own save as it was", 0);
             check(gN64LuaErrors == 0, "and no errors", gN64LuaErrors);
+            if (who == 1) { tell_star(sHack, file, COURSE_JRB); } /* got in the hack's world as the host left it */
+            next = true;
+            break;
+        case AGAIN: /* on again, and one got there before the host has come */
+            if (who == 0 && u == 60) {
+                n64_mod_enable(mod, true);
+                n64_host_settings_keep();
+            }
+            if (who == 1 && gLuaState != NULL && !sThere) { tell_star(sHack, file, COURSE_CCM), sThere = true; }
+            ready = world_at(LEVEL_CASTLE_COURTYARD, 1) && others_at(LEVEL_CASTLE_COURTYARD, 1);
+            sIn = ready ? sIn + 1 : 0;
+            if (who == 1 && sIn == 20) { tell_star(0, file, COURSE_SSL); } /* and one of the host's own world, from there still */
+            if (sIn < 60) { break; }
+            check(m->numStars >= 2 + (who == 0), "its stars, with one that came late, and one before the host had", m->numStars);
+            if (who == 0) {
+                n64_mod_enable(mod, false);
+                n64_host_settings_keep();
+            }
+            next = true;
+            break;
+        case BACK:
+            if (u < 60 || gCurrLevelNum != LEVEL_CASTLE_GROUNDS || gN64PackLevel != NULL || gWarpTransition.isActive || m->marioObj == NULL || !others_at(LEVEL_CASTLE_GROUNDS, 1)) { break; }
+            check(m->numStars == 3 && (save_file_get_star_flags(file, COURSE_SSL - 1) & 1) && save_file_get_star_flags(file, COURSE_JRB - 1) == 0,
+                  "the host's own, with the one that was its", m->numStars);
             printf("autoplay: checks done\n");
             next = true;
             break;
@@ -5110,6 +5317,11 @@ static void stars_steps(OSContPad *pad, u32 t) {
         bool selecting = obj_get_first_with_behavior_id(id_bhvActSelector) != NULL;
         u32 flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
         check(selecting && (flags & 4), "in BOB's act selector, star 3 collected", flags);
+        if (gNetworkType == NT_CLIENT) { /* as a mod may have it read again */
+            save_file_reload(TRUE);
+            flags = save_file_get_star_flags(gCurrSaveFileNum - 1, COURSE_BOB - 1);
+            check((flags & 4) && m->numStars == 1, "a guest's save read again has it still", flags);
+        }
     }
     if (t >= 1340 && gGlobalTimer % 20 < 3) { pad->button = A_BUTTON; } /* on into the course */
     if (t == 1400) {
@@ -5837,6 +6049,9 @@ void n64_autoplay(OSContPad *pad) {
 #ifdef N64_AUTOPLAY_DO_luasync
     host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE);
     if (n64_lobby_in_menus() && gLuaState != NULL) { sFramesInMenus = smlua_get_any_integer_mod_variable("syncFrames"); }
+#endif
+#ifdef N64_AUTOPLAY_DO_worldlink
+    worldlink_before_joins();
 #endif
 #if defined(N64_AUTOPLAY_MODON) && defined(N64_AUTOPLAY_LINKED)
     host_before_joins(gBuiltinMods[last_mod_named(n64_lua_mod(0)->name)], FALSE); /* a game with it on from the start */

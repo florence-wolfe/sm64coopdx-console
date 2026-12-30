@@ -60,6 +60,8 @@ const char *n64_hide_and_seek_splash(void);
 void n64_hide_and_seek_game_begin(void);
 /* a round on a level's stage, now, on the host (tests') */
 void n64_hide_and_seek_start_level(s16 level);
+/* whether the save in use is the mod's, in memory: what a player who joins gets is the one under it (n64/src/hack_save.c) */
+bool n64_hide_and_seek_save(void);
 /* the settings the mod sets over the game's while it's on, as they'd be without it (n64/src/host_settings.c) */
 struct HostSettings;
 void n64_hide_and_seek_settings_beneath(struct HostSettings *s);

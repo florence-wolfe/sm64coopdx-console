@@ -25,6 +25,7 @@
 #include "link.h"
 #include "host_settings.h"
 #include "characters.h"
+#include "hack_save.h"
 
 u8 *gOverrideEeprom = NULL; /* a joined game's save, the host's (src/game/save_file.c) */
 char gN64RoomCode[16];      /* its game's room code, from its computer, for the player list; empty for none */
@@ -373,6 +374,7 @@ void network_shutdown(bool sendLeaving, UNUSED bool exiting, bool popup, bool re
     gNetworkPlayerServer = NULL;
     if (gOverrideEeprom != NULL) {
         gOverrideEeprom = NULL;
+        if (gNetworkType == NT_CLIENT) { gN64SaveOf = gN64SaveAt = 0; } /* (its own ROM hack's, if one's on, as its mods start again) */
         save_file_load_all(TRUE);
     }
     n64_host_settings_restore();

@@ -17,6 +17,7 @@
 #include "mod_assets.h"
 #include "moves.h"
 #include "hud_kept.h"
+#include "hack_save.h"
 
 static const struct BuiltinMod *const sGameMods[] = {
     &gModFasterSwimming,
@@ -289,7 +290,8 @@ void network_receive_n64_mod(struct Packet *p) {
  * block 72, each in turn; then the packs' mods', one after another as each first came, each one's place in its header
  * its name's hash, found wherever it is (a console's packs differ from one start to the next, and come as it plays),
  * and kept there while it fits (else moved past the others, its old place given up). A Lua mod's files are in that list
- * too (n64/src/mod_files.c). With no SRAM, none. The save is the cartridge's SRAM, in the EEPROM's 8-byte blocks before it
+ * too (n64/src/mod_files.c), and a ROM hack's save (n64/src/hack_save.c); with that in use, Personal Star Count's owners of its files' stars, its own
+ * storage's place in the list by both names. With no SRAM, none. The save is the cartridge's SRAM, in the EEPROM's 8-byte blocks before it
  * (n64/src/save.c). ---- */
 
 #define STORAGE_BLOCK 72
@@ -314,16 +316,21 @@ static u16 game_storage(u32 k) {
     return block;
 }
 
+/* whether it's in the list */
+static bool listed(u8 i) {
+    return i >= sGameModCount || (gN64SaveOf != 0 && gBuiltinMods[i] == &gModPersonalStarCount);
+}
+
 /* its header but its size and sum */
 static void storage_header(u8 i, struct StorageHeader *h) {
     bzero(h, sizeof(*h));
     h->magic = STORAGE_MAGIC;
-    if (i < sGameModCount) {
+    if (!listed(i)) {
         while (sGameMods[h->mod] != gBuiltinMods[i]) { h->mod++; }
         return;
     }
     const char *name = gBuiltinMods[i]->name;
-    u32 key = hash(0x811C9DC5, name, strlen(name)) & 0xFFFFFF;
+    u32 key = hash(i < sGameModCount ? gN64SaveOf : 0x811C9DC5, name, strlen(name)) & 0xFFFFFF;
     if (key == 0) { key = 1; } /* never a place given up's */
     h->mod = key >> 16;
     h->name = key;
@@ -361,7 +368,7 @@ static void storage_read(u8 i) {
     struct StorageHeader key, h;
     storage_header(i, &key);
     u16 blocks = storage_blocks(mod->storageSize), at, was = 0;
-    if (i < sGameModCount) {
+    if (!listed(i)) {
         at = was = game_storage(key.mod);
     } else {
         u16 wasBlocks = 0;
@@ -387,7 +394,7 @@ static void storage_read(u8 i) {
         return;
     }
     sStorageAt[i] = at;
-    if (i < sGameModCount) { return; }
+    if (!listed(i)) { return; }
     if (was != 0 && was != at && n64_save_read(was, &h, sizeof(h)) == 0) { /* its old place given up */
         h.mod = h.name = 0;
         n64_save_write(was, &h, sizeof(h));
@@ -400,6 +407,15 @@ void n64_mods_init(void) {
     if (gEepromProbe != EEPROM_TYPE_16K) { return; }
     sStorageRead = TRUE;
     for (u8 i = 0; i < gBuiltinModCount; i++) { storage_read(i); }
+}
+
+/* its storage as it's saved where it's kept now, which is another place (n64/src/mods/personal_star_count.c) */
+void n64_mod_storage_again(const struct BuiltinMod *mod) {
+    u8 i = mod_index(mod);
+    bzero(mod->storage, mod->storageSize);
+    free(sSavedStorage[i]);
+    sSavedStorage[i] = NULL;
+    if (sStorageRead) { storage_read(i); }
 }
 
 u16 n64_storage_list(void) {

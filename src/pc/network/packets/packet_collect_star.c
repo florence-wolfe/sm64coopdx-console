@@ -10,6 +10,9 @@
 #include "game/save_file.h"
 #include "pc/lua/smlua_hooks.h"
 #include "pc/debuglog.h"
+#ifdef TARGET_N64
+#include "n64/src/hack_save.h"
+#endif
 
 extern s16 gCurrSaveFileNum;
 extern s16 gCurrCourseNum;
@@ -52,6 +55,9 @@ void network_send_collect_star(struct Object* o, s16 coinScore, s16 starIndex) {
 
     struct Packet p = { 0 };
     packet_init(&p, PACKET_COLLECT_STAR, true, PLMT_NONE);
+#ifdef TARGET_N64
+    packet_write(&p, &gN64SaveOf, sizeof(u32));
+#endif
     packet_write(&p, &gCurrSaveFileNum, sizeof(s16));
     packet_write(&p, &gCurrCourseNum,   sizeof(s16));
     packet_write(&p, &gCurrActStarNum,  sizeof(s16));
@@ -77,6 +83,11 @@ void network_receive_collect_star(struct Packet* p) {
     s16 lastAreaIndex   = gCurrAreaIndex;
     u8  lastBackupSlot  = gSaveFileUsingBackupSlot;
 
+#ifdef TARGET_N64
+    u32 saveOf;
+    packet_read(p, &saveOf, sizeof(u32));
+    if (saveOf != gN64SaveOf) { return; } // another world's, whose save has it by its flag (packet_save_set_flag.c)
+#endif
     packet_read(p, &gCurrSaveFileNum, sizeof(s16));
     packet_read(p, &gCurrCourseNum,   sizeof(s16));
     packet_read(p, &gCurrActStarNum,  sizeof(s16));

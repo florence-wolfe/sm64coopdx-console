@@ -230,6 +230,11 @@ void clear_areas(void) {
     }
 
     gCurrentArea = NULL;
+#ifdef TARGET_N64
+    // the last level's, whose memory is given back: in the menus and the act selector, which have none of their own, their view's matrix was
+    // written there each frame, over what had that memory by then (geo_process_camera)
+    gCamera = NULL;
+#endif
     gWarpTransition.isActive = FALSE;
     gWarpTransition.pauseRendering = FALSE;
     gPlayerSpawnInfos[0].areaIndex = -1;

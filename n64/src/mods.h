@@ -58,6 +58,7 @@ u32 n64_mod_id(const struct BuiltinMod *mod); /* what it's called on every conso
 /* to the host's copy of the mod (this console's own, delivered now, when it's the host) */
 void n64_mod_send_to_host(const struct BuiltinMod *mod, const void *data, u16 length);
 void n64_mod_storage_save(const struct BuiltinMod *mod);
+void n64_mod_storage_again(const struct BuiltinMod *mod);
 
 /* The mods' entries in the save, each a header and its data in whole blocks of 8 bytes (n64/src/mods.c) */
 #define STORAGE_END 4096 /* the SRAM's 32 KB */

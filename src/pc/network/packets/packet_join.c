@@ -34,7 +34,13 @@ static u8   sJoinRequestPlayerModel;
 static struct PlayerPalette sJoinRequestPlayerPalette;
 #ifdef TARGET_N64
 #include "n64/src/moves.h"
+#include "n64/src/hack_save.h"
 static bool sJoinRequestPlayerMoves;
+
+// a guest's from now on: its host's in another world (n64/src/hack_save.c)
+void n64_joined_save(const void *save) {
+    memcpy(eeprom, save, sizeof(eeprom));
+}
 #endif
 static char sJoinRequestPlayerName[MAX_CONFIG_STRING];
 static char sJoinRequestDiscordId[64];
@@ -115,15 +121,7 @@ void network_send_join(struct Packet* joinRequestPacket) {
     gNetworkPlayers[globalIndex].moves = sJoinRequestPlayerMoves;
 #endif
 
-#ifdef TARGET_N64
-    // the console's save as its EEPROM has it, which the game keeps in memory; not Hide & Seek's in its place,
-    // which the player makes itself (n64/src/mods/hide_and_seek.c)
-    extern struct SaveBuffer gSaveBuffer;
-    const void *n64_hide_and_seek_save_beneath(void);
-    const void *save = n64_hide_and_seek_save_beneath();
-    _Static_assert(sizeof(gSaveBuffer) == sizeof(eeprom), "the save is the EEPROM's 512 bytes");
-    memcpy(eeprom, save != NULL ? save : &gSaveBuffer, sizeof(eeprom));
-#else
+#ifndef TARGET_N64
     fs_file_t* fp = fs_open(SAVE_FILENAME);
     if (fp != NULL) {
         fs_read(fp, eeprom, 512);
@@ -159,8 +157,10 @@ void network_send_join(struct Packet* joinRequestPacket) {
 #ifdef TARGET_N64
     void n64_mods_write_enabled(struct Packet *p); // the built-in mods on (n64/src/mods.h), with the settings
     n64_mods_write_enabled(&p);
-#endif
+    n64_hack_save_tell(&p); // the console's save as its EEPROM has it, which the game keeps in memory, or a ROM hack's
+#else
     packet_write(&p, eeprom, sizeof(u8) * 512);
+#endif
 
     network_send_to(globalIndex, &p);
     LOG_INFO("sending join packet");
@@ -226,6 +226,7 @@ void network_receive_join(struct Packet* p) {
     n64_host_settings_joined();
     void n64_mods_read_enabled(struct Packet *p);
     n64_mods_read_enabled(p);
+    packet_read(p, &gN64SaveOf, sizeof(u32));
 #endif
     packet_read(p, eeprom, sizeof(u8) * 512);
 

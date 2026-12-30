@@ -14,6 +14,7 @@
 #include "lua_calls.h"
 #include "moves.h"
 #include "mods/hide_and_seek.h"
+#include "hack_save.h"
 
 STATIC_ASSERT(sizeof(struct HostSettings) % 8 == 0, "the settings fill whole blocks of the save");
 
@@ -104,6 +105,7 @@ void n64_host_settings_send(void) {
     packet_write(&p, &sOwn, sizeof(sOwn));
     packet_write(&p, &now, sizeof(now)); /* and as Lua's mods have made them */
     n64_mods_write_enabled(&p); /* its mods by their ids, for the players' own lists (sOwn's by its) */
+    n64_hack_save_tell(&p); /* and the save that's in use with them */
     network_send(&p);
 }
 
@@ -146,4 +148,5 @@ void network_receive_n64_host_settings(struct Packet *p) {
     packet_read(p, &s, sizeof(s));
     apply(&s);
     n64_mods_read_enabled(p);
+    n64_hack_save_next(p);
 }

@@ -3,6 +3,9 @@
 #include "game/save_file.h"
 #include "buffers/buffers.h"
 #include "pc/debuglog.h"
+#ifdef TARGET_N64
+#include "n64/src/hack_save.h"
+#endif
 
 extern u8 gSaveFileUsingBackupSlot;
 
@@ -14,6 +17,9 @@ void network_send_save_remove_flag(s32 fileIndex, s32 courseIndex, u8 courseStar
     packet_write(&p, &courseStarsToRemove, sizeof(u8));
     packet_write(&p, &flagsToRemove, sizeof(u32));
     packet_write(&p, &gSaveFileUsingBackupSlot, sizeof(u8));
+#ifdef TARGET_N64
+    packet_write(&p, &gN64SaveOf, sizeof(u32));
+#endif
     network_send(&p);
 }
 
@@ -28,6 +34,11 @@ void network_receive_save_remove_flag(struct Packet* p) {
     packet_read(p, &courseStarsToRemove, sizeof(u8));
     packet_read(p, &flagsToRemove, sizeof(u32));
     packet_read(p, &backupSlot, sizeof(u8));
+#ifdef TARGET_N64
+    u32 saveOf;
+    packet_read(p, &saveOf, sizeof(u32));
+    if (saveOf != gN64SaveOf) { return; } // another's than the one in use
+#endif
 
     if (fileIndex < 0 || fileIndex >= NUM_SAVE_FILES) {
         LOG_ERROR("Invalid fileIndex: %d", fileIndex);

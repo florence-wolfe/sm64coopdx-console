@@ -21,7 +21,7 @@ void n64_save_write(u16 block, const void *buffer, u32 bytes);
 #define BLOCKS(size) (1 + ((size) + 7) / 8) /* an entry's, its header's among them */
 
 /* its files' header: under its name with a mark, as its storage (a mod's in C) is under its name */
-static struct StorageHeader files_header(const char *mod) {
+struct StorageHeader files_header(const char *mod) {
     u32 h = 0x811C9DC5;
     for (const char *c = mod; *c != '\0'; c++) { h = (h ^ (u8) *c) * 0x01000193; }
     h = (h ^ '/') * 0x01000193 | 1; /* never a place given up's */

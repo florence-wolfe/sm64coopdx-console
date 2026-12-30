@@ -79,7 +79,7 @@ OUTPUT_ARCH (mips)
 #define LUA_PAGED LUA_COLD *src/pc/lua/smlua*.o *packets/packet_lua_*.o *smlua_cobject_autogen.o *lua_natives.o *lua_globals.o *mods_utils.o *mod_gfx.o *mod_audio.o *mod_files.o *mod_storage.o *mod_text.o *mod_menu.o *n64/src/moves.o *src/chat.o *chat_commands.o *packet_chat.o *packet_global_popup.o *djui_chat_message.o *extended_bank.o *smlua_anim_utils.o *smlua_deprecated.o
 
 /* The game's seldom done, paged after all of that, whose places in the caches stay what they are (what it writes is the game's too) */
-#define PAGED_LAST *n64/src/letter.o
+#define PAGED_LAST *n64/src/letter.o *n64/src/hack_save.o
 
 /* What isn't the code segment's: the boot code, the buffers, the ROM-only data and what's paged. */
 #define NOT_MAIN *rom_header.o *boot.o *zbuffer.o *buffers.o *gfx_output_buffer.o *framebuffers.o \
@@ -196,7 +196,8 @@ SECTIONS
         KEEP(BUILD_DIR/n64gen/builtin_names.o(.data* .rodata*)); /* the names a mod's level may have (n64/tools/builtin_names.py) */
         *n64gen/anywhere.o(.data* .rodata*); /* vanilla's objects' collision and paths (n64/tools/anywhere.py) */
         *(.object_collisions); /* and the former's table (src/pc/lua/utils/smlua_collision_utils.c) */
-        PAGED_LAST(.text* .rodata* .data*);
+        *n64/src/letter.o(.text* .rodata* .data*);
+        *n64/src/hack_save.o(.text* .rodata* .data*);
     }
     END_SEG(paged)
 

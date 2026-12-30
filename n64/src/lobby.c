@@ -32,6 +32,7 @@
 #include "pc/network/network_player.h"
 #include "pc/network/packets/packet.h"
 #include "lobby.h"
+#include "hack_save.h"
 
 enum LobbyScreen { LOBBY_UNKNOWN, LOBBY_TITLE, LOBBY_FILE_SELECT, LOBBY_GAME };
 enum LobbyMessage {
@@ -65,6 +66,7 @@ static s16 sHostFile;
 static u16 sExpectSeq;
 static struct Press sQueue[QUEUE];
 static u8 sStartSave[512];
+static u32 sStartSaveOf;
 static s16 sHostCursor[2];
 static bool sHostCursorKnown;
 static u16 sFramesSinceApplied;
@@ -77,7 +79,6 @@ static bool sHostHandKnown;
 extern u8 *gOverrideEeprom;            /* a joined game's save, the host's (n64/src/net.c) */
 static void return_to_menus(void);
 extern s16 gChangeLevel;               /* src/game/level_update.c */
-extern struct SaveBuffer gSaveBuffer;  /* src/game/save_file.c */
 
 /* watching the host's menus: in someone else's game */
 bool n64_lobby_watching(void) {
@@ -139,9 +140,7 @@ static void send_press(u8 type, s16 x, s16 y, s16 file) {
     packet_write(&p, &file, sizeof(s16));
     if (type == LOBBY_PRESS_START) {
         /* the save the players start on: the host's, as its file select left it (copied, erased) */
-        u8 *save = (u8 *) &gSaveBuffer;
-        STATIC_ASSERT(sizeof(gSaveBuffer) == sizeof(sStartSave), "the save is the EEPROM's 512 bytes");
-        packet_write(&p, save, sizeof(sStartSave));
+        n64_hack_save_tell(&p);
     }
     network_send(&p);
     sNextSeq++;
@@ -192,7 +191,10 @@ void network_receive_n64_lobby(struct Packet *p) {
         packet_read(p, &press.x, sizeof(s16));
         packet_read(p, &press.y, sizeof(s16));
         packet_read(p, &press.file, sizeof(s16));
-        if (press.type == LOBBY_PRESS_START) { packet_read(p, sStartSave, 512); }
+        if (press.type == LOBBY_PRESS_START) {
+            packet_read(p, &sStartSaveOf, sizeof(u32));
+            packet_read(p, sStartSave, 512);
+        }
         if (sHostScreen == LOBBY_UNKNOWN) { return; } /* before its answer: it'll say where it is */
         s16 ahead = (s16) (press.seq - sExpectSeq);
         if (ahead < 0 || ahead >= QUEUE) { return; }
@@ -366,6 +368,7 @@ s16 n64_lobby_file_selected(s16 file) {
         }
         if (gOverrideEeprom != NULL) {
             memcpy(gOverrideEeprom, sStartSave, sizeof(sStartSave));
+            gN64SaveOf = sStartSaveOf;
             save_file_load_all(TRUE);
         }
     } else if (sHostScreen == LOBBY_GAME) {

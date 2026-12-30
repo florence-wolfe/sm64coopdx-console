@@ -87,7 +87,7 @@ hook_event(HOOK_UPDATE, function()
     if m.marioObj == nil then return end
     updates = updates + 1
     if updates == 5 then
-        platform = spawn_non_sync_object(id_bhvTestPlatform, E_MODEL_PLATFORM, m.pos.x, m.pos.y - 40, m.pos.z, nil)
+        platform = spawn_non_sync_object(id_bhvTestPlatform, E_MODEL_PLATFORM, m.pos.x, math.floor(m.pos.y) - 40, m.pos.z, nil) -- (its corners are at whole numbers)
         check("an object with it", platform ~= nil, platform)
         check("its model there", platform.header.gfx.sharedChild ~= nil, nil)
         m.pos.y = m.pos.y + 300

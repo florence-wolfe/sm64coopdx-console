@@ -48,6 +48,7 @@
 #include "lua_host.h"
 #include "lua_calls.h"
 #include "lua_hooks.h"
+#include "hack_save.h"
 #include "apart.h"
 #include "tint.h"
 #include "lapi.h"
@@ -227,11 +228,12 @@ void network_send_lua_sync_table_fields(void) {
     if (gN64LuaBehind != 0) { receive(n64network_send_lua_sync_table_again, NULL); }
 }
 
-/* What a mod writes in the save: only in its file's other copy (coopdx's backup slot), never the player's own. Flood sets
+/* What a mod writes in the save: only in its file's other copy (coopdx's backup slot), or in a ROM hack's, never the player's own. Flood sets
  * the caps and doors it wants before it goes to that copy, which on PC leaves them in the player's file for good. */
 static bool may_write_save(void) {
     extern u8 gSaveFileUsingBackupSlot; /* src/game/save_file.c */
     static bool sSaid;
+    if (gN64SaveOf != 0) { return true; }
     if (!gSaveFileUsingBackupSlot && !sSaid) {
         sSaid = true;
         printf("lua: what a mod sets in the player's own save file isn't\n");
@@ -258,7 +260,11 @@ void n64_lua_save_file_set_course_coin_score(s32 fileIndex, s32 courseIndex, u8 
 }
 void n64_lua_touch_coin_score_age(UNUSED s32 fileIndex, UNUSED s32 courseIndex) {} /* (the files' own, for the file select) */
 void n64_lua_save_file_erase(s32 fileIndex) { /* (which is both copies) */
-    if (may_write_save() && fileIndex == gCurrSaveFileNum - 1) { save_file_erase_current_backup_save(); }
+    if (gN64SaveOf != 0) {
+        save_file_erase(fileIndex);
+    } else if (may_write_save() && fileIndex == gCurrSaveFileNum - 1) {
+        save_file_erase_current_backup_save();
+    }
 }
 
 /* ---- the packs' Lua mods ---- */
@@ -363,6 +369,15 @@ static const struct BuiltinMod *listed(const struct laot_Mod *mod) {
 }
 /* whether a mod's levels stand in for the game's: a ROM hack, whose world is another */
 static bool is_world(const struct laot_Mod *mod) { return n64_levels_instead(sSums[listed(mod) - sListed]); }
+/* (one that has but a level or two for the game's own isn't: coopdx's word for a hack is among those of the mods it can't be on with) */
+const struct laot_Mod *n64_lua_hack(void) {
+    const struct laot_Mod *on[MAX_LUA_MODS];
+    u32 count = mods_on(on);
+    for (u32 i = 0; i < count; i++) {
+        if (is_world(on[i]) && on[i]->incompatible != NULL && strstr(on[i]->incompatible, "romhack") != NULL) { return on[i]; }
+    }
+    return NULL;
+}
 struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod) {
     for (u32 i = 0; sOn && i < sLoadedCount; i++) {
         if (listed(sLoaded[i]) == mod) { return gActiveMods.entries[i]; }
@@ -595,6 +610,7 @@ static void from_the_start(void) {
 static bool sGame; /* it's as the mods on have changed in a game */
 static bool sWorld; /* and one of those that have come on is another world */
 static void loaded(void) {
+    if (sWorld) { n64_hack_save_use(n64_lua_hack()); }
     if (gLuaState == NULL) { /* (sLoaded kept: not tried again until the mods on change) */
         sOn = false;
         printf("lua: no room for it\n");
@@ -658,6 +674,7 @@ static bool world(void) {
 static void start(bool again, bool apart) {
     bool ends = again && over(), begins = again && world();
     smlua_shutdown();
+    if (!begins) { n64_hack_save_use(n64_lua_hack()); } /* (else as it comes: loaded) */
     if (ends && !begins) { from_the_start(); }
     view_save();
     sRoom = false;

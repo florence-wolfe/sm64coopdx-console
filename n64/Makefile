@@ -693,9 +693,9 @@ $(BUILD_DIR)/src/pc/network/version.o: GAME_CFLAGS += -DN64_RELEASE=$(N64_RELEAS
 $(BUILD_DIR)/src/pc/network/version.o: $(RELEASE_STAMP)
 
 # Code paged in from the cartridge (n64/src/paging.c) calls the game's long: its addresses aren't the game's 256 MB.
-# The Mario head's (n64/sm64.ld); the mods' menus', the letter's, the chat's and the messages' to all.
+# The Mario head's (n64/sm64.ld); the mods' menus', the letter's, the hacks' saves', the chat's and the messages' to all.
 $(BUILD_DIR)/$(N64)/src/paging_test.o $(GODDARD_O_FILES) $(addprefix $(BUILD_DIR)/,$(N64)/src/mod_menu.o $(N64)/src/chat.o \
-    $(N64)/src/letter.o src/pc/chat_commands.o src/pc/network/packets/packet_chat.o src/pc/network/packets/packet_global_popup.o \
+    $(N64)/src/letter.o $(N64)/src/hack_save.o src/pc/chat_commands.o src/pc/network/packets/packet_chat.o src/pc/network/packets/packet_global_popup.o \
     src/pc/djui/djui_chat_message.o): GAME_CFLAGS += -mlong-calls
 # coopdx's Lua's, and the functions it has that the game calls named for it (n64/src/lua_calls.c).
 LUA_PAGED_O_FILES := $(patsubst $(BUILD_DIR)/$(BUILD_DIR)/%,$(BUILD_DIR)/%,$(LUA_C_FILES:%.c=$(BUILD_DIR)/%.o)) $(BUILD_DIR)/$(N64)/src/lua_globals.o $(BUILD_DIR)/$(N64)/src/mod_gfx.o $(BUILD_DIR)/$(N64)/src/mod_audio.o $(BUILD_DIR)/$(N64)/src/mod_files.o $(BUILD_DIR)/$(N64)/src/mod_storage.o $(BUILD_DIR)/$(N64)/src/mod_text.o $(BUILD_DIR)/$(N64)/src/moves.o \

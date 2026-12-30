@@ -20,6 +20,7 @@ u32 n64_lua_mod_key(u16 index);
 struct BuiltinMod;
 bool n64_lua_pack_on(u32 checksum); /* whether the mod of a pack is on, its scripts loaded or about to be */
 s32 n64_lua_pack_index(u32 checksum); /* that mod's place among those that run, or -1 */
+const struct laot_Mod *n64_lua_hack(void); /* the ROM hack that's on, whose stars go in a save of its own (n64/src/hack_save.c); NULL: none */
 struct Mod *n64_lua_mod_running(const struct BuiltinMod *mod); /* a mod's listed (n64/src/mods.h) as Lua has it; NULL: it isn't on */
 u16 n64_lua_mod_of_key(u32 key);
 void network_send_lua_sync_table_fields(void); /* what's to be sent of sync tables, sent (packet_lua_sync_table.c) */

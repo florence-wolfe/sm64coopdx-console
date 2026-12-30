@@ -166,9 +166,10 @@ static s32 read_eeprom_data(void *buffer, s32 size) {
             block_until_rumble_pak_free();
             triesLeft--;
 #ifdef TARGET_N64
-            // the console's own: from its SRAM, in the EEPROM's blocks (n64/src/save.c)
+            // the console's own: from its SRAM, in the EEPROM's blocks (n64/src/save.c), a ROM hack's from its first (n64/src/hack_save.c)
+            extern u16 gN64SaveAt;
             s32 n64_save_read(u16 block, void *buffer, u32 bytes);
-            status = n64_save_read(offset, buffer, size);
+            status = n64_save_read(gN64SaveAt + offset, buffer, size);
 #else
             status = osEepromLongRead(&gSIEventMesgQueue, offset, buffer, size);
 #endif
@@ -206,8 +207,9 @@ static s32 write_eeprom_data(void *buffer, s32 size, const uintptr_t baseofs) {
 #ifdef TARGET_N64
             // the console's own: to its SRAM, in the EEPROM's blocks (n64/src/save.c), in microseconds (the
             // EEPROM's 12 ms a block, written here, stopped the host's game for 0.4 s at a star)
+            extern u16 gN64SaveAt;
             void n64_save_write(u16 block, const void *buffer, u32 bytes);
-            n64_save_write(offset, buffer, size);
+            n64_save_write(gN64SaveAt + offset, buffer, size);
             status = 0;
 #else
             status = osEepromLongWrite(&gSIEventMesgQueue, offset, buffer, size);
@@ -438,7 +440,12 @@ static void save_file_bswap(struct SaveBuffer *buf) {
 void save_file_do_save(s32 fileIndex, s8 forceSave) {
     if (INVALID_FILE_INDEX(fileIndex)) { return; }
     if (gNetworkType != NT_SERVER) {
-        if (gNetworkType == NT_CLIENT) { network_send_save_file(fileIndex); return; }
+        if (gNetworkType == NT_CLIENT) {
+            network_send_save_file(fileIndex);
+#ifndef TARGET_N64 // a console's guest saves in its own copy of the host's too: read again, that has what's been collected since it joined
+            return;
+#endif
+        }
         else if (gNetworkType == NT_NONE && !forceSave) { return; }
     }
 
@@ -478,6 +485,9 @@ void save_file_reload(u8 loadAll) {
     update_all_mario_stars();
 
     if (loadAll) {
+#ifdef TARGET_N64
+        if (gNetworkType == NT_CLIENT) { save_file_do_save(gCurrSaveFileNum - 1, TRUE); } // (the others' stars, which the host has saved)
+#endif
         save_file_load_all(TRUE);
         save_file_do_save(gCurrSaveFileNum - 1, TRUE);
         update_all_mario_stars();

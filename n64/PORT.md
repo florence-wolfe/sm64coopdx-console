@@ -326,7 +326,7 @@ near a player would need coopdx's network spawning, so their ids agree between c
   the 16 kbit EEPROM it was until v0.1.0 (a breaking change: no save of before is read).
   Vanilla's save is its blocks 0-63; from 64, the console's own settings (`n64/src/settings.c`): the player's
   character and colors, read at boot and written when the player's panels close; from 72, the mods' storage
-  (`n64/src/mods.c`) and Lua mods' own files (`n64/src/mod_files.c`), to the SRAM's end.
+  (`n64/src/mods.c`), Lua mods' own files (`n64/src/mod_files.c`) and ROM hacks' saves (`n64/src/hack_save.c`), to the SRAM's end.
   This libultra has no DMA for SRAM (its PI manager's reaches the ROM
   only), so the save is read and written a word at a time through the PI (`n64/src/save.c`), holding the PI's
   access as the manager's DMAs do, domain 2 at commercial games' timings: a write takes microseconds (the
@@ -1250,7 +1250,16 @@ near a player would need coopdx's network spawning, so their ids agree between c
   are worlds of their own (`n64/src/lua_calls.c`'s `is_world`): one switched on in a game starts it over in its hub
   (`gLevelValues.entryLevel`), and off, in the castle's grounds; a game begun with it on starts in the hub too
   (`n64/src/lobby.c`'s `lvl_n64_game_begin`), its opening scene as on a PC, whose letter's paper is in the castle grounds' data
-  (`n64/src/letter.c`). The first edition's stars are the player's file's, as on a PC; the second's are in its other copy.
+  (`n64/src/letter.c`). One that's a hack by coopdx's word for it (`-- incompatible: romhack`) has a save of its own
+  (`n64/src/hack_save.c`), where on a PC its stars are among the player's own for good, unless they pick an empty file first: while
+  it's on, the save in use is an entry of the mods' in the cartridge's save (520 bytes: four files, each with its other copy, where
+  Super Mario 74 has its second edition's stars), found by its folder's name, read and written there by the game's own code
+  (`gN64SaveAt`). The file is the one with the letter that's being played; back in the menus with the hack on, the file select has the
+  hack's files, its name under them. Personal Star Count's owners of the hack's stars are an entry beside it. A hack for which the
+  save has no room is played in memory, and says so. A guest gets the hack's save with the host's settings that switch it on, and
+  has it as it comes to that world, up to three seconds before the host does, whose scripts load in what time its frames have left:
+  so a star or a door in a packet says whose save it's for, and the host puts one for another than the one in use where it belongs.
+  HORSE and Hide & Seek, which are played in the game's own levels, can't be on with a hack.
   Such a level was made of the original ROM: what it has of the game's is much more than Flood's levels have, vanilla's
   behaviors, functions, geo layouts, collision and macro lists by their names (`n64/tools/builtin_names.py`, a table in the
   cartridge; in a pack such a name has a `@` before it). It calls the actors' groups' scripts itself, each loaded before its
@@ -1265,7 +1274,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`get_trajectory`, `smlua_collision_util_get`), and its geo layouts named as vanilla's objects' are drawn for those.
   Speeds, one player, in the simulator at the console's costs: 28 or more in 56 of the 60 areas; the others RR (27.1) and
   Bowser 3 (27.6), and of the Extreme Edition the Secret Aquarium (26.3) and Bowser 3 (16.7, the RDP's: twelve
-  flamethrowers at once around the player). `N64_AUTOPLAY_DO=world` plays through it on one console, `worldlink` on three.
+  flamethrowers at once around the player). `N64_AUTOPLAY_DO=world` plays through it on one console (started twice with its save kept,
+  the second time ends without room for the hack's), `worldlink` on three.
 - **Mods' code from packs** (`n64/src/characters.c`'s `add_mod`, the app's `netplay/app/src/convert/code.rs`; the
   way a mod compiled by the app will come, Flood's first). A pack's mod row has a block of code: a MIPS object
   (`.o`) laid out at 0, its instructions, read-only data and data padded to 16, then its zeroed bytes, and its

@@ -4,14 +4,17 @@
  * at a time through the PI (this libultra has no DMA for it: its PI manager's reaches the ROM only, and a DMA past it
  * would tell the manager its own was done), holding the PI's access as the manager's DMAs do. A write takes
  * microseconds, not the EEPROM's 12 ms a block, so it's done as it's asked; a SummerCart64 saves the SRAM to its SD
- * card a second after the last. */
+ * card a second after the last. While a ROM hack's on, the save in use isn't vanilla's: the hack's own, in the mods' (n64/src/hack_save.c). */
 #include <ultra64.h>
 #include <stdbool.h>
 #include <string.h>
 #include "PR/rcp.h"
 #include "macros.h"
+#include "hack_save.h"
 
 #define SAVE_BYTES 0x8000
+u32 gN64SaveOf;
+u16 gN64SaveAt;
 
 void __osPiGetAccess(void); /* n64/lib/src/__osPiCreateAccessQueue.c */
 void __osPiRelAccess(void);

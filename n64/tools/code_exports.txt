@@ -73,6 +73,7 @@ gLakituState
 gLastCompletedStarNum
 gLevelValues
 gMarioStates
+gN64SaveOf
 gNetworkPlayerLocal
 gNetworkPlayers
 gNetworkType
@@ -106,6 +107,7 @@ n64_lobby_return_to_menus
 n64_lobby_watching
 n64_mod_enabled
 n64_mod_send_to_host
+n64_mod_storage_again
 n64_mod_storage_save
 network_get_player_text_color
 network_get_player_text_color_string
