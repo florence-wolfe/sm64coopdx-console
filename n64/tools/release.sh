@@ -44,16 +44,17 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.1.9**
+**New in v0.2.0**
 
-- Fixed: two crashes. Flood Expanded could stop the game with a crash screen, seldom but at any time, in every release since v0.1.0. So could any mod whose script emptied a list in a certain way, since v0.1.4.
-- Mods that record as you play no longer run out of memory after a few minutes. Coop's Usamune records each run, and after some four minutes in a level all its scripts failed; long lists like that take a fifteenth of the memory now, in every mod. GeoGuessr's bot needed it too: Bob hides and sends his picture now, and the search begins.
-- Switching a mod off in the pause menu leaves the game as if the mod had never been on. Smash Bros. Co-op left the screen black, and a mod's colors, music or settings could stay behind.
-- A mod's own creatures can move as the game's do: the animations of all of the game's creatures are there for mods now.
-- Usamune's ghosts load, those of runs up to about 45 seconds. Longer ones don't fit yet.
-- Flood's heaviest levels, gm_construct and Hazy Maze Cave, still stutter at times for the host.
+- Whole ROM hacks play on the console, alone or together. The first is Super Mario 74 with its Extreme Edition (by Lugmillord; brought to sm64coopdx by PeachyPeach, jesusyoshi54 and djoslin0): its 60 levels, its texts and its music. How to add it is under "ROM hacks" below.
+- A hack has a save of its own with four files, so its stars never end up among yours. While it's on, the file select shows the hack's files, with its name under them.
+- Fixed: a crash. Switching a mod on in the file select could stop the game later, in every release since v0.1.0.
+- Fixed: a guest could have 0 stars, if the host had opened a star door since the game last saved.
+- Fixed: after a game of Hide & Seek, guests no longer lose the stars collected since they joined.
+- Fixed: after a mod such as Flood, the file select could show wrong star counts.
+- A mod that changes many of the game's texts no longer stops the game for some seconds as it loads.
 - The app makes its packs of your mods again by itself, the first time you open it.
-- On a real console the memory fix, the ghosts and switching mods off were tried. The crash fixes and the animations were tested in emulators so far.
+- All of this was tested in emulators. This release hasn't run on a real console yet.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
@@ -61,7 +62,9 @@ notes=$(cat <<'EOF'
 2. Tick the mod, then host.
 3. Switch it on in the game: pause, press R, then Mods. A mod always starts switched off. Its own options and commands, if it has any, open with a C button there.
 
-Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried: alone on a real console, and with three consoles in an emulator. Not everything works yet: point lights and shader effects are left out, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
+Everyone in the game needs the same version of the mod. If the host added it by its page's address, the guests' apps download it themselves; otherwise each player puts it in their own folder. The console has nearly all of sm64coopdx's functions for mods; besides Flood, [Coop's Usamune](https://mods.sm64coopdx.com/mods/coops-usamune.905/) (by Manolommm), [GeoGuessr / Scavenger Hunt](https://mods.sm64coopdx.com/mods/geoguessr-scavenger-hunt.188/) (by EmilyEmmi) and Super Smash Bros. Co-op were tried: alone on a real console, and with three consoles in an emulator. Not everything works yet: point lights and shader effects are left out, Usamune's ghosts load for runs up to about 45 seconds, Flood's heaviest levels (gm_construct and Hazy Maze Cave) still stutter at times for the host, and the app lists what else a mod is missing. A mod never changes your own save file, so Usamune can't give you stars or take them away.
+
+**ROM hacks** are mods too. Super Mario 74 comes with sm64coopdx for the PC: copy the `sm74` folder from sm64coopdx's `mods` folder into your mods folder, then tick it and switch it on as above. Every player needs their own copy. Switched on, it takes everyone to its hub; switched off, everyone is back at the castle. Its command `/swap`, in its own options there, changes to the Extreme Edition and back. HORSE and Hide & Seek can't be on together with a hack. Its levels run at 28 to 30 fps alone, in an emulator so far, but for a few: Ombru-Sphere and the last Bowser at 27, and in the Extreme Edition Triarc-Bridge at 26 and the last Bowser at 17. With four players, the host had 26 to 30 in the five levels tried. Star Road, the other hack that comes with sm64coopdx, can't be converted yet, and the app says so.
 
 **Characters** from Character Select mods, such as [[CS] Extra Characters PLUS](https://mods.sm64coopdx.com/mods/official-cs-extra-characters-plus.1034/) (by the ULTRA BROS TEAM), go in the same folder: tick those your game is to have, and pick one in the player menu, with its palettes, life icon and voices (no Character Select needed). Each guest's app is sent the host's as they join (the guest sees the list and says yes first), so a guest needs a mods folder to join. A character too big for the console is struck out in the list. Packs stay in the cartridge's memory until the console is switched off, and the app puts them back each game.
 
