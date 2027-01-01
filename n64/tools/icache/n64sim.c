@@ -854,7 +854,7 @@ static void link_frame(void) {
  * STEP=FILE:K:N: console K of N (0 hosts, the others join it, each LATE seconds of theirs, 5, after the one before), each a process of its own, their
  * links' datagrams passed as relay.py passes them, through FILE, which all of them map. Every 2 ms of theirs each waits for the others, and what one
  * sends has come DELAY of those later (4). So a game with several players is the same each time, however busy the computer is, and as quick as it can
- * run it. MAILBOX: the ROM's gN64LinkMailbox. (step.sh runs them.) */
+ * run it. MAILBOX: the ROM's gN64LinkMailbox. PASS=0: the host's computer passes nothing on itself, as the app up to v0.2.0 (step_pass). (step.sh runs them.) */
 enum { STEP_MOST = 8, STEP_RING = 1 << 20, STEP_CYCLES = 187500 };
 struct Step {
     _Atomic u32 reached[STEP_MOST];
@@ -867,7 +867,7 @@ static struct Step *stepped;
 static int stepMe, stepCount;
 static u32 stepNow, stepDelay = 4, stepTails[STEP_MOST], stepOut, stepIn;
 static u64 stepJoins;
-static bool stepReady;
+static bool stepReady, stepPassNone;
 static u8 stepWaits[1 << 20]; /* what's to go into this one's ring, as it's there */
 static size_t stepWaiting;
 static void step_wait(u8 peer, const u8 *d, u32 n) {
@@ -877,15 +877,52 @@ static void step_wait(u8 peer, const u8 *d, u32 n) {
     memcpy(to + 3, d, n);
     stepWaiting += 3 + n;
 }
-static u32 stepTypes[256], stepBytes; /* what it has sent this second, by coopdx's packets' types (src/pc/network/packets/packet.h) */
-static void step_send(int to, u8 peer, const u8 *d, u32 n) {
-    stepTypes[n != 0 ? d[0] : 255]++;
-    stepBytes += n;
+static void step_put(int to, u8 peer, const u8 *d, u32 n) {
     struct StepRing *ring = &stepped->sent[stepMe][to];
     u32 head = atomic_load(&ring->head), due = stepNow + stepDelay;
     u8 before[8] = {due >> 24, due >> 16, due >> 8, due, n >> 8, n, peer};
     for (u32 i = 0; i < 8 + n; i++) { ring->bytes[(head + i) % STEP_RING] = i < 8 ? before[i] : d[i - 8]; }
     atomic_store(&ring->head, head + 8 + n);
+}
+static u32 stepTypes[256], stepBytes; /* what it has sent this second, by coopdx's packets' types (src/pc/network/packets/packet.h) */
+static void step_send(int to, u8 peer, const u8 *d, u32 n) {
+    stepTypes[n != 0 ? d[0] : 255]++;
+    stepBytes += n;
+    step_put(to, peer, d, n);
+}
+/* What the host's app passes on itself of what a guest sends (netplay/app/src/passing.rs): where its player is, to those in the same area, the host's console's
+ * no more to be passed on by it; and the guests' pings of each other, which it doesn't have (false) */
+static struct { bool in, known, asked[STEP_MOST]; u8 area[5], player, sent[STEP_MOST][8]; } stepGuests[STEP_MOST];
+static bool step_pass(int from, u8 *d, u32 n) {
+    if (n == 17 && (d[0] == 25 || d[0] == 26)) { /* to a level, an area */
+        u8 to[5] = {d[6], d[8], d[9], d[10], d[12]};
+        memcpy(stepGuests[from].area, to, 5);
+        stepGuests[from].in = true;
+    } else if (n > 14 && !memcmp(d, "\1\0\0\3\377", 5)) {
+        memcpy(stepGuests[from].area, d + 5, 5);
+        stepGuests[from].player = d[10];
+        stepGuests[from].in = stepGuests[from].known = true;
+        for (int k = 1; k < stepCount; k++) {
+            if (k != from && stepGuests[k].in && !memcmp(stepGuests[k].area, d + 5, 5)) { step_put(k, 0, d, n); }
+        }
+        d[3] ^= 2, d[n - 4] ^= 2;
+    } else if (n == 18 && !memcmp(d, "\26\0\0", 3) && d[4] != 0) {
+        for (int k = 1; k < stepCount; k++) {
+            if (!stepGuests[k].known || stepGuests[k].player != d[4]) { continue; }
+            memcpy(stepGuests[k].sent[from], d + 6, 8);
+            stepGuests[k].asked[from] = true;
+            step_put(k, 0, d, n);
+        }
+        return false;
+    } else if (n == 18 && !memcmp(d, "\27\0\0", 3)) {
+        for (int k = 1; k < stepCount; k++) {
+            if (!stepGuests[from].asked[k] || memcmp(stepGuests[from].sent[k], d + 6, 8)) { continue; }
+            stepGuests[from].asked[k] = false;
+            step_put(k, 0, d, n);
+            return false;
+        }
+    }
+    return true;
 }
 static void step_exchange(void) { /* relay.py's Console.exchange, and its routing */
     u32 *m = (u32 *)(ram + mailbox);
@@ -942,7 +979,7 @@ static void step_all(void) {
             if (due > stepNow) { break; }
             for (u32 i = 0; i < n; i++) { d[i] = ring->bytes[(stepTails[from] + 8 + i) % STEP_RING]; }
             stepTails[from] += 8 + n;
-            if (stepReady) { step_wait(before[6], d, n); }
+            if (stepReady && (stepMe != 0 || stepPassNone || step_pass(from, d, n))) { step_wait(before[6], d, n); }
         }
     }
     step_exchange();
@@ -978,6 +1015,7 @@ static void step_begin(void) {
     stepped = mmap(NULL, sizeof(struct Step), PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
     mailbox = strtoul(getenv("MAILBOX"), NULL, 16) & 0x7FFFFF;
     if (getenv("DELAY")) { stepDelay = atoi(getenv("DELAY")); }
+    stepPassNone = getenv("PASS") && atoi(getenv("PASS")) == 0;
     stepJoins = (u64)((getenv("LATE") ? atof(getenv("LATE")) : 5) * stepMe * 93750000) * quick;
     evStep = cyc + (u64)STEP_CYCLES * quick;
 }

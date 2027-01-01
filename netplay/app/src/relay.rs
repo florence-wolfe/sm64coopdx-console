@@ -4,7 +4,8 @@
 //! consoles' datagrams both ways, one in each packet, as they come: unreliable, as UDP is, since coopdx's
 //! network sends again what must arrive. On the host's side, the console's datagrams go to the guest
 //! whose peer number they carry, and a guest's come in with it (n64/src/link.h); on a guest's side, the
-//! host is peer 0.
+//! host is peer 0. What guests tell each other, the host's console passes on, but for where their players are
+//! and their pings of each other, which the host's app does itself (passing.rs).
 //!
 //! A connection that goes quiet for LOST is reported; for GONE, it's dropped, and the console told
 //! (LINK_PEER_GONE): on a host, that player leaves the game; on a guest, the game ends.
@@ -18,6 +19,7 @@ use crate::direct::{Met, Public};
 use crate::link::{Link, LinkError, PEER_COMPUTER, PEER_GONE, PEER_MANY, chat_line, chat_message, role_message, room_message};
 use crate::net::Net;
 use crate::packs::{self, Packs};
+use crate::passing;
 use crate::play::{Event, Player, Ui, log};
 use crate::rooms::{FromLobby, ToLobby};
 use crate::sync::{self, Download, Have};
@@ -64,6 +66,8 @@ struct Connection {
     lost: bool,
     /// Host: where the guest is with its packs, until its console's first datagram.
     fetch: Option<Fetch>,
+    /// Host: what of its game decides what this app passes on.
+    guest: passing::Guest,
 }
 
 impl Connection {
@@ -84,6 +88,7 @@ impl Connection {
             announced: false,
             lost: false,
             fetch: None,
+            guest: passing::Guest::default(),
         }
     }
 
@@ -339,6 +344,7 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 log(ui, format!("{} is back after {:.0} s.", c.name, (now - c.last_received).as_secs_f64()));
             }
             c.last_received = now;
+            let mut from_guest = None;
             match message {
                 Peer::Hello { heard, name: their_name, release } => {
                     if !their_name.is_empty() {
@@ -379,7 +385,11 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 Peer::Data { datagram } => {
                     c.heard_us = true;
                     changed |= c.fetch.take().is_some();
-                    console.send(c.number, datagram);
+                    if host {
+                        from_guest = Some((c.number, datagram));
+                    } else {
+                        console.send(c.number, datagram);
+                    }
                 }
                 Peer::Fetching(fetch) => {
                     if host && c.fetch != Some(fetch) {
@@ -421,6 +431,16 @@ pub fn run(console: &mut dyn Link, net: &mut Net, public: &mut Public, side: Sid
                 log(ui, format!("Connected to {} at {from}.", c.name));
                 if !host {
                     joining = Some(Joining::Listing(sync::Guest::default()));
+                }
+            }
+            if let Some((number, datagram)) = from_guest {
+                let mut guests: Vec<_> = connections.iter_mut().map(|c| (c.number, &mut c.guest)).collect();
+                let (to, kept) = passing::take(&mut guests, number, &datagram);
+                for c in connections.iter().filter(|c| to.contains(&c.number) && c.connected()) {
+                    net.send_to(encode(c.session, &Peer::Data { datagram: datagram.clone() }), c.address.unwrap());
+                }
+                if let Some(kept) = kept {
+                    console.send(number, kept);
                 }
             }
         }

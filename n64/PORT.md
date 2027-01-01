@@ -1507,6 +1507,21 @@ for those peers (`LINK_PEER_MANY`), which sends each its copy: coopdx made and s
 for a host of five in Ares, now 4-5 (its network 0.5-0.9 ms less a frame). Alone, a console plays as before: the same frames (with a third player's slot, a third hidden Mario,
 0.1-0.25 ms more logic a frame).
 
+Two things the host's app passes on itself (1 January 2027, `netplay/app/src/passing.rs`): where the guests' players are, which was most
+of what a host's console passed on, and the guests' pings of each other. It sends a guest the positions of those in its area, as the
+console did, by where the guests' consoles say they are or go; the host's console gets each too, for itself, with the flag that had it pass
+it on taken out. So the host has 0.13 ms less to do in a frame with three players, 0.28 with five; and a guest takes another's position 35 ms after
+it was sent, not 46, the latest twentieth 41, not 69 (`n64sim`, a network of 16 ms, the consoles' frames apart as real ones' are).
+The console still passes on the rest: what must arrive, as it knows who hasn't had it and sends it again, and objects: an object's state
+that came sooner than an event before it, as a boss's hit, would have that taken for an older one and dropped (`packet_object.c`).
+The pings were wrong with three or more players, in every release (and in coopdx's direct connections, by its code): a guest's ping of another guest went to
+it by the host, but its answer went to the host's console, which took the time in it, by the guest's clock, for its own. Consoles
+switched on at different times had a host with its guests at 720 to 1000 ms where 50 to 70 was right, and the guests each other at the 50 they
+begin with. It's by the ping that what was lost is sent again (after 1.25 s then, not 0.1), that a hit of another's is looked at where its
+player saw the one here (up to a second ago then, `lag_compensation.c`), and that the player list has its bars. Ares and the simulator have all
+consoles start together, their clocks the same, which hid it. `relay.py` and `n64sim`'s linked consoles pass on what the app does, or with
+`RELAY_PASS=0` and `PASS=0` what it did before.
+
 `MAX_PLAYERS` is 8, as the app's rooms, tested with five consoles at most: five Ares instances run at half
 of real time on the 8-core laptop. Each slot is 4 KB of tables and, while empty, a hidden Mario (coopdx spawns
 one for every slot, a joining player's ready). The loops over players that cost each frame skip an empty slot
@@ -1913,7 +1928,7 @@ Open:
     `n64_net_send_many`, `n64/src/net.c`; `packet_send_on`); its hash is taken by whole words; and of a player's Mario as he was, what's asked
     for is read, not a packet's 495 bytes. A host's network in BOB (traced frames): 5.0 ms with five players, 3.5 now; with three 3.1 and 2.3.
     On a console, a round's own scripts in it: 7.9 ms with five, 7.1 now with a few more packets; with three 6.3 and 5.7. And 39 KB more of
-    a host of five's heap is left at its fullest.
+    a host of five's heap is left at its fullest. Where the guests' players are, its app passes on itself since 1 January 2027: 0.13 ms less with three, 0.28 with five.
   - A body's limbs, one part under the other, in one loop (`geo_process_animated_part`), a part that's turned about one axis, as elbows and
     knees are, 7 of a Mario's 20, by a short way (`turned_part`); a matrix made fixed point only once something's drawn with it, as a third of
     them have nothing (`fixed_matrix`); a Mario's colors made once for his three layers. With five players in BOB 4.2 ms of a host's frame,

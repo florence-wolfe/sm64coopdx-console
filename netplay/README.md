@@ -10,6 +10,8 @@ and guests can join a game that's going on.
 Each guest's app connects to the host's directly (UDP, through both routers); the guests don't connect
 to each other, as coopdx's own sockets don't. The apps then relay the consoles' packets: coopdx's,
 unreliable and unordered as UDP is, since coopdx's network sends again what must arrive.
+What guests tell each other, the host's console passes on, but for where their players are and their pings
+of each other, which the host's app passes on itself (`app/src/passing.rs`).
 
 - `app`: the program (`sm64coopdx-console-online`): its window, for a console on a SummerCart64, or its
   command line, which links to Ares for tests.

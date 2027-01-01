@@ -13,6 +13,9 @@ peer each names (n64/src/link.h). It prints what it moves every second: datagram
 console, and the packets by coopdx's type (src/pc/network/packets/packet.h), whose first byte the
 console's uncompressed packets are.
 
+Where a guest's player is, and the guests' pings of each other, it passes on to them itself, as the host's app
+does (passed_on); with RELAY_PASS=0 the host's console does, as up to v0.2.0.
+
 A bad network, for tests, from the environment: RELAY_LOSS (a fraction of the consoles' datagrams lost),
 RELAY_DELAY_MS and RELAY_JITTER_MS (each held that long, give or take the jitter, so they may arrive out of
 order), RELAY_SEED (the random choices'; 1 by default). The computer's own messages come through as they
@@ -251,6 +254,40 @@ class Console:
         return [(peer, d) for peer, d in sent if peer != PEER_COMPUTER]
 
 
+class Guest:
+    """What's known of a guest's game by what its console has sent: where its player is, its number, and the last ping of it
+    from each other guest (when it was sent, by that one's clock)"""
+
+    def __init__(self):
+        self.area = self.player = None
+        self.pings = {}
+
+
+def passed_on(guests, k, d):
+    """netplay/app/src/passing.rs's take, for the datagram d of guest k: the guests that it goes to from here, and what the
+    host's console gets of it (None: it isn't for it)."""
+    guest = guests[k]
+    if len(d) == 17 and d[0] in (25, 26):  # PACKET_CHANGE_LEVEL, PACKET_CHANGE_AREA
+        guest.area = bytes([d[6], d[8], d[9], d[10], d[12]])
+    elif len(d) > 14 and d[:5] == b"\x01\0\0\x03\xff":  # PACKET_PLAYER
+        guest.area, guest.player = d[5:10], d[10]
+        kept = bytearray(d)  # not for its console to pass on: the flag, and that in the hash
+        kept[3] ^= 2
+        kept[-4] ^= 2
+        return [i for i, other in guests.items() if i != k and other.area == guest.area], bytes(kept)
+    elif len(d) == 18 and d[:3] == b"\x16\0\0" and d[4] != 0:  # PACKET_PING
+        to = [i for i, other in guests.items() if other.player == d[4]]
+        for i in to:
+            guests[i].pings[k] = d[6:14]
+        return to, None
+    elif len(d) == 18 and d[:3] == b"\x17\0\0":  # PACKET_PONG
+        for i, sent in guest.pings.items():
+            if sent == d[6:14]:
+                del guest.pings[i]
+                return [i], None
+    return [], d
+
+
 def now_s(start):
     return f"{time.time() - start:6.1f}s"
 
@@ -325,7 +362,20 @@ def main():
         elif delay or jitter:
             held.append((time.time() + max(0.0, delay + rng.uniform(-jitter, jitter)), console, (peer, d)))
         else:
-            console.to_console.append((peer, d))
+            arrive(console, peer, d)
+
+    guests = {k: Guest() for k in range(1, len(joins) + 1)} if os.environ.get("RELAY_PASS") != "0" else None
+
+    def arrive(console, peer, d):  # with the lock held
+        if console is host and guests and peer in guests:
+            to, kept = passed_on(guests, peer, d)
+            for i in to:
+                if not joins[i - 1].vanished:
+                    send(joins[i - 1], 0, d)
+            if kept is None:
+                return
+            d = kept
+        console.to_console.append((peer, d))
 
     def serve(k, src):
         """A console's exchanges, its datagrams routed to the others: its thread's, its debugger connection only
@@ -385,7 +435,7 @@ def main():
             held = [h for h in held if h[0] > now]
             for _, console, item in sorted(due, key=lambda h: h[0]):
                 if not console.vanished:
-                    console.to_console.append(item)
+                    arrive(console, *item)
             if now - last >= 1:
                 if lost:
                     print(f"relay: {now - start:6.1f}s {lost} datagrams lost", flush=True)
