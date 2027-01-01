@@ -44,17 +44,14 @@ notes=$(cat <<'EOF'
 - From v0.1.0, your save goes on if you give the new ROM the old one's file name.
 - From an older release, your save starts over: the game keeps it in the cartridge's 32 KB of SRAM since v0.1.0, and older saves aren't read. If the new ROM has the old one's file name, delete the old `.sav` from the SD card first (in the `saves` folder next to the ROM), or the SummerCart64's menu won't start the game. The app makes its packs of your mods again by itself; a `.pack` file you put in the folder yourself has to be made again.
 
-**New in v0.2.0**
+**New in v0.2.1**
 
-- Whole ROM hacks play on the console, alone or together. The first is Super Mario 74 with its Extreme Edition (by Lugmillord; brought to sm64coopdx by PeachyPeach, jesusyoshi54 and djoslin0): its 60 levels, its texts and its music. How to add it is under "ROM hacks" below.
-- A hack has a save of its own with four files, so its stars never end up among yours. While it's on, the file select shows the hack's files, with its name under them.
-- Fixed: a crash. Switching a mod on in the file select could stop the game later, in every release since v0.1.0.
-- Fixed: a guest could have 0 stars, if the host had opened a star door since the game last saved.
-- Fixed: after a game of Hide & Seek, guests no longer lose the stars collected since they joined.
-- Fixed: after a mod such as Flood, the file select could show wrong star counts.
-- A mod that changes many of the game's texts no longer stops the game for some seconds as it loads.
-- The app makes its packs of your mods again by itself, the first time you open it.
+- Fixed: with three or more players, the host's console took its guests to be up to a second behind, in every release so far. What gets lost on the way is now sent again after a tenth of a second, not a whole one, hits between players are judged by where they really were, and the bars in the player list are right.
+- Guests see each other move a little sooner: the host's app passes that on itself, so the host's console has less to do.
+- Hosting runs a little faster. A line of text on the screen is drawn at once, not letter by letter, and looks as it did.
 - All of this was tested in emulators. This release hasn't run on a real console yet.
+
+New in v0.2.0, two days earlier: whole ROM hacks play on the console, alone or together, each with a save of its own. The first is Super Mario 74 with its Extreme Edition (by Lugmillord; brought to sm64coopdx by PeachyPeach, jesusyoshi54 and djoslin0). How to add it is under "ROM hacks" below.
 
 **sm64coopdx mods.** The app makes a mod's scripts, levels, models, textures, sounds and music into a pack for the console, from your own copy of the mod. [Flood Expanded](https://mods.sm64coopdx.com/mods/flood-expanded.23/) (by birdekek) plays whole: all 32 levels, alone or together.
 
