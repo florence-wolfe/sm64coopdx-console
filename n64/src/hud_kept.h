@@ -14,6 +14,8 @@ s32 n64_djui_goes_on(f32 left, f32 top);
  * after it. */
 bool n64_hud_again(const u32 *key, u32 what, struct N64TextEnd *end);
 void n64_hud_drawn(void);
+/* between the two: it'll be kept as it's drawn now, so it's worth the CPU's time to have the RDP draw it sooner (n64/src/djui_gfx.c's lines) */
+extern bool gN64HudStays;
 /* one that's never kept is drawn next: FALSE */
 bool n64_hud_none(void);
 /* a frame's begun */

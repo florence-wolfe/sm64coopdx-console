@@ -673,12 +673,13 @@ static void fill_dl_translation_matrix(Mtx *matrix, f32 x, f32 y, f32 z) {
     n64_mtx_fixed_into(matrix + 1, matrix->m);
 }
 
-void n64_djui_pen_begin(f32 unit); // n64/src/djui_gfx.c
+bool n64_djui_pen_color(bool prim, u8 r, u8 g, u8 b, u8 a); // n64/src/djui_gfx.c
+void n64_djui_pen_begin(f32 unit);
 void n64_djui_pen_move(f32 x, f32 y);
 void n64_djui_pen_end(void);
 
-// Text neither turned, aligned nor interpolated, in an atlas's font at one scale: a texture rectangle a glyph at
-// its place (n64/src/djui_gfx.c's pen), without the matrices that move and scale each glyph's quad. False for
+// Text neither turned, aligned nor interpolated, in an atlas's font at one scale: its glyphs at their places
+// (n64/src/djui_gfx.c's pen), without the matrices that move and scale each one's quad. False for
 // any other, which djui_hud_print_text_internal draws.
 static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scaleX, f32 scaleY, struct InterpHud *interp) {
     const struct DjuiFont* font = djui_hud_get_text_font();
@@ -719,12 +720,13 @@ static bool djui_hud_print_text_pen(const char* message, f32 x, f32 y, f32 scale
         sHudUtilsState.textColor.b,
         sHudUtilsState.textColor.a
     );
+    n64_djui_pen_color(true, sHudUtilsState.textColor.r, sHudUtilsState.textColor.g, sHudUtilsState.textColor.b, sHudUtilsState.textColor.a);
     font->render_begin();
     n64_djui_pen_begin(unit);
     while (*c != '\0') {
         struct DjuiColor parsedColor;
         if (djui_text_parse_color(c, end, false, &sHudUtilsState.textColor, &c, &parsedColor)) {
-            gDPSetPrimColor(gDisplayListHead++, 0, 0, parsedColor.r, parsedColor.g, parsedColor.b, parsedColor.a);
+            n64_djui_pen_color(true, parsedColor.r, parsedColor.g, parsedColor.b, parsedColor.a);
             continue;
         }
         if (*c == '\n') {

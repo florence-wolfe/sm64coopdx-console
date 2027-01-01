@@ -4,6 +4,9 @@
 #include "djui_unicode.h"
 #include "djui_hud_utils.h"
 #include "game/segment2.h"
+#ifdef TARGET_N64
+#include "n64/src/hud_kept.h"
+#endif
 
   ///////////
  // color //
@@ -248,8 +251,9 @@ static void djui_text_translate(f32 x, f32 y) {
 }
 
 #ifdef TARGET_N64
-// An atlas's font's glyphs are rectangles at their places (n64/src/djui_gfx.c's pen), not each a quad that matrices of its own move
-// and scale, which took a popup of one line 5 ms of a console's frame; and the text's clip is set once.
+// An atlas's font's glyphs are drawn at their places, a line of a color at once (n64/src/djui_gfx.c's pen), not each a quad that matrices
+// of its own move and scale, which took a popup of one line 5 ms of a console's frame; and the text's clip is set once.
+bool n64_djui_pen_color(bool prim, u8 r, u8 g, u8 b, u8 a);
 void n64_djui_pen_begin(f32 unit);
 void n64_djui_pen_move(f32 x, f32 y);
 void n64_djui_pen_end(void);
@@ -259,6 +263,7 @@ static f32 sPenX, sPenY, sPenUnit; // the text's top left and its font's size, i
 
 static void djui_text_set_env_color(u8 r, u8 g, u8 b, u8 a) {
 #ifdef TARGET_N64
+    if (n64_djui_pen_color(false, r, g, b, a)) { return; }
     gDPPipeSync(gDisplayListHead++);
 #endif
     gDPSetEnvColor(gDisplayListHead++, r, g, b, a);
@@ -508,9 +513,42 @@ static void djui_text_render_line(struct DjuiText* text, char* c1, char* c2, f32
  // events //
 ////////////
 
+#ifdef TARGET_N64
+// Whether a text is drawn already, by the list kept of it, all that its commands come from as it was last frame
+// (n64/src/hud_kept.c), as a popup's are for most of its six seconds. If not, it's drawn after this, and then n64_hud_drawn.
+static bool djui_text_again(const struct DjuiText* text) {
+    const struct DjuiBase* base = &text->base;
+    const struct DjuiBaseRect* clip = &base->clip;
+    union { struct DjuiBaseRect rects[2]; u32 u[8]; } at = {{ base->comp, *clip }};
+    const union { f32 f; u32 u; } scale = { text->fontScale };
+    if (text->font->render_begin == djui_gfx_render_texture_tile_font_begin) {
+        // its letters are at whole pixels, and so is what it's clipped to (djui_gfx_add_clipping_specific): as a popup comes to rest it
+        // still moves for a second, by less than one
+        f32 x = base->comp.x, y = base->comp.y, k = djui_gfx_get_scale();
+        djui_gfx_position_translate(&x, &y);
+        at.u[0] = (s32) (x + 0.5f), at.u[1] = (s32) (y + 0.5f);
+        at.u[4] = (s32) (clip->x * k), at.u[6] = (s32) ((clip->x + clip->width) * k + 0.999f);
+        at.u[5] = (s32) (clip->y * k), at.u[7] = (s32) ((clip->y + clip->height) * k + 0.999f);
+    }
+    u32 sum = 0x811C9DC5;
+    for (const char* c = text->message; *c != '\0'; c++) { sum = (sum ^ (u8) *c) * 0x01000193; }
+    const u32 key[N64_HUD_KEY] = {
+        0x100 | text->textHAlign | text->textVAlign << 2, // (none of djui_hud_again's)
+        at.u[0], at.u[1], at.u[2], at.u[3], at.u[4], at.u[5], at.u[6], at.u[7],
+        base->color.r << 24 | base->color.g << 16 | base->color.b << 8 | base->color.a,
+        text->dropShadow.r << 24 | text->dropShadow.g << 16 | text->dropShadow.b << 8 | text->dropShadow.a,
+        sum, (u32) text->font ^ scale.u,
+    };
+    return n64_hud_again(key, sum, NULL);
+}
+#endif
+
 static bool djui_text_render(struct DjuiBase* base) {
     struct DjuiText* text     = (struct DjuiText*)base;
     struct DjuiBaseRect* comp = &base->comp;
+#ifdef TARGET_N64
+    if (djui_text_again(text)) { return true; }
+#endif
 
     if (text->font->textBeginDisplayList != NULL) {
         gSPDisplayList(gDisplayListHead++, text->font->textBeginDisplayList);
@@ -591,6 +629,9 @@ static bool djui_text_render(struct DjuiBase* base) {
 #endif
     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+#ifdef TARGET_N64
+    n64_hud_drawn();
+#endif
     return true;
 }
 

@@ -13,7 +13,9 @@
 #include "hud_kept.h"
 
 #define ELEMENTS 64
+#define PLACES 4    /* any of which an element may be in */
 #define SAME 2      /* frames drawn the same before it's kept: what moves never is */
+#define LETTERS 3   /* it was too big with its lines' textures (n64/src/djui_gfx.c's): it's kept a letter at a time, if it can be */
 #define NEVER 0xFF  /* it can't be */
 #define MOST 0xC00  /* bytes */
 #define LEFT 0x9000 /* the heap's bytes left to the game and Lua: with fewer, no more are kept (n64/src/lua_code.c's, whose copies
@@ -35,7 +37,7 @@ static struct Element *sNow; /* being drawn, its commands from sFrom, what they 
 static Gfx *sFrom;
 static u8 *sPool;
 struct N64CellsDrawn gN64CellsDrawn;
-bool gN64HudWhole;
+bool gN64HudWhole, gN64HudStays;
 
 void n64_hud_let_go(Gfx *list) {
     if (list == NULL) { return; }
@@ -67,13 +69,17 @@ void n64_hud_kept_update(void) {
 
 bool n64_hud_again(const u32 *key, u32 what, struct N64TextEnd *end) {
     if (gN64HudWhole) { return n64_hud_none(); }
+    gN64HudStays = false;
     u32 at = (key[0] * 0x9E3779B1 ^ key[1] * 0x85EBCA77 ^ key[2] * 0xC2B2AE3D ^ what * 0x27D4EB2F) >> 26;
-    struct Element *e = &sElements[at], *other = &sElements[at ^ 1];
-    for (u32 i = 0; i < 2; i++) {
-        struct Element *x = i == 0 ? e : other;
+    struct Element *e = &sElements[at];
+    for (u32 i = 0; i < PLACES; i++) {
+        struct Element *x = &sElements[at ^ i];
         u32 k = 0;
         while (k < N64_HUD_KEY && x->key[k] == key[k]) { k++; }
-        if (k < N64_HUD_KEY) { continue; }
+        if (k < N64_HUD_KEY) {
+            if (x->frame < e->frame) { e = x; } /* the one drawn longest ago */
+            continue;
+        }
         if (sFrame - x->frame > 1) { let_go(x); } /* (not since: its textures may have gone) */
         x->frame = sFrame;
         if (x->list != NULL) {
@@ -84,13 +90,14 @@ bool n64_hud_again(const u32 *key, u32 what, struct N64TextEnd *end) {
             return true;
         }
         if (x->times < SAME) { x->times++; }
+        gN64HudStays = x->times == SAME;
         sNow = x;
         sFrom = gDisplayListHead;
         sPool = gGfxPoolEnd;
         gN64CellsDrawn.count = 0;
         return false;
     }
-    if (other->frame < e->frame) { e = other; } /* in the place of the one drawn longer ago */
+    if (sFrame - e->frame <= 1) { return n64_hud_none(); } /* (all are drawn in each frame: what's never the same twice doesn't put one out) */
     let_go(e);
     for (u32 k = 0; k < N64_HUD_KEY; k++) { e->key[k] = key[k]; }
     e->frame = sFrame;
@@ -98,7 +105,22 @@ bool n64_hud_again(const u32 *key, u32 what, struct N64TextEnd *end) {
     return false;
 }
 
+#ifdef N64_AUTOPLAY
+/* the heap that the lists have: a popup's goes up to 104 frames after it */
+u32 n64_hud_lists(void) {
+    u32 bytes = 0;
+    for (u32 i = 0; i < ELEMENTS; i++) {
+        if (sElements[i].list != NULL) { bytes += ((u32 *) sElements[i].list)[-4]; } /* (its block's size: n64/src/libc.c) */
+    }
+    for (u32 i = 0; i < ARRAY_COUNT(sGone); i++) {
+        if (sGone[i].list != NULL) { bytes += ((u32 *) sGone[i].list)[-4]; }
+    }
+    return bytes;
+}
+#endif
+
 bool n64_hud_none(void) {
+    gN64HudStays = gN64HudWhole;
     sNow = NULL;
     return false;
 }
@@ -129,9 +151,10 @@ Gfx *n64_hud_keep(const Gfx *from, const u8 *poolEnd, u32 most) {
 
 void n64_hud_drawn(void) {
     struct Element *e = sNow;
+    gN64HudStays = false;
     sNow = NULL;
-    if (e == NULL || e->times != SAME) { return; }
-    e->times = NEVER; /* (if it isn't now) */
+    if (e == NULL || (e->times != SAME && e->times != LETTERS)) { return; }
+    e->times = e->times == SAME ? LETTERS : NEVER; /* (if it isn't now) */
     if (gN64CellsDrawn.count > N64_CELLS_DRAWN) { return; }
     e->list = n64_hud_keep(sFrom, sPool, MOST);
     e->cellCount = gN64CellsDrawn.count;

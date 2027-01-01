@@ -54,6 +54,7 @@ static struct Kept {
     struct N64TextEnd end;
     u32 cells[N64_CELLS_USED]; /* of mods' textures, that it draws */
     bool steady; /* it drew all it did where it had, the last time it ran: all of it goes in its list the next */
+    u32 retry, apart; /* but from this frame on: its list couldn't be kept, so for so many each of what it draws is, by itself (n64/src/hud_kept.c) */
     struct Assumed *assumed; /* what it takes for granted (NULL: not looked at yet) */
     u32 count, known; /* how much, and how much of it is there: there may have been no memory for a name */
     Table *own; /* its mod's globals, those of all behind them (coopdx's _ENV and _G) */
@@ -168,7 +169,7 @@ int n64_draws_again(CallInfo *ci, Proto *p) {
     sBegan = osGetCount();
     bzero(gN64CellsUsed, sizeof(gN64CellsUsed));
     gN64DrawsNoted = true;
-    gN64HudWhole = k->steady;
+    gN64HudWhole = k->steady && gGlobalTimer >= k->retry;
     return N64_DRAWS_NOTED;
 }
 
@@ -215,6 +216,8 @@ void n64_draws_done(lua_State *L, Proto *p) {
     k->steady = k->where == sWhere && sWhere != 0 && !sNoMore;
     k->where = sWhere;
     if (!k->steady || !whole) { return; }
+    k->apart = 2 * k->apart + 8; /* (if it isn't now: it's too big, the heap's full, or a function that it calls is another. Longer each time, as it may never be) */
+    k->retry = gGlobalTimer + k->apart;
     if (k->assumed == NULL) {
         k->count = luaV_aotdrawsof(p)->count;
         k->known = 0;
@@ -233,6 +236,8 @@ void n64_draws_done(lua_State *L, Proto *p) {
         if (!is_still(k->own, all, &k->assumed[i])) { return; }
     }
     k->list = n64_hud_keep(sFrom, sPool, MOST);
+    if (k->list == NULL) { return; }
+    k->retry = k->apart = 0;
     k->made = gGlobalTimer;
     k->lasts = took > LONG ? KEPT_MOST : MAX(took / EACH, KEPT_LEAST);
     k->z = gDjuiHudUtilsZ - sZ;

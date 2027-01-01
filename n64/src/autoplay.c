@@ -63,6 +63,9 @@ void n64_save_write(u16 block, const void *buffer, u32 bytes);
 
 extern u32 gGlobalTimer;
 extern u32 gHeapUsed, gHeapPeak; /* n64/src/libc.c */
+u32 n64_hud_lists(void); /* n64/src/hud_kept.c */
+/* that, but for the lists the HUD's texts are kept as: a popup's goes up to 104 frames after it */
+UNUSED static u32 heap_used(void) { return gHeapUsed - n64_hud_lists(); }
 void n64_heap_log(void);
 void n64_lua_heap_log(void); /* n64/src/lua_host.c */
 
@@ -1087,7 +1090,7 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             break;
         case 1060:
             check(gLuaState == NULL, "Lua off again", 0);
-            sHeap = gHeapUsed;
+            sHeap = heap_used();
             break;
         case 1061 ... 1220: /* begun each 8 frames, and stopped 1 to 7 after it began */
             if ((t - 1061) % 8 == 0) {
@@ -1103,7 +1106,7 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             break;
         case 1240:
             check(sLoads >= 10, "stopped as it was loading", sLoads);
-            check(gLuaState == NULL && !gN64Apart && gHeapUsed <= sHeap + 64, "and nothing kept of it", gHeapUsed - sHeap);
+            check(gLuaState == NULL && !gN64Apart && heap_used() <= sHeap + 64, "and nothing kept of it", heap_used() - sHeap);
             check(gN64LuaErrors == sErrors, "with no error", gN64LuaErrors - sErrors);
             sTurns = gN64ApartTurns;
             sFrames = sMissed = sEarly = sLongest = 0;
@@ -1135,7 +1138,7 @@ static void movesapart_steps(OSContPad *pad, u32 t) {
             play_as(PLAIN);
             break;
         case 2850:
-            check(gLuaState == NULL && gHeapUsed <= sHeap + 1024, "all off, and nothing kept", gHeapUsed - sHeap); /* (but what the other mods' first time leaves) */
+            check(gLuaState == NULL && heap_used() <= sHeap + 1024, "all off, and nothing kept", heap_used() - sHeap); /* (but what the other mods' first time leaves) */
             printf("autoplay: checks done\n");
             break;
     }
@@ -1244,7 +1247,7 @@ static void movestest_steps(OSContPad *pad, u32 t) {
             break;
         case 830: check(gN64Moves[0] == 0, "none for one with none", gN64Moves[0]); break;
         case 1130: check(gLuaState == NULL, "Lua's memory given back once no one's had them for a while, no mod on", gN64LuaHeap); break;
-        case 1160: sHeap = gHeapUsed; play_as(CT_LUIGI); break;
+        case 1160: sHeap = heap_used(); play_as(CT_LUIGI); break;
         case 1190:
             check(gN64Moves[0] == 0, "nor for Luigi", gN64Moves[0]);
             n64_moves_switch(CT_LUIGI, true);
@@ -1267,7 +1270,7 @@ static void movestest_steps(OSContPad *pad, u32 t) {
             play_as(PLAIN);
             break;
         case 1990:
-            check(gLuaState == NULL && gHeapUsed <= sHeap + 64, "no more of the heap kept than the first time", gHeapUsed - sHeap);
+            check(gLuaState == NULL && heap_used() <= sHeap + 64, "no more of the heap kept than the first time", heap_used() - sHeap);
             for (u8 i = 0; i < CT_MAX; i++) { n64_moves_switch(i, true); }
             for (u8 i = 0; i < CT_MAX; i++) { on += n64_moves_on(i); }
             check(on == CT_MAX, "every character's switch remembered", on);
@@ -1806,12 +1809,12 @@ static void luamod_steps(OSContPad *pad, u32 t) {
         check((u32) anim >> 24 == 0x7F, "Mario's animation his own, whatever the mod gave him", (u32) anim);
     }
     if (t == LUAMOD_LOOK) {
-        sOff = gHeapUsed;
+        sOff = heap_used();
         check(gLuaState == NULL && gN64LuaHeap == 0, "off, Lua's memory given back", sOff - sHeap);
     }
     if (t == LUAMOD_AGAIN + LUAMOD_LOOK) {
         sLuamodDone = true;
-        check(gLuaState == NULL && gN64LuaHeap == 0 && gHeapUsed <= sOff + (hooks || warps ? 64 : mode ? 3072 : 16) + n64_mod_gfx_waiting(), "on and off again, no more kept", gHeapUsed - sOff); /* (16: a free block's end too small to be one, which the one before it has; a mode's: the first time from BOB, then from the castle's grounds; the same each time after that) */
+        check(gLuaState == NULL && gN64LuaHeap == 0 && heap_used() <= sOff + (hooks || warps ? 64 : mode ? 3072 : 16) + n64_mod_gfx_waiting(), "on and off again, no more kept", heap_used() - sOff); /* (16: a free block's end too small to be one, which the one before it has; a mode's: the first time from BOB, then from the castle's grounds; the same each time after that) */
         extern u8 gSaveFileUsingBackupSlot;
         n64_save_read(0, &sNow, sizeof(sNow));
         u32 changed = 0;
@@ -2254,7 +2257,7 @@ static void packs_steps(OSContPad *pad, u32 t) {
     bool voiced = asset != NULL && asset->voices != 0;
 
     if (t == 50) {
-        sHeap = gHeapUsed;
+        sHeap = heap_used();
         sModsHeap = n64_mods_heap();
         check(drawn_as(m, CT_LUIGI), "Luigi drawn, before any pack is delivered", sFirst);
         if (packMod) { check(n64_mod_named("Faster Swimming") == NULL, "no Faster Swimming, before", gBuiltinModCount); }
@@ -2286,8 +2289,8 @@ static void packs_steps(OSContPad *pad, u32 t) {
               sAsked);
         check(drawn_as(m, CT_LUIGI), "Luigi still drawn, the packs gone", CT_MAX);
         check(drawn_as(left, CT_MARIO), "one who left as the delivered character is Mario", left->marioObj != NULL);
-        check(gHeapUsed - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, but the mods' code kept",
-              gHeapUsed - sHeap);
+        check(heap_used() - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, but the mods' code kept",
+              heap_used() - sHeap);
         if (packMod) { check(n64_mod_named("Faster Swimming") != NULL, "Faster Swimming kept", gBuiltinModCount); }
     }
     if (t == 439) {
@@ -2302,7 +2305,7 @@ static void packs_steps(OSContPad *pad, u32 t) {
         check(np->overrideModelIndex == CT_MARIO && np->modelIndex == CT_MARIO && configPlayerModel == CT_MARIO,
               "the pick that's gone is Mario", np->overrideModelIndex);
         check(drawn_as(m, CT_MARIO), "Mario drawn", CT_MAX);
-        check(gHeapUsed - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, again", gHeapUsed - sHeap);
+        check(heap_used() - sHeap == n64_mods_heap() - sModsHeap, "the heap as it was, again", heap_used() - sHeap);
         printf("autoplay: checks done\n");
     }
 }
@@ -2362,8 +2365,8 @@ static void luapacks_steps(OSContPad *pad, u32 t) {
         check(gLuaState == NULL && mod == NULL && n64_mod_named(name) == NULL && gBuiltinModCount == sCount
               && gBuiltinModsEnabled >> sCount == 0, "and it's none of the game's", gBuiltinModCount);
         check(gCurrLevelNum == LEVEL_CASTLE_GROUNDS && gMarioStates[0].marioObj != NULL, "the game started over", gCurrLevelNum);
-        if (go == 1) { sHeap = gHeapUsed; } /* (from the castle's grounds to them, as those after: the first was from BOB) */
-        if (go > 1) { check(gHeapUsed <= sHeap + 64, "none of it kept", gHeapUsed - sHeap); }
+        if (go == 1) { sHeap = heap_used(); } /* (from the castle's grounds to them, as those after: the first was from BOB) */
+        if (go > 1) { check(heap_used() <= sHeap + 64, "none of it kept", heap_used() - sHeap); }
     }
     if (t == LUAPACKS_FRAMES - 1) { printf("autoplay: checks done\n"); }
 }
@@ -2589,9 +2592,9 @@ static void world_steps(OSContPad *pad, u32 t) {
             check(own_save_kept() && (save_file_get_flags() & SAVE_FLAG_UNLOCKED_WF_DOOR), "the player's own save as it was", save_file_get_flags());
             check(owners(0, false), "and whose its stars are", 0);
             check(level_is_vanilla_level(LEVEL_BOB) && n64_level_asset(LEVEL_BOB) == NULL, "the courses the game's own", 0);
-            check(sStep == 13 || gHeapUsed <= sHeap + 2048, "none of it kept", gHeapUsed - sHeap); /* (a block of a level's pool, more or less) */
+            check(sStep == 13 || heap_used() <= sHeap + 2048, "none of it kept", heap_used() - sHeap); /* (a block of a level's pool, more or less) */
             printf("autoplay: world: off, %u of the heap\n", gHeapUsed);
-            sHeap = gHeapUsed;
+            sHeap = heap_used();
             n64_mod_enable(mod, true);
             next = true;
             break;

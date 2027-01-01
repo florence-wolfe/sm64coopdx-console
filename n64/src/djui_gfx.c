@@ -302,9 +302,108 @@ void djui_gfx_render_texture_font_end(void) {
 static void glyph_rect(f32 x, f32 y, f32 w, f32 h, s32 step, u32 s0, u32 t0);
 
 /* djui_hud_print_text's glyphs (src/pc/djui/djui_hud_utils.c), and DJUI's own texts' (djui_text.c), from n64_djui_pen_begin to n64_djui_pen_end: each
- * a texture rectangle with its top left at the pen, `unit` pixels a unit, not a quad that matrices move and
- * scale. Those took a mod's HUD of a few lines 2 ms of a frame. The atlases' fonts only (point sampled). */
-static struct { bool on; f32 x, y, unit; const Texture *loaded; u32 s, t; } sPen; /* and the tile loaded last since it began */
+ * with its top left at the pen, `unit` pixels a unit, not a quad that matrices move and scale. Those took a mod's HUD of a
+ * few lines 2 ms of a frame. The atlases' fonts only (point sampled). */
+static struct {
+    bool on, prim;  /* prim: its color is the primitive's (djui_hud's), not the environment's (DJUI's own) */
+    u32 color, set; /* that, and what the RDP was last told */
+    f32 x, y, unit;
+    const Texture *loaded; /* the tile loaded last since it began */
+    u32 s, t;
+} sPen;
+
+static void set_color(u32 color) {
+    if (color == sPen.set) { return; }
+    sPen.set = color;
+    gDPPipeSync(gDisplayListHead++);
+    if (sPen.prim) {
+        gDPSetPrimColor(gDisplayListHead++, 0, 0, color >> 24, color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF);
+    } else {
+        gDPSetEnvColor(gDisplayListHead++, color >> 24, color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF);
+    }
+}
+
+/* What the pen draws in from now on. FALSE if it isn't on: the caller tells the RDP. */
+bool n64_djui_pen_color(bool prim, u8 r, u8 g, u8 b, u8 a) {
+    sPen.color = r << 24 | g << 16 | b << 8 | a;
+    if (!sPen.on) { sPen.prim = prim, sPen.set = sPen.color; }
+    return sPen.on;
+}
+
+/* A line of a text that stays as it is, is one texture. The RDP takes close to a microsecond for each row of a rectangle, however
+ * narrow (n64/src/rdp_try.c), so each letter of 8 pixels by 16 took what all of its line does so, and a popup's were 40, its
+ * shadow's with them. So the letters that are drawn a texel a pixel are only noted as the pen goes, those of a row and a color
+ * together; then each such line's are put beside each other in the frame's memory, loaded at once and drawn as one rectangle. The
+ * CPU takes twice as long for that as for a rectangle a letter, so it's done for what's kept as a list then (gN64HudStays), once. */
+#define LINES 4   /* at a time: a popup's shadow, and its letters in three colors */
+#define GLYPHS 64 /* of one */
+static struct Line {
+    u32 color;
+    s16 y, rows;
+    u16 stride, count; /* the bytes from a row of its glyphs' texels to the next */
+    struct { const u8 *texels; s32 x; } glyphs[GLYPHS]; /* each 8 texels wide */
+} sLines[LINES];
+static u32 sLineCount;
+
+static bool row_empty(const struct Line *l, s32 row) {
+    for (u32 i = 0; i < l->count; i++) {
+        if (*(const u32 *) (l->glyphs[i].texels + row * l->stride) != 0) { return false; }
+    }
+    return true;
+}
+
+static void lines_draw(void) {
+    if (sLineCount == 0) { return; }
+    for (struct Line *l = sLines; l != &sLines[sLineCount]; l++) {
+        s32 top = 0, rows = l->rows, left = l->glyphs[0].x, width = l->glyphs[l->count - 1].x + 8 - left;
+        while (rows != 0 && row_empty(l, rows - 1)) { rows--; }
+        while (rows != 0 && row_empty(l, top)) { top++, rows--; }
+        if (rows == 0) { continue; }
+        u32 words = (width + 15) / 16 * 2; /* a row's: 8 texels each, two to one of TMEM's */
+        u32 *texture = alloc_display_list(words * rows * sizeof(u32));
+        for (u32 i = 0; i < l->count; i++) {
+            const u8 *from = l->glyphs[i].texels + top * l->stride;
+            u32 x = l->glyphs[i].x - left, word = x / 8, shift = x % 8 * 4, *to = texture;
+            for (s32 row = 0; row < rows; row++, from += l->stride, to += words) {
+                u32 texels = *(const u32 *) from, odd = row & 1; /* TMEM has an odd row's words the other way round */
+                if (texels == 0) { continue; }
+                to[word ^ odd] |= texels >> shift;
+                if (shift != 0) { to[(word + 1) ^ odd] |= texels << (32 - shift); }
+            }
+        }
+        set_color(l->color);
+        gDPLoadTextureBlock_4bS(gDisplayListHead++, texture, G_IM_FMT_I, words * 8, rows, 0, G_TX_CLAMP, G_TX_CLAMP,
+                                G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+        glyph_rect(left, l->y + top, width, rows, 1 << 10, 0, 0);
+    }
+    sLineCount = 0;
+    sPen.loaded = NULL;
+}
+
+/* 8 texels a row noted, from `texels` on, with their top left at (x, y) */
+static void line_add(const u8 *texels, u32 stride, s32 x, s32 y, s32 rows) {
+    if (x <= -8 || x >= SCREEN_WIDTH || y <= -rows || y >= SCREEN_HEIGHT) { return; }
+    struct Line *l = sLines;
+    while (l != &sLines[sLineCount] && (l->color != sPen.color || l->y != y || l->rows != rows || l->stride != stride)) { l++; }
+    if (l == &sLines[LINES] || (l != &sLines[sLineCount] && (l->count == GLYPHS || x < l->glyphs[l->count - 1].x
+                                                            || (x + 8 - l->glyphs[0].x + 15) / 16 * rows > 512))) { /* (TMEM's 512 words) */
+        lines_draw();
+        l = sLines;
+    }
+    if (l == &sLines[sLineCount]) {
+        l->color = sPen.color, l->y = y, l->rows = rows, l->stride = stride, l->count = 0;
+        sLineCount++;
+    }
+    l->glyphs[l->count].texels = texels;
+    l->glyphs[l->count++].x = x;
+}
+
+/* All that's noted is drawn, and the RDP told the pen's last color */
+static void lines_end(void) {
+    if (!sPen.on) { return; }
+    lines_draw();
+    set_color(sPen.color);
+}
 
 void n64_djui_pen_begin(f32 unit) {
     sPen.on = true;
@@ -332,6 +431,15 @@ void djui_gfx_render_texture_tile_font_begin(void) {
 void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNUSED u8 fmt, UNUSED u8 siz, u32 tileX,
                                        u32 tileY, u32 tileW, u32 tileH) {
     if (texture == NULL || tileW == 0 || tileH == 0) { return; }
+    if (sPen.on) {
+        s32 x = sPen.x * 4, y = sPen.y * 4; /* as glyph_rect has them. On part of a pixel, it's the next one that a rectangle begins with */
+        if (gN64HudStays && (s32) (tileH * 1024 / sPen.unit) == 1 << 10 && (y & 3) == 0) {
+            const u8 *texels = texture + (tileY * w + tileX) / 2;
+            for (u32 i = 0; i < tileW; i += 8) { line_add(texels + i / 2, w / 2, ((x + 3) >> 2) + i, y >> 2, tileH); }
+            return;
+        }
+        lines_end(); /* what's before it, first */
+    }
     if (!sPen.on || sPen.loaded != texture || sPen.s != tileX || sPen.t != tileY) {
         load_tile(texture, w, h, G_IM_FMT_I, G_IM_SIZ_4b, tileX, tileY, tileX + tileW - 1, tileY + tileH - 1);
         sPen.loaded = texture, sPen.s = tileX, sPen.t = tileY;
@@ -344,6 +452,7 @@ void djui_gfx_render_texture_tile_font(const Texture *texture, u32 w, u32 h, UNU
 }
 
 void djui_gfx_render_texture_tile_font_end(void) {
+    lines_end();
     image_end();
 }
 
@@ -429,16 +538,17 @@ void n64_djui_small_text(const char *text, f32 left, f32 top, f32 unit, const st
     gN64TextEnd.top = top;
 
     image_begin(false, true, true);
+    gDPSetPrimColor(gDisplayListHead++, 0, 0, color.r, color.g, color.b, color.a);
+    n64_djui_pen_color(true, color.r, color.g, color.b, color.a);
     n64_djui_pen_begin(16.0f);
-    if (small != NULL) {
+    if (small != NULL && !gN64HudStays) {
         gDPLoadTextureBlock_4b(gDisplayListHead++, small->atlas, G_IM_FMT_I, SMALL_ACROSS * SMALL_CELL, SMALL_ROWS * SMALL_CELL, 0,
                                G_TX_CLAMP, G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     }
-    gDPSetPrimColor(gDisplayListHead++, 0, 0, color.r, color.g, color.b, color.a);
     for (char *c = (char *) text; *c != '\0';) {
         if (djui_text_parse_color(c, end, false, textColor, &c, &color)) {
-            gDPPipeSync(gDisplayListHead++);
-            gDPSetPrimColor(gDisplayListHead++, 0, 0, color.r, color.g, color.b, color.a);
+            n64_djui_pen_color(true, color.r, color.g, color.b, color.a);
+            if (!gN64HudStays) { set_color(sPen.color); }
             continue;
         }
         if (*c == '\n') {
@@ -449,15 +559,19 @@ void n64_djui_small_text(const char *text, f32 left, f32 top, f32 unit, const st
                 n64_djui_pen_move(x, y);
                 font->render_char(c);
             } else if (*c != ' ' && *c != '\t') {
-                u32 glyph = small_glyph(c);
-                glyph_rect(x, y, small->widths[glyph], SMALL_CELL, 1 << 10, glyph % SMALL_ACROSS * SMALL_CELL,
-                           glyph / SMALL_ACROSS * SMALL_CELL);
+                u32 glyph = small_glyph(c), s = glyph % SMALL_ACROSS * SMALL_CELL, t = glyph / SMALL_ACROSS * SMALL_CELL;
+                if (gN64HudStays) {
+                    line_add(&small->atlas[(t * SMALL_ACROSS * SMALL_CELL + s) / 2], SMALL_ACROSS * SMALL_CELL / 2, x, y, SMALL_CELL);
+                } else {
+                    glyph_rect(x, y, small->widths[glyph], SMALL_CELL, 1 << 10, s, t);
+                }
             }
             x += small_advance(small, c, font, unit);
         }
         c = djui_unicode_next_char(c);
     }
     gN64TextEnd.x = x;
+    lines_end();
     image_end();
     n64_djui_pen_end();
 }

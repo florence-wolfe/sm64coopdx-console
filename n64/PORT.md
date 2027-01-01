@@ -443,7 +443,10 @@ near a player would need coopdx's network spawning, so their ids agree between c
   takes: what it drew is kept as a list and drawn. All of it is in that list: with calls of its texts' own (`hud_kept.c`, below)
   one of those that went, for another text of the HUD, took the whole with it, and late in a game Flood's scoreboard ran every
   frame, 9 ms of it. What the app took for granted, that the globals it calls are what the scripts or the console made
-  them, is looked at each time it runs. `n64/tools/lua_tests/draws`.
+  them, is looked at each time it runs. `n64/tools/lua_tests/draws`. One whose list can't be kept (over 16 KB, the heap full, a
+  function that it calls is another now) runs each frame, but each of what it draws is kept by itself, and its own list is tried
+  again 8 frames later, then 24, 56 and so on (31 December 2026): it was tried in each frame, with nothing kept. Twelve lines of
+  text took 3.9 ms of each frame so, 1.4 now.
   `N64_AUTOPLAY_DO=lua` (BOB): the test's programs, compiled by the app into a pack (`LUA_TEST_OUT=build/lua_test
   MIPS_GCC=.../mips-elf-gcc cargo test programs_for_the_console -- --ignored`, in `netplay/app`; then the ROM built, and
   `n64/tools/characters.py append ROM build/lua_test/lua_test.pack OUT`), run paged on the console, each in a state of
@@ -695,7 +698,8 @@ near a player would need coopdx's network spawning, so their ids agree between c
   (`n64/small_font.txt`, `n64/small_font_bold.txt`, `n64/src/djui_gfx.c`'s `n64_djui_small_text`), as near as can be to where
   the mod has it; a menu's, 14 pixels a line for 16, in its own font as big as it is.
   A text, box or picture that's been the same for two frames is a call of the list it made then (`n64/src/hud_kept.c`),
-  its key all that its commands come from: some 100 us each before, 36 of them in a round of Flood's.
+  its key all that its commands come from: some 100 us each before, 36 of them in a round of Flood's. So are DJUI's own texts
+  since 31 December 2026: a popup's took half a millisecond of each frame that it was there for, most of its six seconds as it was.
   A mod's `warp_to_level` (`n64/src/warps.c`) is DynOS's: to an area by its entry's warp node, in an act, from wherever the
   player is, but for how the level's left: on PC the next one's script goes on at once, here the frame being drawn still reads
   this one's data, so it ends as any level does. `n64/tools/lua_tests/warps`.
@@ -1831,6 +1835,16 @@ Open:
   - The depths are in a megabyte of RAM that the CPU has little of (`n64/regions.h`'s `REGION_ZBUFFER`): 0.3-0.8 ms.
   - DJUI's texts are rectangles, a glyph each, as mods' (`n64/src/djui_gfx.c`'s pen), in the same pixels: a popup's took 5 ms of a frame, and
     a round begins with one for each player, 6 seconds long. 2 ms now.
+  - And a line of a text that stays as it is, is one rectangle (31 December 2026, `n64/src/djui_gfx.c`'s `lines_draw`): as its list is made to be
+    kept, its letters are put beside each other in a texture of the line's own. The RDP takes as long for a row of 8 pixels as for one of a
+    hundred, so the letters of a popup, 40 with its shadow's, took it what 40 lines would. Three rounds of Flood with three players, the same
+    game in both builds: 134 rectangles of text a frame, 35 now, and by `rdpsim.c`'s costs 1.3 ms of the RDP's, 0.45 now; with two popups up 2.2-2.5
+    ms, 0.4 now. (Those costs are right for the HUD: without it a console's RDP took 1.1-1.7 ms less in AP, CO and HMC, `N64_RDP_TRY`, by them
+    1.5; but no less in BOB.) The pixels are the same, in those rounds, in the menus and in 21 pages of other fonts, sizes and colors, as a
+    program of ours draws the lists' text; Ares and a console are still to show it. What's another in each frame, as a clock, is still a letter at a time: to put a line together takes the CPU
+    twice what its letters' rectangles do. So is what's too big for a list with its lines' textures, as more than 20 letters each in a color of
+    its own are: kept, but a letter at a time. With the heap's lists (below), nine rounds at a console's pace in `n64sim`, hosting two: 29.0 frames
+    a second to 29.3, the slowest second 26.7 to 27.4.
   Not done: a better order, near before far, would save the RDP 1-4 ms of the pixels it draws twice (`rdpsim.c`); 8 lines at the top and
   the bottom left black, as vanilla has them, 1 ms, but they're seen. What's left of a frame with three is the CPU's, 20-28% more of
   it than in Ares where the RDP is busy.
