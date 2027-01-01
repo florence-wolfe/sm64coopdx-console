@@ -1855,8 +1855,12 @@ Open:
     hundred, so the letters of a popup, 40 with its shadow's, took it what 40 lines would. Three rounds of Flood with three players, the same
     game in both builds: 134 rectangles of text a frame, 35 now, and by `rdpsim.c`'s costs 1.3 ms of the RDP's, 0.45 now; with two popups up 2.2-2.5
     ms, 0.4 now. (Those costs are right for the HUD: without it a console's RDP took 1.1-1.7 ms less in AP, CO and HMC, `N64_RDP_TRY`, by them
-    1.5; but no less in BOB.) The pixels are the same, in those rounds, in the menus and in 21 pages of other fonts, sizes and colors, as a
-    program of ours draws the lists' text; Ares and a console are still to show it. What's another in each frame, as a clock, is still a letter at a time: to put a line together takes the CPU
+    1.5; but no less in BOB.) The pixels are the same: in Ares (1 January 2027), v0.2.0's pictures
+    and these in the same frames, in 23 pages of every font, size and color, in the menus, in Flood's rounds and menus, and with GeoGuessr and Usamune on, but for the
+    noise that the RDP puts in what's see-through, another with whatever was drawn before it, two of a color's 31 steps at most. What
+    isn't the same is which pixels around the letters the RDP takes for covered (a line's rectangle has its spaces, not its empty rows), by which the
+    video output smooths the edges of what's behind them: nothing to see in those mods, and in a page of twelve lines of text straight
+    over the scenery 2% of its pixels at the very most. A console is still to show it. What's another in each frame, as a clock, is still a letter at a time: to put a line together takes the CPU
     twice what its letters' rectangles do. So is what's too big for a list with its lines' textures, as more than 20 letters each in a color of
     its own are: kept, but a letter at a time. With the heap's lists (below), nine rounds at a console's pace in `n64sim`, hosting two: 29.0 frames
     a second to 29.3, the slowest second 26.7 to 27.4.
@@ -1964,12 +1968,18 @@ Open:
   objects') or in the next build (a variable with no place): `place.py` and `dplace.py` have those somewhere else by chance in each stretch
   of a trace, and give a place to all that's used much, however big. Learned from things as they lay, the places were the frames traced's: 5%
   fewer misses in those, 2% more in the next build.
+  Made again on 1 January 2027, as 97 of the functions that are in two parts had changed since and were whole: the code's places and what's apart
+  of it, for 0.2 ms less of a frame of Flood's with one player, three or five, as much as before in vanilla's courses, and 0.1 more of Hide & Seek's 18. Not the variables'
+  places, which stay those of 27 December 2026: made again they had 3% fewer misses by the model, and a frame of Hide & Seek took 0.3 ms more. So a list
+  is taken only once each kind of game has been timed with it. Two builds with the same lists are still up to 0.2 ms apart, by where what has no place lies.
 - **What each version takes** (27 December 2026): a host of three, in rounds of Flood in BOB, WF, HMC and CO, the same game but for what the
   versions do (`step.sh`, `QUICK=64`, a console's costs), ms of its work a frame:
 
   | v0.1.1 | v0.1.4 | v0.1.5 | v0.1.6 | v0.1.7 | v0.1.8 |
   |---|---|---|---|---|---|
   | 29.5 | 29.4 | 29.7 | 31.2 | 31.5 | 30.1 |
+
+  On 1 January 2027, in the same way but with that day's simulator and app's pack: v0.1.8 29.3, v0.2.0 29.4, 0.2.1 29.0 (0.1 of it by what its app passes on itself).
 
   On a console a host lost some 1.5 fps in HMC and CO from v0.1.1 to v0.1.6, a little with each, which went unseen as each was compared with the
   one before, by averages of games that differ by as much. What v0.1.6 has more isn't slower code: its players don't fall behind as levels load,
