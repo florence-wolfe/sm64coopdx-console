@@ -1883,6 +1883,9 @@ Open:
     Lua, above); what a mod shares read with no call, and set to what it is already with none either (`n64/lua/lvm.c`'s
     `synctable`, `syncsame`).
   - A mod's HUD's elements kept as lists (above).
+  - The heap's free blocks in a list for each power of two (`n64/src/libc.c`): one list of them all had 50 to 75 in a round of Flood, and as
+    hardly any is just as big as what's asked for, nearly each malloc went past every one. 0.05 to 0.16 ms of a host's frame with three players,
+    0.15 to 0.26 with five.
   - An object's surfaces, which are made anew each frame, in one function that does what four did (`load_dynamic_surface`,
     `src/engine/surface_load.c`): 23 us each to 12. And as they go each frame, Lua's objects are only looked through for what
     Lua may have had (`n64/src/lua_fields.c`'s `n64_lua_object_may`): 6 us each. A big object's (32 or more: Dorrie's 152 from

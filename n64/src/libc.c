@@ -17,8 +17,10 @@ void __osRestoreInt(OSIntMask mask);
 s32 _Printf(char *(*prout)(char *, const char *, size_t), char *dst, const char *fmt, va_list args);
 
 /* ---- the heap ----
- * The smallest there's room in of a list of the free blocks: the big ones stay for what's big (a mod's model), where Lua's
- * chunks of 4 KB left pieces of them. Each block starts with a header (16 bytes, so what malloc
+ * The smallest free block there's room in: the big ones stay for what's big (a mod's model), where Lua's
+ * chunks of 4 KB left pieces of them. The free ones are in a list for each power of two they're as big as:
+ * one list of them all had 50 to 75 in a round of Flood, and nearly each malloc went past every one, a dozen
+ * times a frame, 28 to 45 microseconds each. Each block starts with a header (16 bytes, so what malloc
  * returns is 16-aligned) that knows the block before it, so freeing merges a block with both free
  * neighbours. malloc and free run with interrupts off: the game and audio threads can both call them. */
 
@@ -37,7 +39,8 @@ struct FreeBlock {
 #define HEADER sizeof(struct Block)
 #define MIN_BLOCK sizeof(struct FreeBlock)
 
-static struct FreeBlock *sFree;
+#define LISTS 18 /* from 32 bytes on, to all of the console's memory */
+static struct FreeBlock *sFree[LISTS];
 static u8 *sHeapEnd;
 u32 gHeapUsed; /* bytes in use, headers included */
 u32 gHeapPeak; /* the most there were: within a frame too, as when a level loads; but Lua's copies of its code */
@@ -49,16 +52,24 @@ static struct Block *next_block(struct Block *b) {
     return next < sHeapEnd ? (struct Block *) next : NULL;
 }
 
+static struct FreeBlock **list_of(u32 size) {
+    struct FreeBlock **list = sFree;
+    for (size >>= 6; size != 0; size >>= 1) { list++; }
+    return list;
+}
+
+/* (a block's size is what says its list: it goes from it before that changes) */
 static void list_remove(struct FreeBlock *f) {
-    if (f->prev) { f->prev->next = f->next; } else { sFree = f->next; }
+    if (f->prev) { f->prev->next = f->next; } else { *list_of(f->header.size) = f->next; }
     if (f->next) { f->next->prev = f->prev; }
 }
 
 static void list_add(struct FreeBlock *f) {
+    struct FreeBlock **list = list_of(f->header.size);
     f->prev = NULL;
-    f->next = sFree;
-    if (sFree) { sFree->prev = f; }
-    sFree = f;
+    f->next = *list;
+    if (*list) { (*list)->prev = f; }
+    *list = f;
 }
 
 static void heap_init(void) {
@@ -87,24 +98,26 @@ static void *heap_take(size_t size, void *caller, int top, u32 used) {
     u32 need = ALIGN16(size) + HEADER;
     if (need < MIN_BLOCK) { need = MIN_BLOCK; }
     struct FreeBlock *f = NULL;
-    for (struct FreeBlock *b = sFree; b != NULL && (top || f == NULL || f->header.size != need); b = b->next) {
-        if (b->header.size >= need && (f == NULL || (top ? b > f : b->header.size < f->header.size))) { f = b; }
+    for (struct FreeBlock **list = list_of(need); list < &sFree[LISTS] && (top || f == NULL); list++) { /* (the next list's are all bigger) */
+        for (struct FreeBlock *b = *list; b != NULL && (top || f == NULL || f->header.size != need); b = b->next) {
+            if (b->header.size >= need && (f == NULL || (top ? b > f : b->header.size < f->header.size))) { f = b; }
+        }
     }
     if (f == NULL) {
         __osRestoreInt(mask);
         return NULL;
     }
     struct Block *b = &f->header;
-    if (top && b->size - need >= MIN_BLOCK) { /* the rest of it stays in the list */
+    list_remove(f);
+    if (top && b->size - need >= MIN_BLOCK) { /* the rest of it's still free */
         struct Block *after = next_block(b);
         if (after) { after->prevSize = need; }
         b->size -= need;
+        list_add(f);
         u32 before = b->size;
         b = (struct Block *) ((u8 *) b + before);
         b->size = need;
         b->prevSize = before;
-    } else {
-        list_remove(f);
     }
     if (b->size - need >= MIN_BLOCK) {
         struct FreeBlock *rest = (struct FreeBlock *) ((u8 *) b + need);
@@ -169,12 +182,9 @@ void free(void *p) {
     if (b->prevSize != 0) {
         struct Block *before = (struct Block *) ((u8 *) b - b->prevSize);
         if (!before->used) {
+            list_remove((struct FreeBlock *) before);
             before->size += b->size;
-            b = before; /* already in the list */
-            after = next_block(b);
-            if (after) { after->prevSize = b->size; }
-            __osRestoreInt(mask);
-            return;
+            b = before;
         }
     }
     after = next_block(b);
